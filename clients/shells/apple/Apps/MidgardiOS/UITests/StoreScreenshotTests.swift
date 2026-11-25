@@ -35,6 +35,15 @@ final class StoreScreenshotTests: XCTestCase {
         add(attachment)
     }
 
+    private func choose(_ menu: String, _ item: String) {
+        let button = app.descendants(matching: .any)[menu]
+        XCTAssertTrue(button.waitForExistence(timeout: AppNavigation.timeout), "no \(menu)")
+        button.tap()
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: AppNavigation.timeout), "no \(item) in \(menu)")
+        entry.tap()
+    }
+
     /// The invitation and the data chip, as a customer first sees them, then dismissed.
     func testInvitationShots() {
         launch(inviteDismissed: false)
@@ -47,9 +56,16 @@ final class StoreScreenshotTests: XCTestCase {
 
     func testStoreShots() {
         launch(inviteDismissed: true)
+        // The map views from a preset region, so the imagery loads (a camera move the
+        // tracks decide pauses the tiles).
         AppNavigation.openMap(app)
+        choose("mg.heimdall.region", "UK & IRELAND")
+        Thread.sleep(forTimeInterval: 10)
         shot("01-heimdall-map")
         AppNavigation.openThreeD(app)
+        choose("mg.heimdall.region", "NORTH SEA")
+        choose("mg.heimdall.3d.style", "SATELLITE")
+        Thread.sleep(forTimeInterval: 12)
         shot("02-heimdall-3d")
         AppNavigation.open(app, console: 1, "object-fabric")
         shot("03-midgard-object-fabric")
