@@ -367,7 +367,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = io.veldris.midgard;
 				PRODUCT_NAME = MidgardiOSMaps;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -388,7 +388,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = io.veldris.midgard;
 				PRODUCT_NAME = MidgardiOSMaps;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -463,7 +463,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = io.veldris.midgard.uitests;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				TEST_TARGET_NAME = MidgardiOSMaps;
 			};
 			name = Debug;
@@ -546,7 +546,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = io.veldris.midgard.uitests;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				TEST_TARGET_NAME = MidgardiOSMaps;
 			};
 			name = Release;

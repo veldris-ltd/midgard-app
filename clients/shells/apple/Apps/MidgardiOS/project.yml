@@ -40,6 +40,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.veldris.midgard
+        # iPhone only: XcodeGen's target default (1,2) would otherwise override the
+        # project's 1, and App Store Connect would ask for iPad screenshots.
+        TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_NAME: MidgardiOSMaps
         INFOPLIST_FILE: Info.plist
@@ -81,6 +84,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.veldris.midgard.uitests
+        TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: MidgardiOSMaps
     dependencies:
