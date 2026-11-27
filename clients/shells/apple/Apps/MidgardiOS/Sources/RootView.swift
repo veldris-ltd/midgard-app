@@ -220,10 +220,36 @@ struct ConsoleShell: View {
     @Binding var selection: Int
     @State private var paths: [Int: [String]] = [:]
     @State private var queries: [Int: String] = [:]
+    /// The wide layout's screen in each console (iPad).
+    @State private var wideScreens: [Int: Int] = [:]
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var console: Console { ConsoleCatalog.console(number: selection) }
 
+    /// The route the wide layout shows: the selected console, at its last screen.
+    private var wideRoute: Binding<ConsoleRoute> {
+        Binding(get: { ConsoleRoute(console: selection - 1, screen: wideScreens[selection] ?? 0).clamped },
+                set: { route in
+                    let r = route.clamped
+                    wideScreens[r.console + 1] = r.screen
+                    selection = r.console + 1
+                })
+    }
+
     var body: some View {
+        // iPad at regular width (full screen, or a wide split): each console in its web
+        // console's frame, as on the Mac (MidgardKit's `WideConsoleShell`), its
+        // navigation listing the consoles and screens. Compact width (iPhone, a narrow
+        // iPad split or Slide Over): the list and the console bar below.
+        if sizeClass == .regular {
+            WideConsoleShell(model: model, persona: persona, route: wideRoute,
+                             menu: AnyView(SessionMenu(model: model, persona: persona)))
+        } else {
+            compactBody
+        }
+    }
+
+    private var compactBody: some View {
         // The bar under the console, not a bottom inset over it: under an inset the
         // console's scroll view ran on beneath the bar, and a row resting there (Midgard's
         // last, "SDK", under the 3D and maps editions' extra banner) was read against the

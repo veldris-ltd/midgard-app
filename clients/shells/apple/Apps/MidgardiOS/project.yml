@@ -20,7 +20,7 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    TARGETED_DEVICE_FAMILY: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
     # The pre-build step reads the repository (git, Rust sources) outside the target.
     ENABLE_USER_SCRIPT_SANDBOXING: NO
 packages:
@@ -40,9 +40,9 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.veldris.midgard
-        # iPhone only: XcodeGen's target default (1,2) would otherwise override the
-        # project's 1, and App Store Connect would ask for iPad screenshots.
-        TARGETED_DEVICE_FAMILY: "1"
+        # iPhone and iPad (owner decision 27 Nov 2026: iPad in 1.0). Set on the target:
+        # XcodeGen's target default would override the project's setting.
+        TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         PRODUCT_NAME: MidgardiOSMaps
         INFOPLIST_FILE: Info.plist
@@ -84,7 +84,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.veldris.midgard.uitests
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: MidgardiOSMaps
     dependencies:

@@ -18,6 +18,7 @@
 		4E05142893FE5E23FA9C0EDC /* HeimdallMapsFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AE7A3A5938BADB873A1EBDC /* HeimdallMapsFlowTests.swift */; };
 		590023073AC207A06265843C /* MidgardiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEAD789E2E1859BD0DD1CC83 /* MidgardiOSApp.swift */; };
 		62F3DAED6B5183A5E733F384 /* ForgeFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FE0E3EE5A77394B000D73FC /* ForgeFlowTests.swift */; };
+		7B6782608FAF36B6D1834C2D /* IPadFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2ED52493DE388B2160271BE /* IPadFlowTests.swift */; };
 		8435284787E9A50C343037E9 /* MidgardAuditKit in Frameworks */ = {isa = PBXBuildFile; productRef = B74B1683299E9FDA4F81656A /* MidgardAuditKit */; };
 		93BDD0D21C96DEA5F8424484 /* Edition.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDA680AC8C5741514BEDB7FE /* Edition.swift */; };
 		9627722445E3C9F84941C176 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCA691AC4CE9B877E1875A4D /* RootView.swift */; };
@@ -58,6 +59,7 @@
 		BC2A3D5A6F5594F93A07AFF4 /* AccessibilityAudit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityAudit.swift; sourceTree = "<group>"; };
 		BF02CDCC2435DDB79E9FBD42 /* SessionFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionFlowTests.swift; sourceTree = "<group>"; };
 		C0A1F88DE6ACCB2DD549C22F /* MidgardiOSMaps.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MidgardiOSMaps.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C2ED52493DE388B2160271BE /* IPadFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadFlowTests.swift; sourceTree = "<group>"; };
 		C7C7C5AB080B324A94894BFF /* AppNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppNavigation.swift; sourceTree = "<group>"; };
 		CCD1CB8282A40C110D197EF8 /* MimirFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MimirFlowTests.swift; sourceTree = "<group>"; };
 		CDA680AC8C5741514BEDB7FE /* Edition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Edition.swift; sourceTree = "<group>"; };
@@ -130,6 +132,7 @@
 				8525C30A74E6A5AECF5FB7E7 /* HeimdallFlowTests.swift */,
 				9AE7A3A5938BADB873A1EBDC /* HeimdallMapsFlowTests.swift */,
 				0921C9C2A4C059101F8C3936 /* HeimdallPictureFlowTests.swift */,
+				C2ED52493DE388B2160271BE /* IPadFlowTests.swift */,
 				D039A818E322D133521F3E9A /* MidgardFlowTests.swift */,
 				CCD1CB8282A40C110D197EF8 /* MimirFlowTests.swift */,
 				BF02CDCC2435DDB79E9FBD42 /* SessionFlowTests.swift */,
@@ -322,6 +325,7 @@
 				D349070D94C8D7A4FDB95432 /* HeimdallFlowTests.swift in Sources */,
 				4E05142893FE5E23FA9C0EDC /* HeimdallMapsFlowTests.swift in Sources */,
 				40BC10DD225D6FC6CDF25E6F /* HeimdallPictureFlowTests.swift in Sources */,
+				7B6782608FAF36B6D1834C2D /* IPadFlowTests.swift in Sources */,
 				3856C18D3015F16729C0F287 /* MidgardFlowTests.swift in Sources */,
 				E7FAB5210820A0368D911DD8 /* MimirFlowTests.swift in Sources */,
 				A6CA25FADB86F5188BE750EE /* SessionFlowTests.swift in Sources */,
@@ -367,7 +371,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = io.veldris.midgard;
 				PRODUCT_NAME = MidgardiOSMaps;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -388,7 +392,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = io.veldris.midgard;
 				PRODUCT_NAME = MidgardiOSMaps;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -447,7 +451,7 @@
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -463,7 +467,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = io.veldris.midgard.uitests;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = MidgardiOSMaps;
 			};
 			name = Debug;
@@ -530,7 +534,7 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -546,7 +550,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = io.veldris.midgard.uitests;
 				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = MidgardiOSMaps;
 			};
 			name = Release;
