@@ -70,7 +70,7 @@ test('a worker that crashes fails its tile and is replaced', async () => {
     first = false;
     return b;
   }), { size: 1 });
-  await assert.rejects(pool.decode('terrain', new ArrayBuffer(1)), /worker failed/);
+  await assert.rejects(pool.decode('terrain', new ArrayBuffer(1)), (e: unknown) => e instanceof Error && e.name === 'TileDecodeFailed' && /worker failed/.test(e.message));
   assert.equal(await pool.decode<number>('terrain', new ArrayBuffer(3)), 3);
   assert.equal(pool.replaced, 1);
   pool.dispose();

@@ -5,7 +5,7 @@
  * loop, is terminated and replaced; the other workers carry on. A worker that dies
  * fails its tile the same way. The bytes are transferred, not copied. Plain
  * TypeScript with an injected worker factory, so node:test runs it with fake workers. */
-import { TileDecodeTimeout } from './loader.ts';
+import { TileDecodeFailed, TileDecodeTimeout } from './loader.ts';
 
 export type DecodeKind = 'terrain' | 'imagery' | 'vector';
 
@@ -106,7 +106,7 @@ export class DecodePool {
       }
       this.pump();
     };
-    slot.worker.onerror = () => this.replace(slot, new Error('tiles: the decode worker failed'));
+    slot.worker.onerror = () => this.replace(slot, new TileDecodeFailed());
     this.slots.push(slot);
     return slot;
   }
@@ -117,7 +117,7 @@ export class DecodePool {
     try {
       slot.worker.postMessage(q.job, [q.job.bytes]);
     } catch (e) {
-      this.replace(slot, e instanceof Error ? e : new Error(String(e)));
+      this.replace(slot, new TileDecodeFailed(`tiles: the decode worker could not take the tile (${e instanceof Error ? e.message : String(e)})`));
     }
   }
 

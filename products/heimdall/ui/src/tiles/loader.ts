@@ -35,6 +35,20 @@ export class TileDecodeTimeout extends Error {
   }
 }
 
+/** A decode worker that crashed, failed to load or could not take the tile: a failure
+ * retried later, not a missing tile (the tile itself may be fine). */
+export class TileDecodeFailed extends Error {
+  constructor(message = 'tiles: the decode worker failed') {
+    super(message);
+    this.name = 'TileDecodeFailed';
+  }
+}
+
+/** Whether a decode error is the pool's, not the tile's: retried after the retry time. */
+export function retryableDecodeError(e: unknown): boolean {
+  return e instanceof Error && (e.name === 'TileDecodeTimeout' || e.name === 'TileDecodeFailed');
+}
+
 /** How long one request, body included, may take. */
 export const FETCH_TIMEOUT_MS = 15_000;
 
@@ -311,7 +325,7 @@ export class TileLoader {
             value = await p.decode(body);
           } catch (e) {
             if (ctrl.signal.aborted) return;
-            return settle(e instanceof Error && e.name === 'TileDecodeTimeout' ? 'server' : 'missing');
+            return settle(retryableDecodeError(e) ? 'server' : 'missing');
           }
           settle({ value });
         },

@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 
 import { MAX_TILE_BYTES, mirrorSources, tileSet } from './hosts.ts';
-import { type FetchLike, TileDecodeTimeout, TileLoader } from './loader.ts';
+import { type FetchLike, TileDecodeFailed, TileDecodeTimeout, TileLoader } from './loader.ts';
 import { publicSources } from './publicHosts.ts';
 
 const TILES = tileSet(publicSources());
@@ -412,6 +412,26 @@ test('a decode that runs out of time is a failure retried later, not a missing t
   assert.equal(l.state, 'online');
   now = 31_000;
   assert.equal(l.status(TERRAIN), 'none');
+});
+
+test('a decode worker that crashed is a failure retried later, not a missing tile', async () => {
+  let now = 0;
+  const net = recorded();
+  const l = new TileLoader({ tiles: TILES, fetch: net.fetch, now: () => now, retryAfterMs: 30_000 });
+  l.request(TERRAIN, 0, async () => { throw new TileDecodeFailed(); });
+  await settle();
+  await settle();
+  assert.equal(l.status(TERRAIN), 'failed');
+  now = 31_000;
+  assert.equal(l.status(TERRAIN), 'none', 'tried again after the retry time');
+  // A tile the worker refuses for its own content is still missing.
+  const l2 = new TileLoader({ tiles: TILES, fetch: net.fetch, now: () => now, retryAfterMs: 30_000 });
+  l2.request(IMAGERY, 0, async () => { const e = new Error('vector tile too complex'); e.name = 'TileRefused'; throw e; });
+  await settle();
+  await settle();
+  assert.equal(l2.status(IMAGERY), 'missing');
+  l.destroy();
+  l2.destroy();
 });
 
 test('a mirror build\'s loader fetches the mirror and refuses the public hosts', async () => {
