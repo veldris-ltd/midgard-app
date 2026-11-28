@@ -9,7 +9,7 @@ import { TrackTooltip } from '../app/TrackTooltip';
 import { loadOutlines } from '../globe/outlineAssets.ts';
 import { type Region, buildRegions, regionAt } from '../globe/presets.ts';
 import type { LoaderState } from '../tiles/loader.ts';
-import { type CameraMove, TILES_PAUSED_NOTICE, pausedAfter, regionMove } from '../tilePause.ts';
+import { type CameraMove, type GeoPoint, TILES_PAUSED_NOTICE, gestureResumes, pausedAfter, regionMove } from '../tilePause.ts';
 import { type MapCamera, MAP_MAX_ZOOM, MAP_MIN_ZOOM, zoomForAltitude } from './mapCamera.ts';
 import { MapRenderer } from './mapRenderer.ts';
 import '../globe/globe.css';
@@ -52,8 +52,14 @@ export default function MapView({ tracks, layerOn, selectedId, onSelect }: MapVi
   const [failed, setFailed] = React.useState(false);
   // Public build: tiles pause after a move the tracks decide (src/tilePause.ts). [NFR-PRV-1]
   const [paused, setPaused] = React.useState(false);
-  const moved = React.useCallback((move: CameraMove) => {
+  // Where the map was centred when a track move paused the tiles: a gesture resumes them
+  // only once the map has left that area (src/tilePause.ts, gestureResumes).
+  const pausedRef = React.useRef(false);
+  const pausedAtRef = React.useRef<GeoPoint | null>(null);
+  const moved = React.useCallback((move: CameraMove, centre: GeoPoint | null = null) => {
     const p = pausedAfter(move, __HEIMDALL_TILE_PUBLIC__);
+    pausedRef.current = p;
+    pausedAtRef.current = p ? centre : null;
     rendererRef.current?.setPaused(p);
     setPaused(p);
   }, []);
@@ -84,6 +90,8 @@ export default function MapView({ tracks, layerOn, selectedId, onSelect }: MapVi
         onState: setTileState,
         onUserMove: () => {
           interacted.current = true;
+          // A zoom or small move around where the pause began keeps it.
+          if (pausedRef.current && !gestureResumes(pausedAtRef.current, r.camera)) return;
           movedRef.current('user');
         },
       });
@@ -95,7 +103,7 @@ export default function MapView({ tracks, layerOn, selectedId, onSelect }: MapVi
     // The first view, fitted to the tracks, or a fixed one until they arrive: either
     // way the console chose it, not the user, so a public build starts paused.
     fitted.current = Boolean(sector.fittedToTracks);
-    moved('track');
+    moved('track', regionCamera(sector, r.viewportHeight));
     r.flyTo(regionCamera(sector, r.viewportHeight), true);
     let live = true;
     // The bundled land, from the console's own files, under the tiles.
@@ -114,7 +122,7 @@ export default function MapView({ tracks, layerOn, selectedId, onSelect }: MapVi
     if (!r || fitted.current || !sector.fittedToTracks) return;
     fitted.current = true;
     if (interacted.current) return;
-    moved('track');
+    moved('track', regionCamera(sector, r.viewportHeight));
     r.flyTo(regionCamera(sector, r.viewportHeight), true);
   }, [sector, moved]);
 
@@ -128,7 +136,7 @@ export default function MapView({ tracks, layerOn, selectedId, onSelect }: MapVi
     if (typeof t.lat !== 'number' || typeof t.lon !== 'number') return;
     const z = Math.max(rendererRef.current?.camera.zoom ?? 8, 8);
     interacted.current = true;
-    moved('track');
+    moved('track', { lat: t.lat, lon: t.lon });
     flyTo({ lat: t.lat, lon: t.lon, zoom: z });
   };
 
@@ -224,8 +232,9 @@ export default function MapView({ tracks, layerOn, selectedId, onSelect }: MapVi
                   aria-current={current?.id === r.id ? 'true' : undefined}
                   onClick={() => {
                     interacted.current = true;
-                    moved(regionMove(r));
-                    flyTo(regionCamera(r, rendererRef.current?.viewportHeight ?? 600));
+                    const cam = regionCamera(r, rendererRef.current?.viewportHeight ?? 600);
+                    moved(regionMove(r), cam);
+                    flyTo(cam);
                   }}
                 >
                   {r.label}

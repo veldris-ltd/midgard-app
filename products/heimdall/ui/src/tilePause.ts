@@ -23,3 +23,33 @@ export function pausedAfter(move: CameraMove, pauseOnTrackMoves: boolean): boole
 export function regionMove(region: { fittedToTracks?: boolean }): CameraMove {
   return region.fittedToTracks ? 'track' : 'user';
 }
+
+/** A point on the ground. */
+export interface GeoPoint {
+  lat: number;
+  lon: number;
+}
+
+/** How far a user gesture must take the view's centre from where a pause began before
+ * tiles resume. A zoom, tilt or turn orbits the same centre, and a nudge or a small drag
+ * stays near it: none of them lets a public build request the tiles under a track. */
+export const RESUME_DISTANCE_KM = 100;
+
+/** Great-circle distance in km. Pure. */
+export function distanceKm(a: GeoPoint, b: GeoPoint): number {
+  const r = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * r;
+  const dLon = (b.lon - a.lon) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/** Whether a user gesture (a drag, a zoom, a tilt or turn, a key) resumes a pause that
+ * began with the view centred at `pausedAt`: only once the view's centre is
+ * `RESUME_DISTANCE_KM` or more away. Without a known centre (none recorded, or the view
+ * looking past the horizon) the gesture resumes, as before. A geographic preset chosen
+ * from REGION resumes whatever its distance (`regionMove`). Pure. */
+export function gestureResumes(pausedAt: GeoPoint | null, centre: GeoPoint | null, minKm = RESUME_DISTANCE_KM): boolean {
+  if (!pausedAt || !centre) return true;
+  return distanceKm(pausedAt, centre) >= minKm;
+}

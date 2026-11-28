@@ -12,10 +12,10 @@ import { readGlobeColours } from './colours.ts';
 import { DEFAULT_EXAGGERATION, MAX_EXAGGERATION, MIN_EXAGGERATION, clampExaggeration, tracksToGlobeItems } from './items.ts';
 import { loadOutlines } from './outlineAssets.ts';
 import { type Region, bearingText, buildRegions, describeCamera, regionInView } from './presets.ts';
-import { type ViewState, viewLookingAt } from './view.ts';
+import { type ViewState, lookTarget, normaliseView, viewLookingAt } from './view.ts';
 import { type GlobeOutlines, GlobeRenderer, webglAvailable } from './renderer.ts';
 import { GLOBE_STYLES, type GlobeStyle, type GlobeTileLayer } from './tileLayer.ts';
-import { type CameraMove, TILES_PAUSED_NOTICE, pausedAfter, regionMove } from '../tilePause.ts';
+import { type CameraMove, type GeoPoint, TILES_PAUSED_NOTICE, gestureResumes, pausedAfter, regionMove } from '../tilePause.ts';
 import './globe.css';
 
 /* The operating picture as a 3D globe. Loaded lazily, with three.js and the bundled
@@ -66,8 +66,12 @@ export default function GlobeView({ tracks, layerOn, selectedId, onSelect }: Glo
   // Public build: tiles pause after a move the tracks decide (src/tilePause.ts). [NFR-PRV-1]
   const pausedRef = React.useRef(false);
   const [paused, setPaused] = React.useState(false);
-  const moved = React.useCallback((move: CameraMove) => {
+  // Where the view was centred when a track move paused the tiles: a gesture resumes them
+  // only once the view has left that area (src/tilePause.ts, gestureResumes).
+  const pausedAtRef = React.useRef<GeoPoint | null>(null);
+  const moved = React.useCallback((move: CameraMove, centre: GeoPoint | null = null) => {
     const p = __HEIMDALL_TILES__ && pausedAfter(move, __HEIMDALL_TILE_PUBLIC__);
+    pausedAtRef.current = p ? centre : null;
     pausedRef.current = p;
     layerRef.current?.setPaused(p);
     setPaused(p);
@@ -125,6 +129,8 @@ export default function GlobeView({ tracks, layerOn, selectedId, onSelect }: Glo
         onContextLost: () => setFailed(true),
         onUserMove: () => {
           interacted.current = true;
+          // A zoom, tilt, turn or small move around where the pause began keeps it.
+          if (pausedRef.current && !gestureResumes(pausedAtRef.current, lookTarget(r.cameraState))) return;
           movedRef.current('user');
         },
       });
@@ -136,7 +142,7 @@ export default function GlobeView({ tracks, layerOn, selectedId, onSelect }: Glo
     // The first view, fitted to the tracks, or a fixed one until they arrive: either
     // way the console chose it, not the user, so a public build starts paused.
     fitted.current = Boolean(sector.fittedToTracks);
-    moved('track');
+    moved('track', lookTarget(normaliseView(sector.camera)));
     r.flyTo(sector.camera, true);
     // The tile layer is its own chunk, only in a build with map tiles: a `none` build
     // has neither the layer nor any tile host. [FR-H-1] [NFR-PRV-1]
@@ -185,7 +191,7 @@ export default function GlobeView({ tracks, layerOn, selectedId, onSelect }: Glo
     if (!r || fitted.current || !sector.fittedToTracks) return;
     fitted.current = true;
     if (interacted.current) return;
-    moved('track');
+    moved('track', lookTarget(normaliseView(sector.camera)));
     r.flyTo(sector.camera, true);
   }, [sector, moved, failed, outlines]);
 
@@ -213,12 +219,12 @@ export default function GlobeView({ tracks, layerOn, selectedId, onSelect }: Glo
     const k = clampExaggeration(heights);
     const altKm = Math.max(trackFlyAltitudeKm(km, k, now?.altKm ?? 800), km * k * 3);
     interacted.current = true;
-    moved('track');
+    moved('track', { lat: t.lat, lon: t.lon });
     flyTo(viewLookingAt({ lat: t.lat, lon: t.lon }, altKm, now?.pitch ?? 0, now?.heading ?? 0));
   };
   const flyToRegion = (r: Region) => {
     interacted.current = true;
-    moved(regionMove(r));
+    moved(regionMove(r), lookTarget(normaliseView(r.camera)));
     flyTo(r.camera);
   };
 

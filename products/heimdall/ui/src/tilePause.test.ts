@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { CLOSE_UP_PRESETS, PRESETS, buildRegions, sectorNorth } from './globe/presets.ts';
-import { pausedAfter, regionMove } from './tilePause.ts';
+import { distanceKm, gestureResumes, pausedAfter, regionMove } from './tilePause.ts';
 
 const TRACKS = [{ lat: 57.1, lon: -2.1 }, { lat: 58.4, lon: 0.6 }];
 
@@ -39,4 +39,22 @@ test('the sequence the console follows in public mode: first view, drag, fly to 
     ['SNOWDONIA', regionMove(CLOSE_UP_PRESETS[0]), false],
   ];
   for (const [what, move, paused] of steps) assert.equal(pausedAfter(move, true), paused, what);
+});
+
+test('a gesture near where the pause began keeps it; one that leaves the area resumes', () => {
+  const track = { lat: 57.1, lon: -2.1 };
+  // A zoom, tilt or turn orbits the same centre; a nudge or a small drag stays near it.
+  assert.equal(gestureResumes(track, track), false);
+  assert.equal(gestureResumes(track, { lat: 57.3, lon: -2.0 }), false);
+  // Panned well away: about 2° of latitude, over 200 km.
+  assert.equal(gestureResumes(track, { lat: 59.1, lon: -2.1 }), true);
+  // Nothing recorded, or no centre (looking past the horizon): the gesture resumes.
+  assert.equal(gestureResumes(null, track), true);
+  assert.equal(gestureResumes(track, null), true);
+});
+
+test('distanceKm: one degree of latitude is about 111 km', () => {
+  const d = distanceKm({ lat: 50, lon: 0 }, { lat: 51, lon: 0 });
+  assert.ok(Math.abs(d - 111.2) < 0.5, String(d));
+  assert.ok(distanceKm({ lat: 57.1, lon: -2.1 }, { lat: 57.1, lon: -2.1 }) < 1e-9);
 });
