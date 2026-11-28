@@ -8,7 +8,11 @@ enum Nav {
     /// They open at the apps' default size, 1400 × 1000 (the web reference is 1400 × 900;
     /// Heimdall's inspector needs the height under the Mac banners), over any window frame
     /// AppKit saved from an earlier run (the app's module is Midgard).
-    static let freshLaunch = ["-ApplePersistenceIgnoreState", "YES",
+    /// The size is also given by the app's own test argument (`-MidgardTestWindowSize`,
+    /// Debug builds only): the saved-frame key below is SwiftUI's internal window name,
+    /// which Xcode 27 changed, so a frame AppKit saved from an earlier run was restored
+    /// over it (a 900 pt window hid the navigation's console tiles).
+    static let freshLaunch = ["-MidgardTestWindowSize", "1400 1000", "-ApplePersistenceIgnoreState", "YES",
         "-NSWindow Frame SwiftUI.PresentedWindowContent<MidgardKit.ConsoleRoute, "
             + "SwiftUI.ModifiedContent<Midgard.RootView, SwiftUI._FlexFrameLayout>>-1-AppWindow-1",
         "100 130 1400 1000 0 0 1920 1170"]
@@ -41,6 +45,10 @@ enum Nav {
         while Date() < deadline {
             if persona.exists || console.exists { return }
             if enrol.exists && enrol.isHittable { enrol.click() }
+            // The sign-in screen offers the server first; the sample personas are behind
+            // "Explore the sample workspace".
+            let sample = element(app, "mg.signin.sample")
+            if sample.exists && sample.isHittable { sample.click() }
             _ = persona.waitForExistence(timeout: 0.5)
         }
         XCTFail("the sign-in screen did not appear:\n\(app.debugDescription)", file: file, line: line)
@@ -63,7 +71,9 @@ enum Nav {
         XCTAssertTrue(row.waitForExistence(timeout: 5), "no sidebar entry for console \(n)", file: file, line: line)
         row.click()
         let selected = element(app, "mg.console.selected")
-        XCTAssertTrue(wait(selected, value: "\(n)"), "console \(n) is not selected", file: file, line: line)
+        XCTAssertTrue(wait(selected, value: "\(n)"),
+                      "console \(n) is not selected (status line says \(String(describing: selected.value)), the entry \(row.identifier) at \(row.frame), hittable \(row.isHittable), window \(app.windows.firstMatch.frame), windows \(app.windows.count))",
+                      file: file, line: line)
     }
 
     /// Select screen `slug` of the selected console from the sidebar.

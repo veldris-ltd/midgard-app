@@ -17,6 +17,11 @@ enum AppNavigation {
                                          "mg\\.[0-9]+\\.persona\\.\(id.replacingOccurrences(of: ".", with: "\\."))")).firstMatch
     }
     static func unlockButton(_ app: XCUIApplication) -> XCUIElement { app.buttons["mg.0.unlock"] }
+    /// The sign-in screen's "Explore the sample workspace".
+    static func sampleButton(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["mg.signin.sample"]
+    }
+
     static func consoleMarker(_ app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)["mg.console.selected"]
     }
@@ -36,16 +41,20 @@ enum AppNavigation {
 
     /// The sign-in screen: enrols this (fresh) device first if it asks.
     static func toSignIn(_ app: XCUIApplication) {
-        if first(of: [enrolButton(app), personaButton(app)])?.identifier == "mg.0.enrol" {
+        if first(of: [enrolButton(app), personaButton(app), sampleButton(app)])?.identifier == "mg.0.enrol" {
             enrolButton(app).tap()
         }
+        // The sign-in screen offers the server first; the sample personas are behind
+        // "Explore the sample workspace".
+        if sampleButton(app).waitForExistence(timeout: 3) { sampleButton(app).tap() }
         XCTAssertTrue(personaButton(app).waitForExistence(timeout: timeout), "the sign-in screen did not appear")
     }
 
     /// Signed in as `persona` (enrolling or unlocking as needed), inside a console.
     static func signIn(_ app: XCUIApplication) {
-        for _ in 0..<3 {
-            guard let found = first(of: [consoleMarker(app), enrolButton(app), personaButton(app), unlockButton(app)])
+        for _ in 0..<4 {
+            guard let found = first(of: [consoleMarker(app), enrolButton(app), personaButton(app), unlockButton(app),
+                                         sampleButton(app)])
             else { return }
             if found.identifier == "mg.console.selected" { return }
             found.tap()

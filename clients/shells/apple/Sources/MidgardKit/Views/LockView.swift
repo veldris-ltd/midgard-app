@@ -112,7 +112,7 @@ public struct SessionRootView<Content: View>: View {
                 if let persona = model.lastPersona {
                     LockView(model: model, persona: persona)
                 } else {
-                    PersonaPickerView(model: model)
+                    SignInView(model: model)
                 }
             case let .unlocked(persona):
                 VStack(spacing: 0) {

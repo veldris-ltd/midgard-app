@@ -1,8 +1,8 @@
 import XCTest
 
 /// The walk-through App Review asked for (guideline 2.1, 28 Nov 2026), paced for a screen
-/// recording on a physical iPhone: from the Home Screen, launch; set up and sign in to the
-/// sample workspace; Heimdall's picture, map and 3D globe; an action authorised through the
+/// recording on a physical iPhone: from the Home Screen, launch; set up; the sign-in screen
+/// (a server, or the sample workspace); sign in to the sample workspace; Heimdall's picture, map and 3D globe; an action authorised through the
 /// human gate; a screen in each other console; Your Data. Runs only when asked
 /// (`MIDGARD_REVIEW_WALKTHROUGH=1`, so `TEST_RUNNER_MIDGARD_REVIEW_WALKTHROUGH=1` on the
 /// xcodebuild command line); skipped in every ordinary run.
@@ -41,7 +41,17 @@ final class ReviewWalkthroughTests: XCTestCase {
         app.launchArguments = ["-MidgardUITesting"]
         app.launch()
         pause(3)
-        // First launch: set up the encrypted store, then sign in as a sample person.
+        // First launch: set up the encrypted store; then the sign-in screen, with the
+        // organisation's server first and the sample workspace below.
+        if AppNavigation.enrolButton(app).waitForExistence(timeout: AppNavigation.timeout) {
+            pause(1.5)
+            AppNavigation.enrolButton(app).tap()
+        }
+        if AppNavigation.sampleButton(app).waitForExistence(timeout: AppNavigation.timeout) {
+            pause(4)
+            AppNavigation.sampleButton(app).tap()
+            pause(2.5)
+        }
         AppNavigation.signIn(app)
         pause(3)
 

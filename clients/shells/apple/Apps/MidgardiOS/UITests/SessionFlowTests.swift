@@ -41,6 +41,14 @@ final class SessionFlowTests: XCTestCase {
         // Enrol, then the personas the mocks name.
         XCTAssertTrue(AppNavigation.enrolButton(app).waitForExistence(timeout: AppNavigation.timeout))
         AppNavigation.enrolButton(app).tap()
+        // The sign-in screen: the server's fields first, the sample workspace below
+        // (owner decision 28 Nov 2026).
+        XCTAssertTrue(AppNavigation.sampleButton(app).waitForExistence(timeout: AppNavigation.timeout), "no sign-in screen")
+        for id in ["address", "username", "password", "code", "submit"] {
+            XCTAssertTrue(element("mg.signin.\(id)").exists, "no sign-in \(id)")
+        }
+        XCTAssertFalse(app.buttons["mg.signin.submit"].isEnabled, "sign-in enabled without details")
+        AppNavigation.sampleButton(app).tap()
         XCTAssertTrue(AppNavigation.personaButton(app).waitForExistence(timeout: AppNavigation.timeout))
         for (n, id) in ["k.rao", "j.benjamin", "k.osei", "a.holt"].enumerated() {
             XCTAssertTrue(app.buttons["mg.\(n).persona.\(id)"].exists, "no persona \(id)")

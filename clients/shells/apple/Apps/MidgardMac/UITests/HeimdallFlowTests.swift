@@ -115,8 +115,16 @@ final class HeimdallFlowTests: XCTestCase {
         app = XCUIApplication()
         var launch = Nav.freshLaunch
         launch[launch.count - 1] = "100 130 900 760 0 0 1920 1170"
+        // The window size by the app's own test argument too: the saved-frame key above is
+        // SwiftUI's internal window name, which Xcode 27 changed. setContentSize is
+        // clamped to the window's minimum, 900 × 760.
+        if let i = launch.firstIndex(of: "-MidgardTestWindowSize") { launch[i + 1] = "900 760" }
         app.launchArguments = ["-MidgardUITesting", "-AppleInterfaceStyle", appearance] + launch
         app.launch()
+        _ = app.windows.firstMatch.waitForExistence(timeout: 10)
+        let window = app.windows.firstMatch
+        let shrunk = NSPredicate { _, _ in window.frame.width <= 901 }
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shrunk, object: nil)], timeout: 8)
         Nav.openConsole(app, 3)
         Nav.openScreen(app, "workflows")
         XCTAssertLessThanOrEqual(app.windows.firstMatch.frame.width, 901, "the window is not at its minimum")

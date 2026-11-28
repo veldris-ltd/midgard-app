@@ -70,6 +70,12 @@ public final class UserDataModel: ObservableObject {
     }
 
     static let feedsKey = "mg-user-feeds"
+    static let rememberedAddressKey = "mg-signin-address"
+    static let rememberedUsernameKey = "mg-signin-username"
+
+    /// The last server address and username that signed in (never the password).
+    public var rememberedAddress: String { defaults.string(forKey: Self.rememberedAddressKey) ?? "" }
+    public var rememberedUsername: String { defaults.string(forKey: Self.rememberedUsernameKey) ?? "" }
     /// The largest file read for an import (the core's cap).
     public static let maxFileBytes = 16 * 1024 * 1024
 
@@ -243,6 +249,9 @@ public final class UserDataModel: ObservableObject {
                                                  code: code.isEmpty ? nil : code)
             live = session
             gatewayState = .connected
+            // Offered again on the sign-in screen; the password never is.
+            defaults.set(address, forKey: Self.rememberedAddressKey)
+            defaults.set(username, forKey: Self.rememberedUsernameKey)
         } catch let e as LiveGatewayError {
             gatewayState = .failed(e.message)
         } catch {

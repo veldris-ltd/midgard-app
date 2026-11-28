@@ -84,6 +84,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // SwiftUI sometimes opens no window at launch under XCUITest (the app is
             // launched in the background): open one, as File ▸ New Window would.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { Self.ensureWindow() } }
+            // `-MidgardTestWindowSize <width> <height>`: the console window's content size,
+            // set once it is open. The tests used AppKit's saved-frame default, whose key
+            // is SwiftUI's internal window name, which Xcode 27 changed.
+            if let size = UserDefaults.standard.string(forKey: "MidgardTestWindowSize") {
+                let parts = size.split(separator: " ").compactMap { Double($0) }
+                if parts.count == 2 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                        MainActor.assumeIsolated {
+                            for window in NSApp.windows where window.isVisible && window.canBecomeMain {
+                                window.setContentSize(NSSize(width: parts[0], height: parts[1]))
+                            }
+                        }
+                    }
+                }
+            }
         }
         #endif
     }
