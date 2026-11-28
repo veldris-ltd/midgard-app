@@ -128,7 +128,10 @@ public struct SignInView: View {
         .scrollBounceBehavior(.basedOnSize)
         .tint(MGStyle.accent)
         .onAppear {
+            // The last server that signed in; else the app's default server
+            // (`MidgardDefaultServer` in its Info.plist), pre-filled.
             if address.isEmpty { address = data.rememberedAddress }
+            if address.isEmpty { address = Bundle.main.object(forInfoDictionaryKey: "MidgardDefaultServer") as? String ?? "" }
             if username.isEmpty { username = data.rememberedUsername }
         }
     }
