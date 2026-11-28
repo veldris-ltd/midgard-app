@@ -264,6 +264,23 @@ struct ConsoleShell: View {
     }
 }
 
+/// A console's icon in the console bar: its line glyph from the design system (the
+/// product site's icons: Heimdall a radar, Forge a hammer, Mimir a brain circuit, Bifrost
+/// a rocket; Midgard its hexagon mark, Admin a gear), drawn in the text colour, about a
+/// title's size and growing with the text size up to the bar's cap.
+struct ConsoleIcon: View {
+    let console: Console
+    @ScaledMetric(relativeTo: .title3) private var size: CGFloat = 22
+
+    var body: some View {
+        Image("console-\(console.id)")
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: min(size, 30), height: min(size, 30))
+    }
+}
+
 /// The six consoles' buttons. At accessibility text sizes the
 /// names give way to the symbols (a long press shows the large-content viewer).
 struct ConsoleBar: View {
@@ -280,9 +297,9 @@ struct ConsoleBar: View {
                     VStack(spacing: 2) {
                         // Capped like a system tab bar's: six symbols at accessibility
                         // sizes would not fit the screen's width.
-                        Image(systemName: console.symbol)
-                            .font(.title3)
-                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        // The console's own icon, as on midgard.veldris.io (the design
+                        // system's line glyphs), single colour like the label.
+                        ConsoleIcon(console: console)
                             .accessibilityHidden(true)
                         if !typeSize.isAccessibilitySize {
                             Text(console.name)
@@ -304,7 +321,7 @@ struct ConsoleBar: View {
                 .accessibilityLabel(Text(console.name))
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
                 .accessibilityShowsLargeContentViewer {
-                    Image(systemName: console.symbol)
+                    Image("console-\(console.id)").renderingMode(.template)
                     Text(console.name)
                 }
                 .accessibilityIdentifier("mg.console.tab.\(console.slug)")
