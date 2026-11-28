@@ -190,7 +190,7 @@ public struct YourDataView: View {
                         WebTextField("USERNAME", placeholder: "sam", text: $username, identifier: "mg.yourdata.username")
                         VStack(alignment: .leading, spacing: 6) {
                             WebLabel("PASSWORD", colour: MGWeb.textMuted).accessibilityHidden(true)
-                            SecureField(text: $password, prompt: Text("Password").foregroundStyle(MGWeb.textMuted)) {
+                            SecureField(text: $password, prompt: Text("Password").foregroundColor(MGWeb.textMuted)) {
                                 Text("Password")
                             }
                             .textFieldStyle(.plain)

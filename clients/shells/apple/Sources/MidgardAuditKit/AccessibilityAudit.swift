@@ -6,6 +6,7 @@ import XCTest
 /// affordance, named `test_affordance_<name>`: clients/shells/apple/tools/audit-failures.js
 /// reads the result bundle by those names, and a test that fails, is skipped or does not
 /// run is recorded as failed. A test that finds nothing to measure fails. [RC-49] [AC-C-11]
+@available(iOS 17.0, macOS 14.0, *)
 open class AccessibilityAuditBase: XCTestCase {
     /// The base class is abstract: run its tests only through a subclass.
     override open class var defaultTestSuite: XCTestSuite {
@@ -190,6 +191,7 @@ open class AccessibilityAuditBase: XCTestCase {
 /// source: no environment variable, launch argument or default can widen it, and
 /// `audit(_:extra:)`, which applies it, cannot be overridden outside this module. Each
 /// ignored issue is printed to the test log. [RC-49] [AC-C-11]
+@available(iOS 17.0, macOS 14.0, *)
 public enum AuditIssueFilter {
     #if os(macOS)
     static let isMac = true

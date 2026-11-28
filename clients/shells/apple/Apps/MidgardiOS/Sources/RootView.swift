@@ -71,14 +71,14 @@ struct RootView: View {
             started = true
             await model.start(making: { try LaunchEnvironment.make() })
         }
-        .onChange(of: shortcuts.request) { _, request in
+        .mgOnChange(of: shortcuts.request) { _, request in
             if let request, model.isUnlocked { console = request.number }
         }
         // VoiceOver moving its focus is activity too: it is not a touch the window sees.
         .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.elementFocusedNotification)) { _ in
             model.touch()
         }
-        .onChange(of: scenePhase) { _, phase in
+        .mgOnChange(of: scenePhase) { _, phase in
             // Lock on leaving the app; only a signed-in session has anything to lock.
             guard phase == .background, model.isUnlocked else { return }
             // Saving and locking runs off the main thread: ask for the time to finish
@@ -413,7 +413,7 @@ struct ConsoleTab: View {
             }
             .overlay {
                 if screens.isEmpty {
-                    ContentUnavailableView.search(text: query)
+                    NoSearchResults(query: query)
                 }
             }
             .navigationTitle(console.name)
@@ -428,10 +428,33 @@ struct ConsoleTab: View {
             }
             .refreshable { await model.syncNow() }
             // Typing is activity: a hardware keyboard's keys are not touches.
-            .onChange(of: query) { model.touch() }
+            .mgOnChange(of: query) { model.touch() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { SessionMenu(model: model, persona: persona) }
             }
+        }
+    }
+}
+
+/// "No results" for a screen search: the system's view on iOS 17 and later, the same
+/// words and symbol on iOS 16.
+struct NoSearchResults: View {
+    let query: String
+
+    var body: some View {
+        if #available(iOS 17.0, *) {
+            ContentUnavailableView.search(text: query)
+        } else {
+            VStack(spacing: MGSpace.s2) {
+                Image(systemName: "magnifyingglass").font(.largeTitle).foregroundColor(MGStyle.secondaryText)
+                    .accessibilityHidden(true)
+                Text("No Results for \u{201C}\(query)\u{201D}").font(MGFonts.sans(.title3).weight(.semibold))
+                Text("Check the spelling or try a new search.").font(MGFonts.sans(.subheadline))
+                    .foregroundColor(MGStyle.secondaryText)
+            }
+            .multilineTextAlignment(.center)
+            .padding()
+            .accessibilityElement(children: .combine)
         }
     }
 }
@@ -449,7 +472,7 @@ struct ScreenSearchField: View {
     var body: some View {
         HStack(spacing: MGSpace.s2) {
             Image(systemName: "magnifyingglass").accessibilityHidden(true)
-            TextField(text: $query, prompt: Text("Search").foregroundStyle(MGStyle.secondaryText)) {
+            TextField(text: $query, prompt: Text("Search").foregroundColor(MGStyle.secondaryText)) {
                 Text("Search \(console.name) screens")
             }
             .font(MGFonts.sans(.body))

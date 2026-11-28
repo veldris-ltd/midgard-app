@@ -37,8 +37,8 @@ struct BifrostReleaseScreen: View {
             await model.load()
             publish()
         }
-        .onChange(of: model.promoting) { _, _ in publish() }
-        .onChange(of: model.gate) { _, _ in publish() }
+        .mgOnChange(of: model.promoting) { _, _ in publish() }
+        .mgOnChange(of: model.gate) { _, _ in publish() }
     }
 
     /// The header's Promote (the web's toolbar button).

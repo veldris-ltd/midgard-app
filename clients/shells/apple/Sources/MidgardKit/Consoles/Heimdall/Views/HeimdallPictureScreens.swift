@@ -156,7 +156,7 @@ struct HeimdallFeedsScreen: View {
         }
         .task(id: ctx.persona) { await model.load() }
         // The user's feeds change as Your Data adds, polls or removes them.
-        .onChange(of: ctx.app.userData.feeds.count) { Task { await model.load() } }
+        .mgOnChange(of: ctx.app.userData.feeds.count) { Task { await model.load() } }
     }
 
     @ViewBuilder private var main: some View {

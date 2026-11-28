@@ -9,6 +9,7 @@ import XCTest
 /// Rollback centre, the Your Data sheet, and
 /// the screens only this edition has (`Edition.auditedScreens`: Heimdall's MAP and 3D
 /// views). [RC-49] [AC-C-11]
+@available(iOS 17.0, macOS 14.0, *)
 final class AccessibilityAudit: AccessibilityAuditBase {
     override var screens: [(XCUIApplication) -> Void] {
         var list: [(XCUIApplication) -> Void] = [AppNavigation.toSignIn]

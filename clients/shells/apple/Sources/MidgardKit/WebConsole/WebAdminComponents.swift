@@ -159,10 +159,10 @@ public struct WebGuardedAction: View {
             // Keys in the body grey and names in the brighter one (the web's faint keys
             // failed the Mac's contrast audit on the card); the check in medium weight.
             FlowRow(spacing: 14) {
-                (Text("REQUESTER ").foregroundStyle(MGWeb.textBody) + Text(requester).foregroundStyle(MGWeb.grey100))
-                (Text("APPROVER ").foregroundStyle(MGWeb.textBody)
+                (Text("REQUESTER ").foregroundColor(MGWeb.textBody) + Text(requester).foregroundColor(MGWeb.grey100))
+                (Text("APPROVER ").foregroundColor(MGWeb.textBody)
                     + Text(approver.isEmpty ? "unassigned" : approver)
-                        .foregroundStyle(approver.isEmpty ? MGWeb.textBody : MGWeb.grey100))
+                        .foregroundColor(approver.isEmpty ? MGWeb.textBody : MGWeb.grey100))
                 Text(violated ? "SEPARATION VIOLATED" : "SEPARATION ✓")
                     .fontWeight(.medium)
                     .foregroundStyle(violated ? MGWeb.dangerText : MGWeb.secureText)
@@ -327,10 +327,10 @@ public struct WebBreakGlass: View {
             // tint the web's faint keys failed the Mac's contrast audit.
             FlowRow(spacing: 14) {
                 if let holder {
-                    (Text("HOLDER ").foregroundStyle(MGWeb.textBody) + Text(holder).foregroundStyle(MGWeb.grey100))
+                    (Text("HOLDER ").foregroundColor(MGWeb.textBody) + Text(holder).foregroundColor(MGWeb.grey100))
                 }
                 if let scope {
-                    (Text("SCOPE ").foregroundStyle(MGWeb.textBody) + Text(scope).foregroundStyle(MGWeb.grey100))
+                    (Text("SCOPE ").foregroundColor(MGWeb.textBody) + Text(scope).foregroundColor(MGWeb.grey100))
                 }
                 Text("SECURITY OFFICERS ALERTED · REAL-TIME").foregroundStyle(MGWeb.textBody)
             }

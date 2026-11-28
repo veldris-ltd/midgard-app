@@ -175,7 +175,7 @@ struct AdminApprovalsScreen: View {
                            ("AC-AD-6", "Denied and simulated actions are audited too")])
         }
         .task(id: ctx.persona) { await model.load() }
-        .onChange(of: model.awaiting, initial: true) { _, n in ctx.bar.awaiting = n }
+        .mgOnChange(of: model.awaiting, initial: true) { _, n in ctx.bar.awaiting = n }
     }
 
     @ViewBuilder private var main: some View {

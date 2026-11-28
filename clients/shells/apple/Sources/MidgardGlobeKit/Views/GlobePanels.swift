@@ -411,7 +411,7 @@ struct CompactControlArea<Content: View>: View {
                     VStack(spacing: 6) { content() }
                     ScrollView { VStack(spacing: 6) { content() } }
                 }
-                .containerRelativeFrame(.vertical, alignment: .bottom) { h, _ in h * 0.55 }
+                .modifier(AtMostOfContainerHeight(fraction: 0.55))
                 .fixedSize(horizontal: false, vertical: false)
             } else {
                 VStack(spacing: 6) { content() }
@@ -419,6 +419,24 @@ struct CompactControlArea<Content: View>: View {
         }
         .padding(8)
         .background(MGWeb.bgSunken)
+    }
+}
+
+/// At most `fraction` of the container's height (iOS 17 and macOS 14); on iOS 16, of the
+/// screen's, which on an iPhone is the same container.
+private struct AtMostOfContainerHeight: ViewModifier {
+    let fraction: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, macOS 14.0, *) {
+            content.containerRelativeFrame(.vertical, alignment: .bottom) { h, _ in h * fraction }
+        } else {
+            #if os(iOS)
+            content.frame(maxHeight: UIScreen.main.bounds.height * fraction, alignment: .bottom)
+            #else
+            content
+            #endif
+        }
     }
 }
 

@@ -39,7 +39,7 @@ kit_sources="$(find Sources/MidgardKit -name '*.swift' | sort)"
 audit_sources="$(find Sources/MidgardAuditKit -name '*.swift' | sort)"
 globe_sources="$(find Sources/MidgardGlobeKit -name '*.swift' | sort)"
 failures=0
-for pair in "iphoneos:arm64-apple-ios17.0:ios-arm64" "iphonesimulator:arm64-apple-ios17.0-simulator:ios-arm64-simulator"; do
+for pair in "iphoneos:arm64-apple-ios16.4:ios-arm64" "iphonesimulator:arm64-apple-ios16.4-simulator:ios-arm64-simulator"; do
     sdk="${pair%%:*}"
     rest="${pair#*:}"
     target="${rest%%:*}"

@@ -251,7 +251,7 @@ struct BifrostAuditLine: View {
     let identifier: String
 
     var body: some View {
-        (Text("\(label) ").foregroundStyle(MGWeb.textFaint) + Text(auditId).foregroundStyle(MGWebAccent.bifrost.text))
+        (Text("\(label) ").foregroundColor(MGWeb.textFaint) + Text(auditId).foregroundColor(MGWebAccent.bifrost.text))
             .font(MGWebFont.mono(11))
             .mgTracking(0.14, size: MGWebFont.monoSize(11))
             .fixedSize(horizontal: false, vertical: true)

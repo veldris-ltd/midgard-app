@@ -113,12 +113,12 @@ struct HeimdallGlobeView: View {
         .clipped()
         .onAppear(perform: start)
         .onDisappear { c.stop() }
-        .onChange(of: picture.tracks.map(\.id)) { refit() }
-        .onChange(of: itemsKey) { pushItems() }
-        .onChange(of: picture.selected) { c.setSelected(picture.selected) }
-        .onChange(of: styleRaw) { c.setStyle(style) }
-        .onChange(of: scheme) { applyScheme() }
-        .onChange(of: context.offline) { attachTiles() }
+        .mgOnChange(of: picture.tracks.map(\.id)) { refit() }
+        .mgOnChange(of: itemsKey) { pushItems() }
+        .mgOnChange(of: picture.selected) { c.setSelected(picture.selected) }
+        .mgOnChange(of: styleRaw) { c.setStyle(style) }
+        .mgOnChange(of: scheme) { applyScheme() }
+        .mgOnChange(of: context.offline) { attachTiles() }
     }
 
     private var itemsKey: String {

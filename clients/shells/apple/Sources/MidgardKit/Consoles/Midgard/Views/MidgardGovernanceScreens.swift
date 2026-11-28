@@ -140,7 +140,7 @@ struct PoliciesScreen: View {
     }
 
     private func context(_ key: String, _ value: String) -> some View {
-        (Text(key + "  ").foregroundStyle(MGWeb.textMuted) + Text(value).foregroundStyle(MGWeb.grey100))
+        (Text(key + "  ").foregroundColor(MGWeb.textMuted) + Text(value).foregroundColor(MGWeb.grey100))
             .font(MGWebFont.mono(12, .caption))
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -210,8 +210,9 @@ public struct AuditChainFile: FileDocument, Transferable {
     }
 
     public static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .json) { $0.data }
-            .suggestedFileName { $0.name }
+        // A fixed name (iOS 16 has no per-item one); the file exporter names it in full.
+        DataRepresentation(exportedContentType: .json) { (file: AuditChainFile) in file.data }
+            .suggestedFileName("audit-chain.json")
     }
 }
 

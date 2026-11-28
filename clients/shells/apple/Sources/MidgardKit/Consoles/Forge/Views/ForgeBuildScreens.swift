@@ -38,10 +38,10 @@ struct ForgePipelineScreen: View {
             }
         }
         .task(id: ctx.persona) { await model.load() }
-        .onChange(of: model.context, initial: true) { _, c in ctx.bar.context = c }
-        .onChange(of: model.pipeline?.branch, initial: true) { _, b in ctx.bar.branch = b ?? "MAIN" }
-        .onChange(of: model.building, initial: true) { _, b in ctx.bar.building = b }
-        .onChange(of: model.runDisabled, initial: true) { _, r in ctx.bar.runDisabled = r }
+        .mgOnChange(of: model.context, initial: true) { _, c in ctx.bar.context = c }
+        .mgOnChange(of: model.pipeline?.branch, initial: true) { _, b in ctx.bar.branch = b ?? "MAIN" }
+        .mgOnChange(of: model.building, initial: true) { _, b in ctx.bar.building = b }
+        .mgOnChange(of: model.runDisabled, initial: true) { _, r in ctx.bar.runDisabled = r }
         .onAppear { ctx.bar.run = { Task { await model.run() } } }
         .onDisappear {
             ctx.bar.run = nil
@@ -63,7 +63,7 @@ struct ForgePipelineScreen: View {
             }
             // From the graph's first column: centred, the sources were cut at the left
             // edge at the default window (the graph is wider than the column).
-            .defaultScrollAnchor(.topLeading)
+            .mgDefaultScrollAnchor(.topLeading)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(MGWeb.bgSunken)
             .overlay(alignment: .bottomLeading) {
@@ -214,7 +214,7 @@ struct ForgePipelineScreen: View {
                     .id("log")
             }
             .frame(maxHeight: 200)
-            .onChange(of: model.log.count) { proxy.scrollTo("log", anchor: .bottom) }
+            .mgOnChange(of: model.log.count) { proxy.scrollTo("log", anchor: .bottom) }
         }
     }
 
@@ -490,11 +490,11 @@ struct ForgeTransformScreen: View {
             }
         }
         .task(id: ctx.persona) { await model.load() }
-        .onChange(of: model.transform?.branch, initial: true) { _, b in ctx.bar.branch = b ?? "DEV" }
-        .onChange(of: model.transform?.nextVersion, initial: true) { _, v in ctx.bar.nextVersion = v ?? "" }
-        .onChange(of: model.busy, initial: true) { _, b in ctx.bar.busy = b }
+        .mgOnChange(of: model.transform?.branch, initial: true) { _, b in ctx.bar.branch = b ?? "DEV" }
+        .mgOnChange(of: model.transform?.nextVersion, initial: true) { _, v in ctx.bar.nextVersion = v ?? "" }
+        .mgOnChange(of: model.busy, initial: true) { _, b in ctx.bar.busy = b }
         // On the iPhone the preview and the gate are in the inspector: it opens on them.
-        .onChange(of: model.gate) { _, g in if ctx.compact, g == .pending { inspecting = true } }
+        .mgOnChange(of: model.gate) { _, g in if ctx.compact, g == .pending { inspecting = true } }
         .onAppear { ctx.bar.preview = { Task { await model.preview() } } }
         .onDisappear { ctx.bar.preview = nil }
     }

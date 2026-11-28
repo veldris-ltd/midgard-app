@@ -61,13 +61,12 @@ public struct SignInView: View {
                     Text("Sign in").font(MGFonts.display(.title)).accessibilityAddTraits(.isHeader)
                     Text("Sign in to your organisation's Midgard server.")
                         .font(MGFonts.sans(.body)).foregroundStyle(MGStyle.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 field("Server address", text: $address, prompt: "https://midgard.example.org", id: "address", field: .address)
                 field("Username", text: $username, prompt: "Username", id: "username", field: .username)
                 VStack(alignment: .leading, spacing: MGSpace.s1) {
                     label("Password")
-                    SecureField(text: $password, prompt: Text("Password").foregroundStyle(MGStyle.secondaryText)) {
+                    SecureField(text: $password, prompt: Text("Password").foregroundColor(MGStyle.secondaryText)) {
                         Text("Password")
                     }
                     .modifier(FieldStyle())
@@ -81,7 +80,6 @@ public struct SignInView: View {
                     Text(why)
                         .font(MGFonts.sans(.footnote))
                         .foregroundStyle(MGStyle.color((light: MGToken.ToneText.dangerLight, dark: MGToken.ToneText.dangerDark)))
-                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("mg.signin.error")
                 }
                 Button {
@@ -96,7 +94,6 @@ public struct SignInView: View {
                 .accessibilityIdentifier("mg.signin.submit")
                 Text("Your password is used only to sign in to your server and is never stored.")
                     .font(MGFonts.sans(.footnote)).foregroundStyle(MGStyle.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: MGSpace.s3) {
                     Rectangle().fill(MGStyle.secondaryText.opacity(0.3)).frame(height: 1)
@@ -118,14 +115,13 @@ public struct SignInView: View {
                 .accessibilityIdentifier("mg.signin.sample")
                 Text("No account needed: try every console with built-in sample data.")
                     .font(MGFonts.sans(.footnote)).foregroundStyle(MGStyle.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
                 MessageView(message: model.message)
             }
             .padding(MGSpace.s5)
             .frame(maxWidth: 520, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .mgScrollBounceBasedOnSize()
         .tint(MGStyle.accent)
         .onAppear {
             // The last server that signed in; else the app's default server
@@ -144,7 +140,7 @@ public struct SignInView: View {
     private func field(_ title: String, text: Binding<String>, prompt: String, id: String, field: Field) -> some View {
         VStack(alignment: .leading, spacing: MGSpace.s1) {
             label(title)
-            TextField(text: text, prompt: Text(prompt).foregroundStyle(MGStyle.secondaryText)) { Text(title) }
+            TextField(text: text, prompt: Text(prompt).foregroundColor(MGStyle.secondaryText)) { Text(title) }
                 .modifier(FieldStyle())
                 .autocorrectionDisabled()
                 #if os(iOS)

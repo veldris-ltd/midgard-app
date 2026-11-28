@@ -178,7 +178,7 @@ struct AdminConfigScreen: View {
         .onAppear { [weak model] in
             ctx.bar.rollback = { Task { await model?.rollback() } }
         }
-        .onChange(of: rollbackDisabled, initial: true) { _, why in ctx.bar.rollbackDisabled = why }
+        .mgOnChange(of: rollbackDisabled, initial: true) { _, why in ctx.bar.rollbackDisabled = why }
     }
 
     @ViewBuilder private var main: some View {
@@ -273,8 +273,8 @@ struct AdminConfigScreen: View {
                 .padding(.top, 8)
                 .accessibilityIdentifier("mg.admin.config.simulation")
             } else {
-                (Text("Grants ") + Text("14 users").foregroundStyle(MGWeb.textHeading).bold() + Text(" read on ")
-                    + Text("INTERNAL-marked").foregroundStyle(MGWeb.textHeading).bold()
+                (Text("Grants ") + Text("14 users").foregroundColor(MGWeb.textHeading).bold() + Text(" read on ")
+                    + Text("INTERNAL-marked").foregroundColor(MGWeb.textHeading).bold()
                     + Text(" maintenance data. No marking exposure above clearance. Reversible. Blast radius: one dataset family."))
                     .font(MGWebFont.sans(12, .caption)).foregroundStyle(MGWeb.textBody)
                     .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
@@ -557,9 +557,9 @@ struct AdminLedgerScreen: View {
             .overlay(RoundedRectangle(cornerRadius: MGRadius.md).strokeBorder(MGWebAccent.midgard.fill))
         VStack(alignment: .leading, spacing: 0) {
             (Text("Two KMS events in 24h: a dual-controlled rotation approval ")
-                + Text("[audit:A-9108]").font(MGWebFont.mono(10)).foregroundStyle(MGWebAccent.midgard.text)
+                + Text("[audit:A-9108]").font(MGWebFont.mono(10)).foregroundColor(MGWebAccent.midgard.text)
                 + Text(" and a break-glass session ")
-                + Text("[audit:B-0331]").font(MGWebFont.mono(10)).foregroundStyle(MGWebAccent.midgard.text)
+                + Text("[audit:B-0331]").font(MGWebFont.mono(10)).foregroundColor(MGWebAccent.midgard.text)
                 + Text(", both by k.osei with a.novak as second officer."))
                 .font(MGWebFont.sans(12, .caption)).foregroundStyle(MGWeb.textBody)
                 .lineSpacing(3).fixedSize(horizontal: false, vertical: true)

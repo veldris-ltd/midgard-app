@@ -178,7 +178,7 @@ struct ObjectFabricScreen: View {
                       identifier: "mg.midgard.fabric.target", fullWidth: true)
                 .padding(.bottom, 6)
             if let status = model.picked?.propertyValues.first(where: { $0.key == "status" })?.value {
-                (Text("STATUS · ").foregroundStyle(MGWeb.textFaint) + Text(status).foregroundStyle(MGWeb.textBody))
+                (Text("STATUS · ").foregroundColor(MGWeb.textFaint) + Text(status).foregroundColor(MGWeb.textBody))
                     .font(MGWebFont.mono(11))
                     .padding(.bottom, 6)
             }

@@ -146,7 +146,7 @@ struct BifrostRollbackScreen: View {
             await model.load()
             publish()
         }
-        .onChange(of: model.drilling) { _, _ in publish() }
+        .mgOnChange(of: model.drilling) { _, _ in publish() }
     }
 
     /// The header's Run drill (the web's toolbar button).

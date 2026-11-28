@@ -321,8 +321,8 @@ public struct WebSectionLabel: View {
     }
 
     public var body: some View {
-        (Text(String(format: "%02d //  ", number)).foregroundStyle(muted ? MGWeb.textFaint : accent.baseText)
-            + Text(text.uppercased()).foregroundStyle(MGWeb.textMuted))
+        (Text(String(format: "%02d //  ", number)).foregroundColor(muted ? MGWeb.textFaint : accent.baseText)
+            + Text(text.uppercased()).foregroundColor(MGWeb.textMuted))
             .font(MGWebFont.mono(11))
             .mgTracking(0.14, size: MGWebFont.monoSize(11))
             .accessibilityAddTraits(.isHeader)

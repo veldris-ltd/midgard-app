@@ -11,7 +11,7 @@ import PackageDescription
 let package = Package(
     name: "MidgardKit",
     defaultLocalization: "en",
-    platforms: [.macOS(.v14), .iOS(.v17)],
+    platforms: [.macOS(.v14), .iOS("16.4")],
     products: [
         .library(name: "MidgardKit", targets: ["MidgardKit"]),
         // The accessibility audit's base class; each app's UI-test target subclasses it

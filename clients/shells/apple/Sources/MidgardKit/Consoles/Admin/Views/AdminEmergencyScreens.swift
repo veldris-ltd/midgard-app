@@ -63,7 +63,7 @@ struct AdminBreakGlassScreen: View {
                            ("AC-AD-12", "Break-glass and audit work fully offline")])
         }
         .task(id: ctx.persona) { await model.load() }
-        .onChange(of: model.phase, initial: true) { _, phase in ctx.bar.breakGlassPhase = phase }
+        .mgOnChange(of: model.phase, initial: true) { _, phase in ctx.bar.breakGlassPhase = phase }
     }
 
     private var phase: WebBreakGlass.State { WebBreakGlass.State(rawValue: model.phase) ?? .review }

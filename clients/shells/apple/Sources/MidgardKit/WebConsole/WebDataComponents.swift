@@ -272,7 +272,7 @@ public struct WebTextField: View {
                     Image(systemName: symbol).font(MGWebFont.sans(13)).foregroundStyle(MGWeb.textMuted)
                         .accessibilityHidden(true)
                 }
-                TextField(text: $text, prompt: Text(placeholder).foregroundStyle(MGWeb.textMuted)) {
+                TextField(text: $text, prompt: Text(placeholder).foregroundColor(MGWeb.textMuted)) {
                     Text(label ?? placeholder)
                 }
                 .textFieldStyle(.plain)
@@ -452,7 +452,7 @@ public struct WebTerminal: View {
 
     @ViewBuilder private func lineView(_ line: String) -> some View {
         if line.hasPrefix("> ") {
-            (Text(">").foregroundStyle(accent.text) + Text(line.dropFirst()).foregroundStyle(MGWeb.grey300))
+            (Text(">").foregroundColor(accent.text) + Text(line.dropFirst()).foregroundColor(MGWeb.grey300))
                 .fixedSize(horizontal: false, vertical: true)
         } else {
             Text(line.isEmpty ? " " : line)

@@ -43,7 +43,7 @@ public struct PersonaPickerView: View {
             .padding(MGSpace.s5)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .mgScrollBounceBasedOnSize()
         .tint(MGStyle.accent)
     }
 }

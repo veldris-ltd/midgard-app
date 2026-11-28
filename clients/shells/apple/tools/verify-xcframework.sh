@@ -61,8 +61,8 @@ else
 fi
 
 # slice | architectures | LC_BUILD_VERSION platform | deployment target | swiftc target | SDK
-slices="ios-arm64|arm64|2|17.0|arm64-apple-ios17.0|iphoneos
-ios-arm64-simulator|arm64|7|17.0|arm64-apple-ios17.0-simulator|iphonesimulator
+slices="ios-arm64|arm64|2|16.4|arm64-apple-ios16.4|iphoneos
+ios-arm64-simulator|arm64|7|16.4|arm64-apple-ios16.4-simulator|iphonesimulator
 macos-arm64_x86_64|arm64 x86_64|1|14.0|arm64-apple-macos14.0|macosx"
 
 # Prints "<platform> <minos> <member>" for every LC_BUILD_VERSION in one architecture.

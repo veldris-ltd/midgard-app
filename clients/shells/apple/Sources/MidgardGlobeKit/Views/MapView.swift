@@ -86,9 +86,9 @@ struct HeimdallMapView: View {
         .clipped()
         .onAppear(perform: start)
         .onDisappear { c.stop() }
-        .onChange(of: picture.tracks.map(\.id)) { refit() }
-        .onChange(of: scheme) { c.setDark(scheme == .dark) }
-        .onChange(of: context.offline) { c.start(online: !context.offline) }
+        .mgOnChange(of: picture.tracks.map(\.id)) { refit() }
+        .mgOnChange(of: scheme) { c.setDark(scheme == .dark) }
+        .mgOnChange(of: context.offline) { c.start(online: !context.offline) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(Self.identifier)
     }

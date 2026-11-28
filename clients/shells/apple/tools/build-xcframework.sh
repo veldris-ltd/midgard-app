@@ -5,7 +5,7 @@
 #   bash clients/shells/apple/tools/build-xcframework.sh [--delete-target] [--out <dir>]
 #
 # Slices: macOS (arm64 + x86_64, lipo'd), iOS device (arm64), iOS simulator (arm64),
-# for macOS 14 and iOS 17. Cargo builds offline and locked into
+# for macOS 14 and iOS 16.4. Cargo builds offline and locked into
 # ~/Library/Caches/midgard-build/target-clients (kept for the next run, deleted on
 # exit with --delete-target). The XCFramework and the generated bindings go to
 # ~/Library/Caches/midgard-build/clients-xcframework: built in clients-xcframework.new,
@@ -80,7 +80,7 @@ trap cleanup EXIT
 
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 export CARGO_TARGET_DIR="$target_dir"
-export MACOSX_DEPLOYMENT_TARGET=14.0 IPHONEOS_DEPLOYMENT_TARGET=17.0
+export MACOSX_DEPLOYMENT_TARGET=14.0 IPHONEOS_DEPLOYMENT_TARGET=16.4
 # rustc applies the last matching prefix: the repository (inside $HOME) comes last.
 CARGO_ENCODED_RUSTFLAGS="$(printf '%s\037%s' "--remap-path-prefix=$HOME=/home/build" "--remap-path-prefix=$root=/src")"
 export CARGO_ENCODED_RUSTFLAGS

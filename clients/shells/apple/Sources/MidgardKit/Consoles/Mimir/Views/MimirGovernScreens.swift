@@ -32,8 +32,8 @@ struct MimirEvalsScreen: View {
             await model.load()
             publish()
         }
-        .onChange(of: model.running) { _, _ in publish() }
-        .onChange(of: model.selected) { _, _ in publish() }
+        .mgOnChange(of: model.running) { _, _ in publish() }
+        .mgOnChange(of: model.selected) { _, _ in publish() }
     }
 
     /// The header's Run suite (the web's toolbar button) runs the selected suite.

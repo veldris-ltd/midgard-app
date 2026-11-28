@@ -10,7 +10,7 @@ name: MidgardiOS
 options:
   bundleIdPrefix: io.veldris.midgard
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "16.4"
   developmentLanguage: en
   createIntermediateGroups: true
 # Signing (automatic, team from the gitignored Signing.local.xcconfig): see the file.

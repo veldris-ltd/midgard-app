@@ -12,6 +12,7 @@ import XCTest
 /// views). Dynamic Type is measured on iOS only; its macOS test fails by design and the
 /// scheme skips it, so `xcodebuild test` stays green while audit.sh still reads it as
 /// not measured here. [RC-49] [AC-C-11]
+@available(iOS 17.0, macOS 14.0, *)
 final class AccessibilityAudit: AccessibilityAuditBase {
     override var launchArguments: [String] { super.launchArguments + Nav.freshLaunch }
 
