@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		09ABA5C77F70ED29D825611F /* ReviewWalkthroughTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC2D8C6CF95126CC200E3894 /* ReviewWalkthroughTests.swift */; };
 		0F7E62338250763C2B281815 /* StoreScreenshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 367786A9A1F8D8491DD407FF /* StoreScreenshotTests.swift */; };
 		2BCF3AED59747988FC7DD14E /* MidgardGlobeKit in Frameworks */ = {isa = PBXBuildFile; productRef = 4F1560A8F53E3761A484D3E7 /* MidgardGlobeKit */; };
 		3118570DA2F023B745C6BC50 /* YourDataFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42D8EDCE9DE689079DBF21D7 /* YourDataFlowTests.swift */; };
@@ -57,6 +58,7 @@
 		889EC19857B5BEB1102D0745 /* BifrostFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BifrostFlowTests.swift; sourceTree = "<group>"; };
 		9AE7A3A5938BADB873A1EBDC /* HeimdallMapsFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeimdallMapsFlowTests.swift; sourceTree = "<group>"; };
 		BC2A3D5A6F5594F93A07AFF4 /* AccessibilityAudit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityAudit.swift; sourceTree = "<group>"; };
+		BC2D8C6CF95126CC200E3894 /* ReviewWalkthroughTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewWalkthroughTests.swift; sourceTree = "<group>"; };
 		BF02CDCC2435DDB79E9FBD42 /* SessionFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionFlowTests.swift; sourceTree = "<group>"; };
 		C0A1F88DE6ACCB2DD549C22F /* MidgardiOSMaps.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MidgardiOSMaps.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C2ED52493DE388B2160271BE /* IPadFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadFlowTests.swift; sourceTree = "<group>"; };
@@ -135,6 +137,7 @@
 				C2ED52493DE388B2160271BE /* IPadFlowTests.swift */,
 				D039A818E322D133521F3E9A /* MidgardFlowTests.swift */,
 				CCD1CB8282A40C110D197EF8 /* MimirFlowTests.swift */,
+				BC2D8C6CF95126CC200E3894 /* ReviewWalkthroughTests.swift */,
 				BF02CDCC2435DDB79E9FBD42 /* SessionFlowTests.swift */,
 				367786A9A1F8D8491DD407FF /* StoreScreenshotTests.swift */,
 				42D8EDCE9DE689079DBF21D7 /* YourDataFlowTests.swift */,
@@ -328,6 +331,7 @@
 				7B6782608FAF36B6D1834C2D /* IPadFlowTests.swift in Sources */,
 				3856C18D3015F16729C0F287 /* MidgardFlowTests.swift in Sources */,
 				E7FAB5210820A0368D911DD8 /* MimirFlowTests.swift in Sources */,
+				09ABA5C77F70ED29D825611F /* ReviewWalkthroughTests.swift in Sources */,
 				A6CA25FADB86F5188BE750EE /* SessionFlowTests.swift in Sources */,
 				0F7E62338250763C2B281815 /* StoreScreenshotTests.swift in Sources */,
 				3118570DA2F023B745C6BC50 /* YourDataFlowTests.swift in Sources */,
