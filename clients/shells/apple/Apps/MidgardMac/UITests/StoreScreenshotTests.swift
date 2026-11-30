@@ -9,7 +9,7 @@ final class StoreScreenshotTests: XCTestCase {
     private var app: XCUIApplication!
 
     /// The window at 1440 × 900 points: one of the Mac App Store's 16:10 sizes.
-    static let storeWindow = ["-ApplePersistenceIgnoreState", "YES",
+    static let storeWindow = ["-MidgardTestWindowSize", "1440 900", "-ApplePersistenceIgnoreState", "YES",
         "-NSWindow Frame SwiftUI.PresentedWindowContent<MidgardKit.ConsoleRoute, "
             + "SwiftUI.ModifiedContent<Midgard.RootView, SwiftUI._FlexFrameLayout>>-1-AppWindow-1",
         "100 100 1440 900 0 0 1920 1170"]
@@ -53,9 +53,18 @@ final class StoreScreenshotTests: XCTestCase {
 
     func testStoreShots() {
         launch(inviteDismissed: true)
+        // The map views from a preset region, so the imagery loads.
         Nav.openMap(app)
+        let uk = Nav.element(app, "mg.heimdall.region.uk-ireland")
+        if uk.waitForExistence(timeout: 5) { uk.click() }
+        Thread.sleep(forTimeInterval: 10)
         shot("01-heimdall-map")
         Nav.openThreeD(app)
+        let northSea = Nav.element(app, "mg.heimdall.region.north-sea")
+        if northSea.waitForExistence(timeout: 5) { northSea.click() }
+        let satellite = Nav.element(app, "mg.heimdall.3d.style.satellite")
+        if satellite.waitForExistence(timeout: 5) { satellite.click() }
+        Thread.sleep(forTimeInterval: 12)
         shot("02-heimdall-3d")
         Nav.openConsole(app, 1)
         shot("03-midgard-object-fabric")
