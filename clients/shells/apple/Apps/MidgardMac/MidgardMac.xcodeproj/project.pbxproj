@@ -21,10 +21,12 @@
 		5A35A17FC79E204FB95719F9 /* AdminFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9FE317A6AB198192C18DF23 /* AdminFlowTests.swift */; };
 		6F592540DDEA0EFB1B67CE64 /* HeimdallPictureFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E26511B12D395787805057D2 /* HeimdallPictureFlowTests.swift */; };
 		77F4E9F69A57F44114EEC216 /* MidgardGlobeKit in Frameworks */ = {isa = PBXBuildFile; productRef = EE23DBF9141C5F560345AF5E /* MidgardGlobeKit */; };
+		7D3E056C17F06B0C13C9446D /* AppWindowRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A77E5929962C960A7A24A221 /* AppWindowRecorder.swift */; };
 		9D712C36B079B7050D9029AC /* MimirFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5276EA8501171A8E77D03917 /* MimirFlowTests.swift */; };
 		B287ABE05ADEA0D4817EA019 /* Edition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DD19DFA1EAC44DB4FDAD0DD /* Edition.swift */; };
 		B49FACBEE692C1E16D13B28B /* EditionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 409BD2BC78EA7C8AC526937B /* EditionTests.swift */; };
 		B796320A2DF3DA7BC0CBE1A0 /* MidgardFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CEA33545D3C1CF51BA1CDBF /* MidgardFlowTests.swift */; };
+		C41D36B93E28CDD1A2043E29 /* ReviewWalkthroughTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EB593457D0502F5BC513EC2 /* ReviewWalkthroughTests.swift */; };
 		CE0D29513889F5C20FEA3429 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 494B6A411503453C3618E71F /* PrivacyInfo.xcprivacy */; };
 		D01CAB038C6B7641EE310CD8 /* SessionFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 045679D09ABCFB0DD5FEA121 /* SessionFlowTests.swift */; };
 		D4BCD3FB96BA4D8A0439EFD1 /* MidgardMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE50FAAE4AEAE9CF3E1FD9AD /* MidgardMacApp.swift */; };
@@ -47,6 +49,7 @@
 		0D0DEB219855A02E972362D8 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		1549396EBB7C1DAE0B5734A2 /* Commands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Commands.swift; sourceTree = "<group>"; };
 		196BF5AFC469E0FE14ED72F3 /* AccessibilityAudit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityAudit.swift; sourceTree = "<group>"; };
+		1EB593457D0502F5BC513EC2 /* ReviewWalkthroughTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewWalkthroughTests.swift; sourceTree = "<group>"; };
 		3DD7E7F6FC903ED556B8BEFF /* BifrostFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BifrostFlowTests.swift; sourceTree = "<group>"; };
 		409BD2BC78EA7C8AC526937B /* EditionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditionTests.swift; sourceTree = "<group>"; };
 		494B6A411503453C3618E71F /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -59,6 +62,7 @@
 		6CEA33545D3C1CF51BA1CDBF /* MidgardFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MidgardFlowTests.swift; sourceTree = "<group>"; };
 		80228FD88CEB8E8CC1E05BB0 /* HeimdallFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeimdallFlowTests.swift; sourceTree = "<group>"; };
 		9DF1958D6BF627B9AF388C03 /* Navigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation.swift; sourceTree = "<group>"; };
+		A77E5929962C960A7A24A221 /* AppWindowRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppWindowRecorder.swift; sourceTree = "<group>"; };
 		C60B0ED740074D0117626660 /* ForgeFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForgeFlowTests.swift; sourceTree = "<group>"; };
 		D9109BDEA8E137AD4677F664 /* MidgardMacMapsUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MidgardMacMapsUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		D9FE317A6AB198192C18DF23 /* AdminFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminFlowTests.swift; sourceTree = "<group>"; };
@@ -120,6 +124,7 @@
 			children = (
 				196BF5AFC469E0FE14ED72F3 /* AccessibilityAudit.swift */,
 				D9FE317A6AB198192C18DF23 /* AdminFlowTests.swift */,
+				A77E5929962C960A7A24A221 /* AppWindowRecorder.swift */,
 				3DD7E7F6FC903ED556B8BEFF /* BifrostFlowTests.swift */,
 				409BD2BC78EA7C8AC526937B /* EditionTests.swift */,
 				C60B0ED740074D0117626660 /* ForgeFlowTests.swift */,
@@ -129,6 +134,7 @@
 				6CEA33545D3C1CF51BA1CDBF /* MidgardFlowTests.swift */,
 				5276EA8501171A8E77D03917 /* MimirFlowTests.swift */,
 				9DF1958D6BF627B9AF388C03 /* Navigation.swift */,
+				1EB593457D0502F5BC513EC2 /* ReviewWalkthroughTests.swift */,
 				045679D09ABCFB0DD5FEA121 /* SessionFlowTests.swift */,
 				EDF89EE12A47A0C70B682480 /* StoreScreenshotTests.swift */,
 				5D754B5ADEE66C75BBA6715B /* YourDataFlowTests.swift */,
@@ -327,6 +333,7 @@
 			files = (
 				05EDCC05BED1D4E656A00CE4 /* AccessibilityAudit.swift in Sources */,
 				5A35A17FC79E204FB95719F9 /* AdminFlowTests.swift in Sources */,
+				7D3E056C17F06B0C13C9446D /* AppWindowRecorder.swift in Sources */,
 				46626B60228868B06D945683 /* BifrostFlowTests.swift in Sources */,
 				B287ABE05ADEA0D4817EA019 /* Edition.swift in Sources */,
 				B49FACBEE692C1E16D13B28B /* EditionTests.swift in Sources */,
@@ -337,6 +344,7 @@
 				B796320A2DF3DA7BC0CBE1A0 /* MidgardFlowTests.swift in Sources */,
 				9D712C36B079B7050D9029AC /* MimirFlowTests.swift in Sources */,
 				E6A14827750C3C1D86D15E84 /* Navigation.swift in Sources */,
+				C41D36B93E28CDD1A2043E29 /* ReviewWalkthroughTests.swift in Sources */,
 				D01CAB038C6B7641EE310CD8 /* SessionFlowTests.swift in Sources */,
 				F0DF0EC1E9B548A2ADD408F3 /* StoreScreenshotTests.swift in Sources */,
 				3CD35B98D60FD5BC1B2E0D17 /* YourDataFlowTests.swift in Sources */,
