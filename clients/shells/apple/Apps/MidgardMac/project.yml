@@ -21,7 +21,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MACOSX_DEPLOYMENT_TARGET: "14.0"
-    MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION: "1.0.1"
     CURRENT_PROJECT_VERSION: "1"
     # The pre-build phase runs tools/ensure-xcframework.sh, which reads the Rust sources
     # and writes the shared build cache: outside what a sandboxed script may touch.
