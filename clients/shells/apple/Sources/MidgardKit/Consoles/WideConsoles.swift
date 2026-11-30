@@ -5,21 +5,6 @@ import SwiftUI
 // iPad's at regular width (owner decision 27 Nov 2026: iPad in 1.0). Moved here from the
 // Mac app so both use them; the persona menu in each header is the app's own.
 
-extension Console {
-    /// The console's symbol in the wide consoles' navigation.
-    var wideSymbol: String {
-        switch id {
-        case "midgard": return "square.grid.3x3"
-        case "admin": return "person.badge.key"
-        case "heimdall": return "map"
-        case "forge": return "hammer"
-        case "mimir": return "brain"
-        case "bifrost": return "shippingbox"
-        default: return "square"
-        }
-    }
-}
-
 /// Signed in: each of the six consoles in its web console's own frame (`MidgardConsole`,
 /// `AdminConsole`, `HeimdallConsole`, `ForgeConsole`, `MimirConsole`, `BifrostConsole`),
 /// matched to the web suite (owner decision 22 Nov 2026): every screen is built, none is
@@ -123,7 +108,7 @@ struct HeimdallConsole: View {
         var number = 0
         func next() -> Int { number += 1; return number }
         let consoles = ConsoleCatalog.consoles.enumerated().map { index, console in
-            WebSideNavItem(id: "console.\(console.slug)", label: "\(console.name) console", symbol: console.wideSymbol, badge: nil,
+            WebSideNavItem(id: "console.\(console.slug)", label: "\(console.name) console", symbol: "asset:console-\(console.id)", badge: nil,
                            identifier: "mg.\(next()).console.\(console.slug)", selected: console.id == "heimdall",
                            action: { route.select(console: index) })
         }
@@ -225,7 +210,7 @@ struct MidgardConsole: View {
         var number = 0
         func next() -> Int { number += 1; return number }
         let consoles = ConsoleCatalog.consoles.enumerated().map { index, console in
-            WebSideNavItem(id: "console.\(console.slug)", label: "\(console.name) console", symbol: console.wideSymbol, badge: nil,
+            WebSideNavItem(id: "console.\(console.slug)", label: "\(console.name) console", symbol: "asset:console-\(console.id)", badge: nil,
                            identifier: "mg.\(next()).console.\(console.slug)", selected: console.id == "midgard",
                            action: { route.select(console: index) })
         }
@@ -290,7 +275,7 @@ struct AdminConsole: View {
         var number = 0
         func next() -> Int { number += 1; return number }
         let consoles = ConsoleCatalog.consoles.enumerated().map { index, console in
-            WebSideNavItem(id: "console.\(console.slug)", label: "\(console.name) console", symbol: console.wideSymbol, badge: nil,
+            WebSideNavItem(id: "console.\(console.slug)", label: "\(console.name) console", symbol: "asset:console-\(console.id)", badge: nil,
                            identifier: "mg.\(next()).console.\(console.slug)", selected: console.id == "admin",
                            action: { route.select(console: index) })
         }
@@ -349,7 +334,7 @@ struct ForgeConsole: View {
         var number = 0
         func next() -> Int { number += 1; return number }
         let consoles = ConsoleCatalog.consoles.enumerated().map { index, console in
-            WebSideNavItem(id: "console.\(console.slug)", label: "\(console.name) console", symbol: console.wideSymbol, badge: nil,
+            WebSideNavItem(id: "console.\(console.slug)", label: "\(console.name) console", symbol: "asset:console-\(console.id)", badge: nil,
                            identifier: "mg.\(next()).console.\(console.slug)", selected: console.id == "forge",
                            action: { route.select(console: index) })
         }
@@ -406,7 +391,7 @@ struct MimirConsole: View {
         var number = 0
         func next() -> Int { number += 1; return number }
         let consoles = ConsoleCatalog.consoles.enumerated().map { index, console in
-            WebSideNavItem(id: "console.\(console.slug)", label: "\(console.name) console", symbol: console.wideSymbol, badge: nil,
+            WebSideNavItem(id: "console.\(console.slug)", label: "\(console.name) console", symbol: "asset:console-\(console.id)", badge: nil,
                            identifier: "mg.\(next()).console.\(console.slug)", selected: console.id == "mimir",
                            action: { route.select(console: index) })
         }
@@ -464,7 +449,7 @@ struct BifrostConsole: View {
         var number = 0
         func next() -> Int { number += 1; return number }
         let consoles = ConsoleCatalog.consoles.enumerated().map { index, console in
-            WebSideNavItem(id: "console.\(console.slug)", label: "\(console.name) console", symbol: console.wideSymbol, badge: nil,
+            WebSideNavItem(id: "console.\(console.slug)", label: "\(console.name) console", symbol: "asset:console-\(console.id)", badge: nil,
                            identifier: "mg.\(next()).console.\(console.slug)", selected: console.id == "bifrost",
                            action: { route.select(console: index) })
         }

@@ -492,6 +492,26 @@ struct WebCard<Content: View>: View {
 /// `SideNav`: the console's sections, mono 11 titles, 34 pt items with an icon, the
 /// label (sans 14) and a mono badge; the selected item on the accent tint with a 2 pt
 /// accent rule. Items carry the reading-order identifiers the audit counts.
+/// A navigation item's glyph: `asset:<name>` is a template image of the app's own (the
+/// consoles' icons from the design system, as on the product site), drawn in the
+/// foreground colour at `size` points; anything else is an SF Symbol name.
+struct NavGlyph: View {
+    let symbol: String
+    let size: CGFloat
+
+    var body: some View {
+        if symbol.hasPrefix("asset:") {
+            Image(String(symbol.dropFirst("asset:".count)))
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+        } else {
+            Image(systemName: symbol)
+        }
+    }
+}
+
 public struct WebSideNavItem: Identifiable {
     public let id: String
     public let label: String
@@ -578,7 +598,7 @@ public struct WebSideNav<Footer: View>: View {
 
     private func tile(_ item: WebSideNavItem) -> some View {
         Button(action: item.action) {
-            Image(systemName: item.symbol)
+            NavGlyph(symbol: item.symbol, size: 17)
                 .font(MGWebFont.sans(15))
                 .foregroundStyle(item.selected ? accent.text : MGWeb.textMuted)
                 .frame(width: 34, height: 34)
@@ -596,7 +616,7 @@ public struct WebSideNav<Footer: View>: View {
     private func row(_ item: WebSideNavItem) -> some View {
         Button(action: item.action) {
             HStack(spacing: 10) {
-                Image(systemName: item.symbol)
+                NavGlyph(symbol: item.symbol, size: 15)
                     .font(MGWebFont.sans(14))
                     .frame(width: 16)
                     .accessibilityHidden(true)
