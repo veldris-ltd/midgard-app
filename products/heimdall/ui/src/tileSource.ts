@@ -23,17 +23,25 @@ export interface TileConfig {
   warnings: string[];
 }
 
-/** The public tile hosts' domains: a mirror on one of them, or under one, is not inside an enclosure. */
+/** The public tile hosts' domains: a mirror on one of them, or under one, is not inside an
+ *  enclosure. For AWS only the public tile host itself (s3.amazonaws.com): a private
+ *  mirror inside an AWS enclosure (an internal load balancer, an S3 VPC endpoint) is
+ *  under amazonaws.com too and is allowed. */
 export const PUBLIC_TILE_DOMAINS: readonly string[] = [
-  's3.amazonaws.com', 'amazonaws.com',
+  's3.amazonaws.com',
   'tiles.maps.eox.at', 'maps.eox.at', 'eox.at',
   'tiles.versatiles.org', 'versatiles.org',
 ];
 
-/** The hostname is one of the public tile hosts or their domains, or under one. */
+/** S3's public regional endpoints (s3.<region>.amazonaws.com, and a bucket under one);
+ *  not an S3 VPC endpoint (…vpce.amazonaws.com) or a load balancer (…elb.amazonaws.com). */
+const PUBLIC_S3_REGIONAL = /(^|\.)s3[.-][a-z0-9-]+\.amazonaws\.com$/;
+
+/** The hostname is one of the public tile hosts or their domains, or under one, or a
+ *  public S3 endpoint. */
 export function isPublicTileHost(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/\.$/, '');
-  return PUBLIC_TILE_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`));
+  return PUBLIC_TILE_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`)) || PUBLIC_S3_REGIONAL.test(h);
 }
 
 /** An IP literal (as `URL.hostname` writes it) that is a public address, not a private, loopback or link-local one. */

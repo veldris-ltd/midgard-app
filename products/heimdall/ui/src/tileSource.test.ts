@@ -69,8 +69,9 @@ test('the whole setting: mirror needs a mirror, the others refuse one, and the r
 
 test('a mirror on a public tile host, or anywhere under its domain, stops the build', () => {
   for (const v of [
-    'https://s3.amazonaws.com', 'https://s3.amazonaws.com/elevation-tiles-prod', 'https://amazonaws.com',
+    'https://s3.amazonaws.com', 'https://s3.amazonaws.com/elevation-tiles-prod',
     'https://elevation-tiles-prod.s3.amazonaws.com', 'https://my-bucket.s3.eu-west-2.amazonaws.com/tiles',
+    'https://s3.eu-west-2.amazonaws.com/my-bucket', 'https://my-bucket.s3-eu-west-1.amazonaws.com',
     'https://tiles.maps.eox.at', 'https://maps.eox.at', 'https://eox.at', 'https://a.eox.at/x',
     'https://tiles.versatiles.org', 'https://versatiles.org/tiles', 'https://download.versatiles.org',
   ]) {
@@ -79,6 +80,14 @@ test('a mirror on a public tile host, or anywhere under its domain, stops the bu
   // Look-alikes that are not those domains are not refused for it.
   for (const v of ['https://notamazonaws.com', 'https://eox.at.enclosure.internal', 'https://versatiles.internal']) {
     assert.equal(parseTileMirror(v), v);
+  }
+  // A private mirror inside an AWS enclosure is under amazonaws.com but not public: an
+  // internal load balancer, an S3 VPC endpoint.
+  for (const v of [
+    'https://internal-tiles-123.eu-west-2.elb.amazonaws.com/tiles',
+    'https://bucket.vpce-0a1b2c3d.s3.eu-west-2.vpce.amazonaws.com/tiles',
+  ]) {
+    assert.equal(parseTileMirror(v), v, v);
   }
 });
 

@@ -128,8 +128,10 @@ export default function MapView({ tracks, layerOn, selectedId, onSelect }: MapVi
 
   React.useEffect(() => { rendererRef.current?.refreshColours(); }, [mode]);
   React.useEffect(() => { rendererRef.current?.setTooltip(tooltipRef.current); }, [hover]);
-  // The markers change: place them before the next frame.
-  React.useEffect(() => { rendererRef.current?.requestRender(); }, [placed.length, layerOn, selectedId]);
+  // The markers change (one added or removed, or a track moving): place them before the
+  // next frame. The renderer draws on demand, so a move alone must ask for one.
+  const placedKey = placed.map((t) => `${t.id}:${t.lat},${t.lon}`).join('|');
+  React.useEffect(() => { rendererRef.current?.requestRender(); }, [placedKey, layerOn, selectedId]);
 
   const flyTo = (c: MapCamera) => rendererRef.current?.flyTo(c, reducedMotion());
   const flyToTrack = (t: HeimdallTrack) => {

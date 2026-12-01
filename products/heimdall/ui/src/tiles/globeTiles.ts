@@ -28,6 +28,7 @@ import { type DecodePool, browserDecodePool } from './decodePool.ts';
 import { type LoaderState, TileLoader } from './loader.ts';
 import { TOPO_DARK, TOPO_LIGHT, contourIntervalM, shadeZFactor, topoPixels } from './topo.ts';
 import { LruCache } from './cache.ts';
+import { GLOBE_CACHE_BYTES, weighGlobeTile } from './globeCache.ts';
 import { buildPatch, drawnGroundM } from './mesh.ts';
 import { selectGlobeTiles } from './select.ts';
 import { type HeightGrid, resampleGrid } from './terrarium.ts';
@@ -114,6 +115,8 @@ export class GlobeTiles implements GlobeTileLayer {
     this.loader = new TileLoader({
       fetch: f,
       tiles: TILES,
+      cacheBytes: GLOBE_CACHE_BYTES,
+      weigh: weighGlobeTile,
       online: () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false),
       onChange: () => this.changed(),
     });

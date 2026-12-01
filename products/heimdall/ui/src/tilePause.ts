@@ -46,10 +46,13 @@ export function distanceKm(a: GeoPoint, b: GeoPoint): number {
 
 /** Whether a user gesture (a drag, a zoom, a tilt or turn, a key) resumes a pause that
  * began with the view centred at `pausedAt`: only once the view's centre is
- * `RESUME_DISTANCE_KM` or more away. Without a known centre (none recorded, or the view
- * looking past the horizon) the gesture resumes, as before. A geographic preset chosen
- * from REGION resumes whatever its distance (`regionMove`). Pure. */
+ * `RESUME_DISTANCE_KM` or more away. With no centre for the view (the globe tilted past
+ * the horizon, its camera's point unknown) the pause holds: a tilt near the tracks never
+ * resumes it. With no centre recorded for the pause the gesture resumes, as before. A
+ * geographic preset chosen from REGION resumes whatever its distance (`regionMove`).
+ * Pure. */
 export function gestureResumes(pausedAt: GeoPoint | null, centre: GeoPoint | null, minKm = RESUME_DISTANCE_KM): boolean {
-  if (!pausedAt || !centre) return true;
+  if (!pausedAt) return true;
+  if (!centre) return false;
   return distanceKm(pausedAt, centre) >= minKm;
 }

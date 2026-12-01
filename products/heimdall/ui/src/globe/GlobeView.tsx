@@ -130,7 +130,10 @@ export default function GlobeView({ tracks, layerOn, selectedId, onSelect }: Glo
         onUserMove: () => {
           interacted.current = true;
           // A zoom, tilt, turn or small move around where the pause began keeps it.
-          if (pausedRef.current && !gestureResumes(pausedAtRef.current, lookTarget(r.cameraState))) return;
+          // The point the view looks at, or past the horizon the camera's own.
+          const c = r.cameraState;
+          const centre = lookTarget(c) ?? { lat: c.lat, lon: c.lon };
+          if (pausedRef.current && !gestureResumes(pausedAtRef.current, centre)) return;
           movedRef.current('user');
         },
       });

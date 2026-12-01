@@ -101,8 +101,10 @@ The tile source is fixed at build time by `VITE_HEIMDALL_TILE_SOURCE`
 Any other value, an empty one included, stops the build with an error, and so does a
 mirror that is missing, not `https://`, carries credentials, a query or a fragment, is
 not written in its canonical form, or names one of the public tile hosts or their
-domains (`amazonaws.com`, `eox.at`, `versatiles.org`); a mirror on a public IP
-address builds with a warning. **The mirror must be inside the enclosure:** a mirror
+domains (S3's public endpoints, `s3.amazonaws.com` and `s3.<region>.amazonaws.com`,
+`eox.at`, `versatiles.org`); a private mirror inside an AWS enclosure, behind an internal
+load balancer or an S3 VPC endpoint, is allowed; a mirror on a public IP address builds
+with a warning. **The mirror must be inside the enclosure:** a mirror
 outside it is egress like the public hosts; so does `VITE_HEIMDALL_TILE_MIRROR` without
 `mirror`, and the retired `VITE_HEIMDALL_TILES`. With map tiles (`mirror` or `public`)
 the console adds them to the globe and a second 2D mode, **MAP**.
@@ -132,7 +134,9 @@ the console adds them to the globe and a second 2D mode, **MAP**.
   whichever comes first; those on screen have their own cap of 128 MB: past it no
   more tiles are asked for, and a loaded parent stands in where it fits
   (`src/map/onScreen.ts`). The globe's tiles on screen are bounded by its 160-tile
-  budget and the fixed tile sizes.
+  budget and the fixed tile sizes; its decoded tiles are kept to 256 and to 64 MB,
+  whichever comes first, each weighed by its heights or pixels (a mirror's 512-px
+  terrain tile is 1 MB; `src/tiles/globeCache.ts`).
 - **ⓘ CREDITS**, in the side panel of the globe and the map, lists every source in
   use with its licence and attribution. `NOTICE` records them all.
 - **Paused after track moves (`public` only)**: a public tile request names the area in

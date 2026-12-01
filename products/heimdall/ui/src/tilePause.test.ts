@@ -48,9 +48,10 @@ test('a gesture near where the pause began keeps it; one that leaves the area re
   assert.equal(gestureResumes(track, { lat: 57.3, lon: -2.0 }), false);
   // Panned well away: about 2° of latitude, over 200 km.
   assert.equal(gestureResumes(track, { lat: 59.1, lon: -2.1 }), true);
-  // Nothing recorded, or no centre (looking past the horizon): the gesture resumes.
+  // No centre for the view (tilted past the horizon): the pause holds.
+  assert.equal(gestureResumes(track, null), false);
+  // No centre recorded for the pause: the gesture resumes.
   assert.equal(gestureResumes(null, track), true);
-  assert.equal(gestureResumes(track, null), true);
 });
 
 test('distanceKm: one degree of latitude is about 111 km', () => {
