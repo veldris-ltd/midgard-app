@@ -24,3 +24,4 @@ docs/compliance/NUMBERS.md text eol=lf
 
 # Read by git and ssh-keygen to verify release tags. [AC-RF-CA-6a]
 deploy/trust/allowed_signers text eol=lf
+deploy/trust/commit_signers text eol=lf
