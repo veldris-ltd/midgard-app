@@ -103,7 +103,7 @@ host; build the image first with `just ci toolchain`. See [BUILD_ENV.md](BUILD_E
 |---|---|---|
 | `selftest` | host | the CI scripts' own tests pass and both pipelines call the same jobs |
 | `provenance` | host | changed sources under governed trees cite a requirement |
-| `commits` | host | every commit the change brings is signed by a key in `deploy/trust/allowed_signers`, or is a two-parent forge merge that GitHub verifies or that adds nothing of its own |
+| `commits` | host | every commit the change brings is signed by a key in `deploy/trust/commit_signers`, or is a two-parent forge merge that GitHub verifies or that adds nothing of its own |
 | `vendor` | host | `/vendor` is exactly the crates `Cargo.lock` names, and Cargo is pinned to it |
 | `claims` | host | every row of `docs/compliance/claims.toml` cites files, lines and tests that exist, and `CLAIMS.md` is what it renders |
 | `gate-record` | host | the committed gate record is what its logs give, and the README and GA_READINESS status tables are what it gives |
@@ -226,7 +226,7 @@ other job can read the token), and creates the weekly pipeline schedule. The
 token reaches `git` through a credential helper and `curl` through a header file, never
 a command line. The bot's commit is unsigned, and the `commits` job takes the forge's
 signature only on a two-parent merge, not on a squash: a maintainer re-signs it with a
-key in `deploy/trust/allowed_signers` (`git commit --amend -S --no-edit`, then push the
+key in `deploy/trust/commit_signers` (`git commit --amend -S --no-edit`, then push the
 branch) before it is merged.
 
 ## The gate record
@@ -479,17 +479,18 @@ The forge refuses a push; the `commits` job
 thing from inside the pipeline, on both forges, so a rule that was never applied, or
 was turned off, is noticed. It checks every commit between the change's base and its
 head: a commit passes when git verifies its SSH signature against
-`deploy/trust/allowed_signers` as the base commit has it (so a change cannot add the key
+`deploy/trust/commit_signers` as the base commit has it (so a change cannot add the key
 that vouches for it), or when it is a two-parent merge by the forge (`noreply@github.com`,
 or the identities in the CI variable `MIDGARD_MERGE_COMMITTERS`) that, on GitHub,
 GitHub reports verified, or whose tree is exactly what `git merge-tree --write-tree`
 gives for its parents (git 2.38 or later; the job says so on an older one). A combined
 diff would hide a merge that keeps one parent's side of what the other changed. A merge
 whose parents conflict, and an octopus merge, are not exempt. GitHub's verdict counts
-for its own merges only: a commit signed by a key GitHub knows but `allowed_signers`
-does not list fails. It names every commit that fails. With no key in `allowed_signers` it
-fails closed on both forges, until the maintainers' keys are committed there
-(docs/ops/PKI.md, "Git signing").
+for its own merges only: a commit signed by a key GitHub knows but `commit_signers`
+does not list fails. It names every commit that fails. With no key in `commit_signers` it
+fails closed on both forges (docs/ops/PKI.md, "Git signing"). `commit_signers` is
+separate from `allowed_signers`, the release-tag keys, so a key that signs commits
+day to day cannot sign a release.
 
 Tag creation is a ruleset of its own because a bypass actor bypasses every rule in its
 ruleset: in the immutability ruleset it would let a release manager move or delete a

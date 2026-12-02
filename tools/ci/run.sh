@@ -42,7 +42,7 @@ GITLEAKS_SHA256_darwin_arm64=b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13
 JOBS='
 selftest|host|the CI scripts test themselves, and both pipelines call the same jobs
 provenance|host|changed sources under governed trees cite a requirement
-commits|host|every commit the change brings is signed by a key in deploy/trust/allowed_signers, or verified by the forge
+commits|host|every commit the change brings is signed by a key in deploy/trust/commit_signers, or is a merge the forge made
 vendor|host|/vendor is exactly the crates Cargo.lock names, and Cargo is pinned to it
 claims|host|every row of the claims ledger cites files, lines and tests that exist
 gate-record|host|the committed gate record is what its logs give, and the status tables are what it gives
@@ -168,7 +168,7 @@ job_secrets() {
     "$bin" detect --source . --config .gitleaks.toml --redact --no-banner
 }
 
-# Every commit in the change verifies against deploy/trust/allowed_signers. [AC-25.4]
+# Every commit in the change verifies against deploy/trust/commit_signers. [AC-25.4]
 # (VLD-ANB-MIDGARD-0088)
 
 job_k8s_render() {

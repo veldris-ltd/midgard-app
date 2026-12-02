@@ -1361,10 +1361,12 @@ not a supported release**; GA remains blocked as under 0.1.0-rc.1. See
 - **The `commits` job takes GitHub's word only for the merges GitHub makes.**
   `tools/ci/verify-commits.sh` accepted any commit GitHub reported verified, so a key
   registered on GitHub but not in `deploy/trust/allowed_signers` could sign into the
-  protected history. Now every commit must verify against `allowed_signers`, except a
-  two-parent merge committed as one of `MIDGARD_MERGE_COMMITTERS`, the only kind for
-  which GitHub's verdict is asked. With no key in `allowed_signers` the job fails on
-  both forges. [VLD-ANB-MIDGARD-0069]
+  protected history. Now every commit must verify against `deploy/trust/commit_signers`,
+  except a two-parent merge committed as one of `MIDGARD_MERGE_COMMITTERS`, the only kind
+  for which GitHub's verdict is asked. With no key in `commit_signers` the job fails on
+  both forges. Commit keys are kept apart from the release-tag keys in `allowed_signers`,
+  so a key that signs commits day to day cannot sign a release (`docs/ops/PKI.md`, "Git
+  signing"). [VLD-ANB-MIDGARD-0069]
 - **A forge merge is exempt only when it is exactly the merge of its parents.** The
   `commits` job exempted a forge merge whose combined diff was empty, which hides a
   merge that keeps one parent's side of what the other changed. It now requires the

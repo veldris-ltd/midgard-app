@@ -15,7 +15,7 @@ propose changes so they pass the gates on the first try.
   core, weaken the deny-by-default / fail-closed posture, or introduce a non-OSI
   dependency into the enclosure core. The build is air-gapped and vendored.
 - **Signed commits.** Every commit is signed with a key listed in
-  `deploy/trust/allowed_signers`, and `main` accepts signed commits only (a
+  `deploy/trust/commit_signers`, and `main` accepts signed commits only (a
   required-signatures rule set by the repository owner). CI's
   `bash tools/ci/run.sh commits` (`tools/ci/verify-commits.sh`) fails a change
   holding a commit that does not verify against that file as the change's base has
@@ -26,12 +26,14 @@ propose changes so they pass the gates on the first try.
   git config --global user.signingkey ~/.ssh/id_ed25519.pub
   git config --global commit.gpgsign true
   # to check your own commits locally, as CI does:
-  git config --global gpg.ssh.allowedSignersFile deploy/trust/allowed_signers
+  git config --global gpg.ssh.allowedSignersFile deploy/trust/commit_signers
   ```
 
-  Then ask for your public key to be added to `deploy/trust/allowed_signers` as
-  `you@example.org namespaces="git" ssh-ed25519 AAAA...`, in a signed commit by a
-  maintainer (docs/ops/PKI.md, "Git signing"). A branch with unsigned commits is
+  Then ask for your public key to be added to `deploy/trust/commit_signers` as
+  `you@example.org namespaces="git" ssh-ed25519 AAAA...`, under every email you
+  commit as, in a signed commit by a maintainer (docs/ops/PKI.md, "Git signing").
+  Listing a key there lets it sign commits only: the keys that may sign a release
+  tag are in `deploy/trust/allowed_signers`. A branch with unsigned commits is
   re-signed with `git rebase --exec 'git commit --amend --no-edit -S' <base>`.
   Sigstore (gitsign) signatures are not verified by this check yet.
   [VLD-ANB-MIDGARD-0088]
@@ -138,7 +140,7 @@ git config --global tag.gpgsign true
 ```
 
 Register the same key on GitHub as a *signing* key. A maintainer's key is also listed
-in `deploy/trust/allowed_signers`, which is how the `commits` job verifies commits
+in `deploy/trust/commit_signers`, which is how the `commits` job verifies commits
 without asking the forge ([docs/ops/PKI.md](docs/ops/PKI.md), "Git signing"). To sign
 commits already made on your branch, `git rebase --exec 'git commit --amend --no-edit
 -S' <base>` and push the branch with `--force-with-lease` (never `main` or `dev`). A

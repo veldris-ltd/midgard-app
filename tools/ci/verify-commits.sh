@@ -15,10 +15,13 @@
 # CI_MERGE_REQUEST_SOURCE_BRANCH_SHA.
 #
 # A commit passes when, in this order,
-#   1. git verifies its SSH signature against deploy/trust/allowed_signers as the BASE
+#   1. git verifies its SSH signature against deploy/trust/commit_signers as the BASE
 #      commit has it, for the namespace "git". The base's copy, not the change's: a
 #      change that adds a key cannot vouch for itself, so a key is added by a commit
-#      signed with a key already listed (docs/ops/PKI.md, "Git signing");
+#      signed with a key already listed (docs/ops/PKI.md, "Git signing"). The file
+#      lists the keys that may sign commits; release tags are checked against
+#      deploy/trust/allowed_signers instead (verify-tag.sh), so a key listed for its
+#      commits cannot sign a release;
 #   2. or it is a merge made by the forge — two parents, a committer in
 #      MIDGARD_MERGE_COMMITTERS (default noreply@github.com; on CodeLab, set it to the
 #      identity merges are made as) — and either
@@ -34,17 +37,17 @@
 #         never makes.
 #
 # The forge's verdict counts for its own merges only: a commit signed by a key GitHub
-# knows but allowed_signers does not list fails like any other unlisted key, so a new
-# maintainer's key goes in allowed_signers first. Anything else fails too: unsigned, or
+# knows but commit_signers does not list fails like any other unlisted key, so a new
+# maintainer's key goes in commit_signers first. Anything else fails too: unsigned, or
 # signed by an unlisted key. One line is printed per commit, and the run exits 1 naming
-# every failure. With no usable allowed_signers in the base nothing can pass, and the run
+# every failure. With no usable commit_signers in the base nothing can pass, and the run
 # says so before looking at a commit. VERIFY_COMMITS_ROOT names the repository (for the
 # tests).
 # The token is handed to gh and never printed.
 set -uo pipefail
 
 ROOT="${VERIFY_COMMITS_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
-SIGNERS_PATH="deploy/trust/allowed_signers"
+SIGNERS_PATH="deploy/trust/commit_signers"
 MERGE_COMMITTERS="${MIDGARD_MERGE_COMMITTERS:-noreply@github.com}"
 . "$(dirname "$0")/lib.sh"
 
@@ -87,7 +90,7 @@ base_sha="$(git rev-parse --verify --quiet "$base^{commit}")" ||
 head_sha="$(git rev-parse --verify --quiet "$head^{commit}")" || refuse "$head is not a commit here"
 
 # The signers, as the base has them.
-signers="$work/allowed_signers"
+signers="$work/commit_signers"
 signers_ok=0 why=""
 if ! git show "$base_sha:$SIGNERS_PATH" > "$signers" 2>/dev/null; then
     why="$SIGNERS_PATH does not exist at the base, ${base_sha:0:12}"

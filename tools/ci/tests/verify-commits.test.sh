@@ -5,10 +5,11 @@
 #   bash tools/ci/tests/verify-commits.test.sh
 #
 # The claim under test: a change set passes only when every commit in it is signed by a
-# key the base's allowed_signers lists, or is a two-parent merge by the forge that the
+# key the base's commit_signers lists, or is a two-parent merge by the forge that the
 # forge verifies or that adds nothing of its own; an unsigned commit, one signed by an
 # unlisted key (whatever the forge says of it), and one signed by a key the change itself
-# adds are refused and named; with no usable allowed_signers, nothing passes.
+# adds are refused and named; with no usable commit_signers, nothing passes. A release-tag
+# key, listed in allowed_signers only, does not sign commits.
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -56,7 +57,7 @@ verify() {
 }
 short() { git -C "$repo" rev-parse --short=7 "$1"; }
 
-listed maintainer > "$repo/deploy/trust/allowed_signers"
+listed maintainer > "$repo/deploy/trust/commit_signers"
 echo readme > "$repo/README.md"
 g add -A && g commit -q -m base
 g tag base
@@ -80,18 +81,32 @@ fi
 commit_as stranger unlisted
 unlisted="$(short HEAD)"
 if out="$(verify base 2>&1)"; then fail "a commit signed by an unlisted key is refused"; else
-    grep -q "^FAILED  $unlisted unlisted — signed, but not by a key deploy/trust/allowed_signers lists" <<<"$out" &&
+    grep -q "^FAILED  $unlisted unlisted — signed, but not by a key deploy/trust/commit_signers lists" <<<"$out" &&
         pass "a commit signed by an unlisted key is refused, and named" || fail "an unlisted key is named: $out"
     grep -q "2 of 3 commit(s) in .* cannot be verified: $unsigned[0-9a-f]* $unlisted" <<<"$out" &&
         pass "every failure is named, not just the first" || fail "every failure is named: $out"
 fi
 g reset -q --hard base
 
+# --- a release-tag key is not a commit key ---------------------------------------------
+# allowed_signers lists the keys that may sign a release tag (verify-tag.sh); only
+# commit_signers decides who may sign a commit, so a tag key alone signs none.
+listed stranger > "$repo/deploy/trust/allowed_signers"
+g add -A && g -c gpg.format=ssh -c user.signingkey="$work/maintainer" commit -q -S -m "a tag key"
+g tag with-tag-key
+commit_as stranger by-tag-key
+if out="$(verify with-tag-key 2>&1)"; then fail "a key listed only in allowed_signers does not sign commits"; else
+    grep -q "^FAILED  $(short HEAD) by-tag-key — signed, but not by a key deploy/trust/commit_signers lists" <<<"$out" &&
+        pass "a key listed only in allowed_signers does not sign commits" ||
+        fail "a release-tag key's commit is refused, and says commit_signers: $out"
+fi
+g reset -q --hard base
+
 # --- a key the change adds cannot vouch for the change ------------------------------------
-listed stranger >> "$repo/deploy/trust/allowed_signers"
+listed stranger >> "$repo/deploy/trust/commit_signers"
 g add -A && g -c gpg.format=ssh -c user.signingkey="$work/stranger" commit -q -S -m "add a key"
 verify base >/dev/null 2>&1 && fail "a commit signed by a key it adds itself is refused" ||
-    pass "a commit signed by a key it adds itself is refused: the base's allowed_signers decides"
+    pass "a commit signed by a key it adds itself is refused: the base's commit_signers decides"
 g tag with-stranger
 commit_as stranger later
 verify with-stranger >/dev/null 2>&1 && pass "once the key is in the base, its commits pass" ||
@@ -169,21 +184,21 @@ verify base >/dev/null 2>&1 && fail "the forge's identity on an unsigned non-mer
     pass "the forge's identity on an unsigned non-merge commit is refused"
 g reset -q --hard base
 
-# --- no usable allowed_signers: fail closed ----------------------------------------------
+# --- no usable commit_signers: fail closed ----------------------------------------------
 for state in empty missing; do
     g checkout -q -b "$state" base
-    if [ "$state" = empty ]; then : > "$repo/deploy/trust/allowed_signers"; else g rm -q deploy/trust/allowed_signers; fi
+    if [ "$state" = empty ]; then : > "$repo/deploy/trust/commit_signers"; else g rm -q deploy/trust/commit_signers; fi
     g add -A && g commit -q -m "$state signers"
     g tag "$state-base"
     commit_as maintainer "after-$state"
-    if out="$(verify "$state-base" 2>&1)"; then fail "allowed_signers $state at the base fails closed"; else
+    if out="$(verify "$state-base" 2>&1)"; then fail "commit_signers $state at the base fails closed"; else
         grep -q 'no commit can be verified' <<<"$out" && grep -q 'docs/ops/PKI.md, "Git signing"' <<<"$out" &&
-            pass "allowed_signers $state at the base fails closed, pointing to PKI.md" || fail "allowed_signers $state says why: $out"
+            pass "commit_signers $state at the base fails closed, pointing to PKI.md" || fail "commit_signers $state says why: $out"
     fi
     g checkout -q main
 done
-sed 's/namespaces="git"/namespaces="file"/' "$repo/deploy/trust/allowed_signers" > "$work/file-ns"
-g checkout -q -b other-ns base && cp "$work/file-ns" "$repo/deploy/trust/allowed_signers" && g commit -q -am "file namespace"
+sed 's/namespaces="git"/namespaces="file"/' "$repo/deploy/trust/commit_signers" > "$work/file-ns"
+g checkout -q -b other-ns base && cp "$work/file-ns" "$repo/deploy/trust/commit_signers" && g commit -q -am "file namespace"
 g tag other-ns-base && commit_as maintainer after-ns
 verify other-ns-base >/dev/null 2>&1 && fail "a key listed for another namespace signs no commit" ||
     pass "a key listed for another namespace signs no commit"
@@ -205,18 +220,18 @@ forge=(MIDGARD_FORGE=github GITHUB_REPOSITORY=veldris-ltd/midgard-app GITHUB_TOK
 g reset -q --hard base
 commit_as stranger registered-on-github
 if out="$(verify "${forge[@]}" STUB_VERIFIED=true base 2>&1)"; then
-    fail "on GitHub, a commit the forge verifies but allowed_signers does not list is refused: $out"
+    fail "on GitHub, a commit the forge verifies but commit_signers does not list is refused: $out"
 else
-    grep -q "^FAILED  $(short HEAD) registered-on-github — signed, but not by a key deploy/trust/allowed_signers lists" <<<"$out" &&
+    grep -q "^FAILED  $(short HEAD) registered-on-github — signed, but not by a key deploy/trust/commit_signers lists" <<<"$out" &&
         ! grep -q not-a-real-token <<<"$out" &&
-        pass "on GitHub, a commit the forge verifies but allowed_signers does not list is refused, and the token is not printed" ||
+        pass "on GitHub, a commit the forge verifies but commit_signers does not list is refused, and the token is not printed" ||
         fail "the unlisted key is named: $out"
 fi
 ! grep -q "commits/$(git -C "$repo" rev-parse HEAD)" "$work/gh.log" 2>/dev/null &&
     pass "the forge is not asked about a commit that is not its own merge" || fail "the forge is asked only about its merges"
 verify "${forge[@]}" STUB_VERIFIED=true missing-base >/dev/null 2>&1 &&
-    fail "with no allowed_signers, GitHub's verification lets no commit through" ||
-    pass "with no allowed_signers, GitHub's verification lets no commit through"
+    fail "with no commit_signers, GitHub's verification lets no commit through" ||
+    pass "with no commit_signers, GitHub's verification lets no commit through"
 # A merge GitHub made and signed, with a change of its own (a conflict resolved on the
 # web): only the forge's verdict can pass it.
 g reset -q --hard base

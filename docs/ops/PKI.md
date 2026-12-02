@@ -177,10 +177,17 @@ signed with SSH keys, and the ceremony publishes which ones count.
    key (ed25519) in a custodian of their own — a hardware key where available — and
    configures git with it (`gpg.format = ssh`, `user.signingkey`, `commit.gpgsign` and
    `tag.gpgsign` true; CONTRIBUTING.md, "Branches and the public tree").
-2. The ceremony collects the public halves and commits them as
-   `deploy/trust/allowed_signers`, in git's allowed-signers format, each for the
-   namespace `git`: the release tag keys and the maintainers' commit keys, one line
-   each, under the email the person commits as:
+2. Two files hold the public halves, in git's allowed-signers format, each for the
+   namespace `git`, one line per key under every email the person commits as:
+   - `deploy/trust/allowed_signers`: the keys that may sign a **release tag**,
+     written by the ceremony. Only hardware-held release keys go here.
+   - `deploy/trust/commit_signers`: the keys that may sign a **commit**: each
+     maintainer's daily key, and the release keys too.
+
+   They are separate by decision (review of #78, December 2026): a key listed so
+   that its commits pass must not thereby be able to sign a release, and a daily
+   key, unlocked for ordinary work, should not hold release authority. A key moves
+   into `allowed_signers` only by a ceremony, never by a commit-key change.
 
    ```text
    release@example.org namespaces="git" ssh-ed25519 AAAA...
@@ -194,24 +201,26 @@ signed with SSH keys, and the ceremony publishes which ones count.
    on GitHub, so a commit that claims to be theirs without their signature shows as
    unverified.
 
-`tools/ci/verify-tag.sh` verifies a release tag against that file, and the release's
-`release-tag` job runs it before anything is built: with no file, no tag verifies.
-The `commits` CI job (`tools/ci/verify-commits.sh`) verifies every commit a pull
-request or push brings against the same file, as the base of the change has it, and
-fails closed while it lists no key (VLD-ANB-MIDGARD-0069).
+`tools/ci/verify-tag.sh` verifies a release tag against `allowed_signers`, and the
+release's `release-tag` job runs it before anything is built: with no file, no tag
+verifies. The `commits` CI job (`tools/ci/verify-commits.sh`) verifies every commit a
+pull request or push brings against `commit_signers`, as the base of the change has
+it, and fails closed while it lists no key (VLD-ANB-MIDGARD-0069). GitHub's own
+verdict counts only for the merges GitHub makes, so a key GitHub knows but
+`commit_signers` does not list cannot sign into the history.
 
-The file is changed only by a pull request whose commits are signed by a key already
+Each file is changed only by a pull request whose commits are signed by a key already
 listed there, reviewed by the other maintainer (CODEOWNERS names both for
 `/deploy/trust/`, and the ruleset requires a code owner's approval). Because the job
 reads the file as the base has it, a key takes effect for the commits after the change
 that adds it is merged, never for that change itself. Rotating a key is such a change:
 add the new line, and remove the old one once nothing still to be merged is signed by
 it. A removal is recorded in `CHANGELOG.md` with the key's fingerprint and the reason.
-The first keys cannot go in that way: while the file lists no key the job fails on
-every change on both forges, the one that adds the keys included (GitHub's verification
-counts for the merges it makes, not for a maintainer's commits). That change is signed,
-reviewed by the other maintainer, and merged with the `commits` job failing on it, once;
-the job passes for the changes after it.
+`commit_signers` went in before the `commits` job read it, in a change signed by the
+release key (already in `allowed_signers` from the ceremony) and reviewed by the other
+maintainer; the job passes for the changes after it. Should the file ever be empty, the
+job fails on every change on both forges until a signed, reviewed change restores it,
+merged once with the job failing on it.
 
 On the signing runners the committed file is not the authority: a commit that added a
 key would otherwise verify a tag on itself. The runner holds its own copy, and the tag
