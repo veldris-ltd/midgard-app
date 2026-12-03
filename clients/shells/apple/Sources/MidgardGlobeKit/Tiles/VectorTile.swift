@@ -55,8 +55,10 @@ public struct VTFeature {
             if cmd == 1 || cmd == 2 {
                 for _ in 0..<count {
                     guard let dx = try? r.svarint(), let dy = try? r.svarint() else { return lines + (line.map { [$0] } ?? []) }
-                    x += dx
-                    y += dy
+                    // Wrapping adds: never trap, whatever the bytes (the coordinates of a
+                    // checked geometry are bounded by `geometryPoints`).
+                    x &+= dx
+                    y &+= dy
                     if cmd == 1 {
                         if let l = line { lines.append(l) }
                         line = []
@@ -93,8 +95,8 @@ public struct VTLayer {
             switch (field, wire) {
             case (2, 2):
                 var p = ProtoReader(try r.bytes())
-                while !p.atEnd { tags.append(Int(try p.varint())) }
-            case (3, 0): type = Int(try r.varint())
+                while !p.atEnd { tags.append(try p.int()) }
+            case (3, 0): type = try r.int()
             case (4, 2): geometry = try r.bytes()
             default: try r.skip(wire)
             }
@@ -117,6 +119,12 @@ public struct VTLayer {
 
 public struct VectorTile {
     public let layers: [VTLayer]
+
+    /// The largest layer extent accepted (real tiles use 4096; the format allows any).
+    static let maxExtent = 1 << 16
+    /// How far a geometry's coordinates may stray from the tile, in tile units either
+    /// way: far beyond any real tile's buffer, far below where an `Int` could overflow.
+    static let coordinateLimit = 1 << 24
 
     public init(_ bytes: [UInt8]) throws {
         var r = ProtoReader(bytes[...])
@@ -146,7 +154,9 @@ public struct VectorTile {
             case (2, 2): features.append(try r.bytes())
             case (3, 2): keys.append(String(decoding: try r.bytes(), as: UTF8.self))
             case (4, 2): values.append(try value(try r.bytes()))
-            case (5, 0): extent = Int(try r.varint())
+            case (5, 0):
+                extent = try r.int()
+                guard (1...VectorTile.maxExtent).contains(extent) else { throw TileRefused("vector tile malformed: extent \(extent)") }
             default: try r.skip(wire)
             }
         }
@@ -176,11 +186,12 @@ public struct VectorTile {
     /// stopping once past `budget`; a geometry that is not plainly valid is refused: a
     /// command integer of 2^31 or more, a ClosePath with a count other than 1, a MoveTo or
     /// LineTo with more repeats than bytes left, a parameter past the geometry's end, or
-    /// an unknown command.
+    /// an unknown command, or a coordinate more than `coordinateLimit` from the origin.
     public static func geometryPoints(_ geometry: ArraySlice<UInt8>, budget: Int) throws -> Int {
         var r = ProtoReader(geometry)
         var points = 0
         var line = false
+        var x = 0, y = 0
         while !r.atEnd {
             let cmdLen: UInt64
             do { cmdLen = try r.varint() } catch { throw TileRefused("vector tile malformed: a command runs past the geometry") }
@@ -196,11 +207,21 @@ public struct VectorTile {
                     throw TileRefused("vector tile malformed: \(cmd == 1 ? "MoveTo" : "LineTo") count \(count) with \(r.remaining) bytes left")
                 }
                 for _ in 0..<count {
+                    let dx: Int, dy: Int
                     do {
-                        _ = try r.svarint()
-                        _ = try r.svarint()
+                        dx = try r.svarint()
+                        dy = try r.svarint()
                     } catch {
                         throw TileRefused("vector tile malformed: a parameter runs past the geometry")
+                    }
+                    // Each step is checked before it is added, so the sum cannot overflow.
+                    guard dx.magnitude <= UInt(2 * Self.coordinateLimit), dy.magnitude <= UInt(2 * Self.coordinateLimit) else {
+                        throw TileRefused("vector tile malformed: a coordinate step past the limit")
+                    }
+                    x += dx
+                    y += dy
+                    guard abs(x) <= Self.coordinateLimit, abs(y) <= Self.coordinateLimit else {
+                        throw TileRefused("vector tile malformed: a coordinate past the limit")
                     }
                     if cmd == 1 {
                         line = true
@@ -271,6 +292,12 @@ struct ProtoReader {
     mutating func svarint() throws -> Int {
         let v = try varint()
         return Int(Int64(bitPattern: (v >> 1) ^ (0 &- (v & 1))))
+    }
+
+    /// A varint as an `Int`, refused (not trapped) at 2^63 or more.
+    mutating func int() throws -> Int {
+        guard let v = Int(exactly: try varint()) else { throw Truncated() }
+        return v
     }
 
     mutating func key() throws -> (Int, Int) {

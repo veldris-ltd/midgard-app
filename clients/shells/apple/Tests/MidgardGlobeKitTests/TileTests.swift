@@ -148,6 +148,32 @@ final class TileTests: XCTestCase {
         XCTAssertThrowsError(try VectorTile([0x1A, 0x05, 0x01]))
     }
 
+    /// Integers of 2^63 or more, and coordinates that would overflow, are refused rather
+    /// than trapping (review of #104): the extent, a feature's type and tags, and the
+    /// geometry's steps and running sums.
+    func testHugeIntegersAreRefusedNotTrapped() throws {
+        let big: [UInt8] = Array(repeating: 0x80, count: 9) + [0x01] // varint 2^63
+        // A layer whose extent is 2^63; a layer whose extent is 0.
+        XCTAssertThrowsError(try VectorTile([0x1A, 11, 0x28] + big))
+        XCTAssertThrowsError(try VectorTile([0x1A, 2, 0x28, 0]))
+        // A feature whose type is 2^63, and one whose tag is.
+        let typed = try VectorTile([0x1A, 13, 0x12, 11, 0x18] + big)
+        XCTAssertThrowsError(try typed.layers[0].feature(0))
+        XCTAssertThrowsError(try typed.check())
+        let tagged = try VectorTile([0x1A, 14, 0x12, 12, 0x12, 10] + big)
+        XCTAssertThrowsError(try tagged.layers[0].feature(0))
+        // A MoveTo by 2^62 (zigzag 2^63), and two steps that would sum past Int.max.
+        XCTAssertThrowsError(try VectorTile.geometryPoints(ArraySlice([9] + big + [0]), budget: 100))
+        let step: [UInt8] = [0xFE, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F] // zigzag 2^62 - 1
+        XCTAssertThrowsError(try VectorTile.geometryPoints(ArraySlice([9] + step + [0, 10] + step + [0]), budget: 100))
+        // Steps inside the limit that walk past it are refused too.
+        let quarter: [UInt8] = [0x80, 0x80, 0x80, 0x10] // zigzag of 2^24 = 2^25
+        XCTAssertThrowsError(try VectorTile.geometryPoints(ArraySlice([9] + quarter + [0, 10] + quarter + [0]), budget: 100))
+        // Building such a geometry unchecked wraps instead of trapping.
+        let feature = VTFeature(type: 2, properties: [:], geometry: ArraySlice([9] + big + [0, 10] + big + [0]))
+        XCTAssertEqual(feature.loadGeometry().first?.count, 2)
+    }
+
     func testLabelCaps() {
         XCTAssertEqual(MapFeatures.maxTileLabels, 500)
         XCTAssertEqual(MapFeatures.maxLabelCandidates, 400)
