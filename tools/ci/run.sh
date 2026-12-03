@@ -42,7 +42,7 @@ GITLEAKS_SHA256_darwin_arm64=b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13
 JOBS='
 selftest|host|the CI scripts test themselves, and both pipelines call the same jobs
 provenance|host|changed sources under governed trees cite a requirement
-commits|host|every commit the change brings is signed by a key in deploy/trust/allowed_signers, or verified by the forge
+commits|host|every commit the change brings is signed by a key in deploy/trust/commit_signers, or is a merge the forge made
 vendor|host|/vendor is exactly the crates Cargo.lock names, and Cargo is pinned to it
 claims|host|every row of the claims ledger cites files, lines and tests that exist
 gate-record|host|the committed gate record is what its logs give, and the status tables are what it gives
@@ -67,7 +67,8 @@ release-tag|host|the release tag is annotated, signed, and verifies against depl
 release|toolchain|gate every binary, admit each to Bifrost, account for all of them
 release-images|host|build the verify-before-run images from the gated binaries
 release-bundle|toolchain|pack the signed air-gap bundle
-release-publish|host|attach the release to a draft pre-release
+release-publish|host|publish the release: a draft pre-release on the forge, or with no forge a local directory with SHA256SUMS
+release-offline|host|the whole release, in order, with no forge: release-offline <tag>
 shell-audit|host|build one client shell and audit it on this runner: shell-audit <shell> <release>
 shell-audit-gate|host|every shell has a fresh passing audit record: shell-audit-gate <release>
 '
@@ -167,7 +168,7 @@ job_secrets() {
     "$bin" detect --source . --config .gitleaks.toml --redact --no-banner
 }
 
-# Every commit in the change verifies against deploy/trust/allowed_signers. [AC-25.4]
+# Every commit in the change verifies against deploy/trust/commit_signers. [AC-25.4]
 # (VLD-ANB-MIDGARD-0088)
 
 job_k8s_render() {
@@ -201,18 +202,18 @@ committed_toolchain_digest() {
 
 # Inside the published image (GitLab's merge-request jobs) there is nothing to build:
 # the job is the check that the image GitLab started is the one this commit pins. The
-# image is chosen from the CI/CD variable MIDGARD_TOOLCHAIN_DIGEST before any script
-# runs, so a variable left behind when the file moved on fails here, closed.
+# image is chosen from MIDGARD_TOOLCHAIN_DIGEST, declared in .gitlab-ci.yml, before any
+# script runs, so a value left behind when the file moved on fails here, closed.
 # [VLD-ANB-MIDGARD-0043]
 toolchain_assert_pinned() {
     local want recorded
     want="$(committed_toolchain_digest)"
     [ -n "$want" ] || {
-        ci_error "toolchain: $TOOLCHAIN_DIGEST_FILE pins no published digest yet; run toolchain-publish on main and commit the digest it prints" "$TOOLCHAIN_DIGEST_FILE"
+        ci_error "toolchain: $TOOLCHAIN_DIGEST_FILE pins no published digest yet; run toolchain-publish on main and commit the digest it prints, here and in .gitlab-ci.yml" "$TOOLCHAIN_DIGEST_FILE"
         exit 1
     }
     [ "${MIDGARD_TOOLCHAIN_DIGEST:-}" = "$want" ] || {
-        ci_error "toolchain: this job runs in toolchain@${MIDGARD_TOOLCHAIN_DIGEST:-<unset>}, but $TOOLCHAIN_DIGEST_FILE pins $want; set the CI/CD variable MIDGARD_TOOLCHAIN_DIGEST from $TOOLCHAIN_DIGEST_FILE" "$TOOLCHAIN_DIGEST_FILE"
+        ci_error "toolchain: this job runs in toolchain@${MIDGARD_TOOLCHAIN_DIGEST:-<unset>}, but $TOOLCHAIN_DIGEST_FILE pins $want; set MIDGARD_TOOLCHAIN_DIGEST in .gitlab-ci.yml from $TOOLCHAIN_DIGEST_FILE" "$TOOLCHAIN_DIGEST_FILE"
         exit 1
     }
     recorded="$(sed -n 's/^# *dockerfile-sha16: *\([0-9a-f]\{16\}\).*/\1/p' "$TOOLCHAIN_DIGEST_FILE" | head -1)"
@@ -258,8 +259,8 @@ job_toolchain() {
 # Build the toolchain image and push it to the GitLab project registry, where the
 # merge-request jobs run it by digest. Runs only on the privileged runner, by hand, on a
 # protected branch. The digest a push gets cannot be known before it, so the job fails,
-# printing it, until it is committed to tools/ci/toolchain.digest; once it is, a rerun
-# finds that image already published from this Dockerfile and pushes nothing.
+# printing it, until it is committed to tools/ci/toolchain.digest and .gitlab-ci.yml;
+# then a rerun finds that image already published from this Dockerfile, pushing nothing.
 # [VLD-ANB-MIDGARD-0043]
 job_toolchain_publish() {
     local key repo want got line
@@ -298,10 +299,10 @@ job_toolchain_publish() {
     }
     echo "toolchain-publish: pushed $repo:$key as $repo@$got"
     if [ "$got" != "$want" ]; then
-        ci_error "toolchain-publish: the pushed image is $got, but $TOOLCHAIN_DIGEST_FILE pins ${want:-nothing}; commit the new digest to $TOOLCHAIN_DIGEST_FILE, then set MIDGARD_TOOLCHAIN_DIGEST to it" "$TOOLCHAIN_DIGEST_FILE"
+        ci_error "toolchain-publish: the pushed image is $got, but $TOOLCHAIN_DIGEST_FILE pins ${want:-nothing}; commit the new digest to $TOOLCHAIN_DIGEST_FILE, and to MIDGARD_TOOLCHAIN_DIGEST in .gitlab-ci.yml" "$TOOLCHAIN_DIGEST_FILE"
         echo "$TOOLCHAIN_DIGEST_FILE should end:"
-        echo "# dockerfile-sha16: $key"
-        echo "$got"
+        printf '# dockerfile-sha16: %s\n%s\n' "$key" "$got"
+        printf '.gitlab-ci.yml should declare, under variables:\n  MIDGARD_TOOLCHAIN_DIGEST: "%s"\n' "$got"
         exit 1
     fi
 }
@@ -482,13 +483,18 @@ job_acceptance() { bash tools/ci/gate-run.sh acceptance; }
 # here, as building the toolchain image is for Rust; --frozen-lockfile makes it install
 # exactly what pnpm-lock.yaml pins, by integrity hash, or fail. A runner with no route
 # to the registry installs from a store filled in advance (`pnpm fetch`).
+# --ignore-scripts: this runs on the signing runner, so no dependency's lifecycle script
+# runs. None is needed: esbuild and rollup take their native binaries from the optional
+# per-platform packages the lockfile pins (esbuild's postinstall only checks for one,
+# and downloads one if it is missing), and the workspace's own packages have none.
+# [VLD-ANB-MIDGARD-0058]
 job_js_build() {
     need node "js-build: node is not on PATH"
     if ! command -v pnpm >/dev/null 2>&1; then
         need corepack "js-build: neither pnpm nor corepack is on PATH"
         corepack enable pnpm
     fi
-    pnpm install --frozen-lockfile --prefer-offline
+    pnpm install --frozen-lockfile --prefer-offline --ignore-scripts
     # The selftest job has no installed workspace, so the mock-bundle test runs here:
     # an http build of the midgard console holds no mock fixture. [AC-25.2]
     bash tools/ci/tests/js-mock-bundle.test.sh
@@ -502,6 +508,14 @@ job_js_build() {
     # [FR-C-5]
     MIDGARD_REQUIRE_TAG=1 bash tools/ci/tests/sample-data.test.sh
     bash tools/ci/tests/gen-read-models.test.sh
+    # The Heimdall console's unit tests (the tile source setting, the allow-lists, the
+    # loader's limits, the decode limits, the pause and the rest), and the bundle test:
+    # a none build (the default, and the signed one) holds no tile host or tile code, a
+    # mirror build only its mirror, a public build the three public hosts, and any other
+    # VITE_HEIMDALL_TILE_SOURCE fails: the controls the residual-risk register's tile
+    # entry rests on. [FR-H-1] [NFR-PRV-1]
+    pnpm --filter @midgard/console-heimdall test
+    pnpm --filter @midgard/console-heimdall test:bundle
     bash tools/ci/js-artefacts.sh build --all --out "${MIDGARD_JS_OUT:-target/js-out}"
 }
 
@@ -512,8 +526,28 @@ job_release_preflight() { bash tools/ci/release-preflight.sh; }
 # A release is built from a signed tag, verified here before anything is built or signed.
 job_release_tag() { bash tools/ci/verify-tag.sh "$@"; }
 
+# The tag a release run here is for: the one named, or the release tag on the commit
+# checked out. Empty when there is none.
+release_tag_here() {
+    local tag="${1:-${MIDGARD_RELEASE_TAG:-$(ci_tag)}}"
+    [ -n "$tag" ] || tag="$(git tag --points-at HEAD --list 'v*' | head -n 1)"
+    echo "$tag"
+}
+
 job_release() {
-    local mounts
+    local mounts tag
+    # In a pipeline the preflight job has verified the tag, from a checkout of main. With
+    # no forge nothing has, so the signed tag is verified here, on the host, before
+    # anything is signed: a release is never made from an unverified commit.
+    # [VLD-ANB-MIDGARD-0035]
+    if [ "$(ci_platform)" = local ]; then
+        tag="$(release_tag_here "${1:-}")"
+        [ -n "$tag" ] || {
+            ci_error "release: no release tag on this commit; make one with tools/ci/tag-release.sh"
+            exit 1
+        }
+        bash tools/ci/verify-tag.sh "$tag" || exit 1
+    fi
     signing_mounts mounts
     in_toolchain "${mounts[@]}" -- bash tools/ci/release.sh
 }
@@ -551,34 +585,195 @@ job_release_images() {
                         just sbom \$f && just sign \$f && just verify \$f || exit 1; done"
 }
 
-# Every gated binary with its signature and provenance, packed and signed for import
-# on the far side of an air gap.
+# Everything an install from the bundle alone needs, packed and signed for import on
+# the far side of an air gap (deploy/air-gap-bundle/README.md): every gated binary with
+# its signature and provenance; the service images release-images built, with the
+# signed images.lock; the signed chart values and rendering; the chart itself, packaged
+# by helm; the deploy kit (install.sh and what it runs); and every image in
+# deploy/images/externals.lock, as an OCI archive that keeps its pinned digest, from the
+# directory `deploy/images/externals.sh fetch` filled while the release machine was
+# connected (MIDGARD_EXTERNAL_IMAGES, outside the checkout). Nothing is fetched here. It
+# refuses, packing nothing, when any part is missing or an external archive is not as
+# pinned. MIDGARD_RELEASE_OUT names the release directory, as for release-publish, and
+# EXTERNALS_LOCK another lock (its tests use both); the kit carries the lock packed.
+# [FR-B-5] [VLD-ANB-MIDGARD-0035]
 job_release_bundle() {
-    local version out=target/release-out mounts specs=() component
+    local version out="${MIDGARD_RELEASE_OUT:-target/release-out}" mounts specs=() component
+    local externals="${MIDGARD_EXTERNAL_IMAGES:-}" missing=() id file f part ref digest name member use
     version="$(release_name)"
     [ -s "$out/release-manifest.txt" ] || {
         ci_error "release-bundle: $out holds no completed release; run the release job first"
         exit 1
     }
-    local id file
+    [ -n "$externals" ] || {
+        ci_error "release-bundle: MIDGARD_EXTERNAL_IMAGES is not set; it names the directory deploy/images/externals.sh fetch filled (docs/ops/PKI.md, \"Releasing without a forge\")"
+        exit 1
+    }
+    bash deploy/images/externals.sh check "$externals" || {
+        ci_error "release-bundle: the external images in $externals are not all there as pinned"
+        exit 1
+    }
+    for f in images/images.lock chart/values.yaml chart/enclosure.yaml; do
+        for part in "$f" "$f.sig" "$f.att"; do
+            [ -s "$out/$part" ] || missing+=("$out/$part")
+        done
+    done
+    while read -r ref digest; do
+        [ -n "$ref" ] || continue
+        name="${ref##*/}"
+        name="${name%:*}"
+        [ -s "$out/images/$name.oci.tar" ] || missing+=("$out/images/$name.oci.tar")
+    done < <(tr -d '\r' < "$out/images/images.lock" 2>/dev/null)
+    [ "${#missing[@]}" -eq 0 ] || {
+        ci_error "release-bundle: an install needs what is missing here; run release-images first: ${missing[*]}"
+        exit 1
+    }
+
+    # The release's own chart, which install.sh deploys instead of a checkout's.
+    need "${HELM:-helm}" "release-bundle: helm is not on PATH; it packages the release chart"
+    mkdir -p "$out/bundle"
+    rm -f "$out/bundle/"midgard-*.tgz
+    "${HELM:-helm}" package deploy/helm/midgard --destination "$out/bundle" >/dev/null
+    local chart
+    chart="$(ls "$out/bundle/"midgard-*.tgz 2>/dev/null | head -1)"
+    [ -n "$chart" ] && [ "$(tar -xzOf "$chart" midgard/Chart.yaml | tr -d '\r' \
+        | sed -n 's/^appVersion: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p')" = "$version" ] || {
+        ci_error "release-bundle: the chart's appVersion is not $version"
+        exit 1
+    }
+    bash deploy/air-gap-bundle/kit.sh "$out/bundle/deploy-kit.tar"
+
+    # Inside the toolchain container the release directory is /release-out and the
+    # external images /externals, read-only.
+    local o=/release-out
     # id version component file — what the release gated, binaries and JS alike.
     while read -r id _ component file; do
         [ -n "$id" ] || continue
-        specs+=("$component=$id:$version:$out/$file"
-                "attestation=$id.sig:$version:$out/$file.sig"
-                "attestation=$id.att:$version:$out/$file.att")
+        specs+=("$component=$id:$version:$o/$file"
+                "attestation=$id.sig:$version:$o/$file.sig"
+                "attestation=$id.att:$version:$o/$file.att")
     done < "$out/artefacts.txt"
+    while read -r ref digest; do
+        [ -n "$ref" ] || continue
+        name="${ref##*/}"
+        name="${name%:*}"
+        specs+=("image=$name.oci.tar:$version:$o/images/$name.oci.tar")
+    done < <(tr -d '\r' < "$out/images/images.lock")
+    for f in images.lock:images/images.lock chart-values.yaml:chart/values.yaml \
+        enclosure.yaml:chart/enclosure.yaml; do
+        specs+=("deploy=${f%%:*}:$version:$o/${f#*:}"
+                "attestation=${f%%:*}.sig:$version:$o/${f#*:}.sig"
+                "attestation=${f%%:*}.att:$version:$o/${f#*:}.att")
+    done
+    specs+=("deploy=helm-chart.tgz:$version:$o/bundle/$(basename "$chart")"
+            "deploy=deploy-kit.tar:$version:$o/bundle/deploy-kit.tar")
+    while read -r ref digest member use; do
+        specs+=("image=$member:$version:/externals/$member")
+    done < <(tr -d '\r' < "${EXTERNALS_LOCK:-deploy/images/externals.lock}" | sed 's/#.*//' | awk 'NF')
+
     signing_mounts mounts
+    mounts+=(--mount "$(cd "$out" && pwd):$o" --mount "$(cd "$externals" && pwd):/externals:ro")
     in_toolchain "${mounts[@]}" -- bash deploy/air-gap-bundle/produce.sh \
-        "$out/midgard-$version.mgbundle" "midgard-$version" "v$version" \
+        "$o/midgard-$version.mgbundle" "midgard-$version" "v$version" \
         /keys/admission.keystore "${specs[@]}"
+}
+
+# The release a tag's own run made, fetched into OUT. Publishing never builds or signs
+# again: a second release of the same version is refused by the Bifrost registry (each
+# signature is fresh, so its .sig conflicts with the one already admitted), and what is
+# published must be what was released. So the publish run is made on the tag, with the
+# tag's own files, and takes the output of the tag's push run.
+fetch_tag_release() {
+    local tag="$1" out="$2" commit run
+    [ "$(ci_tag)" = "$tag" ] || {
+        case "$(ci_platform)" in
+            github) ci_error "release-publish: run this on the tag itself, so its own files publish it: gh workflow run release.yml --ref $tag -f mode=release -f publish=$tag" ;;
+            *) ci_error "release-publish: run this pipeline on the tag $tag itself, so its own files publish it" ;;
+        esac
+        exit 1
+    }
+    mkdir -p "$out"
+    case "$(ci_platform)" in
+        github)
+            need gh "release-publish: the gh CLI is needed"
+            : "${GITHUB_REPOSITORY:?}"
+            # On the tag, the commit this run builds is the tag's.
+            commit="$(ci_sha)"
+            # The tag is checked above to be a plain release tag, so it is safe in the
+            # filter. The latest successful push run of this workflow on the tag.
+            run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --event push \
+                --commit "$commit" --status success --limit 20 --json databaseId,headBranch \
+                --jq "map(select(.headBranch == \"$tag\")) | .[0].databaseId // empty")"
+            [ -n "$run" ] || {
+                ci_error "release-publish: $tag has no successful release run to publish; its own run must pass first"
+                exit 1
+            }
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name release --dir "$out"
+            echo "release-publish: the release $tag's run $run made"
+            ;;
+        gitlab)
+            need curl "release-publish: curl is needed"
+            need unzip "release-publish: unzip is needed"
+            : "${CI_JOB_TOKEN:?}" "${CI_API_V4_URL:?}" "${CI_PROJECT_ID:?}"
+            # The artefacts of the latest successful `release` job on the tag; they hold
+            # target/release-out/, so they unpack into place from the checkout's root.
+            curl --fail --silent --show-error --location --header "JOB-TOKEN: $CI_JOB_TOKEN" \
+                --output "$out.zip" \
+                "$CI_API_V4_URL/projects/$CI_PROJECT_ID/jobs/artifacts/$tag/download?job=release" || {
+                ci_error "release-publish: $tag has no successful release job to publish; its own pipeline must pass first"
+                exit 1
+            }
+            unzip -q -o "$out.zip" && rm -f "$out.zip"
+            echo "release-publish: the release $tag's pipeline made"
+            ;;
+        *)
+            ci_error "release-publish: $out holds no completed release, and only a pipeline can fetch one"
+            exit 1
+            ;;
+    esac
+}
+
+# What is published is what was released: every artefact the manifest names is there,
+# with its signature and provenance, and hashes to the digest the release recorded.
+check_release() {
+    local out="$1" tag="$2" id version sha file got f n=0
+    [ -s "$out/release-manifest.txt" ] && [ -s "$out/artefacts.txt" ] || {
+        ci_error "release-publish: $out holds no completed release"
+        exit 1
+    }
+    while read -r id version _ sha; do
+        case "$id" in \#* | "") continue ;; esac
+        [ "v$version" = "$tag" ] || {
+            ci_error "release-publish: the release holds $id $version, not $tag"
+            exit 1
+        }
+        file="$(tr -d '\r' < "$out/artefacts.txt" | awk -v id="$id" '$1 == id { print $4 }')"
+        for f in "$file" "$file.sig" "$file.att"; do
+            [ -n "$file" ] && [ -f "$out/$f" ] || {
+                ci_error "release-publish: $id is in the manifest but $out/${f:-its file} is missing"
+                exit 1
+            }
+        done
+        got="$( (sha256sum "$out/$file" 2>/dev/null || shasum -a 256 "$out/$file") | awk '{print $1}')"
+        [ "$got" = "$sha" ] || {
+            ci_error "release-publish: $out/$file does not hash to the digest the release recorded"
+            exit 1
+        }
+        n=$((n + 1))
+    done < <(tr -d '\r' < "$out/release-manifest.txt")
+    [ "$n" -gt 0 ] || {
+        ci_error "release-publish: the release manifest names no artefact"
+        exit 1
+    }
+    echo "release-publish: $n artefacts, each as the release recorded it"
 }
 
 # A DRAFT pre-release at most: nothing here makes a release public. On GitHub that is
 # a draft release. GitLab has no draft state, so the files go to the project's package
-# registry and the release entry is left for a person to create.
+# registry and the release entry is left for a person to create. It publishes the
+# release the tag's own run made (fetch_tag_release), never a new one.
 job_release_publish() {
-    local tag out=target/release-out files=() f
+    local tag out="${MIDGARD_RELEASE_OUT:-target/release-out}" files=() f
     tag="${1:-${MIDGARD_PUBLISH_TAG:-$(ci_tag)}}"
     [[ "$tag" =~ ^v[0-9A-Za-z.+-]+$ ]] || [ -z "$tag" ] || {
         ci_error "release-publish: $tag is not a release tag"
@@ -588,10 +783,8 @@ job_release_publish() {
         ci_error "release-publish: no tag to publish as"
         exit 1
     }
-    [ -s "$out/release-manifest.txt" ] || {
-        ci_error "release-publish: $out holds no completed release"
-        exit 1
-    }
+    [ -s "$out/release-manifest.txt" ] || fetch_tag_release "$tag" "$out"
+    check_release "$out" "$tag"
     while IFS= read -r f; do files+=("$f"); done < <(
         find "$out" -maxdepth 2 -type f \
             \( -name '*.sig' -o -name '*.att' -o -name '*.sbom.cdx.json' -o -name '*.repro.json' \
@@ -627,10 +820,63 @@ job_release_publish() {
             echo "release-publish: ${#files[@]} file(s) are in the package registry as midgard/${tag#v}; no release entry was created"
             ;;
         *)
-            ci_error "release-publish: only runs in a pipeline; ${#files[@]} file(s) are ready in $out"
-            exit 1
+            # No forge: the same files, in a directory of their own with a checksum list,
+            # ready to carry to the enclosure or to put wherever releases are kept. Nothing
+            # here needs a forge, and an existing release is never written over.
+            # [VLD-ANB-MIDGARD-0035]
+            local dest="${MIDGARD_RELEASE_DIR:-target/release-publish}/$tag"
+            [ ! -e "$dest" ] || {
+                ci_error "release-publish: $dest already exists; a published release is never replaced"
+                exit 1
+            }
+            local staging="$dest.partial"
+            rm -rf "$staging"
+            mkdir -p "$staging"
+            for f in "${files[@]}"; do
+                [ ! -e "$staging/$(basename "$f")" ] || {
+                    ci_error "release-publish: two files are named $(basename "$f")"
+                    rm -rf "$staging"
+                    exit 1
+                }
+                cp -p "$f" "$staging/"
+            done
+            (cd "$staging" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort |
+                xargs sha256sum > SHA256SUMS)
+            mv "$staging" "$dest"
+            echo "release-publish: ${#files[@]} file(s) and SHA256SUMS are in $dest"
             ;;
     esac
+}
+
+# The whole release, in the order a forge's release pipeline runs it, on this machine
+# and with no forge: the signed tag, the preflight, the gate record, the numbers, the
+# JavaScript build, the gate and admission, the images, the air-gap bundle, and a local
+# publish. Each step stops the rest when it fails. The signing runner's settings are
+# the same as a pipeline's (docs/ops/PKI.md, "Releasing without a forge").
+# [VLD-ANB-MIDGARD-0035]
+job_release_offline() {
+    local tag
+    tag="$(release_tag_here "${1:-}")"
+    [ -n "$tag" ] || {
+        ci_error "release-offline: name the tag, or check out the commit it is on (make it with tools/ci/tag-release.sh)"
+        exit 1
+    }
+    [ "$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}" || true)" = "$(git rev-parse HEAD)" ] || {
+        ci_error "release-offline: check out $tag first; a release is built from exactly the commit its tag names"
+        exit 1
+    }
+    local step
+    for step in "release-tag $tag" release-preflight "gate-record --release" numbers js-build \
+        "release $tag" release-images release-bundle "release-publish $tag"; do
+        ci_group "release-offline: $step"
+        # shellcheck disable=SC2086 # a step and its arguments, split on purpose
+        bash tools/ci/run.sh $step || {
+            ci_error "release-offline: $step failed; the release stops here"
+            exit 1
+        }
+        ci_endgroup
+    done
+    echo "release-offline: $tag is released, with no forge involved"
 }
 
 # Build one shell and audit it on this runner, writing the record the release gate
