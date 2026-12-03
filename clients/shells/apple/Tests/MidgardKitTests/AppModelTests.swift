@@ -527,6 +527,16 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(again.userData.notice?.ok ?? false, again.userData.notice?.text ?? "")
         XCTAssertFalse(FileManager.default.fileExists(atPath: sealed.path))
         XCTAssertNil(again.userData.summary?.ontologyName)
+
+        // The copy from before the removal, put back: a rollback, refused and deleted,
+        // and nothing comes back (review of #104).
+        try bytes.write(to: sealed)
+        await again.lock()
+        let third = try await signedIn("a.holt", env: env)
+        for _ in 0..<20 where FileManager.default.fileExists(atPath: sealed.path) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sealed.path), "the stale copy is deleted")
+        XCTAssertNotEqual(third.userData.summary?.objects, 7, "removed data does not come back")
+        XCTAssertNil(third.userData.summary?.ontologyName)
     }
 
 }
@@ -596,11 +606,13 @@ final class DroppingPendingClient: MidgardClientProtocol {
     func switchPersona(personaId: String) throws -> SessionInfo { try inner.switchPersona(personaId: personaId) }
     func syncNow() throws -> SyncReport { try inner.syncNow() }
     func unlock(keys: SealedKeys, personaId: String) throws -> SessionInfo { try inner.unlock(keys: keys, personaId: personaId) }
-    func importData(ontology: NamedFile?, files: [NamedFile]) throws -> ImportOutcome {
-        try inner.importData(ontology: ontology, files: files)
+    func importData(ontology: NamedFile?, files: [NamedFile], minGeneration: UInt64) throws -> ImportOutcome {
+        try inner.importData(ontology: ontology, files: files, minGeneration: minGeneration)
     }
     func removeImportedData() throws -> String { try inner.removeImportedData() }
-    func restoreUserData(sealed: Data) throws -> UserDataSummary { try inner.restoreUserData(sealed: sealed) }
+    func restoreUserData(sealed: Data, minGeneration: UInt64) throws -> UserDataSummary {
+        try inner.restoreUserData(sealed: sealed, minGeneration: minGeneration)
+    }
     func setUserFeeds(feeds: [UserFeed]) throws { try inner.setUserFeeds(feeds: feeds) }
     func userDataSummary() -> UserDataSummary { inner.userDataSummary() }
 }

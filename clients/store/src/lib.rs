@@ -67,8 +67,9 @@ pub struct LocalStore<R: TrustRoot + Keystore> {
 pub const CACHE_MAGIC: &[u8; 8] = b"MGCACHE2";
 /// AAD binding the outer seal to its purpose; the scope is appended.
 const CACHE_FILE_AAD: &[u8] = b"midgard-client/cache-file/v2";
-/// AAD of a device-wide sealed blob; the purpose is appended.
-const DEVICE_BLOB_AAD: &[u8] = b"midgard-client/device-blob/v1/";
+/// AAD of a device-wide sealed blob; the purpose is appended. v2 carries a generation
+/// (a v1 blob, which has none, does not open).
+const DEVICE_BLOB_AAD: &[u8] = b"midgard-client/device-blob/v2/";
 
 fn device_blob_aad(purpose: &str) -> Vec<u8> {
     let mut aad = DEVICE_BLOB_AAD.to_vec();
@@ -242,16 +243,20 @@ impl<R: TrustRoot + Keystore> LocalStore<R> {
 
     /// Seal `bytes` under the device root for `purpose`, for the whole device rather
     /// than this store's scope: the user's own imported data, which every persona of
-    /// the device reads through its own clearance. Zero-padded to a power-of-two
-    /// bucket of at least [`CACHE_PAD_MIN`] bytes, as a cache file is, so the length
-    /// says little. `[AC-C-2]`
+    /// the device reads through its own clearance. `generation` is sealed with it, so a
+    /// copy older than the newest the shell has kept is refused on opening
+    /// ([`open_device_blob`](Self::open_device_blob)), as a cache file's is. Zero-padded
+    /// to a power-of-two bucket of at least [`CACHE_PAD_MIN`] bytes, as a cache file
+    /// is, so the length says little. `[AC-C-2]`
     pub fn seal_device_blob(
         &self,
         purpose: &str,
+        generation: u64,
         bytes: &[u8],
         rng: &mut dyn Rng,
     ) -> Result<Vec<u8>, StoreError> {
-        let mut inner = (bytes.len() as u64).to_le_bytes().to_vec();
+        let mut inner = generation.to_le_bytes().to_vec();
+        inner.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
         inner.extend_from_slice(bytes);
         let bucket = inner.len().next_power_of_two().max(CACHE_PAD_MIN);
         inner.resize(bucket, 0);
@@ -262,26 +267,43 @@ impl<R: TrustRoot + Keystore> LocalStore<R> {
     }
 
     /// Open what [`seal_device_blob`](Self::seal_device_blob) sealed for `purpose`
-    /// under this device root; anything else (another root or purpose, a changed
-    /// byte, non-zero padding) is refused.
-    pub fn open_device_blob(&self, purpose: &str, file: &[u8]) -> Result<Vec<u8>, StoreError> {
+    /// under this device root, with its generation. Anything else (another root or
+    /// purpose, a changed byte, a length past the end, non-zero padding) is refused, and
+    /// so is a copy whose generation is below `min_generation` ([`StoreError::Stale`]:
+    /// a rollback, such as a copy put back after the data was removed).
+    pub fn open_device_blob(
+        &self,
+        purpose: &str,
+        min_generation: u64,
+        file: &[u8],
+    ) -> Result<(u64, Vec<u8>), StoreError> {
         let outer = SealedBlob::decode(file)?;
         let inner = self.kms.unseal(&device_blob_aad(purpose), &outer)?;
         let bad = |d: &str| StoreError::Malformed(d.to_string());
-        let len = inner
-            .get(..8)
-            .and_then(|b| <[u8; 8]>::try_from(b).ok())
-            .map(u64::from_le_bytes)
-            .ok_or_else(|| bad("truncated"))?;
+        let word = |at: usize| {
+            inner
+                .get(at..at + 8)
+                .and_then(|b| <[u8; 8]>::try_from(b).ok())
+                .map(u64::from_le_bytes)
+                .ok_or_else(|| bad("truncated"))
+        };
+        let generation = word(0)?;
+        let len = word(8)?;
         let end = usize::try_from(len)
             .ok()
-            .and_then(|l| l.checked_add(8))
+            .and_then(|l| l.checked_add(16))
             .filter(|e| *e <= inner.len())
             .ok_or_else(|| bad("length"))?;
         if inner[end..].iter().any(|b| *b != 0) {
             return Err(bad("padding is not zero"));
         }
-        Ok(inner[8..end].to_vec())
+        if generation < min_generation {
+            return Err(StoreError::Stale {
+                found: generation,
+                min: min_generation,
+            });
+        }
+        Ok((generation, inner[16..end].to_vec()))
     }
 
     /// Load an exported cache, replacing what is cached. All or nothing: a file that
@@ -509,6 +531,137 @@ mod tests {
             s.kms.unseal(&aad, &blob).is_err(),
             "tamper must fail closed"
         );
+    }
+
+    /// A device blob that opens under this root for `purpose`, holding `inner` as is.
+    fn device_blob_holding(
+        s: &LocalStore<SoftwareKeystore>,
+        purpose: &str,
+        inner: &[u8],
+    ) -> Vec<u8> {
+        s.kms
+            .seal(&device_blob_aad(purpose), inner, &mut SeedRng(6))
+            .unwrap()
+            .encode()
+    }
+
+    /// Device blob contents: `generation | length | bytes | pad`.
+    fn device_inner(generation: u64, len: u64, bytes: &[u8], pad: &[u8]) -> Vec<u8> {
+        let mut v = generation.to_le_bytes().to_vec();
+        v.extend_from_slice(&len.to_le_bytes());
+        v.extend_from_slice(bytes);
+        v.extend_from_slice(pad);
+        v
+    }
+
+    /// The device blob round-trips with its generation, padded to a bucket, and holds
+    /// no plaintext. `[AC-C-2]`
+    #[test]
+    fn a_device_blob_round_trips_with_its_generation() {
+        let s = store(1, unclassified());
+        let file = s
+            .seal_device_blob("user-data", 7, b"the user's own rows", &mut SeedRng(2))
+            .unwrap();
+        assert_eq!(
+            s.open_device_blob("user-data", 7, &file).unwrap(),
+            (7, b"the user's own rows".to_vec())
+        );
+        assert_eq!(s.open_device_blob("user-data", 0, &file).unwrap().0, 7);
+        assert!(!file.windows(9).any(|w| w == b"user's ow"));
+        let empty = s
+            .seal_device_blob("user-data", 1, b"", &mut SeedRng(3))
+            .unwrap();
+        assert_eq!(
+            s.open_device_blob("user-data", 1, &empty).unwrap(),
+            (1, Vec::new())
+        );
+    }
+
+    /// A copy older than the generation kept is a rollback: refused as Stale, as an old
+    /// cache file is (review of #104: removed data put back must not come back).
+    #[test]
+    fn an_older_device_blob_is_refused_as_a_rollback() {
+        let s = store(1, unclassified());
+        let old = s
+            .seal_device_blob("user-data", 3, b"rows", &mut SeedRng(2))
+            .unwrap();
+        assert!(matches!(
+            s.open_device_blob("user-data", 4, &old),
+            Err(StoreError::Stale { found: 3, min: 4 })
+        ));
+    }
+
+    /// Another purpose, another device root, any flipped byte or a truncation: refused.
+    #[test]
+    fn a_device_blob_opens_only_for_its_purpose_root_and_bytes() {
+        let s = store(1, unclassified());
+        let file = s
+            .seal_device_blob("user-data", 1, b"rows", &mut SeedRng(2))
+            .unwrap();
+        assert!(s.open_device_blob("feeds", 0, &file).is_err());
+        assert!(store(2, unclassified())
+            .open_device_blob("user-data", 0, &file)
+            .is_err());
+        // The header, then a spread through the body and the last bytes (each unseal is
+        // slow in a debug build, so not every byte).
+        let n = file.len();
+        let spots: Vec<usize> = (0..48)
+            .chain((48..n).step_by(211))
+            .chain(n - 16..n)
+            .collect();
+        for &i in &spots {
+            let mut t = file.clone();
+            t[i] ^= 0x01;
+            assert!(s.open_device_blob("user-data", 0, &t).is_err(), "byte {i}");
+        }
+        for &cut in &spots {
+            assert!(
+                s.open_device_blob("user-data", 0, &file[..cut]).is_err(),
+                "length {cut}"
+            );
+        }
+    }
+
+    /// Contents that open but do not parse: a length past the end (including one that
+    /// would overflow), non-zero padding, a header cut short.
+    #[test]
+    fn malformed_device_blob_contents_are_refused() {
+        let s = store(1, unclassified());
+        let p = "user-data";
+        let ok = device_blob_holding(&s, p, &device_inner(1, 4, b"rows", &[0; 12]));
+        assert_eq!(
+            s.open_device_blob(p, 0, &ok).unwrap(),
+            (1, b"rows".to_vec())
+        );
+        for (inner, why) in [
+            (
+                device_inner(1, 17, b"rows", &[0; 12]),
+                "length past the end",
+            ),
+            (
+                device_inner(1, u64::MAX, b"rows", &[0; 12]),
+                "length that overflows",
+            ),
+            (
+                device_inner(1, u64::MAX - 15, b"rows", &[0; 12]),
+                "length that overflows at +16",
+            ),
+            (
+                device_inner(1, 4, b"rows", &[0, 0, 1, 0]),
+                "padding not zero",
+            ),
+            (1u64.to_le_bytes()[..].to_vec(), "no length"),
+            (vec![0; 5], "no generation"),
+        ] {
+            let file = device_blob_holding(&s, p, &inner);
+            assert!(
+                matches!(
+                    s.open_device_blob(p, 0, &file),
+                    Err(StoreError::Malformed(_))
+                ),
+                "{why}"
+            );
+        }
     }
 
     /// A file that opens under this root and scope, holding `inner`.

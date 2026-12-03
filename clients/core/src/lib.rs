@@ -217,19 +217,29 @@ impl<K: Keystore + TrustRoot> ClientCore<K> {
         self.replica.merge_all(ops.iter());
     }
 
-    /// Seal `bytes` for the whole device under its root (the user's own data).
+    /// Seal `bytes` for the whole device under its root (the user's own data), with
+    /// its `generation`.
     pub fn seal_device_blob(
         &self,
         purpose: &str,
+        generation: u64,
         bytes: &[u8],
         rng: &mut dyn Rng,
     ) -> Result<Vec<u8>, CoreError> {
-        Ok(self.store.seal_device_blob(purpose, bytes, rng)?)
+        Ok(self
+            .store
+            .seal_device_blob(purpose, generation, bytes, rng)?)
     }
 
-    /// Open a blob [`seal_device_blob`](Self::seal_device_blob) sealed.
-    pub fn open_device_blob(&self, purpose: &str, file: &[u8]) -> Result<Vec<u8>, CoreError> {
-        Ok(self.store.open_device_blob(purpose, file)?)
+    /// Open a blob [`seal_device_blob`](Self::seal_device_blob) sealed, with its
+    /// generation; one below `min_generation` is a rollback ([`CoreError::Stale`]).
+    pub fn open_device_blob(
+        &self,
+        purpose: &str,
+        min_generation: u64,
+        file: &[u8],
+    ) -> Result<(u64, Vec<u8>), CoreError> {
+        Ok(self.store.open_device_blob(purpose, min_generation, file)?)
     }
 
     /// The object ids the session clearance may render.

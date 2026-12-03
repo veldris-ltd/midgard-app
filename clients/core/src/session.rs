@@ -615,14 +615,28 @@ impl<K: Keystore + TrustRoot, S: DataSource> Session<K, S> {
         &mut self.source
     }
 
-    /// Seal `bytes` for the whole device under its root, for `purpose`.
-    pub fn seal_device_blob(&self, purpose: &str, bytes: &[u8]) -> Result<Vec<u8>, SessionError> {
-        Ok(self.core.seal_device_blob(purpose, bytes, &mut OsRng)?)
+    /// Seal `bytes` for the whole device under its root, for `purpose`, with its
+    /// `generation`.
+    pub fn seal_device_blob(
+        &self,
+        purpose: &str,
+        generation: u64,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, SessionError> {
+        Ok(self
+            .core
+            .seal_device_blob(purpose, generation, bytes, &mut OsRng)?)
     }
 
-    /// Open a blob sealed by [`seal_device_blob`](Self::seal_device_blob).
-    pub fn open_device_blob(&self, purpose: &str, file: &[u8]) -> Result<Vec<u8>, SessionError> {
-        Ok(self.core.open_device_blob(purpose, file)?)
+    /// Open a blob sealed by [`seal_device_blob`](Self::seal_device_blob), with its
+    /// generation; one below `min_generation` is a rollback.
+    pub fn open_device_blob(
+        &self,
+        purpose: &str,
+        min_generation: u64,
+        file: &[u8],
+    ) -> Result<(u64, Vec<u8>), SessionError> {
+        Ok(self.core.open_device_blob(purpose, min_generation, file)?)
     }
 
     /// The device-audit key id (a digest of its verifying key).

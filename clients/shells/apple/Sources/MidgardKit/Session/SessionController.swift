@@ -149,30 +149,38 @@ public final class SessionController {
     /// device: every persona reads them through its own clearance).
     var userDataURL: URL { store.directory.appendingPathComponent("user-data.sealed") }
 
-    /// Import files (checked and audited in the core), then keep the sealed copy.
+    /// Import files (checked and audited in the core), then keep the sealed copy, then
+    /// (only after the file is in place) its generation, as for a persona's state file.
     public func importData(ontology: NamedFile?, files: [NamedFile]) throws -> ImportOutcome {
-        let outcome = try client.importData(ontology: ontology, files: files)
+        let kept = try store.userDataGeneration()
+        let outcome = try client.importData(ontology: ontology, files: files, minGeneration: kept)
         try AtomicFile.write(outcome.sealed, to: userDataURL)
+        try store.keepUserDataGeneration(outcome.generation)
         try persist()
         return outcome
     }
 
-    /// Install the sealed copy after a sign-in; one that does not open or check is
-    /// deleted. Nothing imported: an empty summary.
+    /// Install the sealed copy after a sign-in; one that does not open or check, or is
+    /// older than the generation kept (a rollback), is deleted. Nothing imported: an
+    /// empty summary. An unreadable kept generation installs nothing.
     public func restoreUserData() throws -> UserDataSummary {
         guard FileManager.default.fileExists(atPath: userDataURL.path) else { return client.userDataSummary() }
+        let kept = try store.userDataGeneration()
         let sealed = try Data(contentsOf: userDataURL)
         do {
-            return try client.restoreUserData(sealed: sealed)
+            return try client.restoreUserData(sealed: sealed, minGeneration: kept)
         } catch {
             try? AtomicFile.remove(userDataURL)
             throw error
         }
     }
 
-    /// Take the imported data out (audited in the core) and delete the sealed copy.
+    /// Take the imported data out (audited in the core), raise the kept generation past
+    /// the sealed copy's, then delete the copy: one kept from before and put back is
+    /// refused as a rollback (review of #104), with or without the delete.
     public func removeImportedData() throws -> String {
         let audit = try client.removeImportedData()
+        try store.keepUserDataGeneration(try store.userDataGeneration() + 1)
         try? AtomicFile.remove(userDataURL)
         try persist()
         return audit

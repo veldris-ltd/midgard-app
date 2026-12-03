@@ -12,6 +12,9 @@ import MidgardCore
 ///   keychain item whose account is the same HMAC. Never one device-wide value: a
 ///   shared value would turn persona A's file into a "rollback" after persona B
 ///   exported a newer one.
+/// - `user-data.sealed`, the user's imported data for the whole device, and its newest
+///   generation in a keychain item of its own (`userDataGenerationService`), raised
+///   when the data is removed, so a copy put back afterwards is refused.
 ///
 /// The device-local key is 32 random bytes made on first use and kept only in the
 /// keychain. Order on every save: write the file atomically, then (only after the
@@ -20,6 +23,8 @@ import MidgardCore
 public final class PersonaStateStore {
     public static let deviceKeyService = "io.veldris.midgard.state-names"
     public static let generationService = "io.veldris.midgard.state-generation"
+    public static let userDataGenerationService = "io.veldris.midgard.user-data-generation"
+    static let userDataAccount = "user-data"
     static let deviceKeyAccount = "state-names"
     static let rootFile = "root.sealed"
     static let deviceAuditFile = "device-audit.sealed"
@@ -97,6 +102,21 @@ public final class PersonaStateStore {
         try AtomicFile.write(keys.deviceAudit, to: directory.appendingPathComponent(Self.deviceAuditFile))
     }
 
+    /// The user-data generation kept (0 if none): `restoreUserData`'s minimum, and one
+    /// below the next import's.
+    public func userDataGeneration() throws -> UInt64 {
+        guard let raw = try secrets.read(service: Self.userDataGenerationService, account: Self.userDataAccount),
+              raw.count == 8 else { return 0 }
+        return raw.reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+    }
+
+    /// Keep `generation` as the user-data generation; never lowered.
+    public func keepUserDataGeneration(_ generation: UInt64) throws {
+        let value = max(try userDataGeneration(), generation)
+        let bytes = (0..<8).reversed().map { UInt8(truncatingIfNeeded: value >> (UInt64($0) * 8)) }
+        try secrets.write(Data(bytes), service: Self.userDataGenerationService, account: Self.userDataAccount)
+    }
+
     public func loadKeys() throws -> SealedKeys? {
         let root = directory.appendingPathComponent(Self.rootFile)
         let audit = directory.appendingPathComponent(Self.deviceAuditFile)
@@ -111,6 +131,7 @@ public final class PersonaStateStore {
             try AtomicFile.remove(directory.appendingPathComponent(name))
         }
         try secrets.deleteAll(service: Self.generationService)
+        try secrets.deleteAll(service: Self.userDataGenerationService)
         try secrets.deleteAll(service: Self.deviceKeyService)
     }
 }

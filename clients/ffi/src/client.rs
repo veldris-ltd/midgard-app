@@ -395,6 +395,9 @@ pub struct ImportOutcome {
     pub sealed: Vec<u8>,
     /// The audit row id.
     pub audit_id: String,
+    /// The generation sealed in `sealed`: keep it (in the keychain) once the file is
+    /// written, as the minimum for [`restore_user_data`](MidgardClient::restore_user_data).
+    pub generation: u64,
 }
 
 /// A feed the user added, as Heimdall's feeds list it.
@@ -1074,11 +1077,17 @@ impl MidgardClient {
     /// `mg-admin import` checks them, all or nothing, then installed by the audited
     /// action `midgard.importData`. Online only: the import is recorded as it is made.
     /// A refusal names the file and line at fault and changes nothing.
+    /// `min_generation` is the user-data generation the shell has kept; the sealed copy
+    /// is numbered one above it.
     pub fn import_data(
         &self,
         ontology: Option<NamedFile>,
         files: Vec<NamedFile>,
+        min_generation: u64,
     ) -> Result<ImportOutcome, ClientError> {
+        let generation = min_generation
+            .checked_add(1)
+            .ok_or_else(|| refused("the imported data's generation is exhausted"))?;
         self.with_open(|o| {
             let Source::Sample(sample) = o.session.source() else {
                 return Err(refused("your own data is imported over the sample data only"));
@@ -1099,7 +1108,7 @@ impl MidgardClient {
             let names = names.join(", ");
             let sealed = o
                 .session
-                .seal_device_blob(USER_DATA_PURPOSE, &checked.persisted())?;
+                .seal_device_blob(USER_DATA_PURPOSE, generation, &checked.persisted())?;
             let digest = match o.session.source_mut() {
                 Source::Sample(s) => s.stage_user_data(checked),
                 _ => unreachable!("checked above"),
@@ -1116,12 +1125,14 @@ impl MidgardClient {
                 summary: summary_of(sample.user_data()),
                 sealed,
                 audit_id,
+                generation,
             })
         })
     }
 
-    /// Take the imported data out (audited, `midgard.removeImportedData`). Delete the
-    /// sealed copy afterwards.
+    /// Take the imported data out (audited, `midgard.removeImportedData`). Afterwards
+    /// raise the kept user-data generation by one, then delete the sealed copy: a copy
+    /// kept from before and put back is then refused as a rollback.
     pub fn remove_imported_data(&self) -> Result<String, ClientError> {
         self.with_open(|o| {
             if !matches!(o.session.source(), Source::Sample(_)) {
@@ -1138,10 +1149,18 @@ impl MidgardClient {
 
     /// Install the imported data from its sealed copy on this device (after an
     /// unlock), checking everything again. No new audit row: it was audited when it
-    /// was imported. A copy that does not open or check is refused: delete it.
-    pub fn restore_user_data(&self, sealed: Vec<u8>) -> Result<UserDataSummary, ClientError> {
+    /// was imported. `min_generation` is the user-data generation the shell has kept:
+    /// an older copy is a rollback (`Stale`), such as one put back after the data was
+    /// removed. A copy that does not open, check or is stale is refused: delete it.
+    pub fn restore_user_data(
+        &self,
+        sealed: Vec<u8>,
+        min_generation: u64,
+    ) -> Result<UserDataSummary, ClientError> {
         self.with_open(|o| {
-            let bytes = o.session.open_device_blob(USER_DATA_PURPOSE, &sealed)?;
+            let (_, bytes) =
+                o.session
+                    .open_device_blob(USER_DATA_PURPOSE, min_generation, &sealed)?;
             let Source::Sample(sample) = o.session.source_mut() else {
                 return Err(refused(
                     "your own data is imported over the sample data only",
