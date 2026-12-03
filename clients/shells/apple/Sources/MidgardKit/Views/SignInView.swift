@@ -124,10 +124,9 @@ public struct SignInView: View {
         .mgScrollBounceBasedOnSize()
         .tint(MGStyle.accent)
         .onAppear {
-            // The last server that signed in; else the app's default server
-            // (`MidgardDefaultServer` in its Info.plist), pre-filled.
+            // The last server that signed in, pre-filled; a fresh install starts empty
+            // (no built-in server: an address the app suggests must be one Veldris owns).
             if address.isEmpty { address = data.rememberedAddress }
-            if address.isEmpty { address = Bundle.main.object(forInfoDictionaryKey: "MidgardDefaultServer") as? String ?? "" }
             if username.isEmpty { username = data.rememberedUsername }
         }
     }

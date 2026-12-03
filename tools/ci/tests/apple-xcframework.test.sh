@@ -24,7 +24,7 @@ check "cargo is offline and locked" "! grep -E '^[^#]*cargo (build|run)' $f | gr
 check "builds only the ffi library" "grep -E '^[^#]*cargo build' $f | grep -q -- '-p midgard-client-ffi --lib'"
 check "outputs under clients-*" "grep -q 'midgard-build/clients-' $f"
 check "stops on the first failing step" "grep -qx 'set -euo pipefail' $f"
-check "sets the deployment targets" "grep -q 'MACOSX_DEPLOYMENT_TARGET=14.0' $f && grep -q 'IPHONEOS_DEPLOYMENT_TARGET=17.0' $f"
+check "sets the deployment targets" "grep -q 'MACOSX_DEPLOYMENT_TARGET=14.0' $f && grep -q 'IPHONEOS_DEPLOYMENT_TARGET=16.4' $f"
 check "verifies its output" "grep -q 'verify-xcframework.sh' $f"
 for s in $f $c $v $k $y $b; do
     check "$s: no bash-4 builtins" "[ -f $s ] && ! grep -Eq 'mapfile|readarray|declare -A|\\\$\\{[A-Za-z_]+,,\\}' $s"

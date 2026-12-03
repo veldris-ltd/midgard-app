@@ -26,8 +26,6 @@
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>MidgardDataSource</key>
 	<string>sample</string>
-	<key>MidgardDefaultServer</key>
-	<string>https://destination-scheme-whereas-throws.trycloudflare.com</string>
 	<key>MidgardEdition</key>
 	<string>maps</string>
 	<key>NSAppTransportSecurity</key>

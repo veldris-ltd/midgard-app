@@ -87,7 +87,12 @@ inputs=(
     crypto/pqc-agility
     mimir/prompts
     services/kms
+    services/fabric
+    services/governance
+    services/ontology-import
     clients/demo/trust
+    clients/demo/sample
+    clients/demo/golden
     clients/shells/apple/tools/build-xcframework.sh
     clients/shells/apple/tools/verify-xcframework.sh
 )
