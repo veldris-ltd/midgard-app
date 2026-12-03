@@ -6,14 +6,20 @@
 # The release tag is v<release>, or MIDGARD_SAMPLE_TAG. With it, $root is a scratch
 # directory under $1 holding this tree's tools and inputs (committed or not) with the
 # tag's sdk/ts/src and the tag's copy of the web screen Mimir's studio exchange was
-# copied from (clients/demo/studio.json). Without it (a shallow clone), $root is the
-# tree with a warning, unless MIDGARD_REQUIRE_TAG=1 (CI), where it fails.
+# copied from (clients/demo/studio.json). A checkout without the tag (a shallow CI
+# checkout, which fetches no tags) fetches that one tag from origin first, at depth 1;
+# if it still is not here, $root is the tree with a warning, unless
+# MIDGARD_REQUIRE_TAG=1 (CI), where it fails.
 #
 # Needs $release, and the repository root as the working directory.
 release_mocks() {
     local scratch="$1" studio_src p
     tag="${MIDGARD_SAMPLE_TAG:-v$release}"
     root="."
+    if ! git rev-parse -q --verify "$tag^{commit}" >/dev/null && [ -z "${MIDGARD_SAMPLE_TAG:-}" ]; then
+        GIT_TERMINAL_PROMPT=0 git fetch --quiet --depth=1 --no-tags origin "+refs/tags/$tag:refs/tags/$tag" 2>/dev/null ||
+            echo "release-mocks: could not fetch $tag from origin" >&2
+    fi
     if git rev-parse -q --verify "$tag^{commit}" >/dev/null; then
         studio_src="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).source.path)' clients/demo/studio.json)"
         root="$scratch/root"
