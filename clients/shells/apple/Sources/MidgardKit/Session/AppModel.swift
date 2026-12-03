@@ -211,9 +211,17 @@ public final class AppModel: ObservableObject {
         Task { await userData.restore() }
     }
 
+    /// Lock the app (the button, or the idle timer). Signed in to a server, the server
+    /// session ends too: the bearer token is revoked and dropped, and the locked screen
+    /// is the sign-in screen, so unlocking with Face ID or the passcode never resumes a
+    /// server session, as a refused unlock on the sign-in screen does not (review of #104).
     public func lock() async {
         idle.stop()
         guard gateway != nil else { return }
+        if userData.live != nil {
+            await userData.disconnect()
+            lastPersona = nil
+        }
         _ = await call { try $0.lock() }
         chips = nil
         phase = .locked

@@ -438,6 +438,49 @@ final class AppModelTests: XCTestCase {
         XCTAssertNotNil(try PersonaStateStore(directory: dir, secrets: secrets).load(persona: "k.rao"))
     }
 
+    /// Locking while signed in to a server ends the server session (review of #104): the
+    /// token is revoked at the gateway and dropped, and the locked screen is the sign-in
+    /// screen, so Face ID or the passcode cannot resume it. Without a server, locking
+    /// keeps the persona for the device unlock, as before.
+    func testLockingEndsTheServerSession() async throws {
+        let token = UUID().uuidString
+        let password = UUID().uuidString
+        let s = try LoopbackStub { req in
+            let json = { (t: String) in (200, ["Content-Type": "application/json"], Data(t.utf8)) }
+            switch (req.method, req.path) {
+            case ("POST", "/api/v1/login"):
+                let body = (try? JSONSerialization.jsonObject(with: req.body) as? [String: String]) ?? [:]
+                guard body["password"] == password else { return (401, [:], Data(#"{"error":"invalid credentials"}"#.utf8)) }
+                return json(#"{"token":"\#(token)","expiresAt":9999999999}"#)
+            case ("GET", "/api/v1/whoami"):
+                return json(#"{"subject":"sam","roles":["operator"],"clearance":"internal","compartments":[],"purpose":"operations","expiresAt":1}"#)
+            case ("POST", "/api/v1/logout"):
+                return json("{}")
+            default:
+                return (404, [:], Data())
+            }
+        }
+        defer {
+            UserDefaults.standard.removeObject(forKey: UserDataModel.rememberedAddressKey)
+            UserDefaults.standard.removeObject(forKey: UserDataModel.rememberedUsernameKey)
+        }
+        let model = try await signedIn()
+        await model.userData.connect(address: "http://127.0.0.1:\(s.port)", username: "sam", password: password, code: "")
+        XCTAssertNotNil(model.userData.live)
+
+        await model.lock()
+        XCTAssertEqual(model.phase, .locked)
+        XCTAssertNil(model.userData.live, "the token is dropped")
+        XCTAssertNil(model.lastPersona, "the locked screen is the sign-in screen, not the device unlock")
+        let logout = try XCTUnwrap(s.requests.first { $0.path == "/api/v1/logout" }, "the token is revoked at the gateway")
+        XCTAssertEqual(logout.headers["authorization"], "Bearer \(token)")
+
+        // Without a server: the persona stays, for Face ID or the passcode.
+        let local = try await signedIn()
+        await local.lock()
+        XCTAssertEqual(local.lastPersona?.id, "k.rao")
+    }
+
     /// Your Data: the guide's example imported over the sample data (checked and audited
     /// in the core), kept sealed and installed again at the next sign-in; a bad line
     /// refused with the file and line named, changing nothing; then removed.
