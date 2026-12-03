@@ -1012,7 +1012,7 @@ One shared client core in Rust: sealed local edits, clearance checks, and confli
 - Criteria: AC-C-6, AC-C-10
 - Source:
   - [`clients/core/src/lib.rs:53`](../../clients/core/src/lib.rs)
-  - [`clients/core/src/session.rs:1138:pub fn export_state`](../../clients/core/src/session.rs)
+  - [`clients/core/src/session.rs:1152:pub fn export_state`](../../clients/core/src/session.rs)
   - [`clients/core/src/device_audit.rs:135:pub struct DeviceAuditKey`](../../clients/core/src/device_audit.rs)
   - [`tools/ci/no-test-backend.sh:51:demo-unpinned`](../../tools/ci/no-test-backend.sh)
 - Tests:

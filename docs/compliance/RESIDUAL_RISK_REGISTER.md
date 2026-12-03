@@ -119,6 +119,7 @@ core as a library and have not run on any device. The statuses describe that lib
 | Binding-layer complexity | Med | **ACCEPTED** | Compensating: one shared core (KDD-1) with an FFI-shaped, opaque-blob surface (RT-58) so shells never touch merge internals. Residual: no UniFFI or wasm-bindgen bindings exist (RF-CL-1). |
 | Store policy divergence | Med | **ACCEPTED** | External, per-platform store policy. |
 | On-device model footprint | Med | **ACCEPTED** | Compensating: tiered inference (on-device / remote / hybrid) with a real PQ-mTLS remote bridge (RT-57). Residual: the on-device tier is implemented only by a mock (RF-CL-9); deployment sizing. |
+| Data key copies across the binding | Low | **ACCEPTED** | The device's data key crosses the UniFFI binding twice: to the platform key root at enrolment (sealed by the Secure Enclave or the keychain) and back at each unlock. The binding serialises it through buffers it frees without wiping, so a copy can stay in freed heap memory until reused. Compensating: on the Rust side the key lives only in mlocked `SecretBytes`, zeroised on drop, and the unsealed key moves into it without a copy; the Swift side wipes its own copy after sealing; reading freed heap needs code running in the app's process, which is outside the trust boundary (as for a rooted device). Residual: the binding's two buffers (`clients/ffi/src/key_root.rs`). |
 | Keystore guarantee variance | Med | **ACCEPTED** | Compensating: the `SecurityFloor` abstraction + `min_floor` fail-closed normalise across platforms. |
 
 ## SAD_07: Admin
@@ -145,9 +146,9 @@ exercised by tests, and the Admin console renders fixtures (RF-AD-1).
 |--------|------|
 | MITIGATED | 22 |
 | PARTIAL | 19 |
-| ACCEPTED | 21 |
+| ACCEPTED | 22 |
 | OPEN | 2 |
-| **Total** | **64** |
+| **Total** | **65** |
 
 ## Open items
 

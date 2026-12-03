@@ -684,6 +684,29 @@ fn persona_info(p: &Persona) -> PersonaInfo {
     }
 }
 
+/// The largest bundled dataset read (the release's is under 1 MiB): a larger file is
+/// refused before it is held in memory (review of #104).
+const MAX_DATASET_BYTES: u64 = 16 << 20;
+
+enum Capped {
+    TooLarge,
+    Io(std::io::Error),
+}
+
+/// A file's bytes, reading at most `cap` (one byte more is read to tell a file of
+/// exactly `cap` from a larger one).
+fn read_capped(path: &std::path::Path, cap: u64) -> Result<Vec<u8>, Capped> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(cap + 1).read_to_end(&mut out))
+        .map_err(Capped::Io)?;
+    if out.len() as u64 > cap {
+        return Err(Capped::TooLarge);
+    }
+    Ok(out)
+}
+
 /// The configured source. None: a fresh [`LocalSource`], with no file read. Sample:
 /// a fresh [`SampleSource`] over the data compiled into the core, no file read
 /// either. Bundled: read and verify the dataset against the anchors compiled into
@@ -696,14 +719,23 @@ fn load_source(config: &ClientConfig) -> Result<Source, ClientError> {
         SourceChoice::Sample => return Ok(Source::Sample(Box::new(SampleSource::new()?))),
         SourceChoice::Bundled { path } => path,
     };
-    let file = std::fs::read(path).map_err(|e| {
-        let name = std::path::Path::new(path).file_name().map_or_else(
+    let name = || {
+        std::path::Path::new(path).file_name().map_or_else(
             || "(no file name)".into(),
             |n| n.to_string_lossy().into_owned(),
-        );
-        ClientError::NotFound {
-            what: format!("dataset {name}: {}", e.kind()),
-        }
+        )
+    };
+    let file = read_capped(std::path::Path::new(path), MAX_DATASET_BYTES).map_err(|e| match e {
+        Capped::TooLarge => ClientError::Malformed {
+            detail: format!(
+                "dataset {}: larger than {} MiB",
+                name(),
+                MAX_DATASET_BYTES >> 20
+            ),
+        },
+        Capped::Io(e) => ClientError::NotFound {
+            what: format!("dataset {}: {}", name(), e.kind()),
+        },
     })?;
     Ok(Source::Demo(Box::new(DemoEnclosure::open_pinned(&file)?)))
 }
@@ -1246,6 +1278,30 @@ fn run_now(s: &mut Live, verb: &str, params: &[(String, String)]) -> Result<Stri
 
 #[cfg(test)]
 mod tests {
+    /// The bundled dataset is read only up to its cap (review of #104).
+    #[test]
+    fn a_dataset_past_the_cap_is_refused_unread() {
+        let dir = std::env::temp_dir().join(format!("mg-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = dir.join("at.mgdemo");
+        let over = dir.join("over.mgdemo");
+        std::fs::write(&at, vec![7u8; 1000]).unwrap();
+        std::fs::write(&over, vec![7u8; 1001]).unwrap();
+        assert_eq!(
+            super::read_capped(&at, 1000).ok().map(|v| v.len()),
+            Some(1000)
+        );
+        assert!(matches!(
+            super::read_capped(&over, 1000),
+            Err(super::Capped::TooLarge)
+        ));
+        assert!(matches!(
+            super::read_capped(&dir.join("none"), 1000),
+            Err(super::Capped::Io(_))
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     use super::*;
     use crate::key_root::KeyRootError;
     use attest::TrustAnchors;

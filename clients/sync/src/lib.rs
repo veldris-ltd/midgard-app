@@ -224,7 +224,10 @@ impl Replica {
     }
 
     fn local_edit(&mut self, object: ObjectId, field: Field, value: Option<Vec<u8>>) -> SyncOp {
-        self.lamport += 1;
+        // Saturating: a clock pushed to u64::MAX (by a remote op, a requeued one or a
+        // restored value) never panics; edits made there tie on the counter and are
+        // ordered by replica id (review of #104).
+        self.lamport = self.lamport.saturating_add(1);
         let op = SyncOp {
             object,
             field,
@@ -354,6 +357,26 @@ impl Replica {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A clock pushed to u64::MAX by observe, merge or requeue never panics on the
+    /// next edit (review of #104).
+    #[test]
+    fn a_clock_at_u64_max_saturates_instead_of_panicking() {
+        let mut r = Replica::new("a");
+        r.observe(u64::MAX);
+        assert_eq!(r.set("obj:1", "t", b"x".to_vec()).version.lamport, u64::MAX);
+
+        let mut far = Replica::new("z");
+        far.observe(u64::MAX - 1);
+        let op = far.set("obj:2", "t", b"y".to_vec());
+        assert_eq!(op.version.lamport, u64::MAX);
+        let mut m = Replica::new("b");
+        m.merge(&op);
+        assert_eq!(m.set("obj:2", "t", b"w".to_vec()).version.lamport, u64::MAX);
+        let mut q = Replica::new("c");
+        q.requeue(vec![op]);
+        assert_eq!(q.set("obj:3", "t", b"v".to_vec()).version.lamport, u64::MAX);
+    }
 
     #[test]
     fn local_edit_is_visible_and_queued() {

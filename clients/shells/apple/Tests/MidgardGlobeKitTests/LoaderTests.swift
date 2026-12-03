@@ -178,6 +178,30 @@ final class LoaderTests: XCTestCase {
         offline.destroy()
         device.destroy()
     }
+
+    /// A timed-out decode runs on but still counts: while the limit are running, the
+    /// next tile fails at once as out of time; once they end, decoding resumes (review
+    /// of #104).
+    func testTimedOutDecodesStillCountAgainstTheLimit() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let slow: TileDecoder = { _ in gate.wait(); return 1 }
+        let limit = TileLoader.running.limit
+        for _ in 0..<limit {
+            let r = await TileLoader.decode([1], slow, timeout: 0.05)
+            guard case .failure(.timeout) = r else { return XCTFail("not out of time: \(r)") }
+        }
+        XCTAssertEqual(TileLoader.running.current, limit)
+        let fast: TileDecoder = { _ in 2 }
+        guard case .failure(.timeout) = await TileLoader.decode([1], fast, timeout: 5) else {
+            return XCTFail("decoded past the limit")
+        }
+        for _ in 0..<limit { gate.signal() }
+        for _ in 0..<50 where TileLoader.running.current > 0 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(TileLoader.running.current, 0)
+        guard case let .success(v) = await TileLoader.decode([1], fast, timeout: 5) else { return XCTFail("not decoded") }
+        XCTAssertEqual(v as? Int, 2)
+    }
+
 }
 
 /// A stand-in network for the loader: canned outcomes (no network failure unless none
@@ -205,6 +229,7 @@ final class FakeFetcher: TileFetching, @unchecked Sendable {
         noteCancelled()
         return .network
     }
+
 }
 
 /// A URL protocol answering from a table, so the HTTP client is tested with no network.

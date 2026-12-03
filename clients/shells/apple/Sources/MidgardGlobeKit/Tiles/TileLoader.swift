@@ -365,14 +365,23 @@ public final class TileLoader {
 
     static let decodeQueue = DispatchQueue(label: "midgard.tiles.decode", qos: .userInitiated, attributes: .concurrent)
 
-    /// Decodes on a background queue; past `timeout` the tile fails as out of time (the
-    /// work's result, if it ever comes, is dropped).
+    /// Decodes still running, including ones whose tile already failed as out of time.
+    static let running = RunningCount(limit: 4)
+
+    /// Decodes on a background queue; past `timeout` the tile fails as out of time. A
+    /// decoder cannot be stopped partway, so a timed-out decode runs on to its end (its
+    /// result is dropped) and still counts: while `running.limit` decodes are running,
+    /// another tile fails at once as out of time, to be retried later, so slow or hostile
+    /// tiles cannot pile up work (review of #104). Each decode is itself bounded by the
+    /// decoder's limits (`VectorLimits`, the image size check).
     static func decode(_ bytes: [UInt8], _ decode: @escaping TileDecoder, timeout: TimeInterval) async -> Result<Any, DecodeFailure> {
-        await withCheckedContinuation { (cont: CheckedContinuation<Result<Any, DecodeFailure>, Never>) in
+        guard running.enter() else { return .failure(.timeout) }
+        return await withCheckedContinuation { (cont: CheckedContinuation<Result<Any, DecodeFailure>, Never>) in
             let once = Once()
             decodeQueue.async {
                 let r: Result<Any, DecodeFailure>
                 do { r = .success(try decode(bytes)) } catch { r = .failure(.refused) }
+                running.leave()
                 if once.claim() { cont.resume(returning: r) }
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
@@ -389,6 +398,33 @@ public final class TileLoader {
 
     static func offMainDetached(_ work: @escaping @Sendable () -> Void) {
         DispatchQueue.global(qos: .utility).async(execute: work)
+    }
+}
+
+/// A count of running work with a limit, from any thread.
+final class RunningCount: @unchecked Sendable {
+    let limit: Int
+    private var count = 0
+    private let lock = NSLock()
+
+    init(limit: Int) { self.limit = limit }
+
+    /// Counts one more unless `limit` are running; whether it did.
+    func enter() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard count < limit else { return false }
+        count += 1
+        return true
+    }
+
+    func leave() {
+        lock.lock(); defer { lock.unlock() }
+        count -= 1
+    }
+
+    var current: Int {
+        lock.lock(); defer { lock.unlock() }
+        return count
     }
 }
 

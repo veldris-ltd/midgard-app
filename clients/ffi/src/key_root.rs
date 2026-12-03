@@ -91,13 +91,19 @@ pub(crate) struct Sealer(pub Arc<dyn KeyRoot>);
 
 impl RootSealer for Sealer {
     fn seal(&self, data_key: &SecretBytes) -> Result<Vec<u8>, KeystoreError> {
-        // The copy handed across is consumed by the binding; the platform side
-        // wipes its own copy after sealing (Task A13).
+        // The binding takes the key as an owned Vec and serialises it into a buffer for
+        // the platform side, dropping the Vec without wiping it; the buffer is freed
+        // unwiped too. No copy stays with this code to wrap in Zeroizing, so those two
+        // heap copies are an accepted residual (RESIDUAL_RISK_REGISTER.md, SAD_06,
+        // "Data key copies across the binding"). The platform side wipes its own copy
+        // after sealing (Task A13). Sealing runs once, at enrolment.
         Ok(self.0.seal(data_key.expose().to_vec())?)
     }
 
     fn unseal(&self, sealed: &[u8]) -> Result<SecretBytes, KeystoreError> {
-        // Into mlocked, zeroised memory at once.
+        // The Vec the binding returns moves into mlocked memory that is zeroised on drop,
+        // with no copy on this side; the binding's own buffer it was read from is freed
+        // unwiped (the same accepted residual as `seal`).
         Ok(SecretBytes::new(self.0.unseal(sealed.to_vec())?))
     }
 

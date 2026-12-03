@@ -20,8 +20,11 @@ public protocol TileFetching: AnyObject, Sendable {
     func fetch(_ url: URL, maxBytes: Int, timeout: TimeInterval) async -> FetchOutcome
 }
 
-/// The only way the app reaches the network: map tiles, from the fixed hosts, over HTTPS
-/// (App Transport Security's default, with no exception). No cookies, credentials, cache
+/// How the globe and map reach the network: map tiles, from the fixed hosts, over HTTPS
+/// only (the tile source accepts no other scheme or host). The app's other client is Your
+/// Data's (`UserHTTPClient`), to the user's own gateway and feeds. App Transport Security
+/// is at its default on iOS; the Mac app's Info.plist adds only NSAllowsLocalNetworking,
+/// for a gateway on the same Mac over loopback, which no tile host can be. No cookies, credentials, cache
 /// or referrer; a generic User-Agent naming no user, machine or address; no redirect is
 /// ever followed; each request ends after 15 s; the body is read as it arrives and
 /// stopped once past the source's byte cap, and a larger declared length is refused
