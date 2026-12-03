@@ -182,6 +182,10 @@ pub struct HeimdallTrack {
     pub x: f64,
     /// `y`.
     pub y: f64,
+    /// `lat`.
+    pub lat: Option<f64>,
+    /// `lon`.
+    pub lon: Option<f64>,
     /// One of: `'air' | 'maritime' | 'ground' | 'feeds'`.
     pub layer: String,
     /// One of: `'stable' | 'anomalous'`.
@@ -204,8 +208,8 @@ impl FromJson for HeimdallTrack {
             v,
             path,
             &[
-                "id", "cls", "conf", "x", "y", "layer", "track", "hdg", "spd", "alt", "feeds",
-                "options",
+                "id", "cls", "conf", "x", "y", "lat", "lon", "layer", "track", "hdg", "spd", "alt",
+                "feeds", "options",
             ],
         )?;
         Ok(Self {
@@ -214,6 +218,8 @@ impl FromJson for HeimdallTrack {
             conf: field(o, "conf", path)?,
             x: field(o, "x", path)?,
             y: field(o, "y", path)?,
+            lat: opt_field(o, "lat", path)?,
+            lon: opt_field(o, "lon", path)?,
             layer: field(o, "layer", path)?,
             track: field(o, "track", path)?,
             hdg: field(o, "hdg", path)?,

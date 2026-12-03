@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # The apps' sample data (MidgardDataSource = sample) is what the signed release's
 # mocks serve: the committed clients/demo/sample/<release>/sample.json matches a
-# fresh extraction, two extractions are byte-identical, every mock it was read from
-# is the tag's copy, nothing under sdk/ts/src has moved from the tag, a missing tag
-# fails under MIDGARD_REQUIRE_TAG=1 (CI) and only warns without it, and a changed
-# copy is caught. [AC-C-13] [FR-C-5]
+# fresh extraction from the release tag's mocks (the tree's may have moved on), two
+# extractions are byte-identical, a missing tag fails under MIDGARD_REQUIRE_TAG=1 (CI)
+# and only warns without it, and a changed copy is caught. [AC-C-13] [FR-C-5]
 #
 #   bash tools/ci/tests/sample-data.test.sh
 #
@@ -49,19 +48,22 @@ else
     pass "a changed sample is refused"
 fi
 
-# sdk/ts/src moved from the tag is refused. Seeded with the commit before the last
-# one that touched sdk/ts/src, which differs there by construction (skipped in a
-# clone too shallow to have it).
-before="$(git rev-list -1 HEAD -- sdk/ts/src 2>/dev/null)"
-if [ -n "$before" ] && git rev-parse -q --verify "$before^^{commit}" >/dev/null; then
-    out="$(MIDGARD_SAMPLE_TAG="$before^" bash clients/demo/tools/extract-sample.sh --check 2>&1)"
-    if [ $? -ne 0 ] && grep -q "sdk/ts/src differs from" <<<"$out"; then
-        pass "sdk/ts/src that differs from the tag is refused"
+# The sample is read from the tag's mocks, not the tree's: checked against a commit
+# whose mocks differ from the tag's (the last one that touched sdk/ts/src, when it is
+# after the tag), the committed sample is refused. Skipped while the tree's mocks are
+# still the tag's, or in a clone without the tag.
+tag="v$release"
+last="$(git rev-list -1 HEAD -- sdk/ts/src 2>/dev/null)"
+if git rev-parse -q --verify "$tag^{commit}" >/dev/null && [ -n "$last" ] \
+        && ! git diff --quiet "$tag" "$last" -- sdk/ts/src; then
+    out="$(MIDGARD_SAMPLE_TAG="$last" bash clients/demo/tools/extract-sample.sh --check 2>&1)"
+    if [ $? -ne 0 ] && grep -q "is not what the $last mocks serve" <<<"$out"; then
+        pass "the sample is the tag's mocks, not the tree's (mocks moved since $tag)"
     else
-        fail "sdk/ts/src that differs from the tag was not refused: $out"
+        fail "the sample did not depend on the tag's mocks: $out"
     fi
 else
-    echo "skip  sdk/ts/src drift: no commit before the last sdk/ts/src change in this clone"
+    echo "skip  tag pinning: the tree's mocks are still $tag's, or the tag is not here"
 fi
 
 # A missing tag fails where it is required (CI), and only warns where it is not.
@@ -73,8 +75,10 @@ elif grep -q "MIDGARD_REQUIRE_TAG=1" <<<"$out"; then
 else
     fail "a missing tag failed for another reason: $out"
 fi
-if out="$(MIDGARD_SAMPLE_TAG="$missing" MIDGARD_REQUIRE_TAG= bash clients/demo/tools/extract-sample.sh --check 2>&1)" \
-        && grep -q "warning: tag $missing not present" <<<"$out"; then
+# Without the tag the tree's mocks are used, so the comparison may then fail if they
+# have moved since the release; the missing tag itself is only a warning.
+out="$(MIDGARD_SAMPLE_TAG="$missing" MIDGARD_REQUIRE_TAG= bash clients/demo/tools/extract-sample.sh --check 2>&1)"
+if grep -q "warning: tag $missing not present" <<<"$out" && ! grep -q "MIDGARD_REQUIRE_TAG=1" <<<"$out"; then
     pass "a missing tag only warns without MIDGARD_REQUIRE_TAG"
 else
     fail "a missing tag without MIDGARD_REQUIRE_TAG did not just warn: $out"
