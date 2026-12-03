@@ -1134,11 +1134,15 @@ pub fn apply_effect(item: &mut Json, effect: &ActionEffect) {
 /// its `id` (or `apiName`, or its position), and its marking the one the item states
 /// (`marking`, or the highest of `markings`), `open` when it states none: the gateway
 /// has already scoped the answer to the signed-in user, so nothing here is withheld.
-/// No audit row is claimed as verified: this device checked no signature.
+/// A marking that is stated but not understood (a level that does not parse, a
+/// compartment that is not a string, a `markings` entry that is not an object) fails
+/// closed: the answer is refused, naming the row, rather than the row shown as `open`
+/// (review of #104). No audit row is claimed as verified: this device checked no
+/// signature.
 pub fn gateway_delivery(text: &str) -> Result<Vec<crate::source::Delivered>, String> {
     let doc = parse_json(text).map_err(|e| format!("the gateway's answer is not JSON: {e}"))?;
     let items = doc.as_array().ok_or("the gateway's answer is not a list")?;
-    Ok(items
+    items
         .iter()
         .enumerate()
         .map(|(i, item)| {
@@ -1146,36 +1150,62 @@ pub fn gateway_delivery(text: &str) -> Result<Vec<crate::source::Delivered>, Str
                 .iter()
                 .find_map(|k| item.get(k).and_then(Json::as_str))
                 .map_or_else(|| i.to_string(), str::to_string);
-            let stated = |m: &Json| -> Option<RowMarking> {
-                let level = MarkingLevel::parse(m.get("level").and_then(Json::as_str)?)?;
-                let comps = m
-                    .get("compartments")
-                    .and_then(Json::as_array)
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(|c| c.as_str().map(str::to_string))
-                    .collect::<Vec<_>>();
-                Some(RowMarking::new(level, comps))
-            };
-            let marking = item
-                .get("markings")
-                .and_then(Json::as_array)
-                .and_then(|ms| ms.iter().filter_map(stated).max_by_key(|m| m.level()))
-                .or_else(|| {
-                    item.get("marking")
-                        .and_then(Json::as_str)
-                        .and_then(MarkingLevel::parse)
-                        .map(|l| RowMarking::new(l, Vec::<String>::new()))
+            let refused =
+                |what: &str| format!("row {id}: {what}: refused rather than shown as open");
+            let level = |v: Option<&Json>| -> Result<MarkingLevel, String> {
+                let text = v
+                    .and_then(Json::as_str)
+                    .ok_or_else(|| refused("a marking level that is not a string"))?;
+                MarkingLevel::parse(text).ok_or_else(|| {
+                    refused(&format!(
+                        "the marking level {text:?} is not one this app knows"
+                    ))
                 })
-                .unwrap_or_else(|| RowMarking::new(MarkingLevel::Open, Vec::<String>::new()));
-            crate::source::Delivered::Row {
+            };
+            let stated = |m: &Json| -> Result<RowMarking, String> {
+                if !matches!(m, Json::Obj(_)) {
+                    return Err(refused("a markings entry that is not an object"));
+                }
+                let level = level(m.get("level"))?;
+                let comps = match m.get("compartments") {
+                    None | Some(Json::Null) => Vec::new(),
+                    Some(c) => c
+                        .as_array()
+                        .ok_or_else(|| refused("compartments that are not a list"))?
+                        .iter()
+                        .map(|c| {
+                            c.as_str()
+                                .map(str::to_string)
+                                .ok_or_else(|| refused("a compartment that is not a string"))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                };
+                Ok(RowMarking::new(level, comps))
+            };
+            let marking = match (item.get("markings"), item.get("marking")) {
+                (Some(Json::Arr(ms)), _) if !ms.is_empty() => ms
+                    .iter()
+                    .map(stated)
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_iter()
+                    .max_by_key(|m| m.level())
+                    .expect("not empty"),
+                (Some(ms), _) if !matches!(ms, Json::Arr(_) | Json::Null) => {
+                    return Err(refused("markings that are not a list"))
+                }
+                (_, Some(m)) if !matches!(m, Json::Null) => {
+                    RowMarking::new(level(Some(m))?, Vec::<String>::new())
+                }
+                _ => RowMarking::new(MarkingLevel::Open, Vec::<String>::new()),
+            };
+            Ok(crate::source::Delivered::Row {
                 id,
                 marking,
                 body: canon::encode(item).into_bytes(),
                 signature: None,
-            }
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// Leave out of the gateway row at `path` (`$[<id>]`, a row itself, not a nested
