@@ -33,8 +33,19 @@ use pqc_agility::{CryptoProvider, Rng};
 use store::LocalStore;
 use sync::{Replica, SyncOp};
 
+mod cache;
 mod error;
+pub use cache::{ExportedState, ImportReport, CLOCK_OBJECT, DEVICE_AUDIT_OBJECT, PENDING_OBJECT};
 pub use error::CoreError;
+pub mod consoles;
+pub mod demo;
+pub mod device_audit;
+pub mod local_source;
+pub mod marking;
+pub mod sample_source;
+pub mod session;
+pub mod source;
+pub mod user_data;
 
 /// The version of the shared core every shell links. All client sub-crates share
 /// the workspace version, so this single string identifies the core on every
@@ -53,23 +64,105 @@ pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct ClientCore<K: Keystore + TrustRoot> {
     store: LocalStore<K>,
     replica: Replica,
+    /// The next action number; persisted in the state file.
+    next_action: u64,
+    /// A random number drawn at the first action id of this launch.
+    action_nonce: Option<u64>,
 }
 
 impl<K: Keystore + TrustRoot> ClientCore<K> {
-    /// Open a core over a device keystore and a session clearance. Fails closed if
-    /// custody is below `min_floor`.
-    pub fn open(
+    /// Open a core over a device keystore, for one persona (`scope`) at a session
+    /// clearance. Fails closed if custody is below `min_floor`. The cache, in memory
+    /// and in the state file, is that persona's alone; there is no unscoped core.
+    /// `[FR-C-2]` `[AC-C-13]`
+    pub fn open_scoped(
         provider: CryptoProvider,
         keystore: K,
         clearance: Clearance,
         min_floor: SecurityFloor,
         replica_id: impl Into<String>,
+        scope: &str,
     ) -> Result<Self, CoreError> {
-        let store = LocalStore::open(provider, keystore, clearance, min_floor)?;
+        let store = LocalStore::open_scoped(provider, keystore, clearance, min_floor, scope)?;
         Ok(Self {
             store,
             replica: Replica::new(replica_id),
+            next_action: 1,
+            action_nonce: None,
         })
+    }
+
+    /// The replica id (stable per device).
+    pub fn replica_id(&self) -> &str {
+        self.replica.id()
+    }
+
+    /// The persona this core's cache belongs to.
+    pub fn scope(&self) -> &str {
+        self.store.scope()
+    }
+
+    /// Re-scope to another persona or clearance (a persona switch). To another
+    /// persona, everything cached and the CRDT view are dropped, whatever the new
+    /// clearance. To the same persona at a clearance that does not dominate the old
+    /// one, rows it does not dominate and the CRDT view are dropped (the view may
+    /// hold fields of rows now above it); at one that does, nothing is dropped.
+    /// Refused, with nothing changed, while ops are pending and the view would be
+    /// dropped. Returns the core and how many cached rows were dropped. The clock
+    /// and the action counter are kept. `[AC-C-13]`
+    pub fn rescope(
+        self,
+        scope: &str,
+        clearance: Clearance,
+    ) -> Result<(Self, usize), (Self, CoreError)> {
+        let old = self.store.clearance();
+        let old = Marking {
+            level: old.level,
+            compartments: old.compartments.clone(),
+        };
+        let forget = scope != self.store.scope() || !dominates(&clearance, &old);
+        if forget && self.replica.has_pending() {
+            let n = self.replica.pending().len();
+            return Err((self, CoreError::PendingOps(n)));
+        }
+        let Self {
+            store,
+            mut replica,
+            next_action,
+            action_nonce,
+        } = self;
+        if forget {
+            replica.forget();
+        }
+        let (store, dropped) = store.rescope(scope, clearance);
+        let core = Self {
+            store,
+            replica,
+            next_action,
+            action_nonce,
+        };
+        Ok((core, dropped))
+    }
+
+    /// A new action object id, `action:<replica>-<nonce>-<n>`: `n` counts up and is
+    /// persisted in the state file; `nonce` is a random 64-bit number drawn once per
+    /// launch. The counter alone would repeat after a state file is discarded
+    /// (tampered, rolled back, reset), and a source answers a reused id with the
+    /// decision it already made; the nonce makes that repetition negligible. The id
+    /// is not a secret: a source keys decisions by persona as well. `[FR-C-4]`
+    pub fn new_action_id(&mut self, rng: &mut dyn Rng) -> String {
+        let nonce = *self.action_nonce.get_or_insert_with(|| {
+            let mut b = [0u8; 8];
+            rng.fill(&mut b);
+            u64::from_le_bytes(b)
+        });
+        let n = self.next_action;
+        self.next_action += 1;
+        format!(
+            "{}{}-{nonce:016x}-{n}",
+            source::action::PREFIX,
+            self.replica.id()
+        )
     }
 
     /// Edit a field of an object. Works offline: the edit becomes a queued CRDT op
@@ -84,6 +177,10 @@ impl<K: Keystore + TrustRoot> ClientCore<K> {
         marking: Marking,
         rng: &mut dyn Rng,
     ) -> Result<SyncOp, CoreError> {
+        // The core's own objects are not edited from outside.
+        if object.starts_with(store::RESERVED_PREFIX) {
+            return Err(CoreError::Reserved(object.escape_debug().to_string()));
+        }
         // Pre-check clearance so a refusal leaves the CRDT untouched.
         if !dominates(self.store.clearance(), &marking) {
             return Err(CoreError::from(store::StoreError::AboveClearance));
@@ -118,6 +215,31 @@ impl<K: Keystore + TrustRoot> ClientCore<K> {
     /// Merge remote ops received from the enclosure relay (conflict-free).
     pub fn merge_remote(&mut self, ops: &[SyncOp]) {
         self.replica.merge_all(ops.iter());
+    }
+
+    /// Seal `bytes` for the whole device under its root (the user's own data), with
+    /// its `generation`.
+    pub fn seal_device_blob(
+        &self,
+        purpose: &str,
+        generation: u64,
+        bytes: &[u8],
+        rng: &mut dyn Rng,
+    ) -> Result<Vec<u8>, CoreError> {
+        Ok(self
+            .store
+            .seal_device_blob(purpose, generation, bytes, rng)?)
+    }
+
+    /// Open a blob [`seal_device_blob`](Self::seal_device_blob) sealed, with its
+    /// generation; one below `min_generation` is a rollback ([`CoreError::Stale`]).
+    pub fn open_device_blob(
+        &self,
+        purpose: &str,
+        min_generation: u64,
+        file: &[u8],
+    ) -> Result<(u64, Vec<u8>), CoreError> {
+        Ok(self.store.open_device_blob(purpose, min_generation, file)?)
     }
 
     /// The object ids the session clearance may render.

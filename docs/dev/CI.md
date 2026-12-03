@@ -129,6 +129,31 @@ host; build the image first with `just ci toolchain`. See [BUILD_ENV.md](BUILD_E
 | `shell-audit` | host | one client shell built and audited on a real runner |
 | `shell-audit-gate` | host | every shell has a fresh, passing audit record |
 
+### Changing the web SDK: what the Apple apps check
+
+The iPhone, iPad and Mac apps read the consoles' data through Rust read models that
+are generated from the web SDK's TypeScript types. Two checks tie them together, and
+both run in `js-build` and `release-dry-run`:
+
+- **The read models follow the SDK's types.** A change to a type in
+  `sdk/ts/src/products/*.ts` (a field added, renamed or made optional, as Heimdall's
+  tracks gained `lat` and `lon`) fails `gen-read-models.test.sh` until the generated
+  Rust is regenerated and committed with the change:
+
+  ```sh
+  node clients/demo/tools/gen-read-models.mjs --write --ffi-out clients/ffi/src/generated
+  ```
+
+  It needs `rustfmt` on `PATH`. The output is `clients/core/src/consoles/*.rs` and
+  `clients/ffi/src/generated/*.rs`; then run `bash tools/ci/numbers.sh --write`, as the
+  line counts move.
+- **The apps' data stays the release's.** The apps' fixtures, signed demo dataset and
+  sample data are extracted from the mocks in the release tag (`v<version>`), not the
+  working tree (`clients/demo/tools/release-mocks.sh`), so changing mock *data* under
+  `sdk/ts/src/mock/` needs nothing on the apps' side: the apps pick it up at the next
+  release tag. CI needs that tag in its checkout; without it the check fails
+  (`MIDGARD_REQUIRE_TAG=1`). [FR-C-1] [FR-C-5] [AC-C-13]
+
 ## When each runs
 
 | Trigger | GitHub Actions | GitLab CI |
