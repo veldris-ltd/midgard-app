@@ -189,6 +189,21 @@ final class UserDataTests: XCTestCase {
         XCTAssertFalse(others.contains { String(decoding: $0.body, as: UTF8.self).contains(password) })
     }
 
+    /// An import is read only up to the cap, in chunks, whatever size the provider
+    /// reports (review of #104): one byte over is refused, the cap itself is read.
+    func testImportedFilesAreReadOnlyUpToTheCap() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cap = 3 << 20 + 5
+        let over = dir.appendingPathComponent("over.jsonl"), at = dir.appendingPathComponent("at.jsonl")
+        try Data(repeating: 0x61, count: cap + 1).write(to: over)
+        try Data(repeating: 0x61, count: cap).write(to: at)
+        XCTAssertThrowsError(try UserDataModel.readCapped(over, cap: cap)) { XCTAssertTrue($0 is UserDataModel.TooLarge) }
+        XCTAssertEqual(try UserDataModel.readCapped(at, cap: cap).count, cap)
+        XCTAssertThrowsError(try UserDataModel.readCapped(dir.appendingPathComponent("none"), cap: cap), "a missing file")
+    }
+
     func testTheAddressRuleRedirectsAndTheByteCap() async throws {
         let s = try stub()
         for plaintext in ["http://gw.example.org", "http://192.168.1.5:7710"] {

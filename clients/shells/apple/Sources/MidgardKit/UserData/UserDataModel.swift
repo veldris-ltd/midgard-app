@@ -77,7 +77,7 @@ public final class UserDataModel: ObservableObject {
     public var rememberedAddress: String { defaults.string(forKey: Self.rememberedAddressKey) ?? "" }
     public var rememberedUsername: String { defaults.string(forKey: Self.rememberedUsernameKey) ?? "" }
     /// The largest file read for an import (the core's cap).
-    public static let maxFileBytes = 16 * 1024 * 1024
+    public nonisolated static let maxFileBytes = 16 * 1024 * 1024
 
     @Published public private(set) var summary: UserDataSummary?
     @Published public private(set) var notice: Notice?
@@ -127,8 +127,10 @@ public final class UserDataModel: ObservableObject {
     // MARK: imported files
 
     /// What the picker gave, read as files: the one `ontology.json` (by name, or an
-    /// object with `objectTypes`) and the data files.
-    static func read(_ urls: [URL]) throws -> (ontology: NamedFile?, files: [NamedFile]) {
+    /// object with `objectTypes`) and the data files. Off the main actor (importFiles
+    /// runs it detached), and each file read only up to the 16 MiB cap, whatever size
+    /// the file provider reports (review of #104).
+    nonisolated static func read(_ urls: [URL]) throws -> (ontology: NamedFile?, files: [NamedFile]) {
         var ontology: NamedFile?
         var files: [NamedFile] = []
         for url in urls {
@@ -140,8 +142,9 @@ public final class UserDataModel: ObservableObject {
                 throw ImportProblem("\(name): larger than 16 MiB; split it into several files")
             }
             let data: Data
-            do { data = try Data(contentsOf: url) } catch { throw ImportProblem("\(name): could not be read") }
-            guard data.count <= maxFileBytes else { throw ImportProblem("\(name): larger than 16 MiB; split it into several files") }
+            do { data = try readCapped(url, cap: maxFileBytes) } catch is TooLarge {
+                throw ImportProblem("\(name): larger than 16 MiB; split it into several files")
+            } catch { throw ImportProblem("\(name): could not be read") }
             guard let text = String(data: data, encoding: .utf8) else { throw ImportProblem("\(name): not UTF-8 text") }
             let file = NamedFile(name: name, text: text)
             if isOntology(name: name, text: text) {
@@ -155,8 +158,22 @@ public final class UserDataModel: ObservableObject {
     }
 
     struct ImportProblem: Error { let text: String; init(_ t: String) { text = t } }
+    struct TooLarge: Error {}
 
-    static func isOntology(name: String, text: String) -> Bool {
+    /// The file's bytes, read in chunks and refused as soon as they pass `cap`: a file
+    /// larger than it is never held whole in memory.
+    nonisolated static func readCapped(_ url: URL, cap: Int) throws -> Data {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var data = Data()
+        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+            guard data.count + chunk.count <= cap else { throw TooLarge() }
+            data.append(chunk)
+        }
+        return data
+    }
+
+    nonisolated static func isOntology(name: String, text: String) -> Bool {
         if name.lowercased() == "ontology.json" { return true }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("{"),
@@ -172,7 +189,7 @@ public final class UserDataModel: ObservableObject {
         notice = nil
         defer { busy = false }
         let picked: (ontology: NamedFile?, files: [NamedFile])
-        do { picked = try Self.read(urls) } catch let p as ImportProblem {
+        do { picked = try await Task.detached(priority: .userInitiated) { try Self.read(urls) }.value } catch let p as ImportProblem {
             notice = Notice(ok: false, text: "Import refused: \(p.text)")
             return
         } catch { return }
