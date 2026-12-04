@@ -28,6 +28,7 @@ members = [
     "services/scheduler",
     "services/telemetry",
     "services/runtime",
+    "services/ontology-import",
     "mimir/model-server",
     "mimir/mimir-server",
     "mimir/bridge",
@@ -75,6 +76,7 @@ members = [
     "clients/broker",
     "clients/delivery",
     "clients/core",
+    "clients/ffi",
 ]
 # A developer tool on the nightly toolchain, never part of the offline build. [NFR-SEC-1]
 exclude = ["crypto/pq-mtls/fuzz"]

@@ -498,6 +498,16 @@ job_js_build() {
     # The selftest job has no installed workspace, so the mock-bundle test runs here:
     # an http build of the midgard console holds no mock fixture. [AC-25.2]
     bash tools/ci/tests/js-mock-bundle.test.sh
+    # The client demo fixtures and read models come from the SDK's TypeScript through
+    # node scripts; a selftest without node (GitLab's) skips their tests, so they also
+    # run here.
+    # [AC-C-13] [FR-C-1]
+    bash tools/ci/tests/demo-fixtures.test.sh
+    # The apps' sample data is extracted from the same mocks, with its drift check
+    # against the signed tag; here a missing tag fails instead of warning. [AC-C-13]
+    # [FR-C-5]
+    MIDGARD_REQUIRE_TAG=1 bash tools/ci/tests/sample-data.test.sh
+    bash tools/ci/tests/gen-read-models.test.sh
     # The Heimdall console's unit tests (the tile source setting, the allow-lists, the
     # loader's limits, the decode limits, the pause and the rest), and the bundle test:
     # a none build (the default, and the signed one) holds no tile host or tile code, a
@@ -917,8 +927,9 @@ job_shell_audit() {
             [ -e "$root/Package.swift" ] || compgen -G "$root/*.xcodeproj" >/dev/null || no_project "an Xcode project in $root"
             need xcodebuild "shell-audit: the apple audit needs a macOS runner with Xcode"
             failed="$(bash "$root/audit.sh" "$release" "$report")"
+            # audit.sh names the devices it audited (simulator and runtime, and the Mac).
             bash clients/shells/tools/record-audit.sh "$shell" "$release" "$(ci_runner)" \
-                "${MIDGARD_AUDIT_DEVICE:-iOS simulator}" "XCUITest + XCUIAccessibilityAudit" \
+                "${MIDGARD_AUDIT_DEVICE:-$(cat "${report%.json}.device")}" "XCUITest + XCUIAccessibilityAudit" \
                 "$(xcodebuild -version | head -1)" "$report" $failed
             ;;
         android)
