@@ -57,6 +57,13 @@ CONTRIBUTING.md for the version policy.
   [VLD-ANB-MIDGARD-0035]
 
 ### Security
+- **Phillip Snelling's MacBook commit-signing key is retired.** Its line is removed from
+  `deploy/trust/commit_signers` (ed25519, `SHA256:+j4jQQf8t0jxqJDaZzwmFPlfJMVD1TJkeNaJPh6AwjY`).
+  It is replaced by his hardware-held YubiKey key (`SHA256:+vnDe3VuMHshzdgPCLBHdbN0SRPg0F0H0pCq0unLn80`),
+  added in #105. Nothing still to be merged is signed by the old key: every commit it
+  signed reached `main` in #106. Commits already in the history stay as they are.
+  The `commits` job checks only the commits a change brings, against the base's file.
+  (docs/ops/PKI.md, "Git signing")
 - **The release workflows' passphrase mappings are held by tests on both forges.**
   [VLD-ANB-MIDGARD-0007] (The mappings themselves shipped in 0.1.0-rc.2.)
   `workflows.test.sh` fails if a job that opens a keystore loses either passphrase

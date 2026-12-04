@@ -6,10 +6,8 @@
 # email its commits are made as. Fingerprints, for the second-channel check:
 #   SHA256:y6RRuNoo49OPZc44e+OvgyztD7l/SQc6UV++WMTVM2Q  FIDO2 release key (also in allowed_signers)
 #   SHA256:wgRoymY4Ggr9jZlywpMDlPRk3kftBPIfwKgwf0d98K8  CodeLab daily key, JB Benjamin
-#   SHA256:+j4jQQf8t0jxqJDaZzwmFPlfJMVD1TJkeNaJPh6AwjY  Phillip Snelling, Veldris MacBook
 #   SHA256:+vnDe3VuMHshzdgPCLBHdbN0SRPg0F0H0pCq0unLn80  Phillip Snelling, YubiKey (FIDO2)
 # [VLD-ANB-MIDGARD-0069] [AC-P1.1]
 jb.benjamin@veldris.io namespaces="git" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIOKSt73aJXpKZ3ewffXwHMq6AJFRM3BMmXngq52soXBxAAAAE3NzaDptaWRnYXJkLXNpZ25pbmc=
 codelab@veldris.dev,jb.benjamin@veldris.io namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINAqQVKo+7No+UV+dUEG54SqLxGW5o3va6OqvUIJ/k6q
-phillip@vividunity.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHvL447uQAexRLOUEtQB95qsrr408Ub6xjyH7HY4A94t
 phillip@vividunity.com namespaces="git" sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIBFntuyAC9/DkbLH1vlrljFFRfYr7QbwO9+sDD64/fPpAAAAF3NzaDptaWRnYXJkLWdpdC1zaWduaW5n
