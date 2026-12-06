@@ -19,7 +19,7 @@ if ! command -v node >/dev/null 2>&1; then
     exit 0
 fi
 
-release="$(bash tools/ci/release-artefacts.sh --version)"
+release="$(bash clients/demo/tools/demo-release.sh)"
 sample="clients/demo/sample/$release/sample.json"
 if out="$(bash clients/demo/tools/extract-sample.sh --check 2>&1)"; then
     pass "$sample is what the mocks serve${out:+ ($out)}"
