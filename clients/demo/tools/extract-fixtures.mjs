@@ -13,7 +13,7 @@ import { LEVELS, rank, covers, show, MarkingError, readMarkingString, itemMarkin
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const arg = (name, dflt) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : dflt; };
-const version = readFileSync(join(ROOT, 'clients/demo/RELEASE'), 'utf8').trim(); // the demo data's release, not the workspace's (demo-release.sh)
+const version = readFileSync(join(ROOT, 'Cargo.toml'), 'utf8').match(/^\[workspace\.package\][\s\S]*?^version\s*=\s*"([^"]+)"/m)[1];
 const release = arg('--release', version);
 const out = arg('--out', join(ROOT, 'clients/demo/fixtures', release));
 const die = (m) => { console.error(`extract-fixtures: ${m}`); process.exit(1); };
