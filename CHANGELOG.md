@@ -9,6 +9,15 @@ CONTRIBUTING.md for the version policy.
 
 ## [Unreleased]
 
+## [0.1.0-rc.4] — release candidate
+
+The fourth release candidate. `v0.1.0-rc.3` was published as a pre-release on
+2026-11-12, the first candidate to complete a release run. rc.4 adds the Heimdall
+globe, an air-gap bundle that installs Midgard on its own, and releases that need no
+forge, and it fixes publishing. It also carries the Apple clients' source, which this
+release does not build or sign. **A release candidate is not a supported release**; GA
+remains blocked as under 0.1.0-rc.1. See `docs/releases/v0.1.0-rc.4.md`.
+
 ### Added
 - **Heimdall shows its operating picture on a 3D globe and a map.** The console gains a
   2D / MAP / 3D switch: a three.js globe with terrain, satellite imagery and vector
@@ -39,6 +48,14 @@ CONTRIBUTING.md for the version policy.
   the chart, compose and kind. `mg-bundle` accepts the `image` and `deploy` components,
   and `deploy/kind/cluster.yaml` pins `kindest/node` by digest. [FR-B-5]
   [VLD-ANB-MIDGARD-0035]
+- **The Apple clients' source: a macOS app and an iPhone app.** They live under
+  `clients/shells/apple/`. Both are SwiftUI shells over the shared Rust client core,
+  exported through UniFFI by `clients/ffi`, and both are the Maps edition. They show the
+  screens of the `v0.1.0-rc.3` web consoles, with that release's own sample data, and
+  Heimdall's MAP and 3D views. They are built and signed outside this release, under their
+  own `apple-*` tags, and are not among its artefacts
+  (`supply-chain/release-artefacts.txt`). See `clients/shells/apple/README.md`.
+  [FR-C-1] [DD-6]
 
 ### Changed
 - **`install.sh` installs from the bundle alone, and no longer rebuilds the images on
@@ -98,7 +115,7 @@ CONTRIBUTING.md for the version policy.
   artefact against the release manifest, and drafts that. `docs/dev/CI.md` has the
   command.
 
-## [0.1.0-rc.3] — release candidate
+## [0.1.0-rc.3] — release candidate, published 2026-11-12
 
 The third release candidate. `v0.1.0-rc.2` was tagged on 2026-11-10 and never
 released: its run gated, signed and admitted every artefact, then stopped on the
