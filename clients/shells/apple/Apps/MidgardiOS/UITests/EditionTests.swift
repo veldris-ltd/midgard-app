@@ -78,7 +78,10 @@ final class EditionTests: XCTestCase {
         XCTAssertEqual(element("mg.about.edition").label, "Edition: \(aboutName)")
         let release = element("mg.about.release").label
         XCTAssertTrue(release.hasPrefix(description), "About says: \(release)")
-        XCTAssertTrue(element("mg.about.version").label.hasPrefix("Version 0.1.0 ("))
+        let version = element("mg.about.version").label
+        // The app's own version and build, whatever release this is: "Version 1.0.1 (597)", never "?".
+        XCTAssertNotNil(version.range(of: #"^Version \d+\.\d+(\.\d+)? \(\d+\)$"#, options: .regularExpression),
+                        "About says: \(version)")
         app.buttons["mg.about.done"].tap()
         XCTAssertTrue(AppNavigation.consoleMarker(app).waitForExistence(timeout: AppNavigation.timeout))
     }
