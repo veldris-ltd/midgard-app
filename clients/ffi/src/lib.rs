@@ -39,3 +39,11 @@ pub use rows::{row_types, ConsoleRow, RowItem, SignatureStatus};
 pub fn core_version() -> String {
     midgard_client_core::CORE_VERSION.to_string()
 }
+
+/// The release the demo data is from, which names the bundled dataset
+/// (`<release>.mgdemo`). It may trail [`core_version`] until the next release is
+/// tagged. `[AC-C-13]` `[FR-C-5]`
+#[uniffi::export]
+pub fn demo_release() -> String {
+    midgard_client_core::DEMO_RELEASE.to_string()
+}

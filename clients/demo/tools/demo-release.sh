@@ -12,7 +12,8 @@
 #   bash clients/demo/tools/extract-fixtures.sh && bash clients/demo/tools/extract-golden.sh \
 #     && bash clients/demo/tools/extract-sample.sh
 #
-# and update the core's SAMPLE_RELEASE and its tests to match.
+# and set the core's DEMO_RELEASE (clients/core/src/lib.rs) to match; the core's
+# tests/demo_release.rs fails while the two differ.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 release="$(tr -d ' \r\n' < clients/demo/RELEASE)"

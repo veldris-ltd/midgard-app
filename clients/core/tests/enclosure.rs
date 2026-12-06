@@ -15,7 +15,7 @@ use midgard_client_core::demo::enclosure::{DemoEnclosure, Outcome, MAX_ACTION_PA
 use midgard_client_core::marking::MarkingLevel;
 use midgard_client_core::source::{action, DataSource, Delivered, SourceError};
 use midgard_client_core::sync::{Replica, SyncOp};
-use midgard_client_core::CORE_VERSION;
+use midgard_client_core::DEMO_RELEASE;
 
 const BODY: &str = r#"{"collections":{
   "midgard.audit":{"type":"AuditRecord","rows":[
@@ -339,7 +339,7 @@ fn repo() -> PathBuf {
 }
 
 fn committed() -> Vec<u8> {
-    fs::read(repo().join(format!("clients/demo/datasets/{CORE_VERSION}.mgdemo"))).unwrap()
+    fs::read(repo().join(format!("clients/demo/datasets/{DEMO_RELEASE}.mgdemo"))).unwrap()
 }
 
 #[test]
@@ -352,13 +352,13 @@ fn the_committed_dataset_opens() {
         &fs::read_to_string(repo().join("clients/demo/trust/demo-audit.pub")).unwrap(),
     )
     .unwrap();
-    let e = DemoEnclosure::open(&committed(), &anchors, &audit_anchors, CORE_VERSION).unwrap();
+    let e = DemoEnclosure::open(&committed(), &anchors, &audit_anchors, DEMO_RELEASE).unwrap();
     // Without the audit anchor, the signed audit rows cannot be checked: refused.
     assert!(
-        DemoEnclosure::open(&committed(), &anchors, &TrustAnchors::new(), CORE_VERSION).is_err()
+        DemoEnclosure::open(&committed(), &anchors, &TrustAnchors::new(), DEMO_RELEASE).is_err()
     );
     assert_eq!(e.personas().len(), 4);
-    assert_eq!(e.release(), CORE_VERSION);
+    assert_eq!(e.release(), DEMO_RELEASE);
     // The pinned path opens the same file under the anchor compiled into the core.
     let pinned = DemoEnclosure::open_pinned(&committed()).unwrap();
     assert_eq!(pinned.collections(), e.collections());
@@ -393,7 +393,7 @@ fn a_dataset_that_does_not_verify_is_refused_with_no_fallback() {
             &file,
             &TrustAnchors::new(),
             &TrustAnchors::new(),
-            CORE_VERSION
+            DEMO_RELEASE
         ),
         Err(DatasetError::UnknownKey(_))
     ));

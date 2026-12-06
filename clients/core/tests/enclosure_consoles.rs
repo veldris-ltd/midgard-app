@@ -23,7 +23,7 @@ use midgard_client_core::demo::enclosure::{
 };
 use midgard_client_core::marking::{MarkingLevel, Visible};
 use midgard_client_core::source::{decode_rows, DataSource, Delivered};
-use midgard_client_core::CORE_VERSION;
+use midgard_client_core::DEMO_RELEASE;
 
 const CONSOLES: [&str; 6] = ["midgard", "admin", "heimdall", "forge", "mimir", "bifrost"];
 const LEVELS: [&str; 4] = ["open", "internal", "restricted", "confidential"];
@@ -34,7 +34,7 @@ fn repo() -> PathBuf {
 
 fn committed() -> DemoEnclosure {
     let file =
-        fs::read(repo().join(format!("clients/demo/datasets/{CORE_VERSION}.mgdemo"))).unwrap();
+        fs::read(repo().join(format!("clients/demo/datasets/{DEMO_RELEASE}.mgdemo"))).unwrap();
     DemoEnclosure::open_pinned(&file).unwrap()
 }
 
@@ -43,9 +43,9 @@ fn committed() -> DemoEnclosure {
 /// `internal`), so every row of every type must come back withheld.
 fn with_guest() -> DemoEnclosure {
     let file =
-        fs::read(repo().join(format!("clients/demo/datasets/{CORE_VERSION}.mgdemo"))).unwrap();
+        fs::read(repo().join(format!("clients/demo/datasets/{DEMO_RELEASE}.mgdemo"))).unwrap();
     let anchors = TrustAnchors::parse(PINNED_DATASET_ANCHOR).unwrap();
-    let ds = dataset::verify(&file, &anchors, CORE_VERSION).unwrap();
+    let ds = dataset::verify(&file, &anchors, DEMO_RELEASE).unwrap();
     let Json::Obj(mut top) = ds.body else {
         panic!("body is not an object")
     };
@@ -61,7 +61,7 @@ fn with_guest() -> DemoEnclosure {
             list.push(guest.clone());
         }
     }
-    DemoEnclosure::from_body(CORE_VERSION, &Json::Obj(top), &audit_anchors()).unwrap()
+    DemoEnclosure::from_body(DEMO_RELEASE, &Json::Obj(top), &audit_anchors()).unwrap()
 }
 
 fn audit_anchors() -> TrustAnchors {
@@ -78,7 +78,7 @@ struct FixtureRow {
 /// `(collection, rows)` of a console, from its committed fixtures file.
 fn fixture(console: &str) -> Vec<(String, Vec<FixtureRow>)> {
     let path = repo().join(format!(
-        "clients/demo/fixtures/{CORE_VERSION}/{console}.json"
+        "clients/demo/fixtures/{DEMO_RELEASE}/{console}.json"
     ));
     let v = parse(&fs::read_to_string(path).unwrap()).unwrap();
     let Some(Json::Obj(colls)) = v.get("collections") else {
@@ -119,7 +119,7 @@ fn persona(id: &str) -> (usize, Vec<String>) {
         return (0, Vec::new());
     }
     let path = repo().join(format!(
-        "clients/demo/fixtures/{CORE_VERSION}/personas.json"
+        "clients/demo/fixtures/{DEMO_RELEASE}/personas.json"
     ));
     let v = parse(&fs::read_to_string(path).unwrap()).unwrap();
     let p = v
@@ -357,12 +357,12 @@ fn every_built_in_audit_row_of_the_committed_dataset_is_verified() {
 #[test]
 fn a_tampered_built_in_audit_row_refuses_the_dataset() {
     let file =
-        fs::read(repo().join(format!("clients/demo/datasets/{CORE_VERSION}.mgdemo"))).unwrap();
+        fs::read(repo().join(format!("clients/demo/datasets/{DEMO_RELEASE}.mgdemo"))).unwrap();
     let anchors = TrustAnchors::parse(PINNED_DATASET_ANCHOR).unwrap();
-    let ds = dataset::verify(&file, &anchors, CORE_VERSION).unwrap();
+    let ds = dataset::verify(&file, &anchors, DEMO_RELEASE).unwrap();
     let text = midgard_client_core::demo::canon::encode(&ds.body);
     let load =
-        |t: &str| DemoEnclosure::from_body(CORE_VERSION, &parse(t).unwrap(), &audit_anchors());
+        |t: &str| DemoEnclosure::from_body(DEMO_RELEASE, &parse(t).unwrap(), &audit_anchors());
     load(&text).unwrap();
     // One audit row's actor changed under its signature (heimdall.audit, row 0).
     let mut body = ds.body.clone();

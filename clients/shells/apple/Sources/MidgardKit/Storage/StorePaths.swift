@@ -22,8 +22,9 @@ public enum StorePaths {
         return url
     }
 
-    /// The dataset bundled in the app as `<release>.mgdemo`.
+    /// The dataset bundled in the app as `<release>.mgdemo`, named by the demo data's
+    /// release (`demoRelease()`), which may trail the core version until the next tag.
     public static func bundledDataset(in bundle: Bundle = .main) -> URL? {
-        bundle.url(forResource: coreVersion(), withExtension: "mgdemo")
+        bundle.url(forResource: demoRelease(), withExtension: "mgdemo")
     }
 }

@@ -323,7 +323,7 @@ verify-heimdall:
 demo-dataset:
     #!/usr/bin/env bash
     set -euo pipefail
-    release="$(bash tools/ci/release-artefacts.sh --version)"
+    release="$(bash clients/demo/tools/demo-release.sh)"
     dir="${MIDGARD_DEMO_KEY_DIR:-$HOME/.midgard/demo-keys}"
     bash clients/demo/tools/extract-fixtures.sh --check
     cargo run --offline --locked -q -p midgard-client-core --features backend-fips --example build_demo_dataset -- \
