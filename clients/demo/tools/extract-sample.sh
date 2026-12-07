@@ -14,7 +14,7 @@
 #   bash clients/demo/tools/extract-sample.sh --out <f>  write elsewhere
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
-release="$(bash tools/ci/release-artefacts.sh --version)"
+release="$(bash clients/demo/tools/demo-release.sh)"
 committed="clients/demo/sample/$release/sample.json"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
