@@ -26,7 +26,7 @@ use midgard_client_core::source::{
     action, DataSource, Delivered, Grant, Persona, Seal, SourceError, VerifiedDigest,
 };
 use midgard_client_core::sync::{Replica, SyncOp};
-use midgard_client_core::{CoreError, CORE_VERSION};
+use midgard_client_core::{CoreError, DEMO_RELEASE};
 use pqc_agility::backend::fips::provider;
 use pqc_agility::{Aes256GcmAead, OsRng, Rng, SecretBytes, GCM_NONCE_LEN};
 
@@ -686,7 +686,7 @@ fn wrap(inner: DemoEnclosure) -> Wrapped {
 
 fn pinned() -> DemoEnclosure {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join(format!("../demo/datasets/{CORE_VERSION}.mgdemo"));
+        .join(format!("../demo/datasets/{DEMO_RELEASE}.mgdemo"));
     DemoEnclosure::open_pinned(&fs::read(path).unwrap()).unwrap()
 }
 

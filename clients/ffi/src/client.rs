@@ -1455,7 +1455,7 @@ mod tests {
             path: format!(
                 "{}/../demo/datasets/{}.mgdemo",
                 env!("CARGO_MANIFEST_DIR"),
-                midgard_client_core::CORE_VERSION
+                midgard_client_core::DEMO_RELEASE
             ),
         };
         c.reset_demo().unwrap();

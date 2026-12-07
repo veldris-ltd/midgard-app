@@ -13,7 +13,7 @@ use midgard_client_core::marking::{MarkingLevel, Visible};
 use midgard_client_core::sample_source::{SampleSource, SAMPLE_JSON, SAMPLE_RELEASE};
 use midgard_client_core::session::{ActionState, Session};
 use midgard_client_core::source::{DataSource, Delivered, SourceError};
-use midgard_client_core::CORE_VERSION;
+use midgard_client_core::DEMO_RELEASE;
 use pqc_agility::backend::fips::provider;
 use pqc_agility::OsRng;
 
@@ -34,7 +34,7 @@ fn shown<T>(rows: Vec<Visible<T>>) -> Vec<(String, T)> {
 
 #[test]
 fn the_sample_is_this_releases_mock_data_and_nothing_else() {
-    assert_eq!(SAMPLE_RELEASE, CORE_VERSION);
+    assert_eq!(SAMPLE_RELEASE, DEMO_RELEASE);
     let body = parse(SAMPLE_JSON).unwrap();
     assert_eq!(
         body.get("format").and_then(Json::as_str),

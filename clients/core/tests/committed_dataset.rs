@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use attest::TrustAnchors;
 use midgard_client_core::demo::{audit, build, canon, dataset};
-use midgard_client_core::CORE_VERSION;
+use midgard_client_core::DEMO_RELEASE;
 
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -14,16 +14,16 @@ fn repo() -> PathBuf {
 
 #[test]
 fn the_committed_dataset_verifies_and_matches_its_fixtures() {
-    let path = repo().join(format!("clients/demo/datasets/{CORE_VERSION}.mgdemo"));
+    let path = repo().join(format!("clients/demo/datasets/{DEMO_RELEASE}.mgdemo"));
     let file = fs::read(&path).unwrap_or_else(|_| {
-        panic!("no demo dataset for {CORE_VERSION}: run `just demo-dataset` (Task A7)")
+        panic!("no demo dataset for {DEMO_RELEASE}: run `just demo-dataset` (Task A7)")
     });
     let anchors = TrustAnchors::parse(
         &fs::read_to_string(repo().join("clients/demo/trust/demo-dataset.pub")).unwrap(),
     )
     .unwrap();
-    let ds = dataset::verify(&file, &anchors, CORE_VERSION).unwrap();
-    let body = build::canonical_body(&repo().join(format!("clients/demo/fixtures/{CORE_VERSION}")))
+    let ds = dataset::verify(&file, &anchors, DEMO_RELEASE).unwrap();
+    let body = build::canonical_body(&repo().join(format!("clients/demo/fixtures/{DEMO_RELEASE}")))
         .unwrap();
     // The body is the fixtures' body plus one signature on each built-in audit row.
     assert_eq!(

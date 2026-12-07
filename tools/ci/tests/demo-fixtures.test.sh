@@ -35,7 +35,7 @@ if [ "$node_major" -lt 22 ] || { [ "$node_major" -eq 22 ] && [ "$node_minor" -lt
     exit 1
 fi
 
-release="$(bash tools/ci/release-artefacts.sh --version)"
+release="$(bash clients/demo/tools/demo-release.sh)"
 fixtures="clients/demo/fixtures/$release"
 if bash clients/demo/tools/extract-fixtures.sh --check >/dev/null 2>&1; then
     pass "$fixtures is what the mocks serve"

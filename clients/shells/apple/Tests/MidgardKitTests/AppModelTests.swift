@@ -168,7 +168,7 @@ final class AppModelTests: XCTestCase {
         guard case let .bundled(url) = try AppEnvironment.dataSourceChoice(in: withDataset) else {
             return XCTFail("expected bundled")
         }
-        XCTAssertEqual(url.lastPathComponent, "\(coreVersion()).mgdemo")
+        XCTAssertEqual(url.lastPathComponent, "\(demoRelease()).mgdemo")
         XCTAssertThrowsError(try AppEnvironment.dataSourceChoice(in: try fakeBundle(["MidgardDataSource": "bundled"]))) {
             guard case ClientError.NotFound = $0 else { return XCTFail("expected NotFound, got \($0)") }
         }
@@ -208,7 +208,7 @@ final class AppModelTests: XCTestCase {
             .write(to: contents.appendingPathComponent("Info.plist"))
         if dataset {
             try FileManager.default.copyItem(at: releaseDataset(),
-                                             to: resources.appendingPathComponent("\(coreVersion()).mgdemo"))
+                                             to: resources.appendingPathComponent("\(demoRelease()).mgdemo"))
         }
         return try XCTUnwrap(Bundle(url: url))
     }

@@ -6,7 +6,7 @@
 #   bash clients/demo/tools/extract-golden.sh --check    compare only
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
-release="$(bash tools/ci/release-artefacts.sh --version)"
+release="$(bash clients/demo/tools/demo-release.sh)"
 run() {
     node --experimental-strip-types --no-warnings --import ./sdk/ts/scripts/ts-resolve.mjs \
         clients/demo/tools/extract-golden.mjs --release "$release" "$@"

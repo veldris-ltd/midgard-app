@@ -27,7 +27,7 @@ release_mocks() {
         git archive HEAD -- Cargo.toml clients/demo sdk/ts/scripts | tar -x -C "$root"
         rm -rf "$root/sdk/ts/src"
         git archive "$tag" -- sdk/ts/src "$studio_src" | tar -x -C "$root"
-        for p in Cargo.toml clients/demo/tools clients/demo/personas.json clients/demo/overlay.json \
+        for p in Cargo.toml clients/demo/RELEASE clients/demo/tools clients/demo/personas.json clients/demo/overlay.json \
                 clients/demo/studio.json sdk/ts/scripts; do
             cp -R "$p" "$(dirname "$root/$p")/"
         done

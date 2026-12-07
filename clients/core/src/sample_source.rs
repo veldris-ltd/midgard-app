@@ -79,10 +79,12 @@ use crate::demo::enclosure::{
 use crate::marking::{MarkingLevel, RowMarking};
 use crate::source::{DataSource, Delivered, Grant, Persona, Seal, SourceError, VerifiedDigest};
 use crate::user_data::{self, Checked, UserFeedRow};
-use crate::CORE_VERSION;
+use crate::DEMO_RELEASE;
 
-/// The release whose mocks the sample data is.
-pub const SAMPLE_RELEASE: &str = "0.1.0-rc.3";
+/// The release whose mocks the sample data is: the demo data's release,
+/// [`DEMO_RELEASE`], which may trail the core's own version until the next tag.
+/// `SampleSource::new` refuses a body whose `release` is not this one. [AC-C-13] [FR-C-5]
+pub const SAMPLE_RELEASE: &str = DEMO_RELEASE;
 
 /// The sample body, as extracted (canonical JSON).
 pub const SAMPLE_JSON: &str = include_str!("../../demo/sample/0.1.0-rc.3/sample.json");
@@ -101,11 +103,7 @@ impl SampleSource {
     /// Fails only if the compiled-in body does not load (a build that changed it
     /// without passing the checks), never silently.
     pub fn new() -> Result<Self, SourceError> {
-        if CORE_VERSION != SAMPLE_RELEASE {
-            return Err(SourceError::Malformed(format!(
-                "the sample data is for release {SAMPLE_RELEASE}, this core is {CORE_VERSION}"
-            )));
-        }
+        // load_sample refuses a body whose release is not SAMPLE_RELEASE.
         let body =
             parse(SAMPLE_JSON).map_err(|e| SourceError::Malformed(format!("sample: {e}")))?;
         let mut inner = DemoEnclosure::load_sample(SAMPLE_RELEASE, &body)?;

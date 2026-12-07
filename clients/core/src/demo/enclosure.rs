@@ -23,7 +23,7 @@ use crate::source::{
     action, DataSource, Delivered, Grant, Persona, Seal, SourceError, VerifiedDigest,
 };
 use crate::sync::{Replica, SyncOp};
-use crate::CORE_VERSION;
+use crate::DEMO_RELEASE;
 
 /// The demo-dataset anchor compiled into the core (`clients/demo/trust/demo-dataset.pub`),
 /// so an app cannot be pointed at another key.
@@ -497,10 +497,11 @@ fn request(replica: &Replica, id: &str) -> Result<Option<ActionRequest>, String>
 
 impl DemoEnclosure {
     /// Verify `file` under the anchor compiled into the core
-    /// ([`PINNED_DATASET_ANCHOR`]) for this core's release, then load it. Every
-    /// finding is an `Err`, and the caller has nothing to fall back on.
+    /// ([`PINNED_DATASET_ANCHOR`]) for the demo data's release ([`DEMO_RELEASE`]), then
+    /// load it. Every finding is an `Err`, and the caller has nothing to fall back on.
+    /// [AC-C-13]
     pub fn open_pinned(file: &[u8]) -> Result<Self, dataset::DatasetError> {
-        Self::open_pinned_for(file, CORE_VERSION)
+        Self::open_pinned_for(file, DEMO_RELEASE)
     }
 
     /// [`DemoEnclosure::open_pinned`] for `release`.

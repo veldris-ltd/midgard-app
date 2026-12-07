@@ -115,7 +115,7 @@ impl KeyRoot for TestKeyRoot {
 fn dataset() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../clients/demo/datasets")
-        .join(format!("{}.mgdemo", core_version()))
+        .join(format!("{}.mgdemo", demo_release()))
 }
 
 fn config(path: &std::path::Path) -> ClientConfig {

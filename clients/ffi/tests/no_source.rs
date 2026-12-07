@@ -59,7 +59,7 @@ fn local() -> Arc<MidgardClient> {
 fn dataset() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../clients/demo/datasets")
-        .join(format!("{}.mgdemo", core_version()))
+        .join(format!("{}.mgdemo", demo_release()))
 }
 
 fn ping() -> ActionInput {

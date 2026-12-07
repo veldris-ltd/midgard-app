@@ -7,7 +7,7 @@
 #   bash clients/demo/tools/extract-fixtures.sh --check          compare only
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
-release="$(bash tools/ci/release-artefacts.sh --version)"
+release="$(bash clients/demo/tools/demo-release.sh)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 . clients/demo/tools/release-mocks.sh

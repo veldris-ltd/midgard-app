@@ -51,7 +51,7 @@ func repositoryRoot(file: String = #filePath) -> URL {
 
 /// The dataset committed for this release.
 func releaseDataset() -> URL {
-    repositoryRoot().appendingPathComponent("clients/demo/datasets/\(coreVersion()).mgdemo")
+    repositoryRoot().appendingPathComponent("clients/demo/datasets/\(demoRelease()).mgdemo")
 }
 
 /// A fresh temporary directory, deleted by the caller.
