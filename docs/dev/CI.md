@@ -208,6 +208,8 @@ git switch <renovate-branch>
 # comment out the [source] block in .cargo/config.toml
 cargo update --package <crate> --precise <version>
 cargo vendor --versioned-dirs vendor > /dev/null
+# cargo vendor deletes everything in vendor/ that is not a crate: put the snapshots back
+git checkout -- vendor/advisory-db vendor/advisory-db-npm
 # restore the [source] block
 bash tools/ci/vendor-check.sh
 git add Cargo.lock vendor && git commit -S -m "chore(vendor): vendor <crate> <version>"
@@ -229,10 +231,36 @@ schedule on the default branch, which runs that job and nothing else. The job cl
 RustSec database and downloads the OSV npm export on the runner, runs
 `just advisory-db-refresh` and `just advisory-db-npm-refresh` from those inside the
 offline toolchain image, scans the Rust workspace and every JavaScript artefact before
-and after, and, when either snapshot moved, commits them to
-`deps/advisory-refresh-<date>` as "chore(advisories): refresh snapshots <date>" and opens
-a pull or merge request whose body is the scan diff. When nothing moved it says so and
-opens nothing (`tools/ci/tests/advisory-refresh.test.sh`).
+and after. When nothing moved it says so and does nothing more. When either snapshot
+moved:
+
+- **On GitHub** nothing is committed or pushed. `dev` and `main` take only commits
+  signed by a key in `deploy/trust/commit_signers`, which the workflow token is not, and
+  the repository does not let Actions open pull requests. The refreshed snapshots are
+  the run's artefact `advisory-refresh` (`advisory-snapshots.tar`, kept 30 days), and
+  an issue titled "Advisory snapshots refreshed: commit them, signed" carries the scan
+  diff and the commands below; while that issue is open, each later refresh adds a
+  comment to it instead of opening another. A maintainer commits them, signed, and
+  proposes that to `dev` as an ordinary pull request:
+
+  ```bash
+  gh run download <run> -n advisory-refresh -D target/advisory-refresh
+  rm -rf vendor/advisory-db vendor/advisory-db-npm
+  tar -xf target/advisory-refresh/advisory-snapshots.tar
+  git add -A vendor/advisory-db vendor/advisory-db-npm
+  git commit -S -m "chore(advisories): refresh snapshots <date>"
+  ```
+
+  The archive keeps the bytes the refresh wrote (`vendor/` is `-text`), so the commit is
+  the same on any platform. If the refreshed snapshots find a new blocking advisory,
+  the release dry run on that pull request fails until it is fixed or has an exception
+  in `supply-chain/advisories.toml`.
+- **On GitLab** the job commits them to `deps/advisory-refresh-<date>` as
+  "chore(advisories): refresh snapshots <date>" and opens a merge request whose
+  description is the scan diff.
+
+`tools/ci/tests/advisory-refresh.test.sh` checks both, and that nothing moves when
+nothing changed.
 
 Both snapshots warn at 30 days and the scan refuses them past 45
 (`fail_after_days` in each `snapshot.toml`), so a release attempted after six weeks
