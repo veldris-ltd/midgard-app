@@ -77,8 +77,10 @@ fn body_of(dir: &Path) -> Result<String, BuildError> {
 
 #[test]
 fn the_committed_fixtures_build_a_canonical_body() {
-    let dir =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../clients/demo/fixtures/0.1.0-rc.3");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../clients/demo/fixtures/{}",
+        midgard_client_core::DEMO_RELEASE
+    ));
     let body = build::canonical_body(&dir).unwrap();
     let v = parse(std::str::from_utf8(&body).unwrap()).unwrap();
     assert_eq!(
@@ -91,7 +93,7 @@ fn the_committed_fixtures_build_a_canonical_body() {
     );
     assert_eq!(
         v.get("release").and_then(|x| x.as_str()),
-        Some("0.1.0-rc.3")
+        Some(midgard_client_core::DEMO_RELEASE)
     );
     assert!(v
         .get("collections")

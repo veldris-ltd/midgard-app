@@ -62,7 +62,10 @@ fn a_marker_in_a_key_and_the_long_coordinate_names_are_refused_too() {
 
 #[test]
 fn every_committed_fixture_passes_the_guard() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../demo/fixtures/0.1.0-rc.3");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../demo/fixtures/{}",
+        midgard_client_core::DEMO_RELEASE
+    ));
     let mut seen = 0;
     for entry in std::fs::read_dir(&dir).unwrap() {
         let p = entry.unwrap().path();
