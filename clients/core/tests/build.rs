@@ -77,8 +77,7 @@ fn body_of(dir: &Path) -> Result<String, BuildError> {
 
 #[test]
 fn the_committed_fixtures_build_a_canonical_body() {
-    let dir =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
         "../../clients/demo/fixtures/{}",
         midgard_client_core::DEMO_RELEASE
     ));
