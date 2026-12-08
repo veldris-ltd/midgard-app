@@ -2,7 +2,7 @@
 //! show it in mock mode. `[FR-C-5]` `[AC-C-13]` `[FR-C-4]`
 //!
 //! Owner decision (22 Nov 2026): the apps show exactly the sample data the
-//! `v0.1.0-rc.3` web consoles ship with (`sdk/ts/src/mock/`), under the same
+//! signed release's web consoles ship with ([`crate::DEMO_RELEASE`], `v0.1.0-rc.4`) (`sdk/ts/src/mock/`), under the same
 //! "Demonstration data" banner, with no feeds and no network. The data is
 //! `clients/demo/sample/<release>/sample.json`, extracted from those mocks by
 //! `clients/demo/tools/extract-sample.sh` (whose `--check` is the drift check against
@@ -87,7 +87,7 @@ use crate::DEMO_RELEASE;
 pub const SAMPLE_RELEASE: &str = DEMO_RELEASE;
 
 /// The sample body, as extracted (canonical JSON).
-pub const SAMPLE_JSON: &str = include_str!("../../demo/sample/0.1.0-rc.3/sample.json");
+pub const SAMPLE_JSON: &str = include_str!("../../demo/sample/0.1.0-rc.4/sample.json");
 
 /// Heimdall's audit numbering in `HeimdallMock` (kept here, where earlier phases named
 /// it; the port is `crate::demo::actions::heimdall`).

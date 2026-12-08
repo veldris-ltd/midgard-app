@@ -215,7 +215,10 @@ fn the_type_registry_knows_every_dataset_type_and_refuses_others() {
     let e = check_item("NoSuchType", &audit, "$.x").unwrap_err();
     assert_eq!(e.path, "$.x");
     // Each type the committed fixtures name decodes through the registry.
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../demo/fixtures/0.1.0-rc.3");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../demo/fixtures/{}",
+        midgard_client_core::DEMO_RELEASE
+    ));
     let mut types = 0;
     for console in ["admin", "bifrost", "forge", "heimdall", "midgard", "mimir"] {
         let v =

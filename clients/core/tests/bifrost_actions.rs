@@ -23,7 +23,7 @@ use pqc_agility::OsRng;
 
 type S = Session<SoftwareKeystore, SampleSource>;
 
-const GOLDEN: &str = include_str!("../../demo/golden/0.1.0-rc.3/bifrost.json");
+const GOLDEN: &str = include_str!("../../demo/golden/0.1.0-rc.4/bifrost.json");
 
 fn session(persona: &str) -> S {
     let ks = SoftwareKeystore::generate(&provider(), "device-root", &mut OsRng).unwrap();

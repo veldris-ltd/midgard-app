@@ -60,7 +60,7 @@ pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// moves to the next candidate, until that candidate is tagged (owner decision 3 Dec
 /// 2026), and `tests/demo_release.rs` holds the two equal. The data is checked against
 /// it: a sample body or dataset for another release is refused. `[AC-C-13]` `[FR-C-5]`
-pub const DEMO_RELEASE: &str = "0.1.0-rc.3";
+pub const DEMO_RELEASE: &str = "0.1.0-rc.4";
 
 /// The composed client core: one CRDT replica over one encrypted, clearance-scoped
 /// local cache. Constructed from a key-holding keystore; the extension's brokered
