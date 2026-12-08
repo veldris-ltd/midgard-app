@@ -199,7 +199,8 @@ failures.
 ## Sample data
 
 The apps show the signed release's own built-in sample data (owner decision, 22
-November 2026): exactly what the `v0.1.0-rc.3` web consoles show in mock mode
+November 2026): exactly what the signed release's web consoles show in mock mode (`v0.1.0-rc.4`, the release
+`clients/demo/RELEASE` names)
 (`sdk/ts/src/mock/`), with no feeds and no network of its own (the user may add
 their own data, a gateway or feeds: [Your data](#your-data-phase-j)). Each app's `Info.plist` has
 `MidgardDataSource = sample`, so:
