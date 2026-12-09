@@ -104,15 +104,69 @@ fn the_window_loads_only_the_app_and_talks_only_to_the_host() {
     for directive in [
         "default-src 'self'",
         "script-src 'self'",
-        "connect-src ipc: http://ipc.localhost",
+        "worker-src 'self'",
         "object-src 'none'",
         "frame-ancestors 'none'",
     ] {
         assert!(csp.contains(directive), "the CSP has {directive:?}: {csp}");
     }
     assert!(!csp.contains("unsafe-eval"), "no eval: {csp}");
-    assert!(
-        !csp.contains("https:"),
-        "W0 reaches no remote origin: {csp}"
+    // Inline style only, as the web consoles' own policy allows it
+    // (deploy/installer/console.security-headers.conf): the design system renders
+    // <style> elements for its keyframes. Never inline script.
+    let directive = |name: &str| {
+        csp.split(';')
+            .map(str::trim)
+            .find(|d| d.starts_with(&format!("{name} ")))
+            .unwrap_or_else(|| panic!("a {name}: {csp}"))
+            .to_string()
+    };
+    assert_eq!(directive("script-src"), "script-src 'self'");
+    assert_eq!(directive("style-src"), "style-src 'self' 'unsafe-inline'");
+    // The only remote sources are the three public map tile paths Heimdall's public
+    // build fetches (products/heimdall/ui/src/tiles/publicHosts.ts), in connect-src
+    // alone: no host is reachable whole, and no other directive names one. [FR-H-1]
+    let connect = csp
+        .split(';')
+        .map(str::trim)
+        .find(|d| d.starts_with("connect-src"))
+        .expect("a connect-src");
+    assert_eq!(
+        connect,
+        "connect-src 'self' ipc: http://ipc.localhost \
+         https://s3.amazonaws.com/elevation-tiles-prod/terrarium/ \
+         https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/ \
+         https://tiles.versatiles.org/tiles/osm/"
     );
+    let elsewhere: Vec<&str> = csp
+        .split(';')
+        .map(str::trim)
+        .filter(|d| !d.starts_with("connect-src") && d.contains("https:"))
+        .collect();
+    assert!(
+        elsewhere.is_empty(),
+        "no remote origin outside connect-src: {elsewhere:?}"
+    );
+    let hosts = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../products/heimdall/ui/src/tiles/publicHosts.ts"),
+    )
+    .unwrap();
+    for (origin, prefix) in [
+        (
+            "https://s3.amazonaws.com",
+            "/elevation-tiles-prod/terrarium/",
+        ),
+        (
+            "https://tiles.maps.eox.at",
+            "/wmts/1.0.0/s2cloudless_3857/default/g/",
+        ),
+        ("https://tiles.versatiles.org", "/tiles/osm/"),
+    ] {
+        assert!(
+            hosts.contains(&format!("origin: '{origin}'"))
+                && hosts.contains(&format!("pathPrefix: '{prefix}'")),
+            "the CSP's tile path {origin}{prefix} is the one Heimdall fetches"
+        );
+    }
 }

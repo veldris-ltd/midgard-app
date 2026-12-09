@@ -6,7 +6,7 @@
  * [FR-C-1] [FR-C-4] [FR-C-5] [RF-CL-5] */
 
 import * as React from 'react';
-import { Button, KeyCustodyChip, ProductMark, SyncStatus, Switch } from '@midgard/design-system';
+import { Button, ProductMark, SyncStatus, Switch } from '@midgard/design-system';
 import type { CoreSession } from '@midgard/sdk/core';
 import type { ConsoleProduct } from './nav';
 
@@ -94,9 +94,12 @@ export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactEl
         position: 'sticky',
         top: 0,
         zIndex: 1100,
+        // Never wider than the window: what does not fit is clipped, not scrolled.
+        overflow: 'hidden',
+        whiteSpace: 'nowrap',
       }}
     >
-      <nav aria-label="Consoles" style={{ display: 'flex', gap: 4 }}>
+      <nav aria-label="Consoles" style={{ display: 'flex', gap: 2, flex: 'none' }}>
         {CORE_CONSOLES.map((p) => (
           <a
             key={p}
@@ -113,7 +116,10 @@ export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactEl
               background: p === product ? 'var(--bg-selected, rgba(255,255,255,0.08))' : 'transparent',
             }}
           >
-            <ProductMark product={p} size="sm" showDescriptor={false} />
+            {/* The open console by name; the others by their letter tile alone. */}
+            <span style={p === product ? undefined : { width: 26, overflow: 'hidden', display: 'inline-flex' }}>
+              <ProductMark product={p} size="sm" showDescriptor={false} aria-label={p} />
+            </span>
           </a>
         ))}
       </nav>
@@ -137,13 +143,33 @@ export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactEl
           {problem}
         </span>
       )}
-      <span title={`${session.persona.display} · ${session.persona.clearanceLabel}`}>
-        {session.persona.display} · {session.persona.role}
+      <span
+        title={`${session.persona.display} · ${session.persona.role} · ${session.persona.clearanceLabel}`}
+        style={{ overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: '0 1 auto' }}
+      >
+        {session.persona.display}
       </span>
-      <SyncStatus state={syncState} queued={chips?.pending ?? 0} />
-      <span title={chips ? `${chips.custodyFloor}${chips.hardwareWrapped ? ' · TPM' : ' · software (DPAPI)'}` : undefined}>
-        <KeyCustodyChip platform="windows" />
-      </span>
+      <SyncStatus
+        state={syncState}
+        queued={chips?.pending ?? 0}
+        detail={chips === null ? '…' : chips.pending > 0 ? `${chips.pending} queued` : 'up to date'}
+      />
+      {/* What holds this device's keys, as the core reports it: the TPM, or DPAPI
+          (software) where there is none. */}
+      {chips !== null && (
+        <span
+          title={chips.custodyFloor}
+          style={{
+            padding: '2px 8px',
+            borderRadius: 4,
+            border: '1px solid var(--border-strong, #3a3d44)',
+            color: chips.hardwareWrapped ? 'var(--secure, #3ecf8e)' : 'var(--warn, #f0a824)',
+            fontFamily: 'var(--font-mono, monospace)',
+          }}
+        >
+          {chips.hardwareWrapped ? 'TPM' : 'DPAPI · SOFTWARE'}
+        </span>
+      )}
       <Switch
         label="Offline"
         checked={offline}

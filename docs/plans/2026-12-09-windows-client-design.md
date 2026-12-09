@@ -103,7 +103,7 @@ The Heimdall console is built with `VITE_HEIMDALL_TILE_SOURCE=public`, like the 
 - the worker time-outs;
 - the camera-driven tile pause.
 
-The app's content security policy allows connections only to the three public tile hosts that `tileSource.ts` allow-lists, plus the gateway the user connects, if any. Whatever the residual-risk register says about the `public` build applies to this app as well, and the Store listing says that map tiles are fetched from those hosts.
+The app's content security policy allows connections only to the app itself and the three public tile paths `tiles/publicHosts.ts` fetches (each origin with its path prefix, not the whole host), plus, from W4, the gateway the user connects. A test keeps the CSP's tile paths equal to `publicHosts.ts`. Whatever the residual-risk register says about the `public` build applies to this app as well, and the Store listing says that map tiles are fetched from those hosts.
 
 ## 4. Windows integration and accessibility (AC-RF-CL-5e)
 
@@ -158,7 +158,7 @@ The app's content security policy allows connections only to the three public ti
 | W0 | The app's workspace and Tauri skeleton, vendored and scanned; the `windows` CI workflow | An empty window builds and starts on CI and here, and the scan passes |
 | W1 | The host with `MidgardClient`, the Windows `KeyRoot` and the command allow-list | Rust tests enrol, unlock, read every collection, request an action and lock; the IPC allow-list test passes |
 | W2 | `CoreGateway` in `@midgard/sdk`, and the host UI (switcher, status row, About) | All six consoles render the sample workspace in the app; the SDK's tests cover every mapped read. *As built:* `@midgard/sdk/core` (six gateways, method for method); each console's `VITE_GATEWAY=core` build under a shared `CoreAppBar`; the app's own sign-in page (`@midgard/desktop-host`); `build-ui.sh`; `midgard --smoke` signs in and walks all six consoles, each reading through the core |
-| W3 | Heimdall MAP and 3D with public tiles, under the CSP | Tiles load from the three hosts only; the tile pause and limits work in WebView2 |
+| W3 | Heimdall MAP and 3D with public tiles, under the CSP | Tiles load from the three hosts only; the tile pause and limits work in WebView2. *As built:* Heimdall built with `VITE_HEIMDALL_TILE_SOURCE=public`; `connect-src` names `'self'` and the three tile path prefixes and nothing else; `style-src` is `'self' 'unsafe-inline'` as the web consoles' own policy (the design system's keyframe `<style>` elements); checked in the running app with `tools/heimdall-tiles-check.mjs` (vector tiles on MAP, terrain and EOX imagery on the 3D globe, no violation) and `tools/webview-check.mjs` (all six consoles, no error or violation) |
 | W4 | The Mac apps' start-up (live server or sample data), Your Data and the gateway connection | The app starts as the Mac apps do; importing files, adding feeds, removing imports and connecting a live gateway all work as on Apple |
 | W5 | Windows integration and accessibility | Narrator, keyboard and high-contrast checks pass; the `desktop-tauri` CI audit records a pass |
 | W6 | MSIX for x64 and ARM64, the certification kit, and Store assets | Both packages pass the certification kit and the manual checks; the owner submits in Partner Center |
