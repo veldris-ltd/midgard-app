@@ -746,6 +746,10 @@ mod tests {
 pub struct LiveState {
     pub http: Http,
     live: std::sync::Mutex<Option<Live>>,
+    /// The gateway's origin while connecting or live, and the user's feeds' origins:
+    /// together, the allow-list (as the Mac app's `UserHTTP`).
+    gateway_origin: std::sync::Mutex<Option<String>>,
+    feed_origins: std::sync::Mutex<Vec<String>>,
     actions: std::sync::Mutex<std::collections::HashMap<String, LiveAnswer>>,
     next: std::sync::atomic::AtomicU64,
 }
@@ -768,9 +772,43 @@ impl LiveState {
         LiveState {
             http: Http::new(),
             live: std::sync::Mutex::new(None),
+            gateway_origin: std::sync::Mutex::new(None),
+            feed_origins: std::sync::Mutex::new(Vec::new()),
             actions: std::sync::Mutex::new(Default::default()),
             next: std::sync::atomic::AtomicU64::new(1),
         }
+    }
+
+    /// Recompute the allow-list from the gateway and the feeds.
+    fn allow(&self) {
+        let mut all: Vec<String> = self
+            .feed_origins
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(g) = self
+            .gateway_origin
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+        {
+            all.push(g);
+        }
+        self.http.allow_only(all);
+    }
+
+    fn set_gateway_origin(&self, o: Option<String>) {
+        *self
+            .gateway_origin
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = o;
+        self.allow();
+    }
+
+    /// The feeds' origins, as the feeds change.
+    pub fn set_feed_origins(&self, origins: Vec<String>) {
+        *self.feed_origins.lock().unwrap_or_else(|p| p.into_inner()) = origins;
+        self.allow();
     }
 
     /// The session, if signed in.
@@ -786,16 +824,14 @@ impl LiveState {
         password: &str,
         code: Option<&str>,
     ) -> Result<Live, LiveError> {
-        if let Some(o) = origin(base) {
-            self.http.allow_only([o]);
-        }
+        self.set_gateway_origin(origin(base));
         match login(&self.http, base, username, password, code).await {
             Ok(l) => {
                 *self.live.lock().unwrap_or_else(|p| p.into_inner()) = Some(l.clone());
                 Ok(l)
             }
             Err(e) => {
-                self.http.allow_only([]);
+                self.set_gateway_origin(None);
                 Err(e)
             }
         }
@@ -807,7 +843,7 @@ impl LiveState {
         if let Some(l) = l {
             l.logout(&self.http).await;
         }
-        self.http.allow_only([]);
+        self.set_gateway_origin(None);
         self.actions
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -817,7 +853,7 @@ impl LiveState {
     /// The gateway ended the session (401): forget it.
     pub fn signed_out(&self) {
         *self.live.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        self.http.allow_only([]);
+        self.set_gateway_origin(None);
     }
 
     /// Keep an action's answer; its id for `action_status`.

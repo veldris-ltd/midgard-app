@@ -2,7 +2,9 @@
  * switch between, the data chip, the signed-in persona, the core's sync and custody
  * status, going offline, syncing, and locking. Shown only when a console is built for
  * the app (`VITE_GATEWAY=core`); a web build never renders it. Everything it shows
- * comes from the host's commands (`status`, `set_offline`, `sync_now`, `lock`).
+ * comes from the host's commands (`status`, `data_chip`, `set_offline`, `sync_now`,
+ * `lock`). Below the console, the Mac app's invitation over the sample workspace, until
+ * the user dismisses it or brings data of their own.
  * [FR-C-1] [FR-C-4] [FR-C-5] [RF-CL-5] */
 
 import * as React from 'react';
@@ -28,6 +30,16 @@ export interface CoreChips {
   hardwareWrapped: boolean;
 }
 
+/** The data chip and the invitation, as the host's `data_chip` command gives them. */
+export interface CoreDataChip {
+  imported: boolean;
+  feeds: number;
+  invite: boolean;
+}
+
+/** Your Data, on the app's own page. */
+export const YOUR_DATA_HREF = '../index.html#your-data';
+
 /** The live gateway, as the host's `gateway_status` command gives it (never a token). */
 export interface CoreLive {
   host: string;
@@ -50,6 +62,7 @@ export interface CoreAppBarProps {
 export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactElement {
   const [chips, setChips] = React.useState<CoreChips | null>(null);
   const [live, setLive] = React.useState<CoreLive | null>(null);
+  const [data, setData] = React.useState<CoreDataChip | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [problem, setProblem] = React.useState<string | null>(null);
 
@@ -67,6 +80,10 @@ export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactEl
       session
         .invoke<{ live: CoreLive | null }>('gateway_status')
         .then((g) => mounted && setLive(g.live))
+        .catch(() => undefined);
+      session
+        .invoke<CoreDataChip>('data_chip')
+        .then((d) => mounted && setData(d))
         .catch(() => undefined);
     };
     void refresh();
@@ -103,8 +120,8 @@ export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactEl
         alignItems: 'center',
         gap: 12,
         padding: '0 12px',
-        borderBottom: '1px solid var(--border-subtle, #2a2c31)',
-        background: 'var(--bg-elevated, #111216)',
+        borderBottom: '1px solid var(--border, #2a2c31)',
+        background: 'var(--surface-raised, #111216)',
         fontFamily: 'var(--font-sans, system-ui, sans-serif)',
         fontSize: 12,
         position: 'sticky',
@@ -129,7 +146,7 @@ export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactEl
               borderRadius: 6,
               textDecoration: 'none',
               outlineOffset: 2,
-              background: p === product ? 'var(--bg-selected, rgba(255,255,255,0.08))' : 'transparent',
+              background: p === product ? 'var(--accent-tint, rgba(255,255,255,0.08))' : 'transparent',
             }}
           >
             {/* The open console by name; the others by their letter tile alone. */}
@@ -152,10 +169,11 @@ export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactEl
       ) : (
         <span
           role="status"
+          aria-label={data?.imported ? 'Data: the sample workspace and your imported files' : 'Data: the sample workspace, built into the app'}
           title="The release's built-in sample data. Import your own, or connect a gateway, to see live data."
-          style={{ padding: '2px 8px', borderRadius: 4, fontWeight: 600, letterSpacing: '0.04em', color: 'var(--ink-950, #050506)', background: 'var(--warn, #f0a824)' }}
+          style={{ padding: '2px 8px', borderRadius: 4, fontWeight: 600, letterSpacing: '0.04em', color: 'var(--ink-950, #050506)', background: 'var(--info, #5b8def)' }}
         >
-          SAMPLE WORKSPACE
+          {data?.imported ? 'SAMPLE WORKSPACE + IMPORTED' : 'SAMPLE WORKSPACE'}
         </span>
       )}
       {live && product !== 'midgard' && (
@@ -165,7 +183,7 @@ export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactEl
       )}
       <span style={{ flex: 1 }} />
       {problem !== null && (
-        <span role="alert" style={{ color: 'var(--accent-danger, #e5484d)', maxWidth: 360, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={problem}>
+        <span role="alert" style={{ color: 'var(--danger, #e5484d)', maxWidth: 360, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={problem}>
           {problem}
         </span>
       )}
@@ -197,6 +215,13 @@ export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactEl
           {chips.hardwareWrapped ? 'TPM' : 'DPAPI · SOFTWARE'}
         </span>
       )}
+      <a
+        href={YOUR_DATA_HREF}
+        title="Import your own files, connect a gateway, or add feeds"
+        style={{ color: 'inherit', padding: '4px 8px', borderRadius: 6, border: '1px solid var(--border-strong, #3a3d44)', textDecoration: 'none' }}
+      >
+        Your data
+      </a>
       <Switch
         label="Offline"
         checked={offline}
@@ -244,6 +269,61 @@ export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactEl
       >
         Lock
       </Button>
+      {data?.invite && (
+        <SampleInvite
+          onDismiss={() => {
+            setData({ ...data, invite: false });
+            void session.invoke('dismiss_invite').catch(() => undefined);
+          }}
+        />
+      )}
     </header>
+  );
+}
+
+/** The Mac app's invitation over the sample workspace (owner decision 25 Nov 2026), in
+ * its words: what the user is looking at, and the way to their own data. Closing it
+ * dismisses it for good; it goes by itself once the user's own data is there.
+ * [AC-C-13] */
+function SampleInvite({ onDismiss }: { onDismiss: () => void }): React.ReactElement {
+  return (
+    <aside
+      aria-label="Sample workspace"
+      style={{
+        position: 'fixed',
+        left: '50%',
+        bottom: 16,
+        transform: 'translateX(-50%)',
+        width: 'min(760px, calc(100vw - 32px))',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 12,
+        padding: '8px 8px 8px 14px',
+        borderRadius: 10,
+        border: '1px solid var(--border-strong, #3a3d44)',
+        background: 'var(--surface-raised, #111216)',
+        boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+        whiteSpace: 'normal',
+        fontSize: 13,
+        zIndex: 1200,
+      }}
+    >
+      <span style={{ flex: 1 }}>Exploring the sample workspace. Connect your own data server or import JSON to see your data.</span>
+      <a
+        href={YOUR_DATA_HREF}
+        style={{ padding: '6px 12px', borderRadius: 6, fontWeight: 600, textDecoration: 'none', color: 'var(--ink-950, #050506)', background: 'var(--info, #5b8def)' }}
+      >
+        Connect your data
+      </a>
+      <button
+        type="button"
+        aria-label="Dismiss"
+        title="Hides this invitation. The data chip still names the sample workspace."
+        onClick={onDismiss}
+        style={{ width: 32, height: 32, border: 0, borderRadius: 6, background: 'transparent', color: 'inherit', fontSize: 18, cursor: 'pointer' }}
+      >
+        ×
+      </button>
+    </aside>
   );
 }

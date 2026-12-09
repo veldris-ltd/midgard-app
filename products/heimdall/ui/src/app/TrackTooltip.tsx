@@ -16,7 +16,22 @@ export function rangeNm(t: Pick<HeimdallTrack, 'x' | 'y'>): number {
   return Math.round(Math.hypot(t.x - 50, t.y - 50) * 1.3);
 }
 
+/** " · 221°" after a track's name; nothing for a point without a heading (the user's
+ *  own layers' points). */
+export function headingLabel(t: Pick<HeimdallTrack, 'hdg'>): string {
+  return Number.isFinite(t.hdg) ? ` · ${t.hdg}°` : '';
+}
+
 export function tooltipRows(t: HeimdallTrack): [string, string][] {
+  if (t.origin) {
+    // A point of the user's own layers: what and where, and that it is not a signed track.
+    return [
+      ['KIND', t.cls],
+      ['POS', `${t.lat?.toFixed(3)}, ${t.lon?.toFixed(3)}`],
+      ...(t.observedAt !== undefined ? [['SEEN', new Date(t.observedAt * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'] as [string, string]] : []),
+      ['SOURCE', t.origin === 'objects' ? 'IMPORTED · NOT LIVE' : 'UNVERIFIED FEED'],
+    ];
+  }
   return [
     ['HDG / SPD', String(t.hdg).padStart(3, '0') + '° · ' + t.spd + ' KT'],
     ['ALT', t.alt],

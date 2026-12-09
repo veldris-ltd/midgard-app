@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use midgard_client_ffi::{
     ActionInput, ActionStatus, ClientConfig, ClientError, CollectionInfo, DataSourceKind,
-    DeviceInfo, JsonRow, MidgardClient, PersonaInfo, SessionInfo, SourceChoice, StatusChips,
-    SyncReport,
+    DeviceInfo, ImportOutcome, JsonRow, MidgardClient, NamedFile, PersonaInfo, SessionInfo,
+    SourceChoice, StatusChips, SyncReport, UserDataSummary, UserFeed,
 };
 
 use crate::key_root::{Kind, WindowsKeyRoot};
@@ -214,6 +214,70 @@ impl Session {
             .map(|c| c.row_type)
     }
 
+    // ---- Your Data ------------------------------------------------------------------
+
+    /// Import the user's files (checked and audited in the core), then keep the sealed
+    /// copy, then (only once the copy is in place) its generation, then save.
+    pub fn import_data(
+        &self,
+        ontology: Option<NamedFile>,
+        files: Vec<NamedFile>,
+    ) -> Result<ImportOutcome, Failure> {
+        let me = self.lock_inner();
+        let kept = me.store.user_data_generation()?;
+        let outcome = me.client.import_data(ontology, files, kept)?;
+        me.store.save_user_data(&outcome.sealed)?;
+        me.store.keep_user_data_generation(outcome.generation)?;
+        me.persist()?;
+        Ok(outcome)
+    }
+
+    /// Take the imported data out (audited in the core), raise the kept generation past
+    /// the sealed copy's, then delete the copy: one put back from before is refused.
+    pub fn remove_imported_data(&self) -> Result<String, Failure> {
+        let me = self.lock_inner();
+        let audit = me.client.remove_imported_data()?;
+        let kept = me.store.user_data_generation()?;
+        me.store.keep_user_data_generation(kept + 1)?;
+        let _ = me.store.discard_user_data();
+        me.persist()?;
+        Ok(audit)
+    }
+
+    /// What is imported.
+    pub fn user_data_summary(&self) -> UserDataSummary {
+        self.lock_inner().client.user_data_summary()
+    }
+
+    /// Heimdall's feed rows for the user's own feeds.
+    pub fn set_user_feeds(&self, feeds: Vec<UserFeed>) -> Result<(), Failure> {
+        let me = self.lock_inner();
+        if me.client.is_locked() {
+            return Ok(());
+        }
+        Ok(me.client.set_user_feeds(feeds)?)
+    }
+
+    /// Whether the user dismissed the sample-workspace invitation.
+    pub fn invite_dismissed(&self) -> bool {
+        self.lock_inner().store.invite_dismissed()
+    }
+
+    /// Dismiss the invitation for good (until this device is reset).
+    pub fn dismiss_invite(&self) -> Result<(), Failure> {
+        Ok(self.lock_inner().store.dismiss_invite()?)
+    }
+
+    /// The feeds the user added, as JSON.
+    pub fn feeds_json(&self) -> String {
+        self.lock_inner().store.feeds()
+    }
+
+    /// Keep the feeds the user added.
+    pub fn save_feeds_json(&self, json: &str) -> Result<(), Failure> {
+        Ok(self.lock_inner().store.save_feeds(json)?)
+    }
+
     /// The address and username last signed in with.
     pub fn remembered(&self) -> (String, String) {
         self.lock_inner().store.remembered()
@@ -244,6 +308,8 @@ impl Session {
                 return Err(e);
             }
         };
+        // The imported data, after every sign-in, as the Mac app's `restoreUserData`.
+        me.restore_user_data();
         let info = match me.client.status_chips() {
             Ok(chips) => SessionInfo {
                 persona: info.persona,
@@ -370,6 +436,21 @@ impl Inner {
                     _ => RestoreOutcome::DiscardedUnreadable,
                 })
             }
+        }
+    }
+
+    /// Install the sealed copy of the imported data: one that does not open or check,
+    /// or is older than the kept generation (a rollback), is deleted. Nothing to
+    /// install, nothing is done.
+    fn restore_user_data(&self) {
+        let Ok(Some(sealed)) = self.store.load_user_data() else {
+            return;
+        };
+        let Ok(kept) = self.store.user_data_generation() else {
+            return;
+        };
+        if self.client.restore_user_data(sealed, kept).is_err() {
+            let _ = self.store.discard_user_data();
         }
     }
 

@@ -21,6 +21,15 @@
     "allow-action-status",
     "allow-gateway-status",
     "allow-connect-gateway",
-    "allow-disconnect-gateway"
+    "allow-disconnect-gateway",
+    "allow-user-data",
+    "allow-import-data",
+    "allow-remove-imported-data",
+    "allow-save-feed",
+    "allow-remove-feed",
+    "allow-follow-feeds",
+    "allow-user-layers",
+    "allow-data-chip",
+    "allow-dismiss-invite"
   ]
 }

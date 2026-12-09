@@ -14,7 +14,8 @@ export const DEFAULT_EXAGGERATION = 4;
 export const MIN_EXAGGERATION = 1;
 export const MAX_EXAGGERATION = 20;
 
-export type GlobeTone = 'accent' | 'warn';
+/** `user`: a point of the user's own layers, in a neutral tone apart from signed tracks. */
+export type GlobeTone = 'accent' | 'warn' | 'user';
 
 export interface GlobeItem {
   id: string;
@@ -67,7 +68,7 @@ export function tracksToGlobeItems(
     items.push({
       id: t.id,
       layer: t.layer,
-      tone: t.track === 'anomalous' ? 'warn' : 'accent',
+      tone: t.origin ? 'user' : t.track === 'anomalous' ? 'warn' : 'accent',
       lat: t.lat,
       lon: t.lon,
       altitudeKm,

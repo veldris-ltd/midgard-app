@@ -605,7 +605,7 @@ export class GlobeRenderer {
   }
 
   private styleMarker(m: Marker): void {
-    const c = toColor(m.item.tone === 'warn' ? this.colours.warn : this.colours.accent);
+    const c = toColor(this.colours[m.item.tone]);
     (m.sprite.material as THREE.SpriteMaterial).color = c;
     if (m.drop) (m.drop.material as THREE.LineBasicMaterial).color = c;
     if (m.shadow) (m.shadow.material as THREE.SpriteMaterial).color = c;
@@ -617,7 +617,7 @@ export class GlobeRenderer {
     this.selectRing.visible = Boolean(m);
     if (m) {
       this.selectRing.position.copy(m.pos);
-      (this.selectRing.material as THREE.SpriteMaterial).color = toColor(m.item.tone === 'warn' ? this.colours.warn : this.colours.accent);
+      (this.selectRing.material as THREE.SpriteMaterial).color = toColor(this.colours[m.item.tone]);
     }
     for (const x of this.markers) x.label.dataset.selected = String(x.item.id === this.selected);
   }

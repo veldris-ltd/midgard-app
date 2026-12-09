@@ -17,3 +17,5 @@ export {
   PURPOSES,
   READS,
 } from './gateways';
+export { referencePoint, userLayersToPicture } from './gateways';
+export type { CoreUserLayer } from './gateways';

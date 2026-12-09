@@ -14,6 +14,7 @@
 
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
+import { YourData } from './YourData';
 import { Button, Card, ProductMark, initMode } from '@midgard/design-system';
 import { tauriInvoke, type CoreInvoke, type CorePersona } from '@midgard/sdk/core';
 
@@ -79,18 +80,18 @@ const page: React.CSSProperties = {
   gap: 20,
   padding: 32,
   background: 'var(--bg-page)',
-  color: 'var(--text-primary, #e8eaed)',
+  color: 'var(--text-heading, #e8eaed)',
   fontFamily: 'var(--font-sans, system-ui, sans-serif)',
 };
 const column: React.CSSProperties = { display: 'grid', gap: 12, width: 'min(460px, 100%)' };
-const faint: React.CSSProperties = { margin: 0, fontSize: 13, color: 'var(--text-secondary, #a0a4ab)' };
+const faint: React.CSSProperties = { margin: 0, fontSize: 13, color: 'var(--text-muted, #a0a4ab)' };
 const field: React.CSSProperties = {
   width: '100%',
   boxSizing: 'border-box',
   padding: '9px 10px',
   borderRadius: 6,
   border: '1px solid var(--border-strong, #3a3d44)',
-  background: 'var(--bg-elevated, #111216)',
+  background: 'var(--surface-raised, #111216)',
   color: 'inherit',
   font: 'inherit',
   fontSize: 14,
@@ -141,7 +142,7 @@ function SetUp({ invoke, keyRoot, done }: { invoke: CoreInvoke; keyRoot: Enrolme
       >
         {busy ? 'Setting up…' : 'Set up'}
       </Button>
-      {problem && <p role="alert" style={{ ...faint, color: 'var(--accent-danger, #e5484d)' }}>{problem}</p>}
+      {problem && <p role="alert" style={{ ...faint, color: 'var(--danger, #e5484d)' }}>{problem}</p>}
     </section>
   );
 }
@@ -223,7 +224,7 @@ function SignIn({ invoke }: { invoke: CoreInvoke }): React.ReactElement {
               <span style={{ flex: 1 }}>
                 <strong>{p.display}</strong> · {p.role}
                 <br />
-                <span style={{ fontSize: 12, color: 'var(--text-secondary, #a0a4ab)' }}>{p.clearanceLabel}</span>
+                <span style={{ fontSize: 12, color: 'var(--text-muted, #a0a4ab)' }}>{p.clearanceLabel}</span>
               </span>
               <Button
                 size="sm"
@@ -239,7 +240,7 @@ function SignIn({ invoke }: { invoke: CoreInvoke }): React.ReactElement {
             </div>
           </Card>
         ))}
-        {problem && <p role="alert" style={{ ...faint, color: 'var(--accent-danger, #e5484d)' }}>{problem}</p>}
+        {problem && <p role="alert" style={{ ...faint, color: 'var(--danger, #e5484d)' }}>{problem}</p>}
         <Button variant="ghost" onClick={() => setMode('server')}>
           Back to sign in
         </Button>
@@ -264,7 +265,7 @@ function SignIn({ invoke }: { invoke: CoreInvoke }): React.ReactElement {
         <Field label="Password" value={password} onChange={setPassword} type="password" autoComplete="current-password" />
         <Field label="Authenticator code (if your account has one)" value={code} onChange={setCode} placeholder="123456" autoComplete="one-time-code" />
         {problem && (
-          <p role="alert" style={{ ...faint, color: 'var(--accent-danger, #e5484d)' }}>
+          <p role="alert" style={{ ...faint, color: 'var(--danger, #e5484d)' }}>
             {problem}
           </p>
         )}
@@ -274,9 +275,9 @@ function SignIn({ invoke }: { invoke: CoreInvoke }): React.ReactElement {
         <p style={{ ...faint, fontSize: 12 }}>Your password is used only to sign in to your server and is never stored.</p>
       </form>
       <div role="separator" style={{ display: 'flex', alignItems: 'center', gap: 10, ...faint }}>
-        <span style={{ flex: 1, height: 1, background: 'var(--border-subtle, #2a2c31)' }} />
+        <span style={{ flex: 1, height: 1, background: 'var(--border, #2a2c31)' }} />
         or
-        <span style={{ flex: 1, height: 1, background: 'var(--border-subtle, #2a2c31)' }} />
+        <span style={{ flex: 1, height: 1, background: 'var(--border, #2a2c31)' }} />
       </div>
       <Button variant="secondary" onClick={() => setMode('sample')}>
         Explore the sample workspace
@@ -290,6 +291,12 @@ function Start({ invoke }: { invoke: CoreInvoke }): React.ReactElement {
   const [enrolment, setEnrolment] = React.useState<Enrolment | null>(null);
   const [current, setCurrent] = React.useState<CorePersona | null | undefined>(undefined);
   const [problem, setProblem] = React.useState<string | null>(null);
+  const [hash, setHash] = React.useState(window.location.hash);
+  React.useEffect(() => {
+    const on = () => setHash(window.location.hash);
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
 
   const load = React.useCallback(() => {
     invoke<Enrolment>('enrolled').then(setEnrolment, (e) => setProblem(message(e)));
@@ -301,6 +308,17 @@ function Start({ invoke }: { invoke: CoreInvoke }): React.ReactElement {
   if (problem) body = <p role="alert">{problem}</p>;
   else if (enrolment === null || current === undefined) body = <p style={faint}>Loading…</p>;
   else if (!enrolment.enrolled) body = <SetUp invoke={invoke} keyRoot={enrolment.keyRoot} done={load} />;
+  else if (current && hash === '#your-data')
+    body = (
+      <YourData
+        invoke={invoke}
+        onBack={() => {
+          // Back to the console it was opened from, or the first.
+          if (document.referrer && !document.referrer.endsWith('/index.html#your-data')) window.history.back();
+          else open(FIRST_CONSOLE);
+        }}
+      />
+    );
   else if (current)
     body = (
       <Card size="sm" style={{ width: 'min(460px, 100%)' }}>
@@ -308,6 +326,9 @@ function Start({ invoke }: { invoke: CoreInvoke }): React.ReactElement {
           <span style={{ flex: 1 }}>
             Signed in as <strong>{current.display}</strong> · {current.clearanceLabel}
           </span>
+          <Button size="sm" variant="secondary" onClick={() => (window.location.hash = '#your-data')}>
+            Your data
+          </Button>
           <Button size="sm" onClick={() => open(FIRST_CONSOLE)}>
             Continue
           </Button>

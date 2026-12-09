@@ -22,6 +22,15 @@ const COMMANDS: &[&str] = &[
     "gateway_status",
     "connect_gateway",
     "disconnect_gateway",
+    "user_data",
+    "import_data",
+    "remove_imported_data",
+    "save_feed",
+    "remove_feed",
+    "follow_feeds",
+    "user_layers",
+    "data_chip",
+    "dismiss_invite",
 ];
 
 fn main() {

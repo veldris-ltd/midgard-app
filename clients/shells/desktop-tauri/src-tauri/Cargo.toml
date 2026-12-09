@@ -24,6 +24,8 @@ serde = { version = "1", features = ["derive"] }
 # TLS (Schannel, through native-tls) with the system's trust store, as the Mac app's
 # URLSession uses the Mac's. No redirects, cookies or caches (live.rs). [FR-C-1]
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+# The feeds' poll interval (userdata.rs); Tauri's runtime is tokio already.
+tokio = { version = "1", default-features = false, features = ["time"] }
 serde_json = { version = "1", features = ["raw_value"] }
 
 [target.'cfg(windows)'.dependencies]

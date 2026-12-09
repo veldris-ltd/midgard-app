@@ -34,7 +34,15 @@ export function FeedsScreen() {
           <StatBlock value={f.weight.toUpperCase()} label="FUSION WEIGHT" size="sm" />
         </div>
       </Card>
-      {f.status === 'danger' ? (
+      {f.scheme === 'none' ? (
+        // A user's own feed (Windows client): not signed, so never fused into signed tracks. [FR-H-3]
+        <Card size="sm" style={{ borderColor: f.status === 'danger' ? 'var(--danger)' : 'var(--warn)' }}>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.12em', color: 'var(--warn)', marginBottom: 6 }}>UNVERIFIED · NOT FUSED</div>
+          <p style={{ margin: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-body)', lineHeight: 1.55 }}>
+            Not signed by a certified mesh identity: its observations show as their own layer on the picture, never fused into signed tracks.
+          </p>
+        </Card>
+      ) : f.status === 'danger' ? (
         <Card size="sm" style={{ borderColor: 'var(--danger)' }}>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.12em', color: 'var(--danger)', marginBottom: 6 }}>EXCLUDED FROM FUSION</div>
           <p style={{ margin: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-body)', lineHeight: 1.55 }}>PQ signature check failed on the bridge relay at 13:58. The feed is quarantined; the picture runs without it. Nothing unauthenticated reaches fusion.</p>
@@ -46,19 +54,21 @@ export function FeedsScreen() {
           lines={['> heimdall feed verify ' + f.name, 'transport  PQ-mTLS OK', 'payload    ' + f.scheme + ' per frame OK', '# admitted to fusion']}
         />
       )}
-      <div>
-        <div className="mg-label" style={{ color: 'var(--text-faint)', marginBottom: 8 }}>CONTRIBUTION</div>
-        {([
-          ['Entities fed', f.weight === 'high' ? '412' : f.weight === 'medium' ? '188' : '9'],
-          ['Unique coverage', f.name === 'SAT-IR-7' ? '31%' : '12%'],
-          ['Marking', 'CONFIDENTIAL // OPS-N'],
-        ] as [string, string][]).map(([k, v]) => (
-          <div key={k} style={{ display: 'flex', gap: 10, padding: '7px 0', borderBottom: '1px solid var(--divider)', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-xs)' }}>
-            <span style={{ color: 'var(--text-faint)', width: 110, flex: 'none' }}>{k.toUpperCase()}</span>
-            <span style={{ color: 'var(--grey-100)' }}>{v}</span>
-          </div>
-        ))}
-      </div>
+      {f.scheme !== 'none' && (
+        <div>
+          <div className="mg-label" style={{ color: 'var(--text-faint)', marginBottom: 8 }}>CONTRIBUTION</div>
+          {([
+            ['Entities fed', f.weight === 'high' ? '412' : f.weight === 'medium' ? '188' : '9'],
+            ['Unique coverage', f.name === 'SAT-IR-7' ? '31%' : '12%'],
+            ['Marking', 'CONFIDENTIAL // OPS-N'],
+          ] as [string, string][]).map(([k, v]) => (
+            <div key={k} style={{ display: 'flex', gap: 10, padding: '7px 0', borderBottom: '1px solid var(--divider)', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-xs)' }}>
+              <span style={{ color: 'var(--text-faint)', width: 110, flex: 'none' }}>{k.toUpperCase()}</span>
+              <span style={{ color: 'var(--grey-100)' }}>{v}</span>
+            </div>
+          ))}
+        </div>
+      )}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 'auto' }}>
         <ProvenanceTag id="FR-H-1" title="Fuse multiple live feeds into one common picture" />
         <ProvenanceTag id="FR-H-3" title="Authenticate feed sources with PQ signatures; reject unverified feeds" />
@@ -91,7 +101,7 @@ export function FeedsScreen() {
             { header: 'Rate', key: 'rate', mono: true, width: 80 },
             { header: 'Latency', key: 'latency', mono: true, align: 'right', width: 80 },
             { header: 'Weight', key: 'weight', mono: true, width: 80 },
-            { header: 'PQ auth', cell: (r) => <Badge tone={r.auth ? 'secure' : 'danger'}>{r.auth ? `${r.scheme} ✓` : 'FAILED'}</Badge>, width: 120 },
+            { header: 'PQ auth', cell: (r) => <Badge tone={r.auth ? 'secure' : 'danger'}>{r.auth ? `${r.scheme} ✓` : r.scheme === 'none' ? 'UNVERIFIED' : 'FAILED'}</Badge>, width: 120 },
             { header: 'State', cell: (r) => <StatusPill status={r.status} pulse={r.status === 'online'} label={r.statusLabel} />, width: 130 },
           ]}
           rows={rows}
