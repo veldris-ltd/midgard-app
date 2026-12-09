@@ -56,6 +56,40 @@ impl Store {
         })
     }
 
+    /// Reset this device: delete every file this store keeps (the sealed keys, the key
+    /// root's record, each persona's state and generation, the imported data, the feeds,
+    /// the remembered address, the invitation's dismissal), as the Mac app's
+    /// `store.reset()`. Only the store's own files: WebView2 keeps its profile in the
+    /// same folder, open while the app runs. Every file is tried; the first error is
+    /// reported.
+    pub fn reset(&self) -> Result<(), StoreError> {
+        let mut first = None;
+        let mut gone = |r: Result<(), StoreError>| {
+            if let Err(e) = r {
+                first.get_or_insert(e);
+            }
+        };
+        for name in [
+            "sign-in.json",
+            "user-data.sealed",
+            "user-data.generation",
+            "feeds.json",
+            "invite-dismissed",
+            "keys.sealed",
+            "key-root.sealed",
+        ] {
+            gone(remove_if_present(&self.dir.join(name)));
+        }
+        let state = self.dir.join("state");
+        match fs::remove_dir_all(&state) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => gone(Err(e.into())),
+        }
+        gone(fs::create_dir_all(&state).map_err(Into::into));
+        first.map_or(Ok(()), Err)
+    }
+
     fn sign_in_path(&self) -> PathBuf {
         self.dir.join("sign-in.json")
     }

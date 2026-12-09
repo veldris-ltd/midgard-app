@@ -134,6 +134,7 @@ export function ReleaseConsoleScreen() {
           <Badge tone="accent">v{release?.version ?? '2.5.0'}</Badge>
           <Select
             size="sm"
+            aria-label="Release channel"
             options={['stable', 'beta', 'canary']}
             value={release?.channel ?? 'stable'}
             onChange={() => {}}

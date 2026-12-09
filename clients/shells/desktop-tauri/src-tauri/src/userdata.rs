@@ -222,6 +222,24 @@ impl UserData {
         }
     }
 
+    /// Stop every feed's polling (locking, or resetting this device). Heimdall's page
+    /// starts them again when it opens after the next sign-in.
+    pub fn stop(&self, _app: &tauri::AppHandle) {
+        *self.followers.lock().unwrap_or_else(|p| p.into_inner()) = 0;
+        for (_, t) in self
+            .pollers
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .drain()
+        {
+            t.abort();
+        }
+        self.states
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
+    }
+
     fn restart(&self, app: &tauri::AppHandle, feed: FeedConfig) {
         use tauri::Manager;
         let app = app.clone();

@@ -259,7 +259,7 @@ export default function MapView({ tracks, layerOn, selectedId, onSelect }: MapVi
                     type="button"
                     disabled={!has}
                     aria-current={t.id === selectedId ? 'true' : undefined}
-                    aria-label={`${t.id} · ${t.cls} · ${t.alt}${t.track === 'anomalous' ? ' · anomalous' : ''}${has ? '' : ' · no position'}`}
+                    aria-label={`${t.id} · ${has ? t.alt : 'no position'} · ${t.cls}${t.track === 'anomalous' ? ' · anomalous' : ''}`}
                     onClick={() => { onSelect(t.id); flyToTrack(t); }}
                     onMouseEnter={() => setHover(t.id)}
                     onMouseLeave={() => setHover(null)}
@@ -269,7 +269,7 @@ export default function MapView({ tracks, layerOn, selectedId, onSelect }: MapVi
                     <span className="hg-globe-track">
                       <span className="tone" data-tone={t.origin ? 'user' : t.track === 'anomalous' ? 'warn' : 'accent'} />
                       <span>{t.id}</span>
-                      <span className="sub">{has ? t.alt : 'NO POSITION'}</span>
+                      {' '}<span className="sub">{has ? t.alt : 'NO POSITION'}</span>
                     </span>
                   </button>
                 </li>

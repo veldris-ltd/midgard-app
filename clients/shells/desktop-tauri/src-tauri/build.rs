@@ -31,6 +31,8 @@ const COMMANDS: &[&str] = &[
     "user_layers",
     "data_chip",
     "dismiss_invite",
+    "touch",
+    "reset_device",
 ];
 
 fn main() {

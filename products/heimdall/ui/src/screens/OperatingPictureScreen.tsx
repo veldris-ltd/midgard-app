@@ -302,7 +302,8 @@ export function OperatingPictureScreen() {
             onMouseLeave={() => setHover(null)}
             onFocus={() => setHover(en.id)}
             onBlur={() => setHover(null)}
-            aria-label={`${en.id} · ${en.cls} · heading ${en.hdg} degrees`}
+            // The visible label first, as it reads on screen, then the class. [FR-H-1]
+            aria-label={`${en.id}${anomalous ? ' ⚠' : ''}${headingLabel(en)} · ${en.cls}${anomalous ? ' · anomalous' : ''}`}
             style={{ all: 'unset', position: 'absolute', left: en.x + '%', top: en.y + '%', transform: 'translate(-50%,-50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, cursor: 'pointer' }}
           >
             <span style={{ position: 'relative', width: 14, height: 14 }}>

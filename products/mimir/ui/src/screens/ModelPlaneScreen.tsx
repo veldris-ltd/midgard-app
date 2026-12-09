@@ -74,7 +74,7 @@ export function ModelPlaneScreen() {
     <ConsolePage
       active="models"
       context="MIMIR / MODEL PLANE"
-      toolbar={<Select size="sm" options={['route: capability', 'route: latency', 'route: pinned']} value="route: capability" onChange={() => {}} />}
+      toolbar={<Select size="sm" aria-label="Routing" options={['route: capability', 'route: latency', 'route: pinned']} value="route: capability" onChange={() => {}} />}
       aside={aside}
     >
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px 24px', flexWrap: 'wrap' }}>

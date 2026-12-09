@@ -30,6 +30,8 @@
     "allow-follow-feeds",
     "allow-user-layers",
     "allow-data-chip",
-    "allow-dismiss-invite"
+    "allow-dismiss-invite",
+    "allow-touch",
+    "allow-reset-device"
   ]
 }

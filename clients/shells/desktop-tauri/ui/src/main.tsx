@@ -147,7 +147,48 @@ function SetUp({ invoke, keyRoot, done }: { invoke: CoreInvoke; keyRoot: Enrolme
   );
 }
 
-function SignIn({ invoke }: { invoke: CoreInvoke }): React.ReactElement {
+/** "Reset this device", behind a confirmation, as on the Mac app's lock screen: the
+ *  host signs out of the gateway, reloads the sample data, and deletes this device's
+ *  files and key; the app starts again at "Set up this device". [FR-C-9] */
+function ResetDevice({ invoke, done }: { invoke: CoreInvoke; done: () => void }): React.ReactElement {
+  const [confirming, setConfirming] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [problem, setProblem] = React.useState<string | null>(null);
+  if (!confirming)
+    return (
+      <Button variant="ghost" onClick={() => setConfirming(true)}>
+        Reset this device
+      </Button>
+    );
+  return (
+    <div role="alertdialog" aria-label="Reset this device?" aria-describedby="mg-reset-explanation" style={{ display: 'grid', gap: 8 }}>
+      <strong>Reset this device?</strong>
+      <p id="mg-reset-explanation" style={faint}>
+        Deletes this device&apos;s saved data and key. Signing in again starts the sample workspace from the beginning.
+      </p>
+      {problem && <p role="alert" style={{ ...faint, color: 'var(--danger, #e5484d)' }}>{problem}</p>}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <Button
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            invoke('reset_device').then(done, (e) => {
+              setProblem(message(e));
+              setBusy(false);
+            });
+          }}
+        >
+          {busy ? 'Resetting…' : 'Reset this device'}
+        </Button>
+        <Button variant="ghost" disabled={busy} onClick={() => setConfirming(false)} autoFocus>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function SignIn({ invoke, reset }: { invoke: CoreInvoke; reset: () => void }): React.ReactElement {
   const [mode, setMode] = React.useState<'server' | 'sample'>('server');
   const [address, setAddress] = React.useState('');
   const [username, setUsername] = React.useState('');
@@ -244,6 +285,7 @@ function SignIn({ invoke }: { invoke: CoreInvoke }): React.ReactElement {
         <Button variant="ghost" onClick={() => setMode('server')}>
           Back to sign in
         </Button>
+        <ResetDevice invoke={invoke} done={reset} />
       </section>
     );
   }
@@ -283,8 +325,27 @@ function SignIn({ invoke }: { invoke: CoreInvoke }): React.ReactElement {
         Explore the sample workspace
       </Button>
       <p style={{ ...faint, fontSize: 12, textAlign: 'center' }}>No account needed: try every console with built-in sample data.</p>
+      <ResetDevice invoke={invoke} done={reset} />
     </section>
   );
+}
+
+/** Report the user's input to the host's idle lock, at most every five seconds. */
+function useIdleTouch(invoke: CoreInvoke): void {
+  React.useEffect(() => {
+    let last = 0;
+    const on = () => {
+      const now = Date.now();
+      if (now - last < 5000) return;
+      last = now;
+      void invoke('touch').catch(() => undefined);
+    };
+    const events = ['pointerdown', 'keydown', 'wheel', 'pointermove'] as const;
+    for (const e of events) window.addEventListener(e, on, { passive: true });
+    return () => {
+      for (const e of events) window.removeEventListener(e, on);
+    };
+  }, [invoke]);
 }
 
 function Start({ invoke }: { invoke: CoreInvoke }): React.ReactElement {
@@ -297,6 +358,16 @@ function Start({ invoke }: { invoke: CoreInvoke }): React.ReactElement {
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
+
+  // Signed in, look again every few seconds: the idle lock may have locked the client.
+  React.useEffect(() => {
+    if (!current) return undefined;
+    const timer = setInterval(() => {
+      invoke<CorePersona | null>('persona').then((p) => p === null && setCurrent(null), () => setCurrent(null));
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [invoke, current]);
+  useIdleTouch(invoke);
 
   const load = React.useCallback(() => {
     invoke<Enrolment>('enrolled').then(setEnrolment, (e) => setProblem(message(e)));
@@ -335,7 +406,7 @@ function Start({ invoke }: { invoke: CoreInvoke }): React.ReactElement {
         </div>
       </Card>
     );
-  else body = <SignIn invoke={invoke} />;
+  else body = <SignIn invoke={invoke} reset={load} />;
 
   return (
     <main style={page}>

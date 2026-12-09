@@ -1,8 +1,10 @@
 # Shell-audit tooling
 
 The `shell-audit` job (`tools/ci/run.sh`) serves a built web or extension shell with
-`http-server` and waits for it with `wait-on` before the axe audit runs. The record that
-audit writes gates the release, so both tools are pinned here, to exact versions, in a
+`http-server` and waits for it with `wait-on` before the axe audit runs, and the Windows
+client's audit injects `axe-core` into the app's own WebView2
+(`clients/shells/desktop-tauri/tools/axe-audit.mjs`). The record each audit writes gates
+the release, so these tools are pinned here, to exact versions, in a
 lockfile that carries the registry's integrity hash for every package. The job installs
 them with `npm ci --ignore-scripts` and runs them from `node_modules/.bin`; nothing is
 fetched by name at run time, and `tools/ci/tests/npx-pin.test.sh` refuses an unpinned

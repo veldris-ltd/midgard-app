@@ -358,7 +358,10 @@ shell-audit-linux-gtk:
 
 shell-audit-desktop-tauri:
   extends: .shell-audit
-  image: rust:1.82-bookworm@sha256:d9c3c6f1264a547d84560e06ffd79ed7a799ce0bff0980b26cf10d29af888377 # rust:1.82-bookworm resolved 2026-10-31
+  # The Windows client builds and runs on Windows only (TPM and DPAPI, WebView2): a
+  # Windows runner, as the windows-client job's.
+  tags:
+    - windows
   script:
     - bash tools/ci/run.sh shell-audit desktop-tauri
 
