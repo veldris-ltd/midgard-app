@@ -1,8 +1,7 @@
 # Cargo settings for the Windows client's workspace, passed by cargo.sh with --config.
 # [RF-CL-5]
 #
-# Resolve to versions that build with this workspace's rust-version (1.82, the pinned
-# toolchain), not merely the newest: `cargo update` with a Cargo of 1.84 or later reads
-# this; the 1.82 Cargo that builds ignores it and builds what Cargo.lock pins.
+# Resolve to versions that build with this workspace's rust-version (its pinned
+# toolchain, rust-toolchain.toml here), not merely the newest.
 [resolver]
 incompatible-rust-versions = "fallback"

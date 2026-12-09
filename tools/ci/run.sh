@@ -73,6 +73,7 @@ shell-audit|host|build one client shell and audit it on this runner: shell-audit
 shell-audit-gate|host|every shell has a fresh passing audit record: shell-audit-gate <release>
 windows-client|host|on Windows: build the UI of the Windows client, then format, lint, build and test it (clients/shells/desktop-tauri) and walk its six consoles once
 windows-client-scan|host|advisory and licence scan of the Cargo.lock of the Windows client, PR mode
+windows-client-package|host|on Windows: build the Microsoft Store packages of the Windows client (x64 and ARM64 MSIX and their bundle) into clients/shells/desktop-tauri/target/msix
 '
 
 in_toolchain() { bash tools/ci/in-toolchain.sh "$@"; }
@@ -527,13 +528,16 @@ advisory_refresh_github() {
 # section 5). Neither job touches the main workspace's /vendor or the toolchain image.
 DESKTOP=clients/shells/desktop-tauri
 
-# The pinned toolchain, installed if the runner lacks it: cargo.sh names it explicitly.
+# The app's own pinned toolchain ($DESKTOP/rust-toolchain.toml, newer than the server's),
+# with both Windows targets for the Store's packages, installed if the runner lacks it:
+# cargo.sh names it explicitly.
 desktop_toolchain() {
     local pinned
-    pinned="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml | tr -d '\r')"
+    pinned="$(sed -n 's/^channel = "\(.*\)"/\1/p' "$DESKTOP/rust-toolchain.toml" | tr -d '\r')"
     need rustup "windows-client: rustup is needed"
     rustup toolchain list | grep -q "^$pinned" ||
         rustup toolchain install "$pinned" --profile minimal --component rustfmt,clippy
+    rustup target add --toolchain "$pinned" x86_64-pc-windows-msvc aarch64-pc-windows-msvc
 }
 
 job_windows_client() {
@@ -585,8 +589,28 @@ job_windows_client_scan() {
     rm -rf "$DESKTOP/vendor"
     MIDGARD_CARGO_TOOLCHAIN="${MIDGARD_VENDOR_TOOLCHAIN:-stable}" \
         bash "$DESKTOP/cargo.sh" vendor --locked --versioned-dirs "$PWD/$DESKTOP/vendor" > /dev/null
-    (cd "$DESKTOP" && "$OLDPWD/target/release/mg-sbom" --member-workspace "$OLDPWD" \n        --out "$OLDPWD/$out/desktop-tauri.sbom.cdx.json" midgard-desktop)
+    (cd "$DESKTOP" && "$OLDPWD/target/release/mg-sbom" --member-workspace "$OLDPWD" \
+        --out "$OLDPWD/$out/desktop-tauri.sbom.cdx.json" midgard-desktop)
     target/release/mg-scan "$out/desktop-tauri.sbom.cdx.json" --advisory-only
+}
+
+# The Microsoft Store packages (clients/shells/desktop-tauri/packaging/package.sh): the
+# app's UI, then a release build for x64 and for ARM64, each packed as an MSIX with its
+# tiles and third-party notices, and the .msixbundle of both. The Partner Center identity
+# comes from MIDGARD_MSIX_* when set; without it the packages carry a test identity.
+job_windows_client_package() {
+    case "$(uname -s)" in
+        MINGW* | MSYS* | CYGWIN*) ;;
+        *) ci_error "windows-client-package: the Windows client is packaged on Windows only"; exit 1 ;;
+    esac
+    desktop_toolchain
+    need node "windows-client-package: node is not on PATH"
+    if ! command -v pnpm >/dev/null 2>&1; then
+        need corepack "windows-client-package: neither pnpm nor corepack is on PATH"
+        corepack enable pnpm
+    fi
+    pnpm install --frozen-lockfile --prefer-offline --ignore-scripts
+    bash "$DESKTOP/packaging/package.sh" x64 arm64
 }
 
 job_acceptance() { bash tools/ci/gate-run.sh acceptance; }
@@ -1026,7 +1050,15 @@ job_shell_audit() {
             ;;
         desktop-tauri)
             # On Windows: the app in its own WebView2, axe-core over its DevTools port,
-            # every page a user reaches (clients/shells/tools/tauri-webview-axe.sh).
+            # every page a user reaches (clients/shells/tools/tauri-webview-axe.sh). The
+            # app's toolchain and the consoles' packages first, as windows-client has.
+            desktop_toolchain
+            need node "shell-audit: node is needed for the desktop-tauri audit"
+            if ! command -v pnpm >/dev/null 2>&1; then
+                need corepack "shell-audit: neither pnpm nor corepack is on PATH"
+                corepack enable pnpm
+            fi
+            pnpm install --frozen-lockfile --prefer-offline --ignore-scripts
             failed="$(bash clients/shells/tools/tauri-webview-axe.sh "$release")" || {
                 ci_error "shell-audit: the Windows client could not be audited — nothing is recorded (RC-49)"
                 exit 1

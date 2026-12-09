@@ -12,21 +12,19 @@
 # workspace resolves from crates.io, pinned by Cargo.lock's checksums, and
 # builds with --locked (docs/plans/2026-12-09-windows-client-design.md, section 5).
 #
-# The toolchain is the repository's pinned one (rust-toolchain.toml), named explicitly
-# because rustup finds rust-toolchain.toml from the working directory too. Updating the
-# lock needs a Cargo of 1.84 or later for the MSRV-aware resolver; set
-# MIDGARD_CARGO_TOOLCHAIN for that.
+# The toolchain is this app's own pinned one (its rust-toolchain.toml, newer than the
+# server's), named explicitly because Cargo runs from outside the repository here.
+# MIDGARD_CARGO_TOOLCHAIN overrides it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-root="$(cd "$here/../../.." && pwd)"
-pinned="$(sed -n 's/^channel = "\(.*\)"/\1/p' "$root/rust-toolchain.toml" | tr -d '\r')"
+pinned="$(sed -n 's/^channel = "\(.*\)"/\1/p' "$here/rust-toolchain.toml" | tr -d '\r')"
 toolchain="${MIDGARD_CARGO_TOOLCHAIN:-$pinned}"
 outside="${TMPDIR:-${TEMP:-/tmp}}"
 cd "$outside"
 sub="$1"
 shift
 # cargo-config.toml holds only the resolver's MSRV policy, which only a lock update
-# reads; a 1.82 Cargo warns about it, so it is passed to those commands alone.
+# reads, so it is passed to those commands alone.
 config=()
 case "$sub" in update | generate-lockfile) config=(--config "$here/cargo-config.toml") ;; esac
 exec cargo "+$toolchain" "$sub" --manifest-path "$here/Cargo.toml" "${config[@]}" "$@"
