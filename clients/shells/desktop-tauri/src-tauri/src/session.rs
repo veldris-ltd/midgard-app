@@ -339,6 +339,29 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    /// Every collection the consoles' core gateways read (`sdk/ts/src/core/gateways.ts`,
+    /// `READS`) is one the core serves: the sample's, and the three it makes at run
+    /// time, which the SDK's test cannot see. [RF-CL-5] [AC-C-13]
+    #[test]
+    fn the_collections_the_consoles_read_are_served() {
+        let dir = temp_dir();
+        let s = Session::open(&dir, device()).unwrap();
+        let served: Vec<String> = s.collections().into_iter().map(|c| c.name).collect();
+        let gateways = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../sdk/ts/src/core/gateways.ts"),
+        )
+        .unwrap();
+        let reads = &gateways[gateways.find("export const READS").unwrap()..];
+        let reads = &reads[..reads.find("];").unwrap()];
+        let mut n = 0;
+        for name in reads.split('\'').skip(1).step_by(2) {
+            n += 1;
+            assert!(served.iter().any(|c| c == name), "the core serves {name}");
+        }
+        assert!(n > 40, "READS was found and read: {n}");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     #[test]
     fn an_older_state_file_put_back_is_refused_as_a_rollback() {
         let dir = temp_dir();

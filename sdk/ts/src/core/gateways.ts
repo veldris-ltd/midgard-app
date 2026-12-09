@@ -1,0 +1,551 @@
+/* The six consoles' gateways over the client core: each implements its console's
+ * interface method for method, with a read from the collection the web mock was
+ * extracted to (clients/demo/tools/extract-fixtures.mjs, table `C`) and an action
+ * through the verb the mock method was ported to (clients/core/src/demo/actions/).
+ * The screens are unchanged: they see the same interface, and rows in the shapes the
+ * mocks give. [FR-C-1] [DD-6] [RF-CL-5] [AC-C-13] */
+
+import type { GatewayClient } from '../client';
+import type {
+  ApplyActionRequest,
+  ApplyActionResponse,
+  Approval,
+  AuditRecord,
+  ComputeJob,
+  Identity,
+  KeyRecord,
+  ObjectType,
+  PolicyContext,
+  PolicyDecision,
+  PolicyRule,
+  QueryCondition,
+  QueryRequest,
+  QueryResponse,
+  RolloutState,
+  RpcSurface,
+  SearchGraph,
+  SloMetric,
+} from '../types';
+import type {
+  AdminApproval,
+  AdminApprovalDecision,
+  AdminBinding,
+  AdminBreakGlass,
+  AdminConfigCommit,
+  AdminConfigCommitResult,
+  AdminConfigRollbackResult,
+  AdminConfigSimulation,
+  AdminCopilotTurn,
+  AdminGateway,
+  AdminLedgerEntry,
+  AdminOverview,
+  AdminRegistryItem,
+  AdminRole,
+} from '../products/admin';
+import type {
+  BifrostArtefact,
+  BifrostBundle,
+  BifrostChannel,
+  BifrostFleetNode,
+  BifrostGateway,
+  BifrostPromotion,
+  BifrostRelease,
+  BifrostRing,
+  BifrostRingStage,
+  BifrostRollback,
+} from '../products/bifrost';
+import {
+  ForgeHumanGateRequiredError,
+  type ForgeApplyResult,
+  type ForgeBuildResult,
+  type ForgeConnector,
+  type ForgeDataset,
+  type ForgeGateway,
+  type ForgeHealthCheck,
+  type ForgePipeline,
+  type ForgePreviewResult,
+  type ForgeProjection,
+  type ForgeSchedule,
+  type ForgeTransform,
+} from '../products/forge';
+import type {
+  HeimdallDecision,
+  HeimdallEntity,
+  HeimdallFeed,
+  HeimdallGateway,
+  HeimdallPicture,
+  HeimdallSyncSite,
+  HeimdallTrack,
+  HeimdallWorkflow,
+} from '../products/heimdall';
+import type {
+  MimirAgent,
+  MimirEval,
+  MimirEvalRun,
+  MimirFeedbackItem,
+  MimirGateway,
+  MimirGuardrail,
+  MimirGuardrailCheck,
+  MimirLogicFn,
+  MimirModel,
+  MimirSession,
+} from '../products/mimir';
+import { GatewayError } from '../errors';
+import type { CoreSession } from './session';
+
+/** Each console's policy purpose, as its mock names it. */
+export const PURPOSES = {
+  midgard: 'operations',
+  admin: 'administration',
+  heimdall: 'operations',
+  forge: 'data-operations',
+  mimir: 'maintenance',
+  bifrost: 'release-management',
+} as const;
+
+/** An object id (`aircraft/1000`) split into its type and the id within it. */
+function typeOf(objectId: string): [string, string] {
+  const i = objectId.indexOf('/');
+  return i < 0 ? [objectId, '*'] : [objectId.slice(0, i), objectId.slice(i + 1)];
+}
+
+// ---- Midgard ----------------------------------------------------------------------
+
+export class MidgardCore implements GatewayClient {
+  private readonly s: CoreSession;
+
+  constructor(s: CoreSession) {
+    this.s = s;
+  }
+
+  policy(): PolicyContext {
+    return this.s.policy(PURPOSES.midgard);
+  }
+
+  listObjectTypes(): Promise<ObjectType[]> {
+    return this.s.items('midgard.objectTypes');
+  }
+
+  query(req: QueryRequest): Promise<QueryResponse> {
+    const where: QueryCondition[] = [
+      ...(req.where ?? []),
+      ...Object.entries(req.filter ?? {}).map(([property, value]) => ({ property, op: 'eq' as const, value })),
+    ];
+    const params: Record<string, string> = {};
+    if (where.length) params.where = JSON.stringify(where);
+    if (req.orderBy) params.orderBy = req.orderBy;
+    if (req.descending) params.descending = 'true';
+    if (req.offset !== undefined) params.offset = String(req.offset);
+    if (req.maxResults !== undefined) params.maxResults = String(req.maxResults);
+    return this.s.actFor('midgard.query', `midgard.objectTypes/${req.objectType}`, params);
+  }
+
+  applyAction(req: ApplyActionRequest): Promise<ApplyActionResponse> {
+    const target = req.params?.target ?? '';
+    const params: Record<string, string> = { actionType: req.actionType };
+    if (req.humanGateToken) params.humanGateToken = req.humanGateToken;
+    return this.s.actFor('midgard.applyAction', `midgard.objects/${target}`, params);
+  }
+
+  listApprovals(): Promise<Approval[]> {
+    return this.s.items('midgard.approvals');
+  }
+
+  requestApproval(actionType: string, target: string): Promise<Approval> {
+    return this.s.actFor('midgard.requestApproval', `midgard.objects/${target}`, { actionType });
+  }
+
+  decideApproval(id: string, approve: boolean): Promise<Approval> {
+    return this.s.actFor('midgard.decideApproval', `midgard.approvals/${id}`, { approve: String(approve) });
+  }
+
+  searchAround(seedId: string, hops: number, limit?: number): Promise<SearchGraph> {
+    const [type, id] = typeOf(seedId);
+    const params: Record<string, string> = { seedId: id, hops: String(hops) };
+    if (limit !== undefined) params.limit = String(limit);
+    return this.s.actFor('midgard.searchAround', `midgard.objectTypes/${type}`, params);
+  }
+
+  getAudit(limit?: number): Promise<AuditRecord[]> {
+    return this.s.audit('midgard.audit', limit);
+  }
+
+  auditStream(onRecord: (record: AuditRecord) => void): () => void {
+    return this.s.auditStream('midgard.audit', onRecord);
+  }
+
+  listPolicies(): Promise<PolicyRule[]> {
+    return this.s.items('midgard.policies');
+  }
+
+  simulatePolicy(ctx: PolicyContext, marking: string): Promise<PolicyDecision> {
+    return this.s.actFor('midgard.simulatePolicy', 'midgard.policies/*', { purpose: ctx.purpose, marking });
+  }
+
+  listIdentities(): Promise<Identity[]> {
+    return this.s.items('midgard.identities');
+  }
+
+  listKeys(): Promise<KeyRecord[]> {
+    return this.s.items('midgard.keys');
+  }
+
+  listComputeJobs(): Promise<ComputeJob[]> {
+    return this.s.items('midgard.computeJobs');
+  }
+
+  getObservability(): Promise<SloMetric[]> {
+    return this.s.items('midgard.observability');
+  }
+
+  getResilience(): Promise<RolloutState[]> {
+    return this.s.items('midgard.resilience');
+  }
+
+  getContractSurface(): Promise<RpcSurface[]> {
+    return this.s.items('midgard.contractSurface');
+  }
+}
+
+// ---- Admin ------------------------------------------------------------------------
+
+export class AdminCore implements AdminGateway {
+  private readonly s: CoreSession;
+
+  constructor(s: CoreSession) {
+    this.s = s;
+  }
+
+  policy(): PolicyContext {
+    return this.s.policy(PURPOSES.admin);
+  }
+
+  getOverview(): Promise<AdminOverview> {
+    return this.s.one('admin.overview');
+  }
+
+  listApprovals(): Promise<AdminApproval[]> {
+    return this.s.items('admin.approvals');
+  }
+
+  /** The approver is the persona signed in, whoever the screen names. */
+  approve(id: string, _approver: string): Promise<AdminApprovalDecision> {
+    return this.s.actFor('admin.approve', `admin.approvals/${id}`);
+  }
+
+  listRoles(): Promise<AdminRole[]> {
+    return this.s.items('admin.roles');
+  }
+
+  listBindings(): Promise<AdminBinding[]> {
+    return this.s.items('admin.bindings');
+  }
+
+  listConfigCommits(): Promise<AdminConfigCommit[]> {
+    return this.s.items('admin.configCommits');
+  }
+
+  simulateConfig(commitId: string): Promise<AdminConfigSimulation> {
+    return this.s.actFor('admin.simulateConfig', `admin.configCommits/${commitId}`);
+  }
+
+  commitConfig(id: string): Promise<AdminConfigCommitResult> {
+    return this.s.actFor('admin.commitConfig', `admin.configCommits/${id}`);
+  }
+
+  rollbackConfig(id: string): Promise<AdminConfigRollbackResult> {
+    return this.s.actFor('admin.rollbackConfig', `admin.configCommits/${id}`);
+  }
+
+  listRegistry(): Promise<AdminRegistryItem[]> {
+    return this.s.items('admin.registry');
+  }
+
+  async searchLedger(query: string): Promise<AdminLedgerEntry[]> {
+    const { result } = await this.s.act('admin.searchLedger', 'admin.ledger/*', { query });
+    if (!Array.isArray(result)) throw new GatewayError(502, 'admin.searchLedger did not answer with a list');
+    return result as AdminLedgerEntry[];
+  }
+
+  auditStream(onRecord: (record: AuditRecord) => void): () => void {
+    return this.s.auditStream('admin.audit', onRecord);
+  }
+
+  getBreakGlass(): Promise<AdminBreakGlass> {
+    return this.s.one('admin.breakGlass');
+  }
+
+  requestBreakGlass(reason: string): Promise<AdminBreakGlass> {
+    return this.s.actFor('admin.requestBreakGlass', 'admin.breakGlass/breakglass', { reason });
+  }
+
+  getCopilotThread(): Promise<AdminCopilotTurn[]> {
+    return this.s.items('admin.copilot');
+  }
+}
+
+// ---- Heimdall ---------------------------------------------------------------------
+
+export class HeimdallCore implements HeimdallGateway {
+  private readonly s: CoreSession;
+
+  constructor(s: CoreSession) {
+    this.s = s;
+  }
+
+  policy(): PolicyContext {
+    return this.s.policy(PURPOSES.heimdall);
+  }
+
+  /** The picture is kept as three collections (its layers, its tracks and its
+   * entities, each row marked on its own); it is put back together here. */
+  async getPicture(): Promise<HeimdallPicture> {
+    const [picture, tracks, entities] = await Promise.all([
+      this.s.one<HeimdallPicture>('heimdall.picture'),
+      this.s.items<HeimdallTrack>('heimdall.tracks'),
+      this.s.items<HeimdallEntity>('heimdall.entities'),
+    ]);
+    return { ...picture, tracks, entities };
+  }
+
+  listFeeds(): Promise<HeimdallFeed[]> {
+    return this.s.items('heimdall.feeds');
+  }
+
+  listEntities(): Promise<HeimdallEntity[]> {
+    return this.s.items('heimdall.entities');
+  }
+
+  listSyncSites(): Promise<HeimdallSyncSite[]> {
+    return this.s.items('heimdall.syncSites');
+  }
+
+  listWorkflows(): Promise<HeimdallWorkflow[]> {
+    return this.s.items('heimdall.workflows');
+  }
+
+  authoriseWorkflow(id: string, humanGateToken?: string): Promise<{ auditId: string; applied: boolean }> {
+    return this.s.actFor('heimdall.authoriseWorkflow', `heimdall.workflows/${id}`, {
+      ...(humanGateToken ? { humanGateToken } : {}),
+    });
+  }
+
+  listDecisions(): Promise<HeimdallDecision[]> {
+    return this.s.items('heimdall.decisions');
+  }
+
+  getAudit(limit?: number): Promise<AuditRecord[]> {
+    return this.s.audit('heimdall.audit', limit);
+  }
+
+  auditStream(onRecord: (record: AuditRecord) => void): () => void {
+    return this.s.auditStream('heimdall.audit', onRecord);
+  }
+}
+
+// ---- Forge ------------------------------------------------------------------------
+
+export class ForgeCore implements ForgeGateway {
+  private readonly s: CoreSession;
+
+  constructor(s: CoreSession) {
+    this.s = s;
+  }
+
+  policy(): PolicyContext {
+    return this.s.policy(PURPOSES.forge);
+  }
+
+  listPipelines(): Promise<ForgePipeline[]> {
+    return this.s.items('forge.pipelines');
+  }
+
+  listConnectors(): Promise<ForgeConnector[]> {
+    return this.s.items('forge.connectors');
+  }
+
+  listDatasets(): Promise<ForgeDataset[]> {
+    return this.s.items('forge.datasets');
+  }
+
+  listHealthChecks(): Promise<ForgeHealthCheck[]> {
+    return this.s.items('forge.healthChecks');
+  }
+
+  listSchedules(): Promise<ForgeSchedule[]> {
+    return this.s.items('forge.schedules');
+  }
+
+  getTransform(): Promise<ForgeTransform> {
+    return this.s.one('forge.transform');
+  }
+
+  listProjections(): Promise<ForgeProjection[]> {
+    return this.s.items('forge.projections');
+  }
+
+  runPipeline(id: string): Promise<ForgeBuildResult> {
+    return this.s.actFor('forge.runPipeline', `forge.pipelines/${id}`);
+  }
+
+  previewTransform(sql: string): Promise<ForgePreviewResult> {
+    return this.s.actFor('forge.previewTransform', 'forge.transform/transform', { sql });
+  }
+
+  /** A commit without a human-gate token is refused in the mock's words (`Human gate
+   * required to commit "<subject>"`), thrown as the mock throws it. */
+  applyTransform(sql: string, humanGateToken?: string): Promise<ForgeApplyResult> {
+    return this.s.actFor(
+      'forge.applyTransform',
+      'forge.transform/transform',
+      { sql, ...(humanGateToken ? { humanGateToken } : {}) },
+      (reason) => new ForgeHumanGateRequiredError(/"([^"]+)"/.exec(reason)?.[1] ?? 'transform'),
+    );
+  }
+
+  getAudit(limit?: number): Promise<AuditRecord[]> {
+    return this.s.audit('forge.audit', limit);
+  }
+
+  auditStream(onRecord: (record: AuditRecord) => void): () => void {
+    return this.s.auditStream('forge.audit', onRecord);
+  }
+}
+
+// ---- Mimir ------------------------------------------------------------------------
+
+export class MimirCore implements MimirGateway {
+  private readonly s: CoreSession;
+
+  constructor(s: CoreSession) {
+    this.s = s;
+  }
+
+  policy(): PolicyContext {
+    return this.s.policy(PURPOSES.mimir);
+  }
+
+  listAgents(): Promise<MimirAgent[]> {
+    return this.s.items('mimir.agents');
+  }
+
+  /** One row per agent, keyed by the agent's id. */
+  async getLogic(agentId: string): Promise<MimirLogicFn> {
+    const row = (await this.s.rows<MimirLogicFn>('mimir.logic')).find((r) => r.id === agentId);
+    if (!row) throw new GatewayError(404, `no logic for agent ${agentId}`);
+    return row.item;
+  }
+
+  listSessions(): Promise<MimirSession[]> {
+    return this.s.items('mimir.sessions');
+  }
+
+  async getSessionTrace(id: string): Promise<MimirSession> {
+    const session = (await this.listSessions()).find((x) => x.id === id);
+    if (!session) throw new GatewayError(404, `no session ${id}`);
+    return session;
+  }
+
+  listEvals(): Promise<MimirEval[]> {
+    return this.s.items('mimir.evals');
+  }
+
+  runEval(id: string): Promise<MimirEvalRun> {
+    return this.s.actFor('mimir.runEval', `mimir.evals/${id}`);
+  }
+
+  listGuardrails(): Promise<MimirGuardrail[]> {
+    return this.s.items('mimir.guardrails');
+  }
+
+  simulateGuardrail(input: string): Promise<MimirGuardrailCheck> {
+    return this.s.actFor('mimir.simulateGuardrail', 'mimir.guardrails/*', { input });
+  }
+
+  listFeedback(): Promise<MimirFeedbackItem[]> {
+    return this.s.items('mimir.feedback');
+  }
+
+  listModels(): Promise<MimirModel[]> {
+    return this.s.items('mimir.models');
+  }
+
+  auditStream(onRecord: (record: AuditRecord) => void): () => void {
+    return this.s.auditStream('mimir.audit', onRecord);
+  }
+}
+
+// ---- Bifrost ----------------------------------------------------------------------
+
+export class BifrostCore implements BifrostGateway {
+  private readonly s: CoreSession;
+
+  constructor(s: CoreSession) {
+    this.s = s;
+  }
+
+  policy(): PolicyContext {
+    return this.s.policy(PURPOSES.bifrost);
+  }
+
+  listReleases(): Promise<BifrostRelease[]> {
+    return this.s.items('bifrost.releases');
+  }
+
+  listRings(): Promise<BifrostRing[]> {
+    return this.s.items('bifrost.rings');
+  }
+
+  promoteRelease(releaseId: string, ring: BifrostRingStage): Promise<BifrostPromotion> {
+    return this.s.actFor('bifrost.promoteRelease', `bifrost.releases/${releaseId}`, { ring });
+  }
+
+  listArtefacts(): Promise<BifrostArtefact[]> {
+    return this.s.items('bifrost.artefacts');
+  }
+
+  listChannels(): Promise<BifrostChannel[]> {
+    return this.s.items('bifrost.channels');
+  }
+
+  listBundles(): Promise<BifrostBundle[]> {
+    return this.s.items('bifrost.bundles');
+  }
+
+  listFleet(): Promise<BifrostFleetNode[]> {
+    return this.s.items('bifrost.fleet');
+  }
+
+  listRollbacks(): Promise<BifrostRollback[]> {
+    return this.s.items('bifrost.rollbacks');
+  }
+
+  rollback(id: string): Promise<{ auditId: string }> {
+    return this.s.actFor('bifrost.rollback', `bifrost.rollbacks/${id}`);
+  }
+
+  getAudit(limit?: number): Promise<AuditRecord[]> {
+    return this.s.audit('bifrost.audit', limit);
+  }
+
+  auditStream(onRecord: (record: AuditRecord) => void): () => void {
+    return this.s.auditStream('bifrost.audit', onRecord);
+  }
+}
+
+/** Every collection the gateways read, for the test that each is one the core serves. */
+export const READS: readonly string[] = [
+  'midgard.objectTypes', 'midgard.approvals', 'midgard.audit', 'midgard.policies', 'midgard.identities',
+  'midgard.keys', 'midgard.computeJobs', 'midgard.observability', 'midgard.resilience',
+  'midgard.contractSurface',
+  'admin.overview', 'admin.approvals', 'admin.roles', 'admin.bindings', 'admin.configCommits',
+  'admin.registry', 'admin.audit', 'admin.breakGlass', 'admin.copilot',
+  'heimdall.picture', 'heimdall.tracks', 'heimdall.entities', 'heimdall.feeds', 'heimdall.syncSites',
+  'heimdall.workflows', 'heimdall.decisions', 'heimdall.audit',
+  'forge.pipelines', 'forge.connectors', 'forge.datasets', 'forge.healthChecks', 'forge.schedules',
+  'forge.transform', 'forge.projections', 'forge.audit',
+  'mimir.agents', 'mimir.logic', 'mimir.sessions', 'mimir.evals', 'mimir.guardrails', 'mimir.feedback',
+  'mimir.models', 'mimir.audit',
+  'bifrost.releases', 'bifrost.rings', 'bifrost.artefacts', 'bifrost.channels', 'bifrost.bundles',
+  'bifrost.fleet', 'bifrost.rollbacks', 'bifrost.audit',
+];
