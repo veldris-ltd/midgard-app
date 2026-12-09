@@ -52,6 +52,8 @@ EOF
 cat > "$bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "gh $*" >> "$STUB_LOG"
+# `gh issue list` answers with the open issue STUB_ISSUE names, if any.
+[ "$1 $2" = "issue list" ] && { [ -n "${STUB_ISSUE:-}" ] && echo "$STUB_ISSUE"; exit 0; }
 while [ "$#" -gt 0 ]; do
     [ "$1" = --body-file ] && cp "$2" "$STUB_BODY"
     shift
@@ -125,15 +127,16 @@ forge_env() {
     esac
 }
 
-# run FORGE REFRESH: the job, in a fresh repository, on FORGE (github, gitlab, none)
-# with the stubbed refresh moving REFRESH (none, rustsec, both). Sets $out and $code.
+# run FORGE REFRESH [ISSUE]: the job, in a fresh repository, on FORGE (github, gitlab,
+# none) with the stubbed refresh moving REFRESH (none, rustsec, both), and ISSUE the
+# number of an open refresh issue on GitHub, if one is open. Sets $out and $code.
 run() {
     local root
     root="$(setup)"
     : > "$tmp/log"
     rm -f "$tmp/body"
     out="$(cd "$root" && env -i PATH="$bin:$PATH" HOME="$tmp" STUB_LOG="$tmp/log" STUB_BODY="$tmp/body" \
-        STUB_REFRESH="$2" TOOLCHAIN_IMAGE=stub-toolchain \
+        STUB_REFRESH="$2" STUB_ISSUE="${3:-}" TOOLCHAIN_IMAGE=stub-toolchain \
         $(forge_env "$1") \
         bash tools/ci/run.sh advisory-refresh 2>&1)"
     code=$?
@@ -157,28 +160,44 @@ grep -q '^just advisory-db-refresh target/advisory-refresh/rustsec$' "$tmp/log" 
     && pass "both refresh recipes ran, from what the runner fetched" \
     || fail "the refresh recipes did not run as expected: $(grep '^just' "$tmp/log" | tr '\n' ';')"
 
-# 2. The RustSec snapshot moved: a branch, one commit, a push and a pull request.
+# 2. On GitHub, the RustSec snapshot moved: no branch, commit or push, and no pull
+#    request (the workflow token cannot sign a commit dev or main accepts). The
+#    snapshots are packed as the run artefact, and an issue says how to commit them.
 run github rustsec
-if [ "$code" -eq 0 ] && grep -q "^gh pr create .*--base dev --head $branch" "$tmp/log"; then
-    pass "a snapshot changed: a pull request is opened from $branch"
+if [ "$code" -eq 0 ] && grep -q "^gh issue create --repo veldris/midgard --title Advisory snapshots refreshed" "$tmp/log"; then
+    pass "a snapshot changed on GitHub: an issue is opened"
 else
-    fail "a snapshot changed, but no pull request was opened (exit $code): $out"
+    fail "a snapshot changed on GitHub, but no issue was opened (exit $code): $out"
 fi
-grep -q "^git .*push -q --force https://github.com/veldris/midgard.git HEAD:refs/heads/$branch" "$tmp/log" \
-    && pass "the branch is pushed to the repository" || fail "the branch was not pushed: $(grep push "$tmp/log")"
-msg="$("$real_git" -C "$repo" log -1 --format=%s 2>/dev/null)"
-[ "$msg" = "chore(advisories): refresh snapshots $today" ] && pass "the commit message is the house one" \
-    || fail "the commit says '$msg'"
-changed="$("$real_git" -C "$repo" show --name-only --format= HEAD 2>/dev/null | tr '\n' ' ')"
-[ "$changed" = "vendor/advisory-db/snapshot.toml " ] && pass "the commit holds the snapshot and nothing else" \
-    || fail "the commit holds: $changed"
-if [ -f "$tmp/body" ] && grep -q '^+note   vuln@1.0.0  advisory-medium  RUSTSEC-2026-9999' "$tmp/body"; then
-    pass "the pull request body carries the scan diff"
+grep -Eq '^git .*(checkout|commit|push)|^gh pr ' "$tmp/log" \
+    && fail "on GitHub the job committed, pushed or opened a pull request: $(grep -E '^(git|gh)' "$tmp/log" | tr '\n' ';')" \
+    || pass "on GitHub nothing is committed, pushed or proposed as a pull request"
+[ "$("$real_git" -C "$repo" rev-list --count HEAD)" = 1 ] \
+    && [ "$("$real_git" -C "$repo" rev-parse --abbrev-ref HEAD)" = dev ] \
+    && pass "the checkout stays on its branch with no new commit" \
+    || fail "the checkout moved: $("$real_git" -C "$repo" log --oneline -3)"
+archive="$repo/target/advisory-refresh/out/advisory-snapshots.tar"
+if [ -f "$archive" ] && tar -xOf "$archive" vendor/advisory-db/snapshot.toml | grep -q '2026-11-02'; then
+    pass "the refreshed snapshots are packed for the artefact"
 else
-    fail "the pull request body has no scan diff: $(cat "$tmp/body" 2>/dev/null)"
+    fail "no archive of the refreshed snapshots at $archive"
+fi
+if [ -f "$tmp/body" ] && grep -q '^+note   vuln@1.0.0  advisory-medium  RUSTSEC-2026-9999' "$tmp/body" \
+    && grep -q '^tar -xf target/advisory-refresh/advisory-snapshots.tar$' "$tmp/body"; then
+    pass "the issue carries the scan diff and the commands to commit the snapshots"
+else
+    fail "the issue lacks the scan diff or the commands: $(cat "$tmp/body" 2>/dev/null)"
 fi
 grep -q 'gh-test-token' "$tmp/log" && fail "the token reached a command line" \
     || pass "the token never reaches a command line"
+
+# 2b. A refresh issue is already open: the run is added to it, not a second issue.
+run github rustsec 41
+if [ "$code" -eq 0 ] && grep -q '^gh issue comment 41 ' "$tmp/log" && ! grep -q '^gh issue create' "$tmp/log"; then
+    pass "with a refresh issue open, the run is added to it as a comment"
+else
+    fail "with a refresh issue open (exit $code): $(grep '^gh' "$tmp/log" | tr '\n' ';')"
+fi
 
 # 3. On GitLab: a merge request through the API, with the project access token.
 run gitlab both
