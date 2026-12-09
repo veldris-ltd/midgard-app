@@ -22,6 +22,7 @@
  */
 
 import type { AuditRecord, MarkingLevel, PolicyContext } from '../types';
+import type { HeimdallPictureView } from './heimdallPicture';
 
 // ---- shared enums -----------------------------------------------------------
 
@@ -31,16 +32,11 @@ export type HeimdallState = 'online' | 'secure' | 'healthy' | 'offline' | 'warn'
 /** Track quality for a fused entity. */
 export type HeimdallTrackState = 'stable' | 'anomalous';
 
-/** Post-quantum source-signature scheme a feed authenticates each frame with; `none`
- *  for a user's own feed in the Windows client (an imported file or a feed URL), which
- *  is not signed by a certified mesh identity and shows as UNVERIFIED. */
-export type HeimdallSignatureScheme = 'ML-DSA' | 'SLH-DSA' | 'none';
+/** Post-quantum source-signature scheme a feed authenticates each frame with. */
+export type HeimdallSignatureScheme = 'ML-DSA' | 'SLH-DSA';
 
 /** Picture layers the operator can toggle. */
-/** The picture's layers; in the Windows client, also the user's own (`user:<id>`: an
- *  imported observations file, a feed URL's last answer, or imported objects that carry
- *  a position), each switched on its own and never fused into the signed tracks. */
-export type HeimdallLayerId = 'air' | 'maritime' | 'ground' | 'feeds' | `user:${string}`;
+export type HeimdallLayerId = 'air' | 'maritime' | 'ground' | 'feeds';
 
 // ---- domain types (product-prefixed) ----------------------------------------
 
@@ -112,11 +108,6 @@ export interface HeimdallTrack {
   feeds: number;
   /** Ranked advisory options attached to a focused/anomalous track. */
   options?: HeimdallOption[];
-  /** Set only on a point of the user's own layers (Windows client): where it came from.
-   *  `file` and `feed` points are UNVERIFIED FEED; `objects` points are IMPORTED. */
-  origin?: 'file' | 'feed' | 'objects';
-  /** When a user's observation was made, Unix seconds (`file` and `feed` only). */
-  observedAt?: number;
 }
 
 /** A toggleable picture layer. */
@@ -190,8 +181,9 @@ export interface HeimdallGateway {
   policy(): PolicyContext;
 
   // Picture ------------------------------------------------------------------
-  /** The fused common operating picture (layers + positioned tracks + entities). */
-  getPicture(): Promise<HeimdallPicture>;
+  /** The fused common operating picture (layers + positioned tracks + entities); in the
+   *  Windows client, with the user's own layers beside them (`./heimdallPicture`). */
+  getPicture(): Promise<HeimdallPictureView>;
   /** Registered feeds with PQ source-signature verification state. */
   listFeeds(): Promise<HeimdallFeed[]>;
   /** The classified entity catalogue. */

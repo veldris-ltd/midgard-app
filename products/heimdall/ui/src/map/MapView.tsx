@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { HeimdallLayerId, HeimdallTrack } from '@midgard/sdk';
+import type { HeimdallPictureLayerId, HeimdallPictureTrack } from '@midgard/sdk';
 import { useResolvedMode } from '@midgard/ui-shared';
 
 import { Credits } from '../app/Credits';
@@ -22,8 +22,8 @@ import './map.css';
  * map tiles (mirror or public). [FR-H-1] [AC-H-1] [NFR-PRV-1] */
 
 export interface MapViewProps {
-  tracks: readonly HeimdallTrack[];
-  layerOn: (layer: HeimdallLayerId) => boolean;
+  tracks: readonly HeimdallPictureTrack[];
+  layerOn: (layer: HeimdallPictureLayerId) => boolean;
   selectedId: string | null;
   onSelect: (id: string) => void;
 }
@@ -134,7 +134,7 @@ export default function MapView({ tracks, layerOn, selectedId, onSelect }: MapVi
   React.useEffect(() => { rendererRef.current?.requestRender(); }, [placedKey, layerOn, selectedId]);
 
   const flyTo = (c: MapCamera) => rendererRef.current?.flyTo(c, reducedMotion());
-  const flyToTrack = (t: HeimdallTrack) => {
+  const flyToTrack = (t: HeimdallPictureTrack) => {
     if (typeof t.lat !== 'number' || typeof t.lon !== 'number') return;
     const z = Math.max(rendererRef.current?.camera.zoom ?? 8, 8);
     interacted.current = true;

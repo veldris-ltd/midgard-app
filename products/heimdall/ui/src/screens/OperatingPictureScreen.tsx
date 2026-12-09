@@ -13,7 +13,7 @@ import {
 } from '@midgard/design-system';
 import { useAsync, useGateway } from '@midgard/ui-shared';
 import { HumanGateRequiredError } from '@midgard/sdk';
-import type { HeimdallGateway, HeimdallLayerId, HeimdallPicture, HeimdallTrack } from '@midgard/sdk';
+import type { HeimdallGateway, HeimdallPictureLayerId, HeimdallPictureView, HeimdallPictureTrack } from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
 import { TrackTooltip, headingLabel, rangeNm } from '../app/TrackTooltip';
 import { ViewSwitch, usePictureView } from '../app/ViewSwitch';
@@ -26,7 +26,7 @@ const USER_LAYER_REFRESH_MS = 10_000;
 
 /** A point of the user's own layers: what it is and where, never a track's confidence or
  *  options. File and feed points are UNVERIFIED FEED; imported objects are IMPORTED. */
-function UserPointPanel({ track: t }: { track: HeimdallTrack }) {
+function UserPointPanel({ track: t }: { track: HeimdallPictureTrack }) {
   const unverified = t.origin !== 'objects';
   return (
     <>
@@ -74,7 +74,7 @@ class GlobeBoundary extends React.Component<{ children: React.ReactNode; what?: 
   }
 }
 
-type LayerState = Record<HeimdallLayerId, boolean>;
+type LayerState = Record<HeimdallPictureLayerId, boolean>;
 type GateState = { rank: number; state: 'pending' | 'authorised' | 'rejected'; auditId?: string } | null;
 
 /** Advisory option rank → the human-gated workflow it would open. Rank 3 (hold)
@@ -83,7 +83,7 @@ const WORKFLOW_FOR_RANK: Record<number, string | undefined> = { 1: 'W-0912', 2: 
 
 export function OperatingPictureScreen() {
   const gateway = useGateway<HeimdallGateway>();
-  const { data: picture, reload } = useAsync<HeimdallPicture, HeimdallGateway>((c) => c.getPicture(), []);
+  const { data: picture, reload } = useAsync<HeimdallPictureView, HeimdallGateway>((c) => c.getPicture(), []);
   // In the Windows client, the user's own layers change as their feeds answer: read the
   // picture again while it is open, as the Mac app redraws them. [FR-H-1]
   React.useEffect(() => {
@@ -93,7 +93,7 @@ export function OperatingPictureScreen() {
   }, [reload]);
 
   const layerDefs = picture?.layers ?? [];
-  const tracks: HeimdallTrack[] = picture?.tracks ?? [];
+  const tracks: HeimdallPictureTrack[] = picture?.tracks ?? [];
 
   const [layers, setLayers] = React.useState<LayerState | null>(null);
   const [sel, setSel] = React.useState('E-0871');
@@ -111,9 +111,9 @@ export function OperatingPictureScreen() {
   }, [layerDefs, layers]);
 
   // Stable while the switches are unchanged, so the globe re-places tracks only when one moves.
-  const layerOn = React.useCallback((id: HeimdallLayerId) => layers?.[id] !== false, [layers]);
+  const layerOn = React.useCallback((id: HeimdallPictureLayerId) => layers?.[id] !== false, [layers]);
   const select = React.useCallback((id: string) => { setSel(id); setGate(null); }, []);
-  const setLayer = (id: HeimdallLayerId, v: boolean) => setLayers((l) => ({ ...(l ?? ({} as LayerState)), [id]: v }));
+  const setLayer = (id: HeimdallPictureLayerId, v: boolean) => setLayers((l) => ({ ...(l ?? ({} as LayerState)), [id]: v }));
 
   const e = tracks.find((t) => t.id === sel);
   // The 2D reference layout draws what falls on it; a user's point off it is on MAP and 3D.

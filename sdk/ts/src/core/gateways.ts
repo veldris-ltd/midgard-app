@@ -78,6 +78,7 @@ import type {
   HeimdallTrack,
   HeimdallWorkflow,
 } from '../products/heimdall';
+import type { HeimdallPictureLayer, HeimdallPictureTrack, HeimdallPictureView } from '../products/heimdallPicture';
 import type {
   MimirAgent,
   MimirEval,
@@ -299,7 +300,7 @@ export class HeimdallCore implements HeimdallGateway {
 
   /** The picture is kept as three collections (its layers, its tracks and its
    * entities, each row marked on its own); it is put back together here. */
-  async getPicture(): Promise<HeimdallPicture> {
+  async getPicture(): Promise<HeimdallPictureView> {
     const [picture, tracks, entities, user] = await Promise.all([
       this.s.one<HeimdallPicture>('heimdall.picture'),
       this.s.items<HeimdallTrack>('heimdall.tracks'),
@@ -578,8 +579,8 @@ export function referencePoint(lat: number, lon: number): { x: number; y: number
 /** The user's layers as picture layers (switched on) and their points as tracks of
  *  those layers, marked with their origin: never fused into the signed tracks. Off the
  *  2D reference layout a point's `x`/`y` are NaN and only MAP and 3D draw it. */
-export function userLayersToPicture(layers: readonly CoreUserLayer[]): { layers: HeimdallPicture['layers']; tracks: HeimdallTrack[] } {
-  const out: { layers: HeimdallPicture['layers']; tracks: HeimdallTrack[] } = { layers: [], tracks: [] };
+export function userLayersToPicture(layers: readonly CoreUserLayer[]): { layers: HeimdallPictureLayer[]; tracks: HeimdallPictureTrack[] } {
+  const out: { layers: HeimdallPictureLayer[]; tracks: HeimdallPictureTrack[] } = { layers: [], tracks: [] };
   // A point's label names it in the lists and the panel; repeated, it is numbered.
   const seen = new Map<string, number>();
   for (const l of layers) {

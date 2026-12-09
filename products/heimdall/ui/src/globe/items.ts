@@ -5,7 +5,7 @@
  * of the surface at globe scale; the true altitude is kept for the tooltip. Layer
  * switches are the 2D view's, passed in as `layerOn`, and the tone follows 2D:
  * anomalous tracks are --warn, the rest --accent. */
-import type { HeimdallLayerId, HeimdallTrack } from '@midgard/sdk';
+import type { HeimdallPictureLayerId, HeimdallPictureTrack } from '@midgard/sdk';
 import { type AltitudeTrend, parseAltitude } from './altitude.ts';
 import { type Vec3, toXyz } from './projection.ts';
 
@@ -19,7 +19,7 @@ export type GlobeTone = 'accent' | 'warn' | 'user';
 
 export interface GlobeItem {
   id: string;
-  layer: HeimdallLayerId;
+  layer: HeimdallPictureLayerId;
   tone: GlobeTone;
   lat: number;
   lon: number;
@@ -43,7 +43,7 @@ export function clampExaggeration(x: number): number {
   return Math.min(MAX_EXAGGERATION, Math.max(MIN_EXAGGERATION, x));
 }
 
-function positioned(t: HeimdallTrack): t is HeimdallTrack & { lat: number; lon: number } {
+function positioned(t: HeimdallPictureTrack): t is HeimdallPictureTrack & { lat: number; lon: number } {
   return (
     typeof t.lat === 'number' && typeof t.lon === 'number' &&
     Number.isFinite(t.lat) && Number.isFinite(t.lon) &&
@@ -52,8 +52,8 @@ function positioned(t: HeimdallTrack): t is HeimdallTrack & { lat: number; lon: 
 }
 
 export function tracksToGlobeItems(
-  tracks: readonly HeimdallTrack[],
-  layerOn: (layer: HeimdallLayerId) => boolean,
+  tracks: readonly HeimdallPictureTrack[],
+  layerOn: (layer: HeimdallPictureLayerId) => boolean,
   exaggeration: number,
 ): GlobeItem[] {
   const k = clampExaggeration(exaggeration);

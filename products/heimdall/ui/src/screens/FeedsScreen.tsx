@@ -34,8 +34,9 @@ export function FeedsScreen() {
           <StatBlock value={f.weight.toUpperCase()} label="FUSION WEIGHT" size="sm" />
         </div>
       </Card>
-      {f.scheme === 'none' ? (
-        // A user's own feed (Windows client): not signed, so never fused into signed tracks. [FR-H-3]
+      {String(f.scheme) === 'none' ? (
+        // A user's own feed (Windows client): not signed, so never fused into signed tracks.
+        // The host gives it the scheme `none`, which is not one of the contract's schemes. [FR-H-3]
         <Card size="sm" style={{ borderColor: f.status === 'danger' ? 'var(--danger)' : 'var(--warn)' }}>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.12em', color: 'var(--warn)', marginBottom: 6 }}>UNVERIFIED · NOT FUSED</div>
           <p style={{ margin: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-body)', lineHeight: 1.55 }}>
@@ -54,7 +55,7 @@ export function FeedsScreen() {
           lines={['> heimdall feed verify ' + f.name, 'transport  PQ-mTLS OK', 'payload    ' + f.scheme + ' per frame OK', '# admitted to fusion']}
         />
       )}
-      {f.scheme !== 'none' && (
+      {String(f.scheme) !== 'none' && (
         <div>
           <div className="mg-label" style={{ color: 'var(--text-faint)', marginBottom: 8 }}>CONTRIBUTION</div>
           {([
@@ -101,7 +102,7 @@ export function FeedsScreen() {
             { header: 'Rate', key: 'rate', mono: true, width: 80 },
             { header: 'Latency', key: 'latency', mono: true, align: 'right', width: 80 },
             { header: 'Weight', key: 'weight', mono: true, width: 80 },
-            { header: 'PQ auth', cell: (r) => <Badge tone={r.auth ? 'secure' : 'danger'}>{r.auth ? `${r.scheme} ✓` : r.scheme === 'none' ? 'UNVERIFIED' : 'FAILED'}</Badge>, width: 120 },
+            { header: 'PQ auth', cell: (r) => <Badge tone={r.auth ? 'secure' : 'danger'}>{r.auth ? `${r.scheme} ✓` : String(r.scheme) === 'none' ? 'UNVERIFIED' : 'FAILED'}</Badge>, width: 120 },
             { header: 'State', cell: (r) => <StatusPill status={r.status} pulse={r.status === 'online'} label={r.statusLabel} />, width: 130 },
           ]}
           rows={rows}

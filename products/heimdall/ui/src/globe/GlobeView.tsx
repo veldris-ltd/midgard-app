@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { HeimdallLayerId, HeimdallTrack } from '@midgard/sdk';
+import type { HeimdallPictureLayerId, HeimdallPictureTrack } from '@midgard/sdk';
 import { useResolvedMode } from '@midgard/ui-shared';
 
 import { Credits } from '../app/Credits';
@@ -24,8 +24,8 @@ import './globe.css';
  * [FR-H-1] [AC-H-1] */
 
 export interface GlobeViewProps {
-  tracks: readonly HeimdallTrack[];
-  layerOn: (layer: HeimdallLayerId) => boolean;
+  tracks: readonly HeimdallPictureTrack[];
+  layerOn: (layer: HeimdallPictureLayerId) => boolean;
   selectedId: string | null;
   onSelect: (id: string) => void;
 }
@@ -211,7 +211,7 @@ export default function GlobeView({ tracks, layerOn, selectedId, onSelect }: Glo
 
   const flyTo = (c: ViewState) => rendererRef.current?.flyTo(c, reducedMotion());
   // Keeps the current tilt and heading, and looks at the track from behind it.
-  const flyToTrack = (t: HeimdallTrack) => {
+  const flyToTrack = (t: HeimdallPictureTrack) => {
     if (typeof t.lat !== 'number' || typeof t.lon !== 'number') return;
     // Never below the track's own drawn marker (its altitude times HEIGHTS), high
     // enough to keep that marker in the frame with its stem, and keeping the current
