@@ -87,6 +87,10 @@ pub fn words(e: &ClientError) -> String {
         ClientError::UnknownPersona { .. } => "That persona is not part of this workspace.".into(),
         ClientError::UnknownCollection { .. } => "That view is not part of this workspace.".into(),
         ClientError::Cancelled => "Unlock cancelled.".into(),
+        // Windows Hello's own refusals are already in words (presence.rs).
+        ClientError::KeyRootUnavailable { detail } if detail.starts_with("Windows Hello") => {
+            detail.clone()
+        }
         ClientError::KeyRootUnavailable { .. } => {
             "This device's key is not available. Check that Windows can reach its TPM.".into()
         }
@@ -341,6 +345,27 @@ impl Session {
             Err(_) => info,
         };
         Ok((info, outcome))
+    }
+
+    /// Reset this device, as the Mac app's `resetDemo`: lock and reload the sample data,
+    /// delete every file the store keeps, then the platform key. Every step runs even if
+    /// an earlier one fails; the first error is reported. Setting up this device again
+    /// starts from the beginning.
+    pub fn reset(&self) -> Result<(), Failure> {
+        let me = self.lock_inner();
+        let mut first: Option<Failure> = None;
+        if let Err(e) = me.client.reset_demo() {
+            first.get_or_insert(e.into());
+        }
+        if let Err(e) = me.store.reset() {
+            first.get_or_insert(e.into());
+        }
+        if let Err(e) = WindowsKeyRoot::of(me.kind).destroy() {
+            first.get_or_insert(Failure::Client(ClientError::KeyRootUnavailable {
+                detail: e.to_string(),
+            }));
+        }
+        first.map_or(Ok(()), Err)
     }
 
     /// Save, then lock. A failed save does not keep the session open.

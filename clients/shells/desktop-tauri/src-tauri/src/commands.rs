@@ -13,6 +13,7 @@ use tauri::State;
 
 use midgard_client_ffi as ffi;
 
+use crate::idle::Idle;
 use crate::live::{self, LiveAnswer, LiveError, LiveInfo, LiveState};
 use crate::session::{RestoreOutcome, Session};
 use crate::userdata::{self, DroppedFile, FeedView, MapLayer, UserData};
@@ -48,6 +49,8 @@ pub const COMMANDS: &[&str] = &[
     "user_layers",
     "data_chip",
     "dismiss_invite",
+    "touch",
+    "reset_device",
 ];
 
 /// An error as the window shows it.
@@ -285,9 +288,12 @@ pub fn sign_in(
     session: State<'_, Session>,
     gateway: State<'_, LiveState>,
     data: State<'_, UserData>,
+    idle: State<'_, Idle>,
     persona: String,
 ) -> Answer<SignedIn> {
     let s = signed_in(session.sign_in(&persona)?);
+    // The idle lock's five minutes start now.
+    idle.touch();
     // The user's feeds come back with the session: their rows on Heimdall's feed list,
     // and their addresses on the allow-list.
     data.allow_feeds(&session, &gateway);
@@ -309,8 +315,14 @@ pub fn switch_persona(session: State<'_, Session>, persona: String) -> Answer<Si
 
 /// Save, lock, and end any gateway session (as the Mac app's lock does).
 #[tauri::command]
-pub async fn lock(session: State<'_, Session>, gateway: State<'_, LiveState>) -> Answer<()> {
+pub async fn lock(
+    app: tauri::AppHandle,
+    session: State<'_, Session>,
+    gateway: State<'_, LiveState>,
+    data: State<'_, UserData>,
+) -> Answer<()> {
     gateway.disconnect().await;
+    data.stop(&app);
     Ok(session.lock()?)
 }
 
@@ -742,4 +754,28 @@ pub fn data_chip(session: State<'_, Session>, gateway: State<'_, LiveState>) -> 
 #[tauri::command(async)]
 pub fn dismiss_invite(session: State<'_, Session>) -> Answer<()> {
     Ok(session.dismiss_invite()?)
+}
+
+// ---- The idle lock, and resetting this device -----------------------------------------
+
+/// The user did something on a page: the idle lock starts its five minutes again.
+#[tauri::command(async)]
+pub fn touch(idle: State<'_, Idle>) {
+    idle.touch();
+}
+
+/// Reset this device, as the Mac app's lock screen does: sign out of the gateway, stop
+/// the feeds, then the core reloads the sample data and the host deletes its files and
+/// the platform key. The app starts again at "Set up this device".
+#[tauri::command(async)]
+pub async fn reset_device(
+    app: tauri::AppHandle,
+    session: State<'_, Session>,
+    gateway: State<'_, LiveState>,
+    data: State<'_, UserData>,
+) -> Answer<()> {
+    gateway.disconnect().await;
+    data.stop(&app);
+    gateway.set_feed_origins(Vec::new());
+    Ok(session.reset()?)
 }

@@ -31,6 +31,11 @@ serde_json = { version = "1", features = ["raw_value"] }
 [target.'cfg(windows)'.dependencies]
 # The key root (NCrypt for the TPM, DPAPI) and the device's memory size. [FR-C-2]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_SystemInformation"] }
+# Windows Hello before every unseal (presence.rs): the WinRT consent verifier and its
+# window-parented interop, from the same `windows` crate Tauri already uses. [FR-C-9]
+windows = { version = "0.61", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
+# Its async results (`IAsyncOperation`), already in the graph through `windows`.
+windows-future = "0.2"
 
 [dev-dependencies]
 # live.rs's async tests. [RF-CL-5]

@@ -12,9 +12,9 @@
 //!   user, with this app's entropy. `hardware_backed` is false, and the core's custody
 //!   chip says so.
 //!
-//! Neither asks for user presence yet: Windows Hello consent before `unseal` is phase
-//! W5 (docs/plans/2026-12-09-windows-client-design.md, section 2). The core is told
-//! the truth about the floor either way.
+//! Both ask for the device owner's presence before every `unseal`: Windows Hello over
+//! the Midgard window (`presence.rs`), as the Mac app asks for Touch ID or the
+//! password. The core is told the truth about the floor either way.
 
 use std::fmt;
 
@@ -110,6 +110,7 @@ impl KeyRoot for WindowsKeyRoot {
     }
 
     fn unseal(&self, sealed: Vec<u8>) -> Result<Vec<u8>, KeyRootError> {
+        crate::presence::confirm()?;
         let key = match self.kind {
             Kind::Tpm => platform::tpm_decrypt(&sealed)?,
             Kind::Dpapi => platform::dpapi_unprotect(&sealed)?,
@@ -124,6 +125,18 @@ impl KeyRoot for WindowsKeyRoot {
 
     fn hardware_backed(&self) -> bool {
         self.kind == Kind::Tpm
+    }
+}
+
+impl WindowsKeyRoot {
+    /// Reset this device: delete the TPM key, so nothing it sealed opens again (the
+    /// Mac app's `destroyKey`). DPAPI has no key of the app's own to delete: its sealed
+    /// keys go with the store's files. No key, nothing to do.
+    pub fn destroy(&self) -> Result<(), KeyRootError> {
+        match self.kind {
+            Kind::Tpm => platform::tpm_delete(),
+            Kind::Dpapi => Ok(()),
+        }
     }
 }
 
@@ -158,7 +171,7 @@ mod platform {
     use windows_sys::Win32::Foundation::{LocalFree, NTE_BAD_KEYSET};
     use windows_sys::Win32::Security::Cryptography::{
         CryptProtectData, CryptUnprotectData, NCryptCreatePersistedKey, NCryptDecrypt,
-        NCryptEncrypt, NCryptFinalizeKey, NCryptFreeObject, NCryptOpenKey,
+        NCryptDeleteKey, NCryptEncrypt, NCryptFinalizeKey, NCryptFreeObject, NCryptOpenKey,
         NCryptOpenStorageProvider, NCryptSetProperty, BCRYPT_OAEP_PADDING_INFO,
         BCRYPT_RSA_ALGORITHM, BCRYPT_SHA256_ALGORITHM, CRYPTPROTECT_UI_FORBIDDEN,
         CRYPT_INTEGER_BLOB, MS_PLATFORM_CRYPTO_PROVIDER, NCRYPT_HANDLE, NCRYPT_KEY_HANDLE,
@@ -237,6 +250,35 @@ mod platform {
             return Err(unavailable("finalising the TPM key", s));
         }
         Ok((prov, key))
+    }
+
+    /// Delete this user's TPM key; none, nothing to do.
+    pub(super) fn tpm_delete() -> Result<(), KeyRootError> {
+        let mut prov: NCRYPT_PROV_HANDLE = 0;
+        // SAFETY: out-pointer to a handle; the provider name is a static wide string.
+        let s = unsafe { NCryptOpenStorageProvider(&mut prov, MS_PLATFORM_CRYPTO_PROVIDER, 0) };
+        if s != 0 {
+            return Err(unavailable("opening the TPM's key storage provider", s));
+        }
+        let prov = Handle(prov);
+        let name = wide(TPM_KEY_NAME);
+        let mut key: NCRYPT_KEY_HANDLE = 0;
+        // SAFETY: valid provider handle, NUL-terminated name, out-pointer.
+        let s = unsafe { NCryptOpenKey(prov.0, &mut key, name.as_ptr(), 0, 0) };
+        if s == NTE_BAD_KEYSET {
+            return Ok(());
+        }
+        if s != 0 {
+            return Err(unavailable("opening the TPM key", s));
+        }
+        // SAFETY: the key handle just opened. NCryptDeleteKey frees it on success; on
+        // failure it is still ours, and freed below.
+        let s = unsafe { NCryptDeleteKey(key, 0) };
+        if s != 0 {
+            drop(Handle(key));
+            return Err(unavailable("deleting the TPM key", s));
+        }
+        Ok(())
     }
 
     fn oaep() -> BCRYPT_OAEP_PADDING_INFO {
@@ -413,6 +455,9 @@ mod platform {
     }
 
     pub(super) fn tpm_key() -> Result<(), KeyRootError> {
+        Err(none())
+    }
+    pub(super) fn tpm_delete() -> Result<(), KeyRootError> {
         Err(none())
     }
     pub(super) fn tpm_encrypt(_: &[u8]) -> Result<Vec<u8>, KeyRootError> {

@@ -3,7 +3,7 @@
  * status, going offline, syncing, and locking. Shown only when a console is built for
  * the app (`VITE_GATEWAY=core`); a web build never renders it. Everything it shows
  * comes from the host's commands (`status`, `data_chip`, `set_offline`, `sync_now`,
- * `lock`). Below the console, the Mac app's invitation over the sample workspace, until
+ * `lock`, and `touch` for the idle lock). Below the console, the Mac app's invitation over the sample workspace, until
  * the user dismisses it or brings data of their own.
  * [FR-C-1] [FR-C-4] [FR-C-5] [RF-CL-5] */
 
@@ -53,6 +53,9 @@ export interface CoreLive {
 /** How often the bar refreshes the status row. */
 const STATUS_POLL_MS = 5000;
 
+/** The shortest gap between two reports of input to the idle lock. */
+const TOUCH_EVERY_MS = 5000;
+
 export interface CoreAppBarProps {
   session: CoreSession;
   /** The console open now. */
@@ -88,9 +91,22 @@ export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactEl
     };
     void refresh();
     const timer = setInterval(refresh, STATUS_POLL_MS);
+    // The user's input postpones the host's idle lock (five minutes, as on the Mac);
+    // reported at most every few seconds. Once it locks, `status` fails and the page
+    // returns to sign-in.
+    let last = 0;
+    const touch = () => {
+      const now = Date.now();
+      if (now - last < TOUCH_EVERY_MS) return;
+      last = now;
+      void session.invoke('touch').catch(() => undefined);
+    };
+    const events = ['pointerdown', 'keydown', 'wheel', 'pointermove'] as const;
+    for (const e of events) window.addEventListener(e, touch, { passive: true });
     return () => {
       mounted = false;
       clearInterval(timer);
+      for (const e of events) window.removeEventListener(e, touch);
     };
   }, [session]);
 

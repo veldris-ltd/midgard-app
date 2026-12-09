@@ -341,7 +341,7 @@ export default function GlobeView({ tracks, layerOn, selectedId, onSelect }: Glo
                     type="button"
                     disabled={!placed}
                     aria-current={t.id === selectedId ? 'true' : undefined}
-                    aria-label={`${t.id} · ${t.cls} · ${t.alt}${t.track === 'anomalous' ? ' · anomalous' : ''}${placed ? '' : ' · no position'}`}
+                    aria-label={`${t.id} · ${placed ? t.alt : 'no position'} · ${t.cls}${t.track === 'anomalous' ? ' · anomalous' : ''}`}
                     onClick={() => { onSelect(t.id); flyToTrack(t); }}
                     onMouseEnter={() => rendererRef.current?.setHovered(t.id)}
                     onMouseLeave={() => rendererRef.current?.setHovered(null)}
@@ -350,7 +350,7 @@ export default function GlobeView({ tracks, layerOn, selectedId, onSelect }: Glo
                   >
                     <span className="hg-globe-track">
                       <span className="tone" data-tone={t.origin ? 'user' : t.track === 'anomalous' ? 'warn' : 'accent'} />
-                      <span>{t.id}</span>
+                      <span>{t.id}</span>{' '}
                       <span className="sub">{placed ? t.alt : 'NO POSITION'}</span>
                     </span>
                   </button>

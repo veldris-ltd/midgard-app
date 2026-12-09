@@ -565,9 +565,10 @@ job_windows_client() {
     bash "$DESKTOP/cargo.sh" test --locked
     ci_endgroup
     # The start check (main.rs): the window opens, a persona signs in, and each of the six
-    # consoles opens and reads through the core.
+    # consoles opens and reads through the core. A debug build, with no Windows Hello
+    # prompt: runners have none (presence.rs).
     ci_group "start once"
-    "$DESKTOP/target/debug/midgard.exe" --smoke
+    MIDGARD_NO_PROMPT=1 "$DESKTOP/target/debug/midgard.exe" --smoke
     ci_endgroup
 }
 
@@ -1024,9 +1025,15 @@ job_shell_audit() {
                 --release "$release" --out "$root/audits/$release.toml" --report "$report"
             ;;
         desktop-tauri)
-            failed="$(bash clients/shells/tools/tauri-webview-axe.sh "$release")"
+            # On Windows: the app in its own WebView2, axe-core over its DevTools port,
+            # every page a user reaches (clients/shells/tools/tauri-webview-axe.sh).
+            failed="$(bash clients/shells/tools/tauri-webview-axe.sh "$release")" || {
+                ci_error "shell-audit: the Windows client could not be audited — nothing is recorded (RC-49)"
+                exit 1
+            }
             bash clients/shells/tools/record-audit.sh "$shell" "$release" "$(ci_runner)" \
-                "WebKitGTK webview" "tauri-driver + axe-core" "$(cargo tauri --version 2>/dev/null || echo unknown)" \
+                "$(cat "${report%.json}.device")" "WebView2 DevTools + axe-core (WCAG 2.1 AA)" \
+                "axe-core $(node -p "require('./tools/ci/shell-audit/node_modules/axe-core/package.json').version")" \
                 "$report" $failed
             ;;
         linux-gtk)

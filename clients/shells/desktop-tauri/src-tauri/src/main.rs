@@ -17,8 +17,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod idle;
 mod key_root;
 mod live;
+mod presence;
 mod session;
 mod store;
 mod userdata;
@@ -140,6 +142,28 @@ fn main() {
             app.manage(session);
             app.manage(live::LiveState::new());
             app.manage(userdata::UserData::new());
+            app.manage(idle::Idle::new());
+            // The idle lock: five minutes without input, and the app signs out of the
+            // gateway and locks; each page then finds the client locked and returns to
+            // sign-in. [FR-C-9]
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let every = handle.state::<idle::Idle>().check_every();
+                    tokio::time::sleep(every).await;
+                    let expired = handle.state::<idle::Idle>().expired();
+                    if expired && handle.state::<session::Session>().persona().is_some() {
+                        handle.state::<live::LiveState>().disconnect().await;
+                        handle.state::<userdata::UserData>().stop(&handle);
+                        let _ = handle.state::<session::Session>().lock();
+                    }
+                }
+            });
+            // Windows Hello's prompt is owned by the Midgard window.
+            #[cfg(windows)]
+            if let Some(hwnd) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
+                presence::set_window(hwnd.0 as isize);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -170,6 +194,8 @@ fn main() {
             commands::user_layers,
             commands::data_chip,
             commands::dismiss_invite,
+            commands::touch,
+            commands::reset_device,
         ])
         .on_page_load(move |webview, payload| {
             if smoke
