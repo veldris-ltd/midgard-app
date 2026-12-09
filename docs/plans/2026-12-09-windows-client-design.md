@@ -1,0 +1,158 @@
+# Windows client: design
+
+Date: 2026-12-09. Base: `dev` at `9f210c75` (the contents of `main` at `97fea6b7`).
+Sources: SAD_09 RF-CL-5, `clients/shells/README.md`, `clients/shells/desktop-tauri/manifest.toml`,
+`clients/shells/apple/README.md`, `clients/ffi`, `sdk/ts/src/client.ts`,
+`clients/demo/tools/extract-fixtures.mjs`.
+
+## Goal
+
+A Midgard client for Windows, published on the Microsoft Store, that does what the
+macOS and iPhone apps do. Those apps went live on the App Store in December 2026.
+
+What the Windows app must show:
+
+- the six consoles;
+- the sample workspace from the signed release's demo data;
+- Heimdall's MAP and 3D views with public map tiles (the Maps edition);
+- Your Data: imported files and user feeds;
+- an optional connection to a gateway (the LIVE chips).
+
+As on Apple, every key, store, sync and policy decision belongs to the Rust core (KDD-1).
+
+## Decisions
+
+| Decision | Choice | Source |
+|---|---|---|
+| Shell technology | Tauri 2.x: a Rust host and a WebView2 window | User, 9 Dec; RF-CL-5; `desktop-tauri/manifest.toml` |
+| Screens | The six existing React consoles (`products/*/ui`), not re-drawn | User, 9 Dec |
+| Core binding | Native Rust link to `midgard-client-ffi`'s `MidgardClient`, the façade the Apple apps use, called as plain Rust; UniFFI is not involved | KDD-1, DD-6 |
+| Webview ↔ core | A fixed allow-list of Tauri commands, one per `MidgardClient` method the consoles need; nothing else is reachable | AC-RF-CL-5b |
+| Edition | Maps only, like the Apple apps (no demonstration banner; the data chip names the sample workspace) | Apple owner decisions, 23 and 25 Nov |
+| Distribution | Microsoft Store, as an MSIX for x64 and ARM64; the Store signs it | User, 9 Dec (Partner Center account exists) |
+| Branch | `clients_windows` from `dev`; signed commits; PRs to `dev` as usual | |
+
+Still open for the owner:
+
+- the Store product name: "Midgard", as on Apple?
+- the minimum Windows version: Windows 11, or also Windows 10 22H2;
+- the privacy policy URL: the Apple listing's?
+
+## 1. Structure
+
+`clients/shells/desktop-tauri/` becomes the app:
+
+```
+clients/shells/desktop-tauri/
+  Cargo.toml, Cargo.lock    its own Cargo workspace (see "Build and supply chain")
+  src-tauri/                the Rust host: main.rs, commands.rs, key_root.rs, tauri.conf.json,
+                            capabilities/ (the IPC allow-list)
+  ui/                       the React host app: console switcher, status row, Your Data,
+                            About; imports the six consoles' routes
+  packaging/                AppxManifest.xml, Store assets, make-msix.ps1
+  manifest.toml, accessibility.toml, audits/   (existing)
+```
+
+**Three layers, as on Apple:**
+
+1. **The core**, unchanged: `midgard-client-core` through `clients/ffi`'s `MidgardClient`. This is the same code and the same tests the Apple apps rely on. It provides:
+   - the demo enclosure and sample data;
+   - the sealed, clearance-scoped cache;
+   - sync, and actions with their human gates;
+   - imports and feeds;
+   - the gateway connection.
+2. **The Rust host** (`src-tauri`). It owns one `MidgardClient` and exposes each method the consoles need as one Tauri command. Every command and every webview capability is listed in `capabilities/`, and nothing else is enabled: no shell, no unscoped file-system access, no HTTP plugin.
+3. **The UI.** These are the existing consoles, given a new `@midgard/sdk` transport called `CoreGateway`. The host app around them provides:
+   - the console switcher;
+   - the status row: data chip, persona, offline, sync and lock;
+   - Your Data and About.
+
+**Why the consoles can run on the core unchanged.** The demo fixtures were extracted from the consoles' own mocks, one `GatewayClient` read per core collection: the table `C` in `clients/demo/tools/extract-fixtures.mjs`, about 52 collections. `CoreGateway` runs that table in reverse:
+
+- each read calls `collection_rows(<collection>)` and returns what the mock returned;
+- each action goes through `request_action` and `action_status`, so its human gates and audit are the core's.
+
+The screens are therefore the web suite's screens, the same ones the Apple apps re-create, and their data is the core's.
+
+## 2. Key custody (AC-RF-CL-5d)
+
+`clients/ffi::KeyRoot` (`seal`, `unseal`, `hardware_backed`) is implemented in `src-tauri/key_root.rs`, in this order:
+
+1. **A TPM-backed key** in the Microsoft Platform Crypto Provider (NCrypt). `unseal` asks for user presence through Windows Hello where it's available, and `hardware_backed()` is true.
+2. **No usable TPM:** the data key is sealed with DPAPI (`CryptProtectData`, bound to the user), and `hardware_backed()` is false.
+
+The core then reports the floor it actually gets. The minimum documented for the Store build is the TPM path. On a machine without a TPM, the app says so; it never claims more than it has.
+
+## 3. Heimdall MAP and 3D (Maps edition)
+
+The Heimdall console is built with `VITE_HEIMDALL_TILE_SOURCE=public`, like the Apple Maps edition, and its existing controls all stay:
+
+- the allow-lists;
+- the size and decode limits;
+- the worker time-outs;
+- the camera-driven tile pause.
+
+The app's content security policy allows connections only to the three public tile hosts that `tileSource.ts` allow-lists, plus the gateway the user connects, if any. Whatever the residual-risk register says about the `public` build applies to this app as well, and the Store listing says that map tiles are fetched from those hosts.
+
+## 4. Windows integration and accessibility (AC-RF-CL-5e)
+
+- **Integration:** one window with native menus, multi-window where a console opens one, native notifications for completed actions, and the app's own folder under `%LOCALAPPDATA%\Packages\…` (MSIX).
+- **Accessibility:** the consoles' accessibility is already audited in the browser (axe, WCAG 2.1 AA). It's checked again in WebView2 with:
+  - Narrator;
+  - keyboard-only use;
+  - Windows high-contrast themes.
+- **CI audit:** the `desktop-tauri` audit job in `shell-audit.yml` (the Tauri webview with axe, `clients/shells/tools/tauri-webview-axe.sh`) starts recording real results for each release (gate B, RC-49).
+
+## 5. Build and supply chain
+
+- **Its own Cargo workspace.** Tauri brings a large crate graph, and on Linux it needs WebKitGTK, which the offline toolchain image doesn't have. So the app is a separate Cargo workspace in `clients/shells/desktop-tauri` with its own `Cargo.lock`, built only on Windows. It depends on `clients/core` and `clients/ffi` by path, so the main workspace, its `vendor/` and the `--network none` gate don't change.
+- **Its own vendoring.** The app's crates are vendored in its own `vendor/`. `mg-sbom` and `mg-scan` cover its lockfile with the same licence policy and advisory snapshots. Any licence not on the allow-list is a decision for the owner, as UniFFI's MPL-2.0 was.
+- **Toolchain:** the pinned Rust 1.82.0. Tauri 2's minimum is 1.77.2. Any dependency that needs a newer Rust is held back, as `zeroize` and `base64ct` are now.
+- **CI:** a `windows` workflow on `windows-latest` (x64 and ARM64):
+  - builds the host and the UI;
+  - runs the Rust and UI tests;
+  - smoke-tests the app headless: it starts, unlocks the sample workspace, reads one collection from every console, then quits;
+  - builds both MSIX packages.
+
+## 6. Packaging and the Store
+
+- **MSIX, built in two steps:**
+  1. `tauri build --no-bundle` builds the app.
+  2. `packaging/make-msix.ps1` lays it out with `AppxManifest.xml` and runs `makeappx`, once per architecture, then bundles both.
+
+  Tauri's own bundler makes MSI or NSIS installers, not MSIX.
+- **Capabilities:** `runFullTrust`, which a Tauri desktop app needs, and `internetClient` for the tiles and the gateway.
+- **Signing:**
+  - the Store signs the MSIX it publishes;
+  - a sideload or test package is signed with a test certificate kept outside the repository.
+- **Checks before submitting:**
+  - the Windows App Certification Kit;
+  - a clean install, first run, lock and unlock, uninstall and reinstall, on both architectures.
+- **The Store listing** (the owner's, in Partner Center):
+  - the reserved name;
+  - the privacy policy URL;
+  - the age rating;
+  - screenshots;
+  - the description, which says the data shown is a sample workspace until the user imports their own or connects a gateway.
+
+## 7. Phases
+
+| Phase | Delivers | Done when |
+|---|---|---|
+| W0 | The app's workspace and Tauri skeleton, vendored and scanned; the `windows` CI workflow | An empty window builds and starts on CI and here, and the scan passes |
+| W1 | The host with `MidgardClient`, the Windows `KeyRoot` and the command allow-list | Rust tests enrol, unlock, read every collection, request an action and lock; the IPC allow-list test passes |
+| W2 | `CoreGateway` in `@midgard/sdk`, and the host UI (switcher, status row, About) | All six consoles render the sample workspace in the app; the SDK's tests cover every mapped read |
+| W3 | Heimdall MAP and 3D with public tiles, under the CSP | Tiles load from the three hosts only; the tile pause and limits work in WebView2 |
+| W4 | Your Data and gateway connection | Importing files, adding feeds, removing imports and connecting a gateway all work as on Apple |
+| W5 | Windows integration and accessibility | Narrator, keyboard and high-contrast checks pass; the `desktop-tauri` CI audit records a pass |
+| W6 | MSIX for x64 and ARM64, the certification kit, and Store assets | Both packages pass the certification kit and the manual checks; the owner submits in Partner Center |
+
+Each phase is one or more PRs to `dev`, with the usual signed commits and checks.
+Nothing before W6 changes the Store listing.
+
+## 8. Risks
+
+- **Supply chain:** Tauri's crate graph and the WebView2 bindings go through the same licence and advisory review as everything else. A crate that needs a newer Rust than 1.82 may force a hold-back, or a separate decision about the toolchain.
+- **WebView2 differences:** the consoles are tested in Chromium. WebView2 is Chromium as well, but Heimdall's 3D view (WebGL) and the tile workers need a run on real hardware, on both architectures.
+- **Store review:** the app must work on first launch without a server. It does, because of the sample workspace, but the review notes should say so, as they did for Apple.
+- **Gate B:** the release gate for the shell audits stays closed until the `desktop-tauri` audit records a pass. Until then, each release candidate waives it as before.
