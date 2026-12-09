@@ -1,7 +1,20 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window's webview may invoke. W0: nothing. Each command the consoles need is added here by name, and nothing else (AC-RF-CL-5b).",
+  "description": "What the main window's webview may invoke: exactly the app commands in src/commands.rs, by name, and nothing of Tauri's own (AC-RF-CL-5b).",
   "windows": ["main"],
-  "permissions": []
+  "permissions": [
+    "allow-data-source",
+    "allow-personas",
+    "allow-collections",
+    "allow-sign-in",
+    "allow-switch-persona",
+    "allow-lock",
+    "allow-status",
+    "allow-set-offline",
+    "allow-sync-now",
+    "allow-rows",
+    "allow-request-action",
+    "allow-action-status"
+  ]
 }

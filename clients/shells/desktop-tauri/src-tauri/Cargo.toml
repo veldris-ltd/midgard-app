@@ -16,6 +16,13 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+# The shared core, through the same façade the Apple apps use (MidgardClient), called
+# as plain Rust: no UniFFI binding is generated or loaded here. [FR-C-1] [DD-6]
+midgard-client-ffi = { path = "../../../ffi" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
 
-[dev-dependencies]
-serde_json = "1"
+[target.'cfg(windows)'.dependencies]
+# The key root (NCrypt for the TPM, DPAPI) and the device's memory size. [FR-C-2]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_SystemInformation"] }
+

@@ -61,7 +61,7 @@ clients/shells/desktop-tauri/
    - sync, and actions with their human gates;
    - imports and feeds;
    - the gateway connection.
-2. **The Rust host** (`src-tauri`). It owns one `MidgardClient` and exposes each method the consoles need as one Tauri command. Every command and every webview capability is listed in `capabilities/`, and nothing else is enabled: no shell, no unscoped file-system access, no HTTP plugin.
+2. **The Rust host** (`src-tauri`). It owns one `MidgardClient` and exposes each method the consoles need as one Tauri command. Rows cross as JSON: `MidgardClient::collection_json` (added in W1, plain Rust, not exported through UniFFI) decodes each row strictly as its read model and filters it by clearance, exactly as the typed `collection_rows` the Apple apps call, then gives the JSON it decoded. A test checks the two agree row for row in every collection. Every command and every webview capability is listed in `capabilities/`, and nothing else is enabled: no shell, no unscoped file-system access, no HTTP plugin.
 3. **The UI.** These are the existing consoles, given a new `@midgard/sdk` transport called `CoreGateway`. The host app around them provides:
    - the console switcher;
    - the status row: data chip, persona, offline, sync and lock;
@@ -76,12 +76,21 @@ The screens are therefore the web suite's screens, the same ones the Apple apps 
 
 ## 2. Key custody (AC-RF-CL-5d)
 
-`clients/ffi::KeyRoot` (`seal`, `unseal`, `hardware_backed`) is implemented in `src-tauri/key_root.rs`, in this order:
+`clients/ffi::KeyRoot` (`seal`, `unseal`, `hardware_backed`) is implemented in `src-tauri/src/key_root.rs` (as built in W1):
 
-1. **A TPM-backed key** in the Microsoft Platform Crypto Provider (NCrypt). `unseal` asks for user presence through Windows Hello where it's available, and `hardware_backed()` is true.
-2. **No usable TPM:** the data key is sealed with DPAPI (`CryptProtectData`, bound to the user), and `hardware_backed()` is false.
+1. **A TPM-backed key.** A non-exportable RSA-2048 key in the Microsoft Platform Crypto Provider (NCrypt), persisted for the Windows user as "Veldris Midgard data key root". `seal` is RSA-OAEP (SHA-256) under it, `unseal` runs inside the TPM, and `hardware_backed()` is true.
+2. **No usable TPM:** the data key is sealed with DPAPI (`CryptProtectData`, bound to the user, with the app's own entropy), and `hardware_backed()` is false.
 
-The core then reports the floor it actually gets. The minimum documented for the Store build is the TPM path. On a machine without a TPM, the app says so; it never claims more than it has.
+The kind is chosen at enrolment and recorded with the sealed keys, so a later start uses the same one. The core then reports the floor it actually gets: the custody chip says hardware-wrapped only on the TPM path, and a test checks that. The minimum documented for the Store build is the TPM path; on a machine without one, the app says so and never claims more than it has.
+
+**User presence:** in W1, `unseal` doesn't prompt. W5 adds Windows Hello consent (`UserConsentVerifier`) before `unseal`, where Windows Hello is set up. Until then, unlocking needs only the signed-in Windows user, which is DPAPI's and the TPM key's own binding.
+
+**What the Apple apps keep in the Keychain** is kept in the app's local data folder, sealed with DPAPI for the user, so it can't be edited or copied in from elsewhere without failing to open:
+- the key root's kind;
+- the sealed keys;
+- each persona's kept state generation, which the rollback check rests on.
+
+The persona state files are sealed by the core. Each is written first, then its generation, as on Apple.
 
 ## 3. Heimdall MAP and 3D (Maps edition)
 

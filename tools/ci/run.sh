@@ -71,7 +71,7 @@ release-publish|host|publish the release: a draft pre-release on the forge, or w
 release-offline|host|the whole release, in order, with no forge: release-offline <tag>
 shell-audit|host|build one client shell and audit it on this runner: shell-audit <shell> <release>
 shell-audit-gate|host|every shell has a fresh passing audit record: shell-audit-gate <release>
-windows-client|host|on Windows: build and test the Windows client (clients/shells/desktop-tauri) and start it once
+windows-client|host|on Windows: format, lint, build and test the Windows client (clients/shells/desktop-tauri) and start it once
 windows-client-scan|host|advisory and licence scan of the Cargo.lock of the Windows client, PR mode
 '
 
@@ -489,7 +489,8 @@ desktop_toolchain() {
     local pinned
     pinned="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml | tr -d '\r')"
     need rustup "windows-client: rustup is needed"
-    rustup toolchain list | grep -q "^$pinned" || rustup toolchain install "$pinned" --profile minimal
+    rustup toolchain list | grep -q "^$pinned" ||
+        rustup toolchain install "$pinned" --profile minimal --component rustfmt,clippy
 }
 
 job_windows_client() {
@@ -498,6 +499,10 @@ job_windows_client() {
         *) ci_error "windows-client: the Windows client builds on Windows only"; exit 1 ;;
     esac
     desktop_toolchain
+    ci_group "format and lint"
+    bash "$DESKTOP/cargo.sh" fmt --all -- --check
+    bash "$DESKTOP/cargo.sh" clippy --locked --all-targets -- -D warnings
+    ci_endgroup
     ci_group "build"
     bash "$DESKTOP/cargo.sh" build --locked
     ci_endgroup
@@ -513,7 +518,8 @@ job_windows_client() {
 # The client's crates come from crates.io, not /vendor, so they are fetched into the
 # client's own git-ignored vendor/ for the licences mg-sbom reads, by a Cargo new enough
 # to parse every manifest in the lock (some crates for other platforms use edition 2024).
-# mg-sbom and mg-scan are the main workspace's, built from /vendor as usual.
+# mg-sbom and mg-scan are the main workspace's, built from /vendor as usual; the main
+# workspace's own crates, which the client reaches by path, take their licences from it.
 job_windows_client_scan() {
     local out=target/ci
     need cargo "windows-client-scan: cargo is needed"
@@ -522,7 +528,7 @@ job_windows_client_scan() {
     rm -rf "$DESKTOP/vendor"
     MIDGARD_CARGO_TOOLCHAIN="${MIDGARD_VENDOR_TOOLCHAIN:-stable}" \
         bash "$DESKTOP/cargo.sh" vendor --locked --versioned-dirs "$PWD/$DESKTOP/vendor" > /dev/null
-    (cd "$DESKTOP" && "$OLDPWD/target/release/mg-sbom" --out "$OLDPWD/$out/desktop-tauri.sbom.cdx.json" midgard-desktop)
+    (cd "$DESKTOP" && "$OLDPWD/target/release/mg-sbom" --member-workspace "$OLDPWD" \n        --out "$OLDPWD/$out/desktop-tauri.sbom.cdx.json" midgard-desktop)
     target/release/mg-scan "$out/desktop-tauri.sbom.cdx.json" --advisory-only
 }
 
