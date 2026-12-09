@@ -93,7 +93,22 @@ if [ -n "$only" ]; then
     js_manifest="$(awk -v wanted="$wanted" 'index(wanted, " " $2 " ")' <<<"$js_manifest")"
 fi
 lines() { awk 'NF' <<<"$1" | wc -l | tr -d ' '; }
-count=$(( $(lines "$manifest") + $(lines "$js_manifest") ))
+# Every Rust binary is gated once per Linux architecture a release ships, each
+# cross-compiled where it is not this runner's, under the id `<bin>-linux-<arch>`
+# (docs/plans/2026-12-09-server-installer-design.md, section 2). MIDGARD_RELEASE_TARGETS
+# narrows the list for a dry run; a release gates both.
+targets="${MIDGARD_RELEASE_TARGETS:-x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu}"
+for t in $targets; do
+    case "$t" in
+        x86_64-unknown-linux-gnu | aarch64-unknown-linux-gnu) ;;
+        *) fail "MIDGARD_RELEASE_TARGETS names $t; a release ships x86_64-unknown-linux-gnu and aarch64-unknown-linux-gnu" ;;
+    esac
+done
+if [ "$dry_run" -ne 1 ] && [ "$targets" != "x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu" ]; then
+    fail "MIDGARD_RELEASE_TARGETS is for dry runs; a release gates every architecture"
+fi
+ntargets="$(wc -w <<<"$targets" | tr -d ' ')"
+count=$(( $(lines "$manifest") * ntargets + $(lines "$js_manifest") ))
 [ "$count" -gt 0 ] || fail "the release manifest is empty — nothing would be gated"
 clash="$({ awk 'NF {print $2}' <<<"$manifest"; awk 'NF {print $2}' <<<"$js_manifest"; } | sort | uniq -d)"
 [ -z "$clash" ] || fail "one registry id for two artefacts: $(echo $clash)"
@@ -149,16 +164,21 @@ export MIDGARD_GATE_OUT="$out"
 plural() { [ "$1" -eq 1 ] && echo "$2" || echo "$3"; }
 echo "release: $version — $count $(plural "$count" artefact artefacts) to gate"
 
-# 2a. Rust binaries: `just gate` reproduces, SBOMs, scans, signs and verifies.
-while read -r package bin component image; do
-    [ -n "$package" ] || continue
-    ci_group "gate $bin ($package)"
-    # stdin is the manifest this loop is reading; nothing inside may consume it.
-    just gate "$package" "$bin" </dev/null || fail "$bin did not pass the gate"
-    ci_endgroup
-    if [ -f "$out/$bin.exe" ]; then file="$bin.exe"; else file="$bin"; fi
-    echo "$bin $version $component $file" >> "$out/artefacts.txt"
-done <<<"$manifest"
+# 2a. Rust binaries: `just gate` reproduces, SBOMs, scans, signs and verifies, once per
+#     architecture.
+for triple in $targets; do
+    arch="${triple%%-*}"
+    while read -r package bin component image; do
+        [ -n "$package" ] || continue
+        id="$bin-linux-$arch"
+        ci_group "gate $id ($package, $triple)"
+        # stdin is the manifest this loop is reading; nothing inside may consume it.
+        just gate "$package" "$bin" "$triple" </dev/null || fail "$id did not pass the gate"
+        ci_endgroup
+        [ -f "$out/$id" ] || fail "$id: the gate left no binary"
+        echo "$id $version $component $id" >> "$out/artefacts.txt"
+    done <<<"$manifest"
+done
 
 # 2b. JavaScript artefacts: the same five stages. The reproducible build is
 #     tools/ci/js-artefacts.sh (two builds, compared); the other four are the same

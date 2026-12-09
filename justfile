@@ -482,7 +482,13 @@ verify path:
 #   <bin>.repro.json  <bin>.scan-findings.json
 # so gating one binary never disturbs another's results, and a release that gates
 # every binary in turn (tools/ci/release.sh) ends with all of them in that directory.
-gate pkg bin="":
+#
+# With a target triple (`just gate http-gateway http-gateway x86_64-unknown-linux-gnu`)
+# the binary is built for that target, cross-compiled where it is not this machine's,
+# and everything lands under `<bin>-linux-<arch>` (`http-gateway-linux-x86_64`): a
+# release gates each binary once per architecture, and the Bifrost registry keys an
+# artefact by that name. The repro report names the target.
+gate pkg bin="" target="":
     #!/usr/bin/env bash
     set -euo pipefail
     # `repro` builds twice under a normalised environment, proves the outputs are
@@ -491,7 +497,15 @@ gate pkg bin="":
     # produce a signature over a binary a third party cannot reproduce from
     # source, which is the whole point of proving it. [AC-M-6] [AC-B-1]
     out="${MIDGARD_GATE_OUT:-target/verified}"
-    name="{{ if bin == "" { pkg } else { bin } }}"
+    built="{{ if bin == "" { pkg } else { bin } }}"
+    triple="{{target}}"
+    name="$built"
+    if [ -n "$triple" ]; then
+        case "$triple" in
+            *-unknown-linux-gnu) name="$built-linux-${triple%%-*}" ;;
+            *) echo "gate: only Linux targets are gated by architecture, not $triple" >&2; exit 2 ;;
+        esac
+    fi
     mkdir -p "$out"
     # Clear this binary's previous results, and only this binary's. A stale
     # signature beside a fresh binary must never survive a failed stage; another
@@ -500,7 +514,18 @@ gate pkg bin="":
         rm -f "$stem" "$stem.sbom.cdx.json" "$stem.sig" "$stem.att" \
               "$stem.repro.json" "$stem.scan-findings.json"
     done
-    cargo run -q --release -p mg-repro -- {{pkg}} --out "$out/$name.repro.json" --emit "$out"
+    if [ -n "$triple" ]; then
+        # Emitted beside, then renamed: the proven bytes, under the architecture's name.
+        emit="$out/.emit-$triple"
+        rm -rf "$emit"
+        cargo run -q --release -p mg-repro -- {{pkg}} --target "$triple" \
+            --out "$out/$name.repro.json" --emit "$emit"
+        [ -f "$emit/$built" ] || { echo "gate: {{pkg}} produced no verified binary $built for $triple" >&2; exit 1; }
+        mv "$emit/$built" "$out/$name"
+        rm -rf "$emit"
+    else
+        cargo run -q --release -p mg-repro -- {{pkg}} --out "$out/$name.repro.json" --emit "$out"
+    fi
     bin="$out/$name"
     # Prefer the .exe when one exists. Checking the extension-less path first
     # does not work: MSYS's `test -f` transparently resolves `foo` to `foo.exe`,

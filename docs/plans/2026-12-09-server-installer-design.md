@@ -78,8 +78,31 @@ unverified is run.
 
 **Architectures.** rc.4's release binaries are aarch64 only (the signing runner's). Most
 rented servers are x86_64, so the release pipeline must build, scan and sign both Linux
-architectures (phase I2). Until it does, an x86_64 server uses the source build, and the
-installer says why.
+architectures (phase I2; owner decision, 9 Dec 2026: multi-architecture releases). Until
+it does, an x86_64 server uses the source build, and the installer says why.
+
+How architecture becomes part of a release:
+
+- **Cross-compiled on the one signing runner.** The workspace compiles no C code, so the
+  toolchain image only adds both Linux Rust targets and a linker for the other machine's
+  architecture. `mg-repro --target` builds each target twice and proves it reproducible,
+  as for the native one, and its report names the target.
+- **The architecture is in the artefact's id.** The Bifrost registry keys an artefact by
+  id and version and refuses a second digest for the same pair, so each binary is gated
+  and admitted once per architecture, as `<bin>-linux-<arch>` (`mg-verify-linux-x86_64`,
+  `mg-verify-linux-aarch64`). The registry's format and its signed bytes do not change,
+  and "the admitted set equals the gated set" compares the same ids.
+- **The target is named twice:** in the artefact's id, and in its repro report
+  (`"target": "x86_64-unknown-linux-gnu"`), which is admitted to the registry and
+  published with the binary. The signed attestation's format does not change.
+- **Images are multi-architecture indexes**: one `images.lock` line and one digest per
+  image, holding both architectures, so the chart and the air-gap bundle keep one entry
+  per image.
+
+Sub-phases, each its own PR: **I2a** the toolchain image, `mg-repro --target`, both
+architectures through the gate, the registry and publishing; **I2b** multi-architecture
+images and the air-gap bundle; **I2c** `get.sh` and installing from the verified release.
+An rc.5 release on the signing runner proves the three together.
 
 The source build stays (`sudo deploy/installer/mg-install --from-source`), for
 development and for a checkout that is ahead of the latest release.
