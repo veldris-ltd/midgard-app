@@ -638,3 +638,61 @@ fn json_rows_are_the_typed_rows_as_json() {
         Err(ClientError::UnknownCollection { .. })
     ));
 }
+
+/// A gateway's list answer reads the same as JSON rows as it does as typed rows: the
+/// same ids and order, a key the read model lacks left out of the JSON as it is of the
+/// record, and no check mark on an audit row this device did not verify; and a list
+/// longer than the leniency's pass limit, every row with the extra key, decodes whole
+/// both ways (a gateway's audit list did not, past 16 rows).
+/// [RF-CL-5] [AC-C-13]
+#[test]
+fn gateway_json_rows_are_gateway_rows_as_json() {
+    let (c, _root, _keys) = signed_in("k.osei");
+    for (collection, row_type) in [
+        ("midgard.audit", "AuditRecord"),
+        ("midgard.policies", "MidgardPolicyRule"),
+    ] {
+        let rows = c.collection_json(collection.into()).unwrap();
+        let items: Vec<String> = rows
+            .iter()
+            .filter_map(|r| r.json.clone())
+            // As the gateway's audit rows carry it: a key beyond the read model.
+            .map(|j| format!("{},\"outcome\":\"applied\"}}", &j[..j.len() - 1]))
+            .collect();
+        assert!(!items.is_empty(), "{collection} has rows to send");
+        // More rows than the leniency's pass limit (16), each with the extra key, as a
+        // gateway's audit list of 50 has: each row a copy under its own id.
+        let items: Vec<String> = (0..40)
+            .map(|n| items[n % items.len()].replacen("\"id\":\"", &format!("\"id\":\"{n}-"), 1))
+            .collect();
+        let answer = format!("[{}]", items.join(","));
+        let typed = gateway_rows(row_type.into(), answer.clone()).unwrap();
+        let json = gateway_json_rows(row_type.into(), answer).unwrap();
+        assert_eq!(typed.len(), json.len(), "{collection}");
+        for (t, j) in typed.iter().zip(&json) {
+            assert_eq!(
+                (t.position, &t.id, t.withheld, t.signature),
+                (j.position, &j.id, j.withheld, j.signature)
+            );
+            let text = j.json.as_deref().unwrap();
+            assert!(
+                !text.contains("\"outcome\""),
+                "the extra key is left out: {text}"
+            );
+        }
+        assert_eq!(json.len(), 40, "{collection}: all 40 rows decode");
+        let sent: Vec<String> = items
+            .iter()
+            .map(|i| i.replace(",\"outcome\":\"applied\"", ""))
+            .collect();
+        let back: Vec<&str> = json.iter().filter_map(|r| r.json.as_deref()).collect();
+        assert_eq!(
+            sent, back,
+            "{collection}: each row comes back as it was sent, less the extra key"
+        );
+    }
+    assert!(matches!(
+        gateway_json_rows("AuditRecord".into(), "{}".into()),
+        Err(ClientError::Malformed { .. })
+    ));
+}
