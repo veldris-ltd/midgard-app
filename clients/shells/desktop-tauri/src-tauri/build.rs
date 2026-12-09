@@ -8,6 +8,7 @@ const COMMANDS: &[&str] = &[
     "personas",
     "collections",
     "sign_in",
+    "persona",
     "switch_persona",
     "lock",
     "status",

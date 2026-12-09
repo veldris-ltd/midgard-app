@@ -20,6 +20,8 @@ What the Windows app must show:
 
 As on Apple, every key, store, sync and policy decision belongs to the Rust core (KDD-1).
 
+**Owner requirement (9 Dec 2026): the same app as on the Mac.** The Windows client starts and works as the Mac apps do. At start the user chooses between connecting to a live server (a gateway) and exploring the sample data, and every Mac feature is there, the full Heimdall 3D included. Where this design and the Mac apps differ in behaviour, the Mac apps decide: W4 follows their start-up (`AppModel`) and live connection (`UserData/LiveGateway.swift`, the core's gateway functions).
+
 ## Decisions
 
 | Decision | Choice | Source |
@@ -155,9 +157,9 @@ The app's content security policy allows connections only to the three public ti
 |---|---|---|
 | W0 | The app's workspace and Tauri skeleton, vendored and scanned; the `windows` CI workflow | An empty window builds and starts on CI and here, and the scan passes |
 | W1 | The host with `MidgardClient`, the Windows `KeyRoot` and the command allow-list | Rust tests enrol, unlock, read every collection, request an action and lock; the IPC allow-list test passes |
-| W2 | `CoreGateway` in `@midgard/sdk`, and the host UI (switcher, status row, About) | All six consoles render the sample workspace in the app; the SDK's tests cover every mapped read |
+| W2 | `CoreGateway` in `@midgard/sdk`, and the host UI (switcher, status row, About) | All six consoles render the sample workspace in the app; the SDK's tests cover every mapped read. *As built:* `@midgard/sdk/core` (six gateways, method for method); each console's `VITE_GATEWAY=core` build under a shared `CoreAppBar`; the app's own sign-in page (`@midgard/desktop-host`); `build-ui.sh`; `midgard --smoke` signs in and walks all six consoles, each reading through the core |
 | W3 | Heimdall MAP and 3D with public tiles, under the CSP | Tiles load from the three hosts only; the tile pause and limits work in WebView2 |
-| W4 | Your Data and gateway connection | Importing files, adding feeds, removing imports and connecting a gateway all work as on Apple |
+| W4 | The Mac apps' start-up (live server or sample data), Your Data and the gateway connection | The app starts as the Mac apps do; importing files, adding feeds, removing imports and connecting a live gateway all work as on Apple |
 | W5 | Windows integration and accessibility | Narrator, keyboard and high-contrast checks pass; the `desktop-tauri` CI audit records a pass |
 | W6 | MSIX for x64 and ARM64, the certification kit, and Store assets | Both packages pass the certification kit and the manual checks; the owner submits in Partner Center |
 

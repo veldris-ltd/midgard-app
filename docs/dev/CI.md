@@ -128,7 +128,7 @@ host; build the image first with `just ci toolchain`. See [BUILD_ENV.md](BUILD_E
 | `release-publish` | host | a draft pre-release (GitHub) or package-registry upload (GitLab) |
 | `shell-audit` | host | one client shell built and audited on a real runner |
 | `shell-audit-gate` | host | every shell has a fresh, passing audit record |
-| `windows-client` | host (Windows) | the Windows client (`clients/shells/desktop-tauri`, its own Cargo workspace, run through its `cargo.sh`) builds with `--locked`, its tests pass, and it starts: `midgard --smoke` opens the window, waits for the page and exits 0 |
+| `windows-client` | host (Windows) | the Windows client (`clients/shells/desktop-tauri`, its own Cargo workspace, run through its `cargo.sh`): its UI built (`build-ui.sh`: the app's page and the six consoles with `VITE_GATEWAY=core`), formatting and clippy clean, built with `--locked`, its tests pass, and `midgard --smoke` signs in and opens each of the six consoles, each reading through the core |
 | `windows-client-scan` | host | advisory and licence scan of the Windows client's `Cargo.lock`, PR mode: its crates fetched into its git-ignored `vendor/`, then `mg-sbom` and `mg-scan` with the repository's policy and snapshots |
 
 ### Changing the web SDK: what the Apple apps check

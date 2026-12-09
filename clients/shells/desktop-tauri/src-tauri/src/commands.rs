@@ -23,6 +23,7 @@ pub const COMMANDS: &[&str] = &[
     "personas",
     "collections",
     "sign_in",
+    "persona",
     "switch_persona",
     "lock",
     "status",
@@ -266,6 +267,13 @@ pub fn collections(session: State<'_, Session>) -> Vec<Collection> {
 #[tauri::command(async)]
 pub fn sign_in(session: State<'_, Session>, persona: String) -> Answer<SignedIn> {
     Ok(signed_in(session.sign_in(&persona)?))
+}
+
+/// The signed-in persona, or `null` when the client is locked: a console page asks
+/// this first, and sends the user to sign in if there is none.
+#[tauri::command(async)]
+pub fn persona(session: State<'_, Session>) -> Option<Persona> {
+    session.persona().map(Persona::from)
 }
 
 #[tauri::command(async)]

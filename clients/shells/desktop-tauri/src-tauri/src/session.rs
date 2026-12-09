@@ -5,6 +5,7 @@
 //! `[RF-CL-5]`
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use midgard_client_ffi::{
@@ -67,6 +68,9 @@ impl From<StoreError> for Failure {
 /// The client, its files and the key root it was made with.
 pub struct Session {
     inner: Mutex<Inner>,
+    /// Collections read so far: the start check (`--smoke`) watches it rise as each
+    /// console page reads through the core.
+    reads: AtomicUsize,
 }
 
 struct Inner {
@@ -98,6 +102,7 @@ impl Session {
                 store,
                 kind,
             }),
+            reads: AtomicUsize::new(0),
         })
     }
 
@@ -106,6 +111,11 @@ impl Session {
             self.inner.clear_poison();
             p.into_inner()
         })
+    }
+
+    /// How many collections have been read since the app started.
+    pub fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
     }
 
     /// The key root in use.
@@ -193,6 +203,15 @@ impl Session {
         saved
     }
 
+    /// The signed-in persona, or `None` when locked.
+    pub fn persona(&self) -> Option<PersonaInfo> {
+        let me = self.lock_inner();
+        if me.client.is_locked() {
+            return None;
+        }
+        me.client.session_persona().ok()
+    }
+
     /// Whether the client is locked.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn is_locked(&self) -> bool {
@@ -222,6 +241,7 @@ impl Session {
         let me = self.lock_inner();
         let rows = me.client.collection_json(collection.to_string())?;
         me.persist()?;
+        self.reads.fetch_add(1, Ordering::SeqCst);
         Ok(rows)
     }
 

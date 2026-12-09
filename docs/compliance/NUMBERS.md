@@ -15,15 +15,15 @@ Counted from tracked files. `vendor/` is other people's code and is not counted.
 |---|---|---|---|
 | Workspace crates | **72** | members of `[workspace]` in the root `Cargo.toml` | `cargo metadata --no-deps --offline --format-version 1` lists the same packages |
 | Rust source files | **732** | tracked `*.rs` outside `vendor/` | `git ls-files '*.rs' ':(exclude)vendor' \| wc -l` |
-| Rust lines, raw | **181,413** | every line of those files | `git ls-files -z '*.rs' ':(exclude)vendor' \| xargs -0 cat \| wc -l` |
-| Rust lines, code | **141,469** | lines that are neither blank nor begin with `//` (so doc comments are excluded and block comments are not) | `git ls-files -z '*.rs' ':(exclude)vendor' \| xargs -0 cat \| grep -vcE '^\s*(//.*)?\r?$'` |
+| Rust lines, raw | **181,515** | every line of those files | `git ls-files -z '*.rs' ':(exclude)vendor' \| xargs -0 cat \| wc -l` |
+| Rust lines, code | **141,552** | lines that are neither blank nor begin with `//` (so doc comments are excluded and block comments are not) | `git ls-files -z '*.rs' ':(exclude)vendor' \| xargs -0 cat \| grep -vcE '^\s*(//.*)?\r?$'` |
 | Test functions | **1,717** | `#[test]` attributes in those files. A count of functions written, not of tests run | `git ls-files -z '*.rs' ':(exclude)vendor' \| xargs -0 cat \| grep -cE '^\s*#\[test\]'` |
 | …of which ignored | **1** | `#[ignore]` attributes in those files | `git ls-files -z '*.rs' ':(exclude)vendor' \| xargs -0 cat \| grep -cE '^\s*#\[ignore'` |
 | Acceptance criteria defined | **72** | distinct `AC-*` ids in Part C of `docs/dev/markdown/SAD_05_Master_Prompt_and_Acceptance_Spec.md` | `bash tools/ci/numbers.sh --figures \| grep criteria_defined` |
 | Shipped binaries | **18** | binaries the workspace builds, each of which the release gates | `bash tools/ci/release-artefacts.sh --rows \| wc -l` |
 | …of which services | **6** | those `supply-chain/release-artefacts.txt` marks `service`; the rest ship as tools | `bash tools/ci/release-artefacts.sh --rows \| awk '$3 == "service"' \| wc -l` |
 | Service images | **6** | verify-before-run images those binaries are packed into | `bash tools/ci/release-artefacts.sh --images \| wc -l` |
-| Console UI bundles | **7** | pnpm workspace packages that build a UI bundle | `bash tools/ci/js-artefacts.sh --rows \| grep -c '^ui-bundle'` |
+| Console UI bundles | **8** | pnpm workspace packages that build a UI bundle | `bash tools/ci/js-artefacts.sh --rows \| grep -c '^ui-bundle'` |
 | npm packages | **1** | pnpm workspace packages published as a package | `bash tools/ci/js-artefacts.sh --rows \| grep -c '^npm-package'` |
 | SAD documents | **12** | `docs/dev/markdown/SAD_*.md` | `git ls-files 'docs/dev/markdown/SAD_*.md' \| wc -l` |
 | Diagrams | **73** | Mermaid sources in `docs/dev/diagrams/`; each is also kept as draw.io and PNG | `git ls-files 'docs/dev/diagrams/*.mmd' \| wc -l` |

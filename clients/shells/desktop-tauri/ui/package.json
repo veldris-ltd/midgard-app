@@ -1,0 +1,25 @@
+{
+  "name": "@midgard/desktop-host",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Midgard for Windows: the app's own page (sign in, About) beside the six consoles it hosts [RF-CL-5]",
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@midgard/design-system": "workspace:*",
+    "@midgard/sdk": "workspace:*",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.9.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^5.2.0",
+    "typescript": "^5.6.3",
+    "vite": "^7.3.7"
+  }
+}

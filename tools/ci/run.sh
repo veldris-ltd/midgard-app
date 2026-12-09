@@ -71,7 +71,7 @@ release-publish|host|publish the release: a draft pre-release on the forge, or w
 release-offline|host|the whole release, in order, with no forge: release-offline <tag>
 shell-audit|host|build one client shell and audit it on this runner: shell-audit <shell> <release>
 shell-audit-gate|host|every shell has a fresh passing audit record: shell-audit-gate <release>
-windows-client|host|on Windows: format, lint, build and test the Windows client (clients/shells/desktop-tauri) and start it once
+windows-client|host|on Windows: build the UI of the Windows client, then format, lint, build and test it (clients/shells/desktop-tauri) and walk its six consoles once
 windows-client-scan|host|advisory and licence scan of the Cargo.lock of the Windows client, PR mode
 '
 
@@ -499,6 +499,18 @@ job_windows_client() {
         *) ci_error "windows-client: the Windows client builds on Windows only"; exit 1 ;;
     esac
     desktop_toolchain
+    # The app's UI (its page and the six consoles built for it) is embedded at compile
+    # time, so it is built first, from the pinned lockfile. --ignore-scripts as in
+    # js-build: no dependency's lifecycle script runs.
+    ci_group "the app's UI"
+    need node "windows-client: node is not on PATH"
+    if ! command -v pnpm >/dev/null 2>&1; then
+        need corepack "windows-client: neither pnpm nor corepack is on PATH"
+        corepack enable pnpm
+    fi
+    pnpm install --frozen-lockfile --prefer-offline --ignore-scripts
+    bash "$DESKTOP/build-ui.sh"
+    ci_endgroup
     ci_group "format and lint"
     bash "$DESKTOP/cargo.sh" fmt --all -- --check
     bash "$DESKTOP/cargo.sh" clippy --locked --all-targets -- -D warnings
@@ -509,7 +521,8 @@ job_windows_client() {
     ci_group "test"
     bash "$DESKTOP/cargo.sh" test --locked
     ci_endgroup
-    # The start check: the window opens, the page loads, the app exits 0 (main.rs).
+    # The start check (main.rs): the window opens, a persona signs in, and each of the six
+    # consoles opens and reads through the core.
     ci_group "start once"
     "$DESKTOP/target/debug/midgard.exe" --smoke
     ci_endgroup

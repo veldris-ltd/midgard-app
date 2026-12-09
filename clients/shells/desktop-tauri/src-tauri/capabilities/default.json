@@ -8,6 +8,7 @@
     "allow-personas",
     "allow-collections",
     "allow-sign-in",
+    "allow-persona",
     "allow-switch-persona",
     "allow-lock",
     "allow-status",

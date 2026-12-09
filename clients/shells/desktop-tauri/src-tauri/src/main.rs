@@ -6,9 +6,12 @@
 //! (`store`), and offers the webview exactly the commands in `commands`, each granted
 //! by name in `capabilities/default.json`.
 //!
-//! `midgard --smoke` is the CI start check: it opens the window, waits for the page to
-//! finish loading, and exits 0; if the page has not loaded within `SMOKE_TIMEOUT` it
-//! exits 2. Nothing else differs from a normal start.
+//! `midgard --smoke` is the CI start check, run on the real window and the real core:
+//! once the app's page has loaded it signs the first persona in, then opens each of the
+//! six consoles in turn and waits until that console has read from the core (the
+//! session's read count rises); it exits 0 when all six have, 2 if the first page never
+//! loads, and 3 naming the console that did not read within `SMOKE_TIMEOUT`. Nothing
+//! else differs from a normal start.
 
 // A release build is a GUI app with no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -20,11 +23,72 @@ mod store;
 
 use std::time::Duration;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use tauri::webview::PageLoadEvent;
 use tauri::Manager;
 
-/// How long `--smoke` waits for the first page load before failing.
+/// How long `--smoke` waits for the first page, and then for each console to read.
 const SMOKE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The consoles, each its own page beside the app's (ui/dist/<product>/).
+const CONSOLES: [&str; 6] = ["midgard", "heimdall", "forge", "mimir", "bifrost", "admin"];
+
+/// The start check's walk through the consoles, on its own thread: sign in, then open
+/// each console and wait for it to read through the core.
+fn smoke_walk(app: tauri::AppHandle) {
+    let session = app.state::<session::Session>();
+    let persona = match session.personas().first() {
+        Some(p) => p.id.clone(),
+        None => {
+            eprintln!("midgard --smoke: no persona to sign in");
+            std::process::exit(3);
+        }
+    };
+    if let Err(e) = session.sign_in(&persona) {
+        eprintln!("midgard --smoke: signing in as {persona} failed: {e}");
+        std::process::exit(3);
+    }
+    let Some(window) = app.get_webview_window("main") else {
+        eprintln!("midgard --smoke: no main window");
+        std::process::exit(3);
+    };
+    for product in CONSOLES {
+        let before = session.reads();
+        let url = match window.url().and_then(|u| {
+            u.join(&format!("/{product}/index.html"))
+                .map_err(tauri::Error::InvalidUrl)
+        }) {
+            Ok(u) => u,
+            Err(e) => {
+                eprintln!("midgard --smoke: no URL for {product}: {e}");
+                std::process::exit(3);
+            }
+        };
+        if let Err(e) = window.navigate(url) {
+            eprintln!("midgard --smoke: opening {product} failed: {e}");
+            std::process::exit(3);
+        }
+        let started = std::time::Instant::now();
+        while session.reads() == before {
+            if started.elapsed() > SMOKE_TIMEOUT {
+                eprintln!("midgard --smoke: {product} did not read from the core within {SMOKE_TIMEOUT:?}");
+                std::process::exit(3);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // Let the console's first screen finish its reads before moving on.
+        std::thread::sleep(Duration::from_millis(1500));
+        println!(
+            "midgard --smoke: {product} read {} collection(s) through the core",
+            session.reads() - before
+        );
+    }
+    let _ = session.lock();
+    println!("midgard --smoke: all six consoles read through the core");
+    app.exit(0);
+}
 
 /// The device, for the core's inference tier: physical memory, and no accelerator the
 /// client uses yet (on-device inference is RF-CL-9).
@@ -55,11 +119,15 @@ fn memory_mb() -> u32 {
 
 fn main() {
     let smoke = std::env::args().skip(1).any(|a| a == "--smoke");
+    let first_load = Arc::new(AtomicBool::new(false));
     if smoke {
-        std::thread::spawn(|| {
+        let loaded = first_load.clone();
+        std::thread::spawn(move || {
             std::thread::sleep(SMOKE_TIMEOUT);
-            eprintln!("midgard --smoke: the page did not load within {SMOKE_TIMEOUT:?}");
-            std::process::exit(2);
+            if !loaded.load(Ordering::SeqCst) {
+                eprintln!("midgard --smoke: the page did not load within {SMOKE_TIMEOUT:?}");
+                std::process::exit(2);
+            }
         });
     }
     tauri::Builder::default()
@@ -75,6 +143,7 @@ fn main() {
             commands::personas,
             commands::collections,
             commands::sign_in,
+            commands::persona,
             commands::switch_persona,
             commands::lock,
             commands::status,
@@ -85,9 +154,13 @@ fn main() {
             commands::action_status,
         ])
         .on_page_load(move |webview, payload| {
-            if smoke && payload.event() == PageLoadEvent::Finished {
+            if smoke
+                && payload.event() == PageLoadEvent::Finished
+                && !first_load.swap(true, Ordering::SeqCst)
+            {
                 println!("midgard --smoke: {} loaded", payload.url());
-                webview.app_handle().exit(0);
+                let app = webview.app_handle().clone();
+                std::thread::spawn(move || smoke_walk(app));
             }
         })
         .run(tauri::generate_context!())
