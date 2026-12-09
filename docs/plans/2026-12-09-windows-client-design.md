@@ -105,10 +105,15 @@ The app's content security policy allows connections only to the three public ti
 
 ## 5. Build and supply chain
 
-- **Its own Cargo workspace.** Tauri brings a large crate graph, and on Linux it needs WebKitGTK, which the offline toolchain image doesn't have. So the app is a separate Cargo workspace in `clients/shells/desktop-tauri` with its own `Cargo.lock`, built only on Windows. It depends on `clients/core` and `clients/ffi` by path, so the main workspace, its `vendor/` and the `--network none` gate don't change.
-- **Its own vendoring.** The app's crates are vendored in its own `vendor/`. `mg-sbom` and `mg-scan` cover its lockfile with the same licence policy and advisory snapshots. Any licence not on the allow-list is a decision for the owner, as UniFFI's MPL-2.0 was.
-- **Toolchain:** the pinned Rust 1.82.0. Tauri 2's minimum is 1.77.2. Any dependency that needs a newer Rust is held back, as `zeroize` and `base64ct` are now.
-- **CI:** a `windows` workflow on `windows-latest` (x64 and ARM64):
+- **Its own Cargo workspace.** Tauri brings a large crate graph (400 crates), and on Linux it needs WebKitGTK, which the offline toolchain image doesn't have. So the app is a separate Cargo workspace in `clients/shells/desktop-tauri` with its own `Cargo.lock`, built only on Windows. From W1 it depends on `clients/core` and `clients/ffi` by path, so the main workspace, its `vendor/` and the `--network none` gate don't change.
+- **Pinned by its lockfile, not vendored** (as built in W0). Vendoring the app's crates would add about 610 MB to the repository, most of it the Windows API crates. Instead the crates come from crates.io, pinned by `Cargo.lock`'s checksums and built with `--locked`, the way `pnpm-lock.yaml` pins the consoles' packages.
+- **`cargo.sh`.** The repository's `.cargo/config.toml` replaces crates.io with the main `vendor/`, and a nested config can't undo that. So every Cargo command for the app goes through `clients/shells/desktop-tauri/cargo.sh`, which runs Cargo from outside the repository on the app's manifest.
+- **Scanned like everything else.** The `windows-client-scan` job fetches the app's crates into a git-ignored `vendor/`, then runs the repository's own `mg-sbom` and `mg-scan` over them, with the same licence policy and advisory snapshots. In pull requests it runs in PR mode, as the main workspace's scan does. A release of the app (W6) needs it to pass in full: any licence not on the allow-list, and any advisory, is a decision for the owner.
+- **Toolchain:** the pinned Rust 1.82.0. Tauri 2's minimum is 1.77.2.
+  - The lock is resolved with Cargo's MSRV-aware resolver (`cargo-config.toml`), so every crate declares 1.82 or earlier.
+  - `idna_adapter` is held at 1.1.0, its documented choice for older compilers, which drops the ICU crates that need 1.83.
+  - Some fixes need Rust 1.88: `time` ≥ 0.3.47 and a `plist` without the affected `quick-xml`. Whether the app keeps 1.82 or gets its own newer toolchain is an owner decision recorded after W0.
+- **CI:** the `windows-client` workflow on `windows-latest` (x64 from W0; ARM64, cross-built, from W6):
   - builds the host and the UI;
   - runs the Rust and UI tests;
   - smoke-tests the app headless: it starts, unlocks the sample workspace, reads one collection from every console, then quits;

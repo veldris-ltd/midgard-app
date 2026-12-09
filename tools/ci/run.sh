@@ -71,6 +71,8 @@ release-publish|host|publish the release: a draft pre-release on the forge, or w
 release-offline|host|the whole release, in order, with no forge: release-offline <tag>
 shell-audit|host|build one client shell and audit it on this runner: shell-audit <shell> <release>
 shell-audit-gate|host|every shell has a fresh passing audit record: shell-audit-gate <release>
+windows-client|host|on Windows: build and test the Windows client (clients/shells/desktop-tauri) and start it once
+windows-client-scan|host|advisory and licence scan of the Cargo.lock of the Windows client, PR mode
 '
 
 in_toolchain() { bash tools/ci/in-toolchain.sh "$@"; }
@@ -474,6 +476,54 @@ job_advisory_refresh() {
             echo "advisory-refresh: merge request opened from $branch into $base"
             ;;
     esac
+}
+
+# --- the Windows client [RF-CL-5] ----------------------------------------------------
+# clients/shells/desktop-tauri is its own Cargo workspace, built only on Windows, pinned by
+# its Cargo.lock and run through its cargo.sh (docs/plans/2026-12-09-windows-client-design.md,
+# section 5). Neither job touches the main workspace's /vendor or the toolchain image.
+DESKTOP=clients/shells/desktop-tauri
+
+# The pinned toolchain, installed if the runner lacks it: cargo.sh names it explicitly.
+desktop_toolchain() {
+    local pinned
+    pinned="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml | tr -d '\r')"
+    need rustup "windows-client: rustup is needed"
+    rustup toolchain list | grep -q "^$pinned" || rustup toolchain install "$pinned" --profile minimal
+}
+
+job_windows_client() {
+    case "$(uname -s)" in
+        MINGW* | MSYS* | CYGWIN*) ;;
+        *) ci_error "windows-client: the Windows client builds on Windows only"; exit 1 ;;
+    esac
+    desktop_toolchain
+    ci_group "build"
+    bash "$DESKTOP/cargo.sh" build --locked
+    ci_endgroup
+    ci_group "test"
+    bash "$DESKTOP/cargo.sh" test --locked
+    ci_endgroup
+    # The start check: the window opens, the page loads, the app exits 0 (main.rs).
+    ci_group "start once"
+    "$DESKTOP/target/debug/midgard.exe" --smoke
+    ci_endgroup
+}
+
+# The client's crates come from crates.io, not /vendor, so they are fetched into the
+# client's own git-ignored vendor/ for the licences mg-sbom reads, by a Cargo new enough
+# to parse every manifest in the lock (some crates for other platforms use edition 2024).
+# mg-sbom and mg-scan are the main workspace's, built from /vendor as usual.
+job_windows_client_scan() {
+    local out=target/ci
+    need cargo "windows-client-scan: cargo is needed"
+    mkdir -p "$out"
+    cargo build -q --release --locked -p mg-sbom -p mg-scan
+    rm -rf "$DESKTOP/vendor"
+    MIDGARD_CARGO_TOOLCHAIN="${MIDGARD_VENDOR_TOOLCHAIN:-stable}" \
+        bash "$DESKTOP/cargo.sh" vendor --locked --versioned-dirs "$PWD/$DESKTOP/vendor" > /dev/null
+    (cd "$DESKTOP" && "$OLDPWD/target/release/mg-sbom" --out "$OLDPWD/$out/desktop-tauri.sbom.cdx.json" midgard-desktop)
+    target/release/mg-scan "$out/desktop-tauri.sbom.cdx.json" --advisory-only
 }
 
 job_acceptance() { bash tools/ci/gate-run.sh acceptance; }

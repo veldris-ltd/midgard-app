@@ -1,0 +1,67 @@
+# The Windows client (clients/shells/desktop-tauri). [RF-CL-5]
+#
+# This file contains no build logic: every step is `bash tools/ci/run.sh <job>`, shared
+# with the GitLab pipeline (.gitlab-ci.yml, run there by hand on a runner tagged
+# `windows`). The client is its own Cargo workspace, pinned by its Cargo.lock and built
+# only on Windows (docs/plans/2026-12-09-windows-client-design.md, section 5).
+name: windows-client
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - 'clients/shells/desktop-tauri/**'
+      - 'clients/core/**'
+      - 'clients/ffi/**'
+      - 'rust-toolchain.toml'
+      - 'supply-chain/**'
+      - 'vendor/advisory-db/snapshot.toml'
+      - 'tools/ci/run.sh'
+      - '.github/workflows/windows-client.yml'
+  pull_request:
+    paths:
+      - 'clients/shells/desktop-tauri/**'
+      - 'clients/core/**'
+      - 'clients/ffi/**'
+      - 'rust-toolchain.toml'
+      - 'supply-chain/**'
+      - 'vendor/advisory-db/snapshot.toml'
+      - 'tools/ci/run.sh'
+      - '.github/workflows/windows-client.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-client-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # Git Bash, not the WSL launcher that `bash` can resolve to from PowerShell.
+    shell: bash
+
+jobs:
+  build:
+    name: build, test and start the Windows client (x64)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: clients/shells/desktop-tauri/target
+          key: windows-client-${{ runner.arch }}-${{ hashFiles('clients/shells/desktop-tauri/Cargo.lock', 'rust-toolchain.toml') }}
+      - run: bash tools/ci/run.sh windows-client
+
+  scan:
+    name: advisory and licence scan of the Windows client
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - run: bash tools/ci/run.sh windows-client-scan

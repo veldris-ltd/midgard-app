@@ -1,0 +1,18 @@
+# The Windows client's own Cargo workspace (docs/plans/2026-12-09-windows-client-design.md,
+# section 5). Tauri's crate graph and its platform libraries stay out of the main
+# workspace, its vendor/ and the offline toolchain build; this workspace is built only on
+# Windows. [RF-CL-5]
+[workspace]
+resolver = "2"
+members = ["src-tauri"]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.82"
+license = "Apache-2.0"
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = true
