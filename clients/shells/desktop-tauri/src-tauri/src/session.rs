@@ -47,9 +47,61 @@ pub enum Failure {
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Failure::Client(e) => write!(f, "{e}"),
+            Failure::Client(e) => f.write_str(&words(e)),
             Failure::Store(e) => write!(f, "{e}"),
         }
+    }
+}
+
+/// A core error in the Mac app's words (`Presentation/Notices.swift`), for the window.
+/// The core's own `Display` is its debug form. [FR-C-1]
+pub fn words(e: &ClientError) -> String {
+    match e {
+        ClientError::AboveClearance => "Withheld: above your clearance.".into(),
+        ClientError::Offline => {
+            "Offline. Changes are queued and will sync when you reconnect.".into()
+        }
+        ClientError::NothingCached { .. } => {
+            "Nothing is saved on this device for this view yet. Go online to load it.".into()
+        }
+        ClientError::PendingOps { count } => format!(
+            "Sync {count} queued {} before switching persona.",
+            if *count == 1 { "change" } else { "changes" }
+        ),
+        ClientError::BadTarget { .. } => "That item cannot be acted on.".into(),
+        ClientError::Stale { .. } => {
+            "Saved data on this device was older than expected and was discarded.".into()
+        }
+        ClientError::Reserved { .. } => "That name is reserved.".into(),
+        ClientError::DeviceKey { .. } => {
+            "This device's audit key could not be opened. Reset this device to start again.".into()
+        }
+        ClientError::SignatureFailure { .. } => {
+            "The sample data failed its signature check and was not loaded.".into()
+        }
+        ClientError::Integrity { .. } => "Saved data on this device could not be opened.".into(),
+        ClientError::Malformed { .. } => "The data could not be read.".into(),
+        ClientError::Locked => "Locked.".into(),
+        ClientError::AlreadyUnlocked => "Already signed in.".into(),
+        ClientError::UnlockInProgress => "Unlock is already in progress.".into(),
+        ClientError::UnknownPersona { .. } => "That persona is not part of this workspace.".into(),
+        ClientError::UnknownCollection { .. } => "That view is not part of this workspace.".into(),
+        ClientError::Cancelled => "Unlock cancelled.".into(),
+        ClientError::KeyRootUnavailable { .. } => {
+            "This device's key is not available. Check that Windows can reach its TPM.".into()
+        }
+        ClientError::SealedRootMalformed { .. } => {
+            "The saved keys are damaged. Reset this device to start again.".into()
+        }
+        ClientError::UnsealFailed => {
+            "This device's key could not open the saved keys. Reset this device to start again."
+                .into()
+        }
+        // A refusal's reason is already in words (an address check, "no data source
+        // connected").
+        ClientError::Refused { reason } => reason.clone(),
+        ClientError::NotFound { .. } => "The sample data is missing from the app.".into(),
+        ClientError::Internal { .. } => "Something went wrong on this device. Try again.".into(),
     }
 }
 
@@ -119,7 +171,6 @@ impl Session {
     }
 
     /// The key root in use.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn key_root(&self) -> Kind {
         self.lock_inner().kind
     }
@@ -137,6 +188,40 @@ impl Session {
     /// The collections the source serves.
     pub fn collections(&self) -> Vec<CollectionInfo> {
         self.lock_inner().client.collections()
+    }
+
+    /// Whether this device is set up (its sealed keys are kept).
+    pub fn enrolled(&self) -> Result<bool, Failure> {
+        Ok(self.lock_inner().store.keys()?.is_some())
+    }
+
+    /// Set this device up: make the sealed keys and keep them, with the key root's kind
+    /// (no prompt). Nothing happens if it is set up already.
+    pub fn enrol(&self) -> Result<Kind, Failure> {
+        let me = self.lock_inner();
+        if me.store.keys()?.is_none() {
+            let keys = me.client.enrol()?;
+            me.store.save_enrolment(me.kind, &keys)?;
+        }
+        Ok(me.kind)
+    }
+
+    /// The read model a collection's rows decode as.
+    pub fn row_type(&self, collection: &str) -> Option<String> {
+        self.collections()
+            .into_iter()
+            .find(|c| c.name == collection)
+            .map(|c| c.row_type)
+    }
+
+    /// The address and username last signed in with.
+    pub fn remembered(&self) -> (String, String) {
+        self.lock_inner().store.remembered()
+    }
+
+    /// Keep the address and username of a successful server sign-in.
+    pub fn remember(&self, address: &str, username: &str) -> Result<(), Failure> {
+        Ok(self.lock_inner().store.remember(address, username)?)
     }
 
     /// Unlock as `persona` (enrolling first on first use), then load that persona's

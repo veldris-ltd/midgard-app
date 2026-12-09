@@ -5,6 +5,8 @@
 // [AC-RF-CL-5b]
 const COMMANDS: &[&str] = &[
     "data_source",
+    "enrolled",
+    "enrol",
     "personas",
     "collections",
     "sign_in",
@@ -17,6 +19,9 @@ const COMMANDS: &[&str] = &[
     "rows",
     "request_action",
     "action_status",
+    "gateway_status",
+    "connect_gateway",
+    "disconnect_gateway",
 ];
 
 fn main() {

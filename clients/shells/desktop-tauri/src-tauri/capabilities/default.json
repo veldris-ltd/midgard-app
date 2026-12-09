@@ -5,6 +5,8 @@
   "windows": ["main"],
   "permissions": [
     "allow-data-source",
+    "allow-enrolled",
+    "allow-enrol",
     "allow-personas",
     "allow-collections",
     "allow-sign-in",
@@ -16,6 +18,9 @@
     "allow-sync-now",
     "allow-rows",
     "allow-request-action",
-    "allow-action-status"
+    "allow-action-status",
+    "allow-gateway-status",
+    "allow-connect-gateway",
+    "allow-disconnect-gateway"
   ]
 }

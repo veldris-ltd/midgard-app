@@ -13,6 +13,7 @@ use tauri::State;
 
 use midgard_client_ffi as ffi;
 
+use crate::live::{self, LiveAnswer, LiveError, LiveInfo, LiveState};
 use crate::session::{RestoreOutcome, Session};
 
 /// Every command, in the order `build.rs` and the capability list them (`tests.rs`
@@ -20,6 +21,8 @@ use crate::session::{RestoreOutcome, Session};
 #[cfg_attr(not(test), allow(dead_code))]
 pub const COMMANDS: &[&str] = &[
     "data_source",
+    "enrolled",
+    "enrol",
     "personas",
     "collections",
     "sign_in",
@@ -32,6 +35,9 @@ pub const COMMANDS: &[&str] = &[
     "rows",
     "request_action",
     "action_status",
+    "gateway_status",
+    "connect_gateway",
+    "disconnect_gateway",
 ];
 
 /// An error as the window shows it.
@@ -281,8 +287,10 @@ pub fn switch_persona(session: State<'_, Session>, persona: String) -> Answer<Si
     Ok(signed_in(session.switch_persona(&persona)?))
 }
 
-#[tauri::command(async)]
-pub fn lock(session: State<'_, Session>) -> Answer<()> {
+/// Save, lock, and end any gateway session (as the Mac app's lock does).
+#[tauri::command]
+pub async fn lock(session: State<'_, Session>, gateway: State<'_, LiveState>) -> Answer<()> {
+    gateway.disconnect().await;
     Ok(session.lock()?)
 }
 
@@ -306,8 +314,40 @@ pub fn sync_now(session: State<'_, Session>) -> Answer<Synced> {
     })
 }
 
-#[tauri::command(async)]
-pub fn rows(session: State<'_, Session>, collection: String) -> Answer<Vec<Row>> {
+/// A collection's rows. While a gateway is connected, Midgard's collections come from
+/// it (nothing withheld: the gateway scoped them already), Admin's are "not served"
+/// (empty), and every other console's stay the sample workspace's, as on the Mac.
+#[tauri::command]
+pub async fn rows(
+    session: State<'_, Session>,
+    gateway: State<'_, LiveState>,
+    collection: String,
+) -> Answer<Vec<Row>> {
+    if let Some(l) = gateway
+        .current()
+        .filter(|_| live::is_gateway_console(&collection))
+    {
+        if !live::serves(&collection) {
+            return Ok(Vec::new());
+        }
+        let row_type = session
+            .row_type(&collection)
+            .ok_or_else(|| CommandError::from(format!("no such collection: {collection}")))?;
+        let json = match l.list(&gateway.http, &collection).await {
+            Ok(j) => j,
+            Err(e) => return Err(live_failure(&gateway, &l, e)),
+        };
+        return ffi::gateway_json_rows(row_type, json)
+            .map_err(|e| match e {
+                ffi::ClientError::Malformed { detail } => {
+                    CommandError::from(format!("{}: {detail}", l.host))
+                }
+                e => CommandError::from(format!("{}: {}", l.host, crate::session::words(&e))),
+            })?
+            .into_iter()
+            .map(Row::try_from)
+            .collect();
+    }
     session
         .rows(&collection)?
         .into_iter()
@@ -315,8 +355,56 @@ pub fn rows(session: State<'_, Session>, collection: String) -> Answer<Vec<Row>>
         .collect()
 }
 
-#[tauri::command(async)]
-pub fn request_action(session: State<'_, Session>, action: ActionRequest) -> Answer<Queued> {
+/// A gateway error as the window shows it, the session dropped if the gateway ended it.
+fn live_failure(gateway: &LiveState, l: &live::Live, e: LiveError) -> CommandError {
+    if e == LiveError::SignedOut {
+        gateway.signed_out();
+        return CommandError::from(e.message());
+    }
+    CommandError::from(format!("{}: {}", l.host, e.message()))
+}
+
+/// Queue an action. While a gateway is connected, Midgard's verbs run on it (its answer
+/// read back with `action_status`), Admin's are refused, and every other console's
+/// stay the core's, as on the Mac.
+#[tauri::command]
+pub async fn request_action(
+    session: State<'_, Session>,
+    gateway: State<'_, LiveState>,
+    action: ActionRequest,
+) -> Answer<Queued> {
+    if let Some(l) = gateway
+        .current()
+        .filter(|_| live::is_gateway_console(&action.verb))
+    {
+        let answer = if action.verb.starts_with("admin.") {
+            LiveAnswer::Refused(format!(
+                "Not served by {}: disconnect to act on the sample data.",
+                l.host
+            ))
+        } else {
+            match l
+                .run(&gateway.http, &action.verb, &action.target, &action.params)
+                .await
+            {
+                None => LiveAnswer::Refused(format!(
+                    "Not served by {}: this runs only on the sample data.",
+                    l.host
+                )),
+                Some(Ok((audit, result))) => LiveAnswer::Applied { audit, result },
+                Some(Err(e)) => {
+                    if e == LiveError::SignedOut {
+                        gateway.signed_out();
+                    }
+                    LiveAnswer::Refused(e.message())
+                }
+            }
+        };
+        return Ok(Queued {
+            action_id: gateway.keep(answer),
+            chips: session.status()?.into(),
+        });
+    }
     let (action_id, chips) = session.request_action(ffi::ActionInput {
         verb: action.verb,
         target: action.target,
@@ -332,8 +420,38 @@ pub fn request_action(session: State<'_, Session>, action: ActionRequest) -> Ans
     })
 }
 
-#[tauri::command(async)]
-pub fn action_status(session: State<'_, Session>, action_id: String) -> Answer<ActionState> {
+#[tauri::command]
+pub async fn action_status(
+    session: State<'_, Session>,
+    gateway: State<'_, LiveState>,
+    action_id: String,
+) -> Answer<ActionState> {
+    if action_id.starts_with(live::LIVE_ACTION_PREFIX) {
+        let answer = gateway.answer(&action_id);
+        return Ok(match answer {
+            Some(LiveAnswer::Applied { audit, result }) => ActionState {
+                action_id,
+                state: "applied",
+                reason: None,
+                audit_id: audit,
+                result: Some(result),
+            },
+            Some(LiveAnswer::Refused(reason)) => ActionState {
+                action_id,
+                state: "refused",
+                reason: Some(reason),
+                audit_id: None,
+                result: None,
+            },
+            None => ActionState {
+                action_id,
+                state: "unknown",
+                reason: None,
+                audit_id: None,
+                result: None,
+            },
+        });
+    }
     let s = session.action_status(&action_id)?;
     Ok(ActionState {
         action_id: s.action_id,
@@ -348,4 +466,80 @@ pub fn action_status(session: State<'_, Session>, action_id: String) -> Answer<A
         audit_id: s.audit_id,
         result: s.result,
     })
+}
+
+// ---- setting the device up, and the live gateway ------------------------------------
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Enrolment {
+    /// Whether this device is set up (the Mac app's "Set up this device" shows until it is).
+    enrolled: bool,
+    /// What protects (or will protect) its keys: `tpm` or `dpapi`.
+    key_root: &'static str,
+}
+
+#[tauri::command(async)]
+pub fn enrolled(session: State<'_, Session>) -> Answer<Enrolment> {
+    Ok(Enrolment {
+        enrolled: session.enrolled()?,
+        key_root: session.key_root().word(),
+    })
+}
+
+/// Set this device up; what protects its keys: `tpm` or `dpapi`.
+#[tauri::command(async)]
+pub fn enrol(session: State<'_, Session>) -> Answer<&'static str> {
+    Ok(session.enrol()?.word())
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayStatus {
+    /// The session, if signed in to a gateway.
+    live: Option<LiveInfo>,
+    /// The address and username last signed in with, to fill the form.
+    address: String,
+    username: String,
+}
+
+#[tauri::command(async)]
+pub fn gateway_status(session: State<'_, Session>, gateway: State<'_, LiveState>) -> GatewayStatus {
+    let (address, username) = session.remembered();
+    GatewayStatus {
+        live: gateway.current().as_ref().map(LiveInfo::from),
+        address,
+        username,
+    }
+}
+
+/// Sign in to an organisation's server. The address is checked by the core (https, or
+/// http on this device only); the password is used for this one request and dropped,
+/// and the token stays in the host. On success the address and username are kept.
+#[tauri::command]
+pub async fn connect_gateway(
+    session: State<'_, Session>,
+    gateway: State<'_, LiveState>,
+    address: String,
+    username: String,
+    password: String,
+    code: Option<String>,
+) -> Answer<LiveInfo> {
+    let address = address.trim().to_string();
+    let base = ffi::check_gateway_address(address.clone())
+        .map_err(|e| CommandError::from(crate::session::words(&e)))?;
+    gateway.disconnect().await;
+    let l = gateway
+        .connect(&base, &username, &password, code.as_deref())
+        .await
+        .map_err(|e| CommandError::from(e.message()))?;
+    drop(password);
+    let _ = session.remember(&address, &username);
+    Ok(LiveInfo::from(&l))
+}
+
+#[tauri::command]
+pub async fn disconnect_gateway(gateway: State<'_, LiveState>) -> Answer<()> {
+    gateway.disconnect().await;
+    Ok(())
 }

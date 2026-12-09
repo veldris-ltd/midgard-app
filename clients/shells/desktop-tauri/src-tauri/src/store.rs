@@ -56,6 +56,28 @@ impl Store {
         })
     }
 
+    fn sign_in_path(&self) -> PathBuf {
+        self.dir.join("sign-in.json")
+    }
+
+    /// The server address and username last signed in with, to fill the sign-in form
+    /// (the Mac app's `mg-signin-address` and `mg-signin-username`). Never a password
+    /// or a token.
+    pub fn remembered(&self) -> (String, String) {
+        let Ok(Some(b)) = read_if_present(&self.sign_in_path()) else {
+            return (String::new(), String::new());
+        };
+        let v: serde_json::Value = serde_json::from_slice(&b).unwrap_or_default();
+        let text = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        (text("address"), text("username"))
+    }
+
+    /// Keep the address and username of a successful sign-in.
+    pub fn remember(&self, address: &str, username: &str) -> Result<(), StoreError> {
+        let v = serde_json::json!({ "address": address, "username": username });
+        write_atomic(&self.sign_in_path(), v.to_string().as_bytes())
+    }
+
     fn keys_path(&self) -> PathBuf {
         self.dir.join("keys.sealed")
     }

@@ -18,6 +18,7 @@
 
 mod commands;
 mod key_root;
+mod live;
 mod session;
 mod store;
 
@@ -136,10 +137,13 @@ fn main() {
             let session = session::Session::open(&dir, device())
                 .map_err(|e| format!("the client core could not start: {e}"))?;
             app.manage(session);
+            app.manage(live::LiveState::new());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::data_source,
+            commands::enrolled,
+            commands::enrol,
             commands::personas,
             commands::collections,
             commands::sign_in,
@@ -152,6 +156,9 @@ fn main() {
             commands::rows,
             commands::request_action,
             commands::action_status,
+            commands::gateway_status,
+            commands::connect_gateway,
+            commands::disconnect_gateway,
         ])
         .on_page_load(move |webview, payload| {
             if smoke
