@@ -15,6 +15,7 @@ use midgard_client_ffi as ffi;
 
 use crate::live::{self, LiveAnswer, LiveError, LiveInfo, LiveState};
 use crate::session::{RestoreOutcome, Session};
+use crate::userdata::{self, DroppedFile, FeedView, MapLayer, UserData};
 
 /// Every command, in the order `build.rs` and the capability list them (`tests.rs`
 /// checks the three agree).
@@ -38,6 +39,15 @@ pub const COMMANDS: &[&str] = &[
     "gateway_status",
     "connect_gateway",
     "disconnect_gateway",
+    "user_data",
+    "import_data",
+    "remove_imported_data",
+    "save_feed",
+    "remove_feed",
+    "follow_feeds",
+    "user_layers",
+    "data_chip",
+    "dismiss_invite",
 ];
 
 /// An error as the window shows it.
@@ -271,8 +281,18 @@ pub fn collections(session: State<'_, Session>) -> Vec<Collection> {
 }
 
 #[tauri::command(async)]
-pub fn sign_in(session: State<'_, Session>, persona: String) -> Answer<SignedIn> {
-    Ok(signed_in(session.sign_in(&persona)?))
+pub fn sign_in(
+    session: State<'_, Session>,
+    gateway: State<'_, LiveState>,
+    data: State<'_, UserData>,
+    persona: String,
+) -> Answer<SignedIn> {
+    let s = signed_in(session.sign_in(&persona)?);
+    // The user's feeds come back with the session: their rows on Heimdall's feed list,
+    // and their addresses on the allow-list.
+    data.allow_feeds(&session, &gateway);
+    data.push_rows(&session);
+    Ok(s)
 }
 
 /// The signed-in persona, or `null` when the client is locked: a console page asks
@@ -542,4 +562,184 @@ pub async fn connect_gateway(
 pub async fn disconnect_gateway(gateway: State<'_, LiveState>) -> Answer<()> {
     gateway.disconnect().await;
     Ok(())
+}
+
+// ---- Your Data --------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedFile {
+    name: String,
+    /// `records` or `observations`.
+    kind: &'static str,
+    objects: u32,
+    links: u32,
+    observations: u32,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserDataView {
+    ontology_name: Option<String>,
+    files: Vec<ImportedFile>,
+    type_ids: Vec<String>,
+    objects: u32,
+    links: u32,
+    /// Objects that lack the `operations` purpose: imported, but not readable here.
+    unreadable: u32,
+    feeds: Vec<FeedView>,
+}
+
+#[tauri::command(async)]
+pub fn user_data(session: State<'_, Session>, data: State<'_, UserData>) -> UserDataView {
+    let s = session.user_data_summary();
+    UserDataView {
+        ontology_name: s.ontology_name,
+        files: s
+            .files
+            .into_iter()
+            .map(|f| ImportedFile {
+                name: f.name,
+                kind: match f.kind {
+                    ffi::DataFileKind::Records => "records",
+                    ffi::DataFileKind::Observations => "observations",
+                },
+                objects: f.objects,
+                links: f.links,
+                observations: f.observations,
+            })
+            .collect(),
+        type_ids: s.type_ids,
+        objects: s.objects,
+        links: s.links,
+        unreadable: s.unreadable,
+        feeds: data.feed_views(&session),
+    }
+}
+
+/// Import the files the window read (the core checks them all or none, seals and
+/// audits the import); the notice, in the Mac app's words.
+#[tauri::command(async)]
+pub fn import_data(
+    session: State<'_, Session>,
+    data: State<'_, UserData>,
+    files: Vec<DroppedFile>,
+) -> Answer<String> {
+    let names: Vec<String> = files.iter().map(|f| f.name.clone()).collect();
+    let (ontology, files) = userdata::sort_files(files)
+        .map_err(|e| CommandError::from(format!("Import refused: {e}")))?;
+    let outcome = session.import_data(ontology, files).map_err(|e| match e {
+        crate::session::Failure::Client(ffi::ClientError::Refused { reason }) => {
+            CommandError::from(format!("Import refused: {reason}"))
+        }
+        e => CommandError::from(format!("Import refused: {e}")),
+    })?;
+    data.push_rows(&session);
+    let s = &outcome.summary;
+    let observations: u32 = s.layers.iter().map(|l| l.total).sum();
+    let mut notice = format!(
+        "Imported {}: now {} object(s) and {} link(s){}. Recorded as {}.",
+        names.join(", "),
+        s.objects,
+        s.links,
+        if observations > 0 {
+            format!(", {observations} observation(s)")
+        } else {
+            String::new()
+        },
+        outcome.audit_id
+    );
+    if s.unreadable > 0 {
+        notice.push_str(&format!(
+            " {} object(s) lack the operations purpose and cannot be read here.",
+            s.unreadable
+        ));
+    }
+    Ok(notice)
+}
+
+#[tauri::command(async)]
+pub fn remove_imported_data(
+    session: State<'_, Session>,
+    data: State<'_, UserData>,
+) -> Answer<String> {
+    let audit = session.remove_imported_data()?;
+    data.push_rows(&session);
+    Ok(format!("Imported data removed. Recorded as {audit}."))
+}
+
+#[tauri::command(async)]
+pub fn save_feed(
+    app: tauri::AppHandle,
+    data: State<'_, UserData>,
+    id: Option<String>,
+    name: String,
+    url: String,
+    interval: u64,
+) -> Answer<()> {
+    data.save_feed(&app, id, &name, &url, interval)
+        .map_err(CommandError::from)
+}
+
+#[tauri::command(async)]
+pub fn remove_feed(
+    session: State<'_, Session>,
+    gateway: State<'_, LiveState>,
+    data: State<'_, UserData>,
+    id: String,
+) -> Answer<()> {
+    data.remove_feed(&session, &gateway, &id)
+        .map_err(CommandError::from)
+}
+
+/// Heimdall's picture opened (`on`) or closed: the feeds are polled only while it is open.
+#[tauri::command(async)]
+pub fn follow_feeds(
+    app: tauri::AppHandle,
+    session: State<'_, Session>,
+    data: State<'_, UserData>,
+    on: bool,
+) {
+    data.follow(&app, &session, on);
+}
+
+/// The user's layers on Heimdall's picture.
+#[tauri::command(async)]
+pub fn user_layers(
+    session: State<'_, Session>,
+    gateway: State<'_, LiveState>,
+    data: State<'_, UserData>,
+) -> Vec<MapLayer> {
+    data.layers(&session, gateway.current().is_some())
+}
+
+/// The app bar's data chip and the sample-workspace invitation, as the Mac app's
+/// `DataSourceChip` and `showsSampleInvite`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataChip {
+    /// The user has imported files ("SAMPLE WORKSPACE + IMPORTED").
+    imported: bool,
+    feeds: usize,
+    /// Show the invitation: not dismissed, no gateway, nothing imported, no feeds.
+    invite: bool,
+}
+
+#[tauri::command(async)]
+pub fn data_chip(session: State<'_, Session>, gateway: State<'_, LiveState>) -> DataChip {
+    let imported = !session.user_data_summary().files.is_empty();
+    let feeds = userdata::feeds(&session).len();
+    DataChip {
+        imported,
+        feeds,
+        invite: !session.invite_dismissed()
+            && gateway.current().is_none()
+            && !imported
+            && feeds == 0,
+    }
+}
+
+#[tauri::command(async)]
+pub fn dismiss_invite(session: State<'_, Session>) -> Answer<()> {
+    Ok(session.dismiss_invite()?)
 }

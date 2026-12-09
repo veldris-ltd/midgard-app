@@ -78,6 +78,7 @@ import type {
   HeimdallTrack,
   HeimdallWorkflow,
 } from '../products/heimdall';
+import type { HeimdallPictureLayer, HeimdallPictureTrack, HeimdallPictureView } from '../products/heimdallPicture';
 import type {
   MimirAgent,
   MimirEval,
@@ -299,13 +300,16 @@ export class HeimdallCore implements HeimdallGateway {
 
   /** The picture is kept as three collections (its layers, its tracks and its
    * entities, each row marked on its own); it is put back together here. */
-  async getPicture(): Promise<HeimdallPicture> {
-    const [picture, tracks, entities] = await Promise.all([
+  async getPicture(): Promise<HeimdallPictureView> {
+    const [picture, tracks, entities, user] = await Promise.all([
       this.s.one<HeimdallPicture>('heimdall.picture'),
       this.s.items<HeimdallTrack>('heimdall.tracks'),
       this.s.items<HeimdallEntity>('heimdall.entities'),
+      // The user's own layers (Your Data); none if the host has none to give.
+      this.s.invoke<CoreUserLayer[]>('user_layers').catch(() => [] as CoreUserLayer[]),
     ]);
-    return { ...picture, tracks, entities };
+    const mine = userLayersToPicture(user);
+    return { ...picture, layers: [...picture.layers, ...mine.layers], tracks: [...tracks, ...mine.tracks], entities };
   }
 
   listFeeds(): Promise<HeimdallFeed[]> {
@@ -549,3 +553,61 @@ export const READS: readonly string[] = [
   'bifrost.releases', 'bifrost.rings', 'bifrost.artefacts', 'bifrost.channels', 'bifrost.bundles',
   'bifrost.fleet', 'bifrost.rollbacks', 'bifrost.audit',
 ];
+
+// ---- Heimdall: the user's own layers ------------------------------------------------
+
+/** One of the user's layers, as the host's `user_layers` command gives it. */
+export interface CoreUserLayer {
+  id: string;
+  /** "<feed> · UNVERIFIED FEED" or "<type> · IMPORTED". */
+  name: string;
+  origin: 'file' | 'feed' | 'objects';
+  total: number;
+  points: { id: string; label: string; kind: string; lat: number; lon: number; observedAt: number | null }[];
+}
+
+/** Where a position falls on the 2D reference layout (SECTOR NORTH), in its percent
+ *  coordinates, by the Mac app's fit of the sample tracks' two layouts
+ *  (`HeimdallPictureModel.referencePoint`); null off that view (MAP and 3D place it
+ *  exactly). */
+export function referencePoint(lat: number, lon: number): { x: number; y: number } | null {
+  const x = 8.2421 * lon - 3.2364 * lat + 245.42;
+  const y = 0.8949 * lon - 22.69 * lat + 1338.89;
+  return x >= 0 && x <= 100 && y >= 0 && y <= 100 ? { x, y } : null;
+}
+
+/** The user's layers as picture layers (switched on) and their points as tracks of
+ *  those layers, marked with their origin: never fused into the signed tracks. Off the
+ *  2D reference layout a point's `x`/`y` are NaN and only MAP and 3D draw it. */
+export function userLayersToPicture(layers: readonly CoreUserLayer[]): { layers: HeimdallPictureLayer[]; tracks: HeimdallPictureTrack[] } {
+  const out: { layers: HeimdallPictureLayer[]; tracks: HeimdallPictureTrack[] } = { layers: [], tracks: [] };
+  // A point's label names it in the lists and the panel; repeated, it is numbered.
+  const seen = new Map<string, number>();
+  for (const l of layers) {
+    const layer = `user:${l.id}` as const;
+    out.layers.push({ id: layer, label: l.name, active: true });
+    for (const p of l.points) {
+      const at = referencePoint(p.lat, p.lon);
+      const n = (seen.get(p.label) ?? 0) + 1;
+      seen.set(p.label, n);
+      out.tracks.push({
+        id: n === 1 ? p.label : `${p.label} (${n})`,
+        cls: `${p.kind} · ${l.origin === 'objects' ? 'IMPORTED' : 'UNVERIFIED FEED'}`,
+        conf: 0,
+        x: at ? at.x : Number.NaN,
+        y: at ? at.y : Number.NaN,
+        lat: p.lat,
+        lon: p.lon,
+        layer,
+        track: 'stable',
+        hdg: Number.NaN,
+        spd: 0,
+        alt: '',
+        feeds: 0,
+        origin: l.origin,
+        ...(p.observedAt !== null ? { observedAt: p.observedAt } : {}),
+      });
+    }
+  }
+  return out;
+}

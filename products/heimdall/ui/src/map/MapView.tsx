@@ -1,11 +1,11 @@
 import * as React from 'react';
-import type { HeimdallLayerId, HeimdallTrack } from '@midgard/sdk';
+import type { HeimdallPictureLayerId, HeimdallPictureTrack } from '@midgard/sdk';
 import { useResolvedMode } from '@midgard/ui-shared';
 
 import { Credits } from '../app/Credits';
 import { NATURAL_EARTH } from '../app/dataSources.ts';
 import { VECTOR_CREDIT } from '../tiles/credits.ts';
-import { TrackTooltip } from '../app/TrackTooltip';
+import { TrackTooltip, headingLabel } from '../app/TrackTooltip';
 import { loadOutlines } from '../globe/outlineAssets.ts';
 import { type Region, buildRegions, regionAt } from '../globe/presets.ts';
 import type { LoaderState } from '../tiles/loader.ts';
@@ -22,8 +22,8 @@ import './map.css';
  * map tiles (mirror or public). [FR-H-1] [AC-H-1] [NFR-PRV-1] */
 
 export interface MapViewProps {
-  tracks: readonly HeimdallTrack[];
-  layerOn: (layer: HeimdallLayerId) => boolean;
+  tracks: readonly HeimdallPictureTrack[];
+  layerOn: (layer: HeimdallPictureLayerId) => boolean;
   selectedId: string | null;
   onSelect: (id: string) => void;
 }
@@ -134,7 +134,7 @@ export default function MapView({ tracks, layerOn, selectedId, onSelect }: MapVi
   React.useEffect(() => { rendererRef.current?.requestRender(); }, [placedKey, layerOn, selectedId]);
 
   const flyTo = (c: MapCamera) => rendererRef.current?.flyTo(c, reducedMotion());
-  const flyToTrack = (t: HeimdallTrack) => {
+  const flyToTrack = (t: HeimdallPictureTrack) => {
     if (typeof t.lat !== 'number' || typeof t.lon !== 'number') return;
     const z = Math.max(rendererRef.current?.camera.zoom ?? 8, 8);
     interacted.current = true;
@@ -196,15 +196,15 @@ export default function MapView({ tracks, layerOn, selectedId, onSelect }: MapVi
               data-lat={t.lat}
               data-lon={t.lon}
               data-layer={t.layer}
-              data-tone={warn ? 'warn' : 'accent'}
+              data-tone={t.origin ? 'user' : warn ? 'warn' : 'accent'}
               data-selected={t.id === selectedId}
               onClick={() => onSelect(t.id)}
               onMouseEnter={() => setHover(t.id)}
               onMouseLeave={() => setHover(null)}
             >
               <span className="dot" style={{ transform: `translate(-50%, -50%) rotate(${t.layer === 'ground' ? 45 : 0}deg)` }} />
-              <span className="vec" style={{ transform: `rotate(${t.hdg}deg)` }} />
-              <span className="label">{t.id}{warn ? ' ⚠' : ''} · {t.hdg}°</span>
+              {Number.isFinite(t.hdg) && <span className="vec" style={{ transform: `rotate(${t.hdg}deg)` }} />}
+              <span className="label">{t.id}{warn ? ' ⚠' : ''}{headingLabel(t)}</span>
             </div>
           );
         })}
@@ -267,7 +267,7 @@ export default function MapView({ tracks, layerOn, selectedId, onSelect }: MapVi
                     onBlur={() => setHover(null)}
                   >
                     <span className="hg-globe-track">
-                      <span className="tone" data-tone={t.track === 'anomalous' ? 'warn' : 'accent'} />
+                      <span className="tone" data-tone={t.origin ? 'user' : t.track === 'anomalous' ? 'warn' : 'accent'} />
                       <span>{t.id}</span>
                       <span className="sub">{has ? t.alt : 'NO POSITION'}</span>
                     </span>

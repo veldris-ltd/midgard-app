@@ -42,6 +42,7 @@ export const GLOBE_TOKENS = {
   atmosphere: '--text-muted',
   accent: '--accent',
   warn: '--warn',
+  user: '--text-muted',
 } as const;
 
 export type GlobeColours = Record<keyof typeof GLOBE_TOKENS, Rgba>;
@@ -55,6 +56,7 @@ const FALLBACK: GlobeColours = {
   atmosphere: { r: 0.57, g: 0.6, b: 0.64, a: 1 },
   accent: { r: 0.85, g: 0.65, b: 0.2, a: 1 },
   warn: { r: 0.94, g: 0.66, b: 0.14, a: 1 },
+  user: { r: 0.63, g: 0.64, b: 0.67, a: 1 },
 };
 
 /** Reads the tokens through a probe element inside `scope`, so var() chains resolve. */

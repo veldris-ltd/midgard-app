@@ -22,6 +22,7 @@
  */
 
 import type { AuditRecord, MarkingLevel, PolicyContext } from '../types';
+import type { HeimdallPictureView } from './heimdallPicture';
 
 // ---- shared enums -----------------------------------------------------------
 
@@ -180,8 +181,9 @@ export interface HeimdallGateway {
   policy(): PolicyContext;
 
   // Picture ------------------------------------------------------------------
-  /** The fused common operating picture (layers + positioned tracks + entities). */
-  getPicture(): Promise<HeimdallPicture>;
+  /** The fused common operating picture (layers + positioned tracks + entities); in the
+   *  Windows client, with the user's own layers beside them (`./heimdallPicture`). */
+  getPicture(): Promise<HeimdallPictureView>;
   /** Registered feeds with PQ source-signature verification state. */
   listFeeds(): Promise<HeimdallFeed[]>;
   /** The classified entity catalogue. */

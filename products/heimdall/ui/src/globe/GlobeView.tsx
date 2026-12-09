@@ -1,11 +1,11 @@
 import * as React from 'react';
-import type { HeimdallLayerId, HeimdallTrack } from '@midgard/sdk';
+import type { HeimdallPictureLayerId, HeimdallPictureTrack } from '@midgard/sdk';
 import { useResolvedMode } from '@midgard/ui-shared';
 
 import { Credits } from '../app/Credits';
 import { type Credit, NATURAL_EARTH } from '../app/dataSources.ts';
 import { IMAGERY_CREDIT, TERRAIN_CREDIT } from '../tiles/credits.ts';
-import { TrackTooltip } from '../app/TrackTooltip';
+import { TrackTooltip, headingLabel } from '../app/TrackTooltip';
 import { cameraFloorKm, trackFlyAltitudeKm } from './camera.ts';
 import { parseAltitude } from './altitude.ts';
 import { readGlobeColours } from './colours.ts';
@@ -24,8 +24,8 @@ import './globe.css';
  * [FR-H-1] [AC-H-1] */
 
 export interface GlobeViewProps {
-  tracks: readonly HeimdallTrack[];
-  layerOn: (layer: HeimdallLayerId) => boolean;
+  tracks: readonly HeimdallPictureTrack[];
+  layerOn: (layer: HeimdallPictureLayerId) => boolean;
   selectedId: string | null;
   onSelect: (id: string) => void;
 }
@@ -181,7 +181,7 @@ export default function GlobeView({ tracks, layerOn, selectedId, onSelect }: Glo
     const byId = new Map(tracks.map((t) => [t.id, t]));
     r.setLabelText((id) => {
       const t = byId.get(id);
-      return t ? `${t.id}${t.track === 'anomalous' ? ' ⚠' : ''} · ${t.hdg}°` : id;
+      return t ? `${t.id}${t.track === 'anomalous' ? ' ⚠' : ''}${headingLabel(t)}` : id;
     });
     // No marker may stand above the camera or inside its near plane.
     const highest = items.reduce((m, i) => Math.max(m, i.altitudeKm), 0) * clampExaggeration(heights);
@@ -211,7 +211,7 @@ export default function GlobeView({ tracks, layerOn, selectedId, onSelect }: Glo
 
   const flyTo = (c: ViewState) => rendererRef.current?.flyTo(c, reducedMotion());
   // Keeps the current tilt and heading, and looks at the track from behind it.
-  const flyToTrack = (t: HeimdallTrack) => {
+  const flyToTrack = (t: HeimdallPictureTrack) => {
     if (typeof t.lat !== 'number' || typeof t.lon !== 'number') return;
     // Never below the track's own drawn marker (its altitude times HEIGHTS), high
     // enough to keep that marker in the frame with its stem, and keeping the current
@@ -349,7 +349,7 @@ export default function GlobeView({ tracks, layerOn, selectedId, onSelect }: Glo
                     onBlur={() => rendererRef.current?.setHovered(null)}
                   >
                     <span className="hg-globe-track">
-                      <span className="tone" data-tone={t.track === 'anomalous' ? 'warn' : 'accent'} />
+                      <span className="tone" data-tone={t.origin ? 'user' : t.track === 'anomalous' ? 'warn' : 'accent'} />
                       <span>{t.id}</span>
                       <span className="sub">{placed ? t.alt : 'NO POSITION'}</span>
                     </span>

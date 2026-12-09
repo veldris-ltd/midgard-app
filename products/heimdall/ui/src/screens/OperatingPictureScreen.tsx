@@ -13,14 +13,46 @@ import {
 } from '@midgard/design-system';
 import { useAsync, useGateway } from '@midgard/ui-shared';
 import { HumanGateRequiredError } from '@midgard/sdk';
-import type { HeimdallGateway, HeimdallLayerId, HeimdallPicture, HeimdallTrack } from '@midgard/sdk';
+import type { HeimdallGateway, HeimdallPictureLayerId, HeimdallPictureView, HeimdallPictureTrack } from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
-import { TrackTooltip, rangeNm } from '../app/TrackTooltip';
+import { TrackTooltip, headingLabel, rangeNm } from '../app/TrackTooltip';
 import { ViewSwitch, usePictureView } from '../app/ViewSwitch';
 import '../app/picture.css';
 
 /* The 3D globe, with three.js and the bundled outlines, is its own chunk, fetched
  * from the console's own files only when 3D is opened. [FR-H-1] */
+/** How often the picture is read again in the Windows client, for the user's layers. */
+const USER_LAYER_REFRESH_MS = 10_000;
+
+/** A point of the user's own layers: what it is and where, never a track's confidence or
+ *  options. File and feed points are UNVERIFIED FEED; imported objects are IMPORTED. */
+function UserPointPanel({ track: t }: { track: HeimdallPictureTrack }) {
+  const unverified = t.origin !== 'objects';
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <Icon name="crosshair" size={17} color="var(--text-muted)" />
+        <h2 style={{ fontSize: 'var(--fs-h4)', minWidth: 0 }}>{t.id}</h2>
+        <Badge tone={unverified ? 'warn' : 'neutral'}>{unverified ? 'UNVERIFIED FEED' : 'IMPORTED'}</Badge>
+      </div>
+      <Card size="sm">
+        <div style={{ display: 'grid', gap: 6, fontSize: 'var(--fs-sm)' }}>
+          <span>{t.cls}</span>
+          <span style={{ fontFamily: 'var(--font-mono)' }}>
+            {t.lat?.toFixed(4)}, {t.lon?.toFixed(4)}
+          </span>
+          {t.observedAt !== undefined && <span>Observed {new Date(t.observedAt * 1000).toISOString().replace('T', ' ').slice(0, 19)} UTC</span>}
+          <span style={{ color: 'var(--text-muted)' }}>
+            {unverified
+              ? 'Not signed by a certified mesh identity: shown apart, never fused into signed tracks.'
+              : 'From your imported files: not live, and not a signed track.'}
+          </span>
+        </div>
+      </Card>
+    </>
+  );
+}
+
 const GlobeView = React.lazy(() => import('../globe/GlobeView'));
 /* The 2D geographic map, likewise its own chunk, and only in a build with map tiles
  * (`VITE_HEIMDALL_TILE_SOURCE` mirror or public). [FR-H-1] [NFR-PRV-1] */
@@ -42,7 +74,7 @@ class GlobeBoundary extends React.Component<{ children: React.ReactNode; what?: 
   }
 }
 
-type LayerState = Record<HeimdallLayerId, boolean>;
+type LayerState = Record<HeimdallPictureLayerId, boolean>;
 type GateState = { rank: number; state: 'pending' | 'authorised' | 'rejected'; auditId?: string } | null;
 
 /** Advisory option rank → the human-gated workflow it would open. Rank 3 (hold)
@@ -51,10 +83,17 @@ const WORKFLOW_FOR_RANK: Record<number, string | undefined> = { 1: 'W-0912', 2: 
 
 export function OperatingPictureScreen() {
   const gateway = useGateway<HeimdallGateway>();
-  const { data: picture } = useAsync<HeimdallPicture, HeimdallGateway>((c) => c.getPicture(), []);
+  const { data: picture, reload } = useAsync<HeimdallPictureView, HeimdallGateway>((c) => c.getPicture(), []);
+  // In the Windows client, the user's own layers change as their feeds answer: read the
+  // picture again while it is open, as the Mac app redraws them. [FR-H-1]
+  React.useEffect(() => {
+    if (import.meta.env.VITE_GATEWAY !== 'core') return undefined;
+    const timer = setInterval(reload, USER_LAYER_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [reload]);
 
   const layerDefs = picture?.layers ?? [];
-  const tracks: HeimdallTrack[] = picture?.tracks ?? [];
+  const tracks: HeimdallPictureTrack[] = picture?.tracks ?? [];
 
   const [layers, setLayers] = React.useState<LayerState | null>(null);
   const [sel, setSel] = React.useState('E-0871');
@@ -72,12 +111,13 @@ export function OperatingPictureScreen() {
   }, [layerDefs, layers]);
 
   // Stable while the switches are unchanged, so the globe re-places tracks only when one moves.
-  const layerOn = React.useCallback((id: HeimdallLayerId) => layers?.[id] !== false, [layers]);
+  const layerOn = React.useCallback((id: HeimdallPictureLayerId) => layers?.[id] !== false, [layers]);
   const select = React.useCallback((id: string) => { setSel(id); setGate(null); }, []);
-  const setLayer = (id: HeimdallLayerId, v: boolean) => setLayers((l) => ({ ...(l ?? ({} as LayerState)), [id]: v }));
+  const setLayer = (id: HeimdallPictureLayerId, v: boolean) => setLayers((l) => ({ ...(l ?? ({} as LayerState)), [id]: v }));
 
   const e = tracks.find((t) => t.id === sel);
-  const visible = tracks.filter((t) => layerOn(t.layer));
+  // The 2D reference layout draws what falls on it; a user's point off it is on MAP and 3D.
+  const visible = tracks.filter((t) => layerOn(t.layer) && Number.isFinite(t.x) && Number.isFinite(t.y));
   const options = e?.options ?? [];
 
   const authorise = async () => {
@@ -94,7 +134,9 @@ export function OperatingPictureScreen() {
     }
   };
 
-  const aside = e ? (
+  const aside = e?.origin ? (
+    <UserPointPanel track={e} />
+  ) : e ? (
     <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <Icon name="crosshair" size={17} color={e.track === 'anomalous' ? 'var(--warn)' : 'var(--accent)'} />
@@ -248,7 +290,8 @@ export function OperatingPictureScreen() {
       {visible.map((en) => {
         const anomalous = en.track === 'anomalous';
         const selected = en.id === sel;
-        const color = anomalous ? 'var(--warn)' : 'var(--accent)';
+        // The user's own points in a neutral tone: never mistaken for signed tracks.
+        const color = en.origin ? 'var(--text-muted)' : anomalous ? 'var(--warn)' : 'var(--accent)';
         const rad = (en.hdg * Math.PI) / 180;
         const vlen = Math.min(46, 12 + en.spd / 14);
         return (
@@ -278,7 +321,7 @@ export function OperatingPictureScreen() {
                   position: 'absolute', left: '50%', bottom: '50%', width: 2, height: vlen,
                   background: `linear-gradient(to top, ${color}, transparent)`,
                   transformOrigin: 'bottom center', transform: `translateX(-50%) rotate(${en.hdg}deg)`,
-                  opacity: 0.9, pointerEvents: 'none',
+                  opacity: Number.isFinite(en.hdg) ? 0.9 : 0, pointerEvents: 'none',
                 }}
               />
               <span
@@ -291,7 +334,7 @@ export function OperatingPictureScreen() {
               />
             </span>
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.08em', color: selected ? 'var(--grey-100)' : 'var(--text-faint)', whiteSpace: 'nowrap' }}>
-              {en.id}{anomalous ? ' ⚠' : ''} · {en.hdg}°
+              {en.id}{anomalous ? ' ⚠' : ''}{headingLabel(en)}
             </span>
           </button>
         );
@@ -313,8 +356,8 @@ export function OperatingPictureScreen() {
       {focus && (
         <div style={{ position: 'absolute', top: 12, right: 14, pointerEvents: 'none', textAlign: 'right', fontFamily: 'var(--font-mono)', display: 'flex', flexDirection: 'column', gap: 3 }}>
           <span style={{ fontSize: 8, letterSpacing: '0.14em', color: 'var(--accent-hover)' }}>FOCUS · {focus.id}</span>
-          <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>{String(focus.hdg).padStart(3, '0')}° · {focus.spd} KT · {focus.alt}</span>
-          <span style={{ fontSize: 9, color: 'var(--text-faint)' }}>{focusRng} NM · {focus.feeds} FEEDS · {focus.track.toUpperCase()}</span>
+          <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>{focus.origin ? focus.cls : `${String(focus.hdg).padStart(3, '0')}° · ${focus.spd} KT · ${focus.alt}`}</span>
+          <span style={{ fontSize: 9, color: 'var(--text-faint)' }}>{focus.origin ? (focus.origin === 'objects' ? 'IMPORTED · NOT LIVE' : 'UNVERIFIED FEED') : `${focusRng} NM · ${focus.feeds} FEEDS · ${focus.track.toUpperCase()}`}</span>
         </div>
       )}
       </>

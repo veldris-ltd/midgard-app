@@ -20,6 +20,8 @@ import {
   MimirCore,
   READS,
   clearanceOf,
+  referencePoint,
+  userLayersToPicture,
   type CoreInvoke,
   type CorePersona,
   type CoreRow,
@@ -239,4 +241,35 @@ test('the policy context is the signed-in persona, with each console its purpose
   assert.equal(clearanceOf('RESTRICTED'), 'restricted');
   assert.equal(clearanceOf('INTERNAL // X'), 'internal');
   assert.equal(clearanceOf('nonsense'), 'open');
+});
+
+test('user layers become their own picture layers, apart from the signed tracks [FR-H-1]', () => {
+  // The Mac app's own cases: in the Highlands on the 2D layout, Sydney off it.
+  assert.ok(referencePoint(57.35, -4.2));
+  assert.equal(referencePoint(-33.9, 151.2), null);
+  const { layers, tracks } = userLayersToPicture([
+    {
+      id: 'file:grid.jsonl:grid',
+      name: 'grid · UNVERIFIED FEED',
+      origin: 'file',
+      total: 2,
+      points: [
+        { id: 'a', label: 'Mast', kind: 'sensor', lat: 57.35, lon: -4.2, observedAt: 1_800_000_000 },
+        { id: 'b', label: 'Mast', kind: 'sensor', lat: -33.9, lon: 151.2, observedAt: null },
+      ],
+    },
+    { id: 'objects:site', name: 'site · IMPORTED', origin: 'objects', total: 1, points: [{ id: 's1', label: 'Depot', kind: 'site', lat: 51.5, lon: -0.1, observedAt: null }] },
+  ]);
+  assert.deepEqual(layers, [
+    { id: 'user:file:grid.jsonl:grid', label: 'grid · UNVERIFIED FEED', active: true },
+    { id: 'user:objects:site', label: 'site · IMPORTED', active: true },
+  ]);
+  assert.deepEqual(tracks.map((t) => [t.id, t.cls, t.origin, t.layer]), [
+    ['Mast', 'sensor · UNVERIFIED FEED', 'file', 'user:file:grid.jsonl:grid'],
+    ['Mast (2)', 'sensor · UNVERIFIED FEED', 'file', 'user:file:grid.jsonl:grid'],
+    ['Depot', 'site · IMPORTED', 'objects', 'user:objects:site'],
+  ]);
+  assert.ok(Number.isFinite(tracks[0].x) && tracks[0].observedAt === 1_800_000_000);
+  assert.ok(Number.isNaN(tracks[1].x), 'off the 2D layout: MAP and 3D only');
+  assert.equal(tracks[1].observedAt, undefined);
 });

@@ -42,6 +42,9 @@ async function bootstrap() {
     }
     mockClient = new core.HeimdallCore(session);
     appBar = <CoreAppBar session={session} product="heimdall" />;
+    // The user's feeds are polled only while Heimdall is open, as on the Mac. [NFR-PRV-1]
+    void session.invoke('follow_feeds', { on: true }).catch(() => undefined);
+    window.addEventListener('pagehide', () => void session.invoke('follow_feeds', { on: false }).catch(() => undefined));
   } else if (mode === 'mock') {
     const { HeimdallMock } = await import('@midgard/sdk/mock');
     mockClient = new HeimdallMock();

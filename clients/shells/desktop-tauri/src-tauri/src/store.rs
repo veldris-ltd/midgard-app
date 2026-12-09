@@ -78,6 +78,85 @@ impl Store {
         write_atomic(&self.sign_in_path(), v.to_string().as_bytes())
     }
 
+    fn user_data_path(&self) -> PathBuf {
+        self.dir.join("user-data.sealed")
+    }
+
+    fn user_data_generation_path(&self) -> PathBuf {
+        self.dir.join("user-data.generation")
+    }
+
+    fn feeds_path(&self) -> PathBuf {
+        self.dir.join("feeds.json")
+    }
+
+    // ---- Your Data: the imported data's sealed copy, and the feeds ---------------
+
+    /// The kept generation of the imported data (0 if none): what the sealed copy must
+    /// be at least, so one put back from before is refused as a rollback.
+    pub fn user_data_generation(&self) -> Result<u64, StoreError> {
+        let Some(blob) = read_if_present(&self.user_data_generation_path())? else {
+            return Ok(0);
+        };
+        let plain = unprotect(&blob).map_err(|_| StoreError::Unreadable("user-data generation"))?;
+        let bytes: [u8; 8] = plain
+            .as_slice()
+            .try_into()
+            .map_err(|_| StoreError::Unreadable("user-data generation"))?;
+        Ok(u64::from_le_bytes(bytes))
+    }
+
+    /// Keep `generation`, never lowering the kept one.
+    pub fn keep_user_data_generation(&self, generation: u64) -> Result<(), StoreError> {
+        let kept = self.user_data_generation()?;
+        if generation <= kept {
+            return Ok(());
+        }
+        let sealed = protect(&generation.to_le_bytes())
+            .map_err(|_| StoreError::Unreadable("user-data generation"))?;
+        write_atomic(&self.user_data_generation_path(), &sealed)
+    }
+
+    /// The imported data's sealed copy (sealed by the core), if any.
+    pub fn load_user_data(&self) -> Result<Option<Vec<u8>>, StoreError> {
+        read_if_present(&self.user_data_path())
+    }
+
+    /// Keep the sealed copy (then, the caller keeps its generation).
+    pub fn save_user_data(&self, sealed: &[u8]) -> Result<(), StoreError> {
+        write_atomic(&self.user_data_path(), sealed)
+    }
+
+    /// Delete the sealed copy.
+    pub fn discard_user_data(&self) -> Result<(), StoreError> {
+        remove_if_present(&self.user_data_path())
+    }
+
+    /// Whether the user dismissed the sample-workspace invitation (the Mac app's
+    /// `MidgardSampleInviteDismissed`).
+    pub fn invite_dismissed(&self) -> bool {
+        self.dir.join("invite-dismissed").exists()
+    }
+
+    /// Remember the dismissal.
+    pub fn dismiss_invite(&self) -> Result<(), StoreError> {
+        write_atomic(&self.dir.join("invite-dismissed"), b"1")
+    }
+
+    /// The feeds the user added (the Mac app's `mg-user-feeds`), as JSON: names,
+    /// addresses and intervals, nothing secret.
+    pub fn feeds(&self) -> String {
+        match read_if_present(&self.feeds_path()) {
+            Ok(Some(b)) => String::from_utf8(b).unwrap_or_else(|_| "[]".into()),
+            _ => "[]".into(),
+        }
+    }
+
+    /// Keep the feeds.
+    pub fn save_feeds(&self, json: &str) -> Result<(), StoreError> {
+        write_atomic(&self.feeds_path(), json.as_bytes())
+    }
+
     fn keys_path(&self) -> PathBuf {
         self.dir.join("keys.sealed")
     }
@@ -252,6 +331,28 @@ mod tests {
                 .as_nanos()
         ));
         (Store::open(&dir).unwrap(), dir)
+    }
+
+    #[test]
+    fn the_user_data_generation_only_rises_and_the_copy_and_feeds_keep() {
+        let (s, dir) = temp();
+        assert_eq!(s.user_data_generation().unwrap(), 0);
+        assert!(s.load_user_data().unwrap().is_none());
+        s.save_user_data(b"sealed").unwrap();
+        s.keep_user_data_generation(3).unwrap();
+        s.keep_user_data_generation(2).unwrap();
+        assert_eq!(s.user_data_generation().unwrap(), 3, "never lowered");
+        assert_eq!(s.load_user_data().unwrap().unwrap(), b"sealed");
+        s.discard_user_data().unwrap();
+        assert!(s.load_user_data().unwrap().is_none());
+        assert_eq!(s.user_data_generation().unwrap(), 3, "outlives the copy");
+        assert_eq!(s.feeds(), "[]");
+        s.save_feeds(r#"[{"id":"a"}]"#).unwrap();
+        assert_eq!(s.feeds(), r#"[{"id":"a"}]"#);
+        assert!(!s.invite_dismissed());
+        s.dismiss_invite().unwrap();
+        assert!(s.invite_dismissed());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

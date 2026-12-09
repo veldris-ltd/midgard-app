@@ -21,6 +21,7 @@ mod key_root;
 mod live;
 mod session;
 mod store;
+mod userdata;
 
 use std::time::Duration;
 
@@ -138,6 +139,7 @@ fn main() {
                 .map_err(|e| format!("the client core could not start: {e}"))?;
             app.manage(session);
             app.manage(live::LiveState::new());
+            app.manage(userdata::UserData::new());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -159,6 +161,15 @@ fn main() {
             commands::gateway_status,
             commands::connect_gateway,
             commands::disconnect_gateway,
+            commands::user_data,
+            commands::import_data,
+            commands::remove_imported_data,
+            commands::save_feed,
+            commands::remove_feed,
+            commands::follow_feeds,
+            commands::user_layers,
+            commands::data_chip,
+            commands::dismiss_invite,
         ])
         .on_page_load(move |webview, payload| {
             if smoke
