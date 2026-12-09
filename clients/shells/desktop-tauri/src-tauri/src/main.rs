@@ -1,4 +1,4 @@
-//! Midgard for Windows: the Tauri host. [RF-CL-5]
+//! Midgard for Windows: the Tauri host. [RF-CL-5] [FR-C-1] [DD-6]
 //!
 //! Phase W0 (docs/plans/2026-12-09-windows-client-design.md): one window showing the
 //! placeholder page, no commands and no plugins. The core, the key root and the
