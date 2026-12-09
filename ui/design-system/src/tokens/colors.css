@@ -185,7 +185,9 @@
   color-scheme: light;
 }
 .mode-light .theme-midgard,  .mode-light.theme-midgard  { --accent-hover: var(--midgard-600); }
-.mode-light .theme-forge,    .mode-light.theme-forge    { --accent-hover: var(--forge-600); }
-.mode-light .theme-mimir,    .mode-light.theme-mimir    { --accent-hover: var(--mimir-600); }
+/* Forge's, Mimir's and Heimdall's 600 shades read under AA on paper (3.2-4.6:1): their
+   accent text takes the darker shades the Apple apps use (5.4:1 or more). [AC-C-11] */
+.mode-light .theme-forge,    .mode-light.theme-forge    { --accent-hover: #8a400c; }
+.mode-light .theme-mimir,    .mode-light.theme-mimir    { --accent-hover: #12666f; }
 .mode-light .theme-bifrost,  .mode-light.theme-bifrost  { --accent-hover: var(--bifrost-600); }
-.mode-light .theme-heimdall, .mode-light.theme-heimdall { --accent-hover: var(--heimdall-600); }
+.mode-light .theme-heimdall, .mode-light.theme-heimdall { --accent-hover: #7f5913; }
