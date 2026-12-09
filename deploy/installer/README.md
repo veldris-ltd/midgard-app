@@ -23,11 +23,12 @@ That is the whole install. The rest of this page explains each screen, the choic
 6. [Opening Midgard from your computer](#opening-midgard-from-your-computer)
 7. [After the install](#after-the-install)
 8. [Unattended installs](#unattended-installs)
-9. [Servers running Plesk](#servers-running-plesk)
-10. [Air-gapped sites and Kubernetes](#air-gapped-sites-and-kubernetes)
-11. [What the installer changes on the server](#what-the-installer-changes-on-the-server)
-12. [Security model](#security-model)
-13. [Troubleshooting](#troubleshooting)
+9. [The host checks](#the-host-checks)
+10. [Servers running Plesk](#servers-running-plesk)
+11. [Air-gapped sites and Kubernetes](#air-gapped-sites-and-kubernetes)
+12. [What the installer changes on the server](#what-the-installer-changes-on-the-server)
+13. [Security model](#security-model)
+14. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -47,6 +48,14 @@ Check a server without changing anything:
 
 ```bash
 deploy/installer/mg-install check
+```
+
+That shows the server check and the quick [host checks](#the-host-checks). For every
+check, the slow ones too, and a written report (Markdown and JSON):
+
+```bash
+sudo deploy/installer/mg-install check --report        # to /var/log/midgard
+sudo deploy/installer/mg-install check --report ~/     # or a folder of your own
 ```
 
 ## Choosing a server
@@ -88,6 +97,8 @@ What will happen, how long it takes, and the status note above.
 ### 2. Server check
 
 The measurements and a line for each check: architecture, distribution, sizing tier, free disk, Docker, ports 7710 and 5173, Plesk, a GEX131, a GPU, and internet access for the build. A red ✗ stops the install and says what to fix. If Docker is missing, the installer offers to install Docker Engine and the Compose plugin from Docker's own package repository (on Plesk servers it suggests Plesk's Docker extension first).
+
+Then the quick [host checks](#the-host-checks): problems, signs of compromise and the hardening baseline, each with what to do. A failed one asks you to confirm you have looked into it before going on.
 
 ### 3. What will you use it for?
 
@@ -307,6 +318,37 @@ The password file must be a regular file, not a symbolic link, owned by root wit
 
 [`answers.example`](answers.example) lists every key. The file is read as `KEY=VALUE` lines and never executed. An unattended install changes nothing unless the file says `CONFIRM=yes`. It prints the first user's authenticator key once, in its output: if you capture that output to a file, treat the file as a secret and delete it once the key is in the app.
 
+## The host checks
+
+The server screen, `mg-install check` and `check --report` read the host and change
+nothing (`deploy/installer/hostcheck.py`). First its details: hardware, disks and their
+health, RAID, GPU, TPM, firmware and Secure Boot, the OS and the date its support ends,
+the kernel, what listens on the network, who can use `sudo`, SSH's settings, the security
+module, Docker and pending updates. Then each check, marked ✓ passed, ! to look at,
+✗ failed or – skipped (with why), in three groups:
+
+| Group | Checks |
+|---|---|
+| **Problems** | the OS is supported and still updated; enough memory; the disks are healthy (SMART, with `smartmontools`); no memory errors (ECC); the kernel is untainted; the clock is synchronised; no security updates waiting; Docker does not listen on the network; Midgard's ports are free |
+| **Signs of compromise** | system files match their packages (`debsums` or `rpm -Va`); every set-user-ID program belongs to a package; no program runs from a deleted file or a temporary folder; only expected programs listen on the network; kernel modules come from the kernel's own tree; no recent changes to scheduled jobs or administrators' SSH keys; no sustained password guessing; only root has user ID 0; no unknown program holds the processor |
+| **Hardening baseline** | SSH refuses passwords and root; a host firewall is on; security updates install themselves; password guessing is blocked; kernel and network settings meet a CIS-style baseline; the audit daemon runs; a security module (AppArmor or SELinux) confines programs |
+
+The package, set-user-ID and processor checks are slow and run with `--report`. Some
+reads need root: without it those checks are skipped, and say so.
+
+A sign of compromise is an **indicator, not proof**: a reinstalled package, a vendor
+driver or a program updated while it ran can trip one. A failed check therefore stops the
+install until you confirm you have looked into it (`HOST_CHECKS_REVIEWED=yes` in an answers
+file). The baseline is only read here; a later version of the installer will offer to set
+each part of it, showing every change first.
+
+The guided install keeps its report in a temporary folder until the install starts, then
+in `/opt/midgard/reports/` (readable by root only: it names accounts and ports).
+
+With `MG_EVENTS` set to a file, the installer also writes each screen and each install
+step to it as one JSON object per line (`screen`, `step-start`, `step-done`,
+`step-failed`), for a program that follows the install. No event holds a secret.
+
 ## Servers running Plesk
 
 The installer detects Plesk and leaves it alone. Midgard listens only on `127.0.0.1`, so it does not touch Plesk's web server or ports 80 and 443. On a Plesk server:
@@ -331,6 +373,8 @@ So you know exactly what it did, and what to remove by hand if you ever need to:
 | Docker Engine and the Compose plugin, and Docker's package repository; Python 3 from the distribution's packages | only if you said yes on screen 2 |
 | The full sample datasets, unpacked | `/opt/midgard/samples-full`, only if you gave the zip |
 | The source, the site configuration, the log, the report, `install.env` (choices only, no secrets) | `/opt/midgard` (change it with `MG_INSTALL_DIR`) |
+| The host check's report from the install | `/opt/midgard/reports/`, mode 0700 |
+| The report from `check --report` | `/var/log/midgard/` (as root) or the folder you give, mode 0700 |
 | Administrator passkeys, until handed over | `/opt/midgard/admin-passkeys`, mode 0700 |
 | The command `mg-install` | a link at `/usr/local/bin/mg-install` |
 | Images | `midgard-acceptance:1.82.0`, `midgard/dev:local`, `midgard/console:local`, and the pinned llama.cpp image with Granite |

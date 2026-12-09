@@ -51,6 +51,11 @@ INSTALL_DOCKER=no
 # Install Python 3 from the distribution's packages if it is missing: yes or no.
 INSTALL_PYTHON=no
 
+# When a host check fails (a problem, or a sign of compromise), the install stops unless
+# this is yes: set it only once you have read the report (mg-install check --report)
+# and looked into each failed check.
+# HOST_CHECKS_REVIEWED=yes
+
 # Must be yes for an unattended install to change anything.
 CONFIRM=yes
 

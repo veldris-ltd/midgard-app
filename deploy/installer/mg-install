@@ -6,6 +6,7 @@
 #   sudo deploy/installer/mg-install                  the guided installer
 #   sudo deploy/installer/mg-install --answers FILE   the same, unattended
 #   deploy/installer/mg-install check                 check this server, change nothing
+#   deploy/installer/mg-install check --report [DIR]  every host check, and the report
 #   sudo mg-install status | start | stop | restart | logs [SERVICE]
 #   sudo mg-install add-user | backup [DIR] | uninstall [--purge]
 #
@@ -98,9 +99,50 @@ EOF
     printf '  %sTHE SOVEREIGN ENCLOSURE  ·  SERVER INSTALLER %s%s\n\n' "$C_MUTED" "$MG_INSTALL_VERSION" "$R"
 }
 
+# ---- progress events -------------------------------------------------------------------
+# With MG_EVENTS set to a file, every screen and every install step is also written to
+# it as one JSON object per line, for the browser wizard and the terminal UI to follow
+# (docs/plans/2026-12-09-server-installer-design.md, section 1):
+#   {"time":"…","event":"screen","number":2,"title":"SERVER CHECK"}
+#   {"time":"…","event":"step-start","id":"…","title":"…"}
+#   {"time":"…","event":"step-done","id":"…","title":"…","seconds":12}
+#   {"time":"…","event":"step-failed","id":"…","title":"…","seconds":3,"status":1,"log":"…"}
+# No event carries a secret: titles name what is done, never a password or key.
+
+# json_text TEXT: TEXT as the inside of a JSON string: backslashes, quotes, tabs and
+# line breaks escaped, other control characters dropped.
+json_text() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\t'/\\t}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\r'/}"
+    printf '%s' "$s" | tr -d '\000-\010\013-\037'
+}
+
+# step_id TITLE: a stable id for a step, from its title.
+step_id() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//; s/-$//' | cut -c1-60; }
+
+# event NAME KEY=VALUE...: append one event to MG_EVENTS. A value that is all digits
+# is written as a number.
+event() {
+    [ -n "${MG_EVENTS:-}" ] || return 0
+    local line kv k v
+    line="{\"time\":\"$(date -u +%FT%TZ)\",\"event\":\"$(json_text "$1")\""
+    shift
+    for kv in "$@"; do
+        k="${kv%%=*}"; v="${kv#*=}"
+        if [[ "$v" =~ ^[0-9]+$ ]]; then line+=",\"$k\":$v"
+        else line+=",\"$k\":\"$(json_text "$v")\""; fi
+    done
+    printf '%s}\n' "$line" >>"$MG_EVENTS"
+}
+
 STEP_TOTAL=9
 step() {
     local n="$1" title="$2" bar="" i
+    event screen "number=$n" "title=$title"
     for ((i = 1; i <= STEP_TOTAL; i++)); do
         if [ "$i" -le "$n" ]; then bar+="${C_MIDGARD}▰"; else bar+="${C_FAINT}▱"; fi
     done
@@ -208,7 +250,7 @@ valid_name() { [[ "$1" =~ ^[a-z][a-z0-9._-]{1,31}$ ]]; }
 
 # Answers files are read as KEY=VALUE lines, never executed.
 ANSWER_KEYS="INSTALL_PYTHON FRESH SAMPLES_ZIP FEEDS INSTALL_DIR PROFILE COMPONENTS MODEL MODEL_FILE CONSOLE OPERATOR
-  OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 INSTALL_DOCKER CONFIRM"
+  OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 INSTALL_DOCKER HOST_CHECKS_REVIEWED CONFIRM"
 read_answers() {
     local line key value
     [ -r "$1" ] || die "cannot read the answers file $1"
@@ -364,6 +406,78 @@ preflight() {
     return "$blocking"
 }
 
+# ---- the host's details and checks -----------------------------------------------------
+# hostcheck.py reads the server and changes nothing: its details, then each check, in
+# three groups (problems, signs of compromise, the hardening baseline). The guided
+# install runs the quick checks on its server screen and keeps the report in a
+# temporary folder until the install starts (nothing on the server changes before the
+# review screen); `check --report` runs the slow ones too and writes the report.
+# (docs/plans/2026-12-09-server-installer-design.md, section 3)
+
+HOSTCHECK_DIR=""
+
+# host_checks [--full]: run the checks, print their summary, leave the report in
+# HOSTCHECK_DIR. Returns 1 if a check failed. Without Python, says so and returns 0.
+host_checks() {
+    if [ -z "$PYTHON_VERSION" ]; then
+        note "  The host checks need Python 3.8 or later: they run once it is installed."
+        return 0
+    fi
+    [ -n "$HOSTCHECK_DIR" ] || HOSTCHECK_DIR="$(mktemp -d)"
+    python3 -I "$HERE/hostcheck.py" "$@" --json "$HOSTCHECK_DIR/host-report.json"         --markdown "$HOSTCHECK_DIR/host-report.md"
+}
+
+# review_host_checks: after host_checks failed, the owner confirms they have looked
+# (HOST_CHECKS_REVIEWED=yes unattended); an indicator is not proof, but it is not
+# passed by default either.
+review_host_checks() {
+    echo
+    warn "A host check failed. Read it above (the full report is in $HOSTCHECK_DIR/host-report.md)."
+    say "A sign of compromise is an indicator, not proof; a problem may stop Midgard running well."
+    yes_no HOST_CHECKS_REVIEWED "I have looked into each failed check. Continue the install?" no ||
+        die "Stopped at the host checks. Nothing on this server was changed."
+}
+
+# keep_host_report: copy the report into the install folder (called once it exists).
+keep_host_report() {
+    [ -n "$HOSTCHECK_DIR" ] && [ -s "$HOSTCHECK_DIR/host-report.md" ] || return 0
+    install -d -m 0700 "$INSTALL_DIR/reports"
+    local stamp; stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+    install -m 0600 "$HOSTCHECK_DIR/host-report.md" "$INSTALL_DIR/reports/host-$stamp.md"
+    install -m 0600 "$HOSTCHECK_DIR/host-report.json" "$INSTALL_DIR/reports/host-$stamp.json"
+}
+
+# cmd_check [--report [DIR]]: the server check; with --report, every host check (the
+# slow ones too) and the report written to DIR (default /var/log/midgard as root, else
+# the current folder). Changes nothing else.
+cmd_check() {
+    banner
+    local blocking=0 dir stamp
+    preflight || blocking=1
+    echo
+    if [ "${1:-}" = --report ]; then
+        dir="${2:-}"
+        [ -n "$dir" ] || { [ "$(id -u)" = 0 ] && dir=/var/log/midgard || dir="$PWD"; }
+        [ -n "$PYTHON_VERSION" ] || die "The report needs Python 3.8 or later."
+        install -d -m 0700 "$dir"
+        stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+        HOSTCHECK_DIR="$(mktemp -d)"
+        host_checks --full || blocking=1
+        install -m 0600 "$HOSTCHECK_DIR/host-report.md" "$dir/host-report-$stamp.md"
+        install -m 0600 "$HOSTCHECK_DIR/host-report.json" "$dir/host-report-$stamp.json"
+        rm -rf "$HOSTCHECK_DIR"
+        echo
+        ok "The report: $dir/host-report-$stamp.md (and .json)."
+    else
+        host_checks || blocking=1
+        echo
+        note "  For every check, the slow ones too, and a written report: mg-install check --report"
+    fi
+    echo
+    if [ "$blocking" = 0 ]; then ok "This server can run Midgard."
+    else bad "Look at the items marked ✗ first."; return 1; fi
+}
+
 # ---- install state ---------------------------------------------------------------------
 # install.env records the choices (never a secret), so a second run resumes, and the
 # management commands know what is installed.
@@ -513,6 +627,7 @@ run() {
     local title="$1"; shift
     local frames='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏' i=0 pid rc start
     start="$(date +%s)"
+    event step-start "id=$(step_id "$title")" "title=$title"
     printf '\n==== %s  %s\n' "$(date -u +%FT%TZ)" "$title" >>"$LOG"
     if [ "$INTERACTIVE_TERM" = 1 ]; then
         (set -e; "$@") >>"$LOG" 2>&1 &
@@ -529,6 +644,7 @@ run() {
         set +e; (set -e; "$@") >>"$LOG" 2>&1; rc=$?; set -e
     fi
     if [ "$rc" -ne 0 ]; then
+        event step-failed "id=$(step_id "$title")" "title=$title" "seconds=$(($(date +%s) - start))" "status=$rc" "log=$LOG"
         bad "$title failed. The last lines of $LOG:"
         echo
         tail -n 25 "$LOG" | sed 's/^/      /'
@@ -536,6 +652,7 @@ run() {
         note "  Fix the cause above, then run the installer again: finished steps are skipped."
         exit 1
     fi
+    event step-done "id=$(step_id "$title")" "title=$title" "seconds=$(($(date +%s) - start))"
     ok "$title $C_FAINT($(($(date +%s) - start))s)$R"
 }
 
@@ -781,6 +898,10 @@ step_server() {
             die "Install Docker 24 or later with the Compose plugin, then run the installer again."
         fi
     fi
+    echo
+    say "The host's details and checks (they only read):"
+    echo
+    host_checks || review_host_checks
     pause
 }
 
@@ -1621,6 +1742,7 @@ install_now() {
     INSTALLED_AT="$(date -u +%FT%TZ)"
     install -d -m 0750 "$INSTALL_DIR"
     touch "$LOG"; chmod 0600 "$LOG"
+    keep_host_report
     note "  Progress is logged to $LOG"
     echo
     run "Copying the Midgard source to $SRC" copy_source
@@ -2025,7 +2147,8 @@ mg-install $MG_INSTALL_VERSION: install and manage the Midgard Suite on one serv
 
   sudo mg-install                     guided install (or resume, repair, change)
   sudo mg-install --answers FILE      unattended install; see deploy/installer/answers.example
-  mg-install check                    check this server; changes nothing
+  mg-install check                    check this server and its host; changes nothing
+  mg-install check --report [DIR]     every host check, the slow ones too, and a written report
   sudo mg-install status              what is running, and is it healthy
   sudo mg-install start | stop | restart
   sudo mg-install logs [SERVICE]      e.g. gateway, mimir-server, forge-worker
@@ -2044,10 +2167,7 @@ main() {
         --version) echo "mg-install $MG_INSTALL_VERSION" ;;
         install) wizard ;;
         --answers) [ -n "${2:-}" ] || die "--answers needs a file"; read_answers "$2"; wizard ;;
-        check)
-            banner
-            if preflight; then echo; ok "This server can run Midgard."
-            else echo; bad "Fix the items marked ✗ first."; exit 1; fi ;;
+        check) cmd_check "${2:-}" "${3:-}" ;;
         status) cmd_status ;;
         start) need_root; find_install; start_services ;;
         stop) need_root; find_install; dc stop ;;
