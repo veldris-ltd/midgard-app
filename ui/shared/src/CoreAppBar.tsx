@@ -28,6 +28,16 @@ export interface CoreChips {
   hardwareWrapped: boolean;
 }
 
+/** The live gateway, as the host's `gateway_status` command gives it (never a token). */
+export interface CoreLive {
+  host: string;
+  transport: string;
+  subject: string;
+  clearance: string;
+  compartments: string[];
+  purpose: string;
+}
+
 /** How often the bar refreshes the status row. */
 const STATUS_POLL_MS = 5000;
 
@@ -39,24 +49,30 @@ export interface CoreAppBarProps {
 
 export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactElement {
   const [chips, setChips] = React.useState<CoreChips | null>(null);
+  const [live, setLive] = React.useState<CoreLive | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [problem, setProblem] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     document.documentElement.style.setProperty('--midgard-app-bar', `${CORE_APP_BAR_HEIGHT}px`);
-    let live = true;
-    const refresh = () =>
+    let mounted = true;
+    const refresh = () => {
       session
         .invoke<CoreChips>('status')
-        .then((c) => live && setChips(c))
+        .then((c) => mounted && setChips(c))
         .catch(() => {
           // Locked elsewhere (another console page locked): back to sign-in.
-          if (live) window.location.replace('../index.html');
+          if (mounted) window.location.replace('../index.html');
         });
+      session
+        .invoke<{ live: CoreLive | null }>('gateway_status')
+        .then((g) => mounted && setLive(g.live))
+        .catch(() => undefined);
+    };
     void refresh();
     const timer = setInterval(refresh, STATUS_POLL_MS);
     return () => {
-      live = false;
+      mounted = false;
       clearInterval(timer);
     };
   }, [session]);
@@ -123,20 +139,30 @@ export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactEl
           </a>
         ))}
       </nav>
-      <span
-        role="status"
-        title="The release's built-in sample data. Import your own, or connect a gateway, to see live data."
-        style={{
-          padding: '2px 8px',
-          borderRadius: 4,
-          fontWeight: 600,
-          letterSpacing: '0.04em',
-          color: 'var(--ink-950, #050506)',
-          background: 'var(--warn, #f0a824)',
-        }}
-      >
-        SAMPLE WORKSPACE
-      </span>
+      {/* The data chip, as the Mac app's: LIVE on Midgard's screens while a gateway is
+          connected (the only ones it serves), the sample workspace everywhere else. */}
+      {live && product === 'midgard' ? (
+        <span
+          role="status"
+          title={`Midgard's screens read ${live.host} (${live.transport}). The other consoles show the sample workspace, not live data.`}
+          style={{ padding: '2px 8px', borderRadius: 4, fontWeight: 600, letterSpacing: '0.04em', color: 'var(--ink-950, #050506)', background: 'var(--secure, #3ecf8e)' }}
+        >
+          LIVE · {live.host}
+        </span>
+      ) : (
+        <span
+          role="status"
+          title="The release's built-in sample data. Import your own, or connect a gateway, to see live data."
+          style={{ padding: '2px 8px', borderRadius: 4, fontWeight: 600, letterSpacing: '0.04em', color: 'var(--ink-950, #050506)', background: 'var(--warn, #f0a824)' }}
+        >
+          SAMPLE WORKSPACE
+        </span>
+      )}
+      {live && product !== 'midgard' && (
+        <span style={{ color: 'var(--secure, #3ecf8e)' }} title={`Midgard's screens read ${live.host}; this console shows the sample workspace.`}>
+          LIVE · {live.host} · Midgard only
+        </span>
+      )}
       <span style={{ flex: 1 }} />
       {problem !== null && (
         <span role="alert" style={{ color: 'var(--accent-danger, #e5484d)', maxWidth: 360, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={problem}>
@@ -147,7 +173,8 @@ export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactEl
         title={`${session.persona.display} · ${session.persona.role} · ${session.persona.clearanceLabel}`}
         style={{ overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: '0 1 auto' }}
       >
-        {session.persona.display}
+        {/* Connected, the subject the gateway signed in, never a sample persona's name. */}
+        {live ? live.subject : session.persona.display}
       </span>
       <SyncStatus
         state={syncState}
@@ -184,6 +211,22 @@ export function CoreAppBar({ session, product }: CoreAppBarProps): React.ReactEl
       >
         Sync
       </Button>
+      {live && (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              await session.invoke('disconnect_gateway');
+              setLive(null);
+              return session.invoke<CoreChips>('status');
+            })
+          }
+        >
+          Disconnect
+        </Button>
+      )}
       <Button
         size="sm"
         variant="secondary"
