@@ -122,8 +122,8 @@ host; build the image first with `just ci toolchain`. See [BUILD_ENV.md](BUILD_E
 | `js-build` | host | every UI bundle and npm package built twice, bit-identical; the midgard console's mock-bundle test; the Heimdall console's unit tests (`pnpm --filter @midgard/console-heimdall test`) and its tile source bundle test (`test:bundle`: `none` holds no tile code, `mirror` only its mirror, `public` the three public hosts, each built twice bit-identical, and any other setting fails), which the residual-risk register's tile entry relies on; the signed bundles are built with `VITE_HEIMDALL_TILE_SOURCE=none` |
 | `release-dry-run` | toolchain | the whole release gate, throwaway keys, nothing published |
 | `release-preflight` | host | the signing runner is provisioned |
-| `release` | toolchain | every artefact gated, admitted to Bifrost, and accounted for |
-| `release-images` | host | the verify-before-run images, each built twice to the same digest |
+| `release` | toolchain | every artefact gated, admitted to Bifrost, and accounted for; each Rust binary once per Linux architecture (x86_64 and aarch64, cross-compiled where not the runner's), as `<bin>-linux-<arch>` |
+| `release-images` | host | the verify-before-run images, each built twice to the same digest, for the runner's architecture from that architecture's binaries |
 | `release-bundle` | toolchain | the signed air-gap bundle |
 | `release-publish` | host | a draft pre-release (GitHub) or package-registry upload (GitLab) |
 | `shell-audit` | host | one client shell built and audited on a real runner |

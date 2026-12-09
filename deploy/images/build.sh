@@ -3,7 +3,13 @@
 # [RC-18] [AC-B-1] [NFR-PQ-3] [RC-07]
 #
 #   bash deploy/images/build.sh --version V --verified DIR --trust FILE \
-#       [--registry REGISTRY] [--out DIR]
+#       [--arch x86_64|aarch64] [--registry REGISTRY] [--out DIR]
+#
+# A release gates each binary once per architecture, as <bin>-linux-<arch>. The images
+# are built for one architecture (--arch, default this machine's) from that
+# architecture's binaries, each copied into the image under its bare name, which is
+# what mg-verify looks for there. A directory of bare names (a release before
+# architectures were named) is read as it is.
 #
 # For each image named in supply-chain/release-artefacts.txt it:
 #   1. assembles a build context from the gate's output (DIR holds, per binary,
@@ -30,23 +36,38 @@ cd "$(dirname "$0")/../.."
 # docker may be a Windows binary under Git Bash: hand it native paths.
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else echo "$1"; fi; }
 version="" verified="" trust="" registry=registry.enclosure.local/midgard out=target/images
+case "$(uname -m)" in x86_64 | amd64) arch=x86_64 ;; aarch64 | arm64) arch=aarch64 ;; *) arch="$(uname -m)" ;; esac
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --version) version="$2"; shift 2 ;;
         --verified) verified="$2"; shift 2 ;;
         --trust) trust="$2"; shift 2 ;;
+        --arch) arch="$2"; shift 2 ;;
         --registry) registry="$2"; shift 2 ;;
         --out) out="$2"; shift 2 ;;
         *) echo "build: unknown option $1" >&2; exit 2 ;;
     esac
 done
 [ -n "$version" ] && [ -n "$verified" ] && [ -n "$trust" ] || {
-    echo "usage: $0 --version V --verified DIR --trust FILE [--registry R] [--out DIR]" >&2
+    echo "usage: $0 --version V --verified DIR --trust FILE [--arch x86_64|aarch64] [--registry R] [--out DIR]" >&2
     exit 2
 }
 [ -s "$trust" ] || { echo "build: trust key $trust is missing or empty" >&2; exit 1; }
-for f in mg-verify mg-verify.sig mg-verify.att mg-verify.sbom.cdx.json; do
-    [ -f "$verified/$f" ] || { echo "build: $verified/$f is missing (mg-verify must pass the gate first)" >&2; exit 1; }
+case "$arch" in x86_64 | aarch64) ;; *) echo "build: --arch is x86_64 or aarch64, not $arch" >&2; exit 2 ;; esac
+
+# gated BIN: the name BIN was gated under for this architecture in the verified
+# directory, or its bare name in a directory from before architectures were named;
+# nothing if neither.
+gated() {
+    if [ -f "$verified/$1-linux-$arch" ]; then echo "$1-linux-$arch"
+    elif [ -f "$verified/$1" ]; then echo "$1"; fi
+}
+verify_bin="$(gated mg-verify)"
+for ext in "" .sig .att .sbom.cdx.json; do
+    [ -n "$verify_bin" ] && [ -f "$verified/$verify_bin$ext" ] || {
+        echo "build: mg-verify$ext for $arch is missing from $verified (mg-verify must pass the gate first)" >&2
+        exit 1
+    }
 done
 
 # The image's identity: the digest of its manifest, read from the archive's index.
@@ -64,15 +85,17 @@ for image in $images; do
     ctx="$work/$image"
     mkdir -p "$ctx/bundle"
     for bin in $bins; do
+        from="$(gated "$bin")"
         for ext in "" .sig .att .sbom.cdx.json; do
-            [ -f "$verified/$bin$ext" ] || {
-                echo "build: $verified/$bin$ext is missing — $bin has not passed the gate" >&2
+            [ -n "$from" ] && [ -f "$verified/$from$ext" ] || {
+                echo "build: $bin$ext for $arch is missing from $verified — $bin has not passed the gate" >&2
                 exit 1
             }
-            cp "$verified/$bin$ext" "$ctx/bundle/"
+            # Under its bare name: what mg-verify looks for in the image.
+            cp "$verified/$from$ext" "$ctx/bundle/$bin$ext"
         done
     done
-    cp "$verified/mg-verify" "$ctx/mg-verify"
+    cp "$verified/$verify_bin" "$ctx/mg-verify"
     cp "$trust" "$ctx/release-trust.pub"
     # The committed trust set, model-signing.pub among it, for /etc/midgard/trust.
     # [VLD-ANB-MIDGARD-0028]

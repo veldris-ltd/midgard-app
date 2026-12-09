@@ -85,12 +85,12 @@ any set of artefacts by hand:
 
 ```bash
 # produce.sh OUT.mgbundle ID LABEL KEYSTORE  [<component>=]<id>:<ver>:<path> ...
-bash deploy/air-gap-bundle/produce.sh midgard-0.1.0-rc.4.mgbundle midgard-0.1.0-rc.4 v0.1.0-rc.4 \
+bash deploy/air-gap-bundle/produce.sh midgard-0.1.0-rc.5.mgbundle midgard-0.1.0-rc.5 v0.1.0-rc.5 \
     "$MIDGARD_BIFROST_KEYSTORE" \
-    http-gateway:0.1.0-rc.4:target/verified/http-gateway \
-    attestation=http-gateway.sig:0.1.0-rc.4:target/verified/http-gateway.sig \
-    attestation=http-gateway.att:0.1.0-rc.4:target/verified/http-gateway.att \
-    image=http-gateway.oci.tar:0.1.0-rc.4:target/release-out/images/http-gateway.oci.tar
+    http-gateway-linux-x86_64:0.1.0-rc.5:target/verified/http-gateway-linux-x86_64 \
+    attestation=http-gateway-linux-x86_64.sig:0.1.0-rc.5:target/verified/http-gateway-linux-x86_64.sig \
+    attestation=http-gateway-linux-x86_64.att:0.1.0-rc.5:target/verified/http-gateway-linux-x86_64.att \
+    image=http-gateway.oci.tar:0.1.0-rc.5:target/release-out/images/http-gateway.oci.tar
 ```
 
 The keystore is sealed (`mg-sign keygen --alg ML-DSA-65`), and the signing key is
