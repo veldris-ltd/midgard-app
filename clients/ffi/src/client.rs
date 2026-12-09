@@ -36,7 +36,7 @@ use pqc_agility::backend::fips::provider;
 use pqc_agility::OsRng;
 
 use crate::key_root::{KeyRoot, Sealer};
-use crate::rows::{typed_rows, ConsoleRow};
+use crate::rows::{json_rows, typed_rows, ConsoleRow, JsonRow};
 use crate::{ClientError, KeyValue};
 
 /// The key id of every device root: a constant, so no device or persona name is in
@@ -1273,6 +1273,30 @@ fn run_now(s: &mut Live, verb: &str, params: &[(String, String)]) -> Result<Stri
             Err(refused(reason))
         }
         _ => Err(refused("the action is queued: go online and try again")),
+    }
+}
+
+// Not exported through UniFFI: the Apple shells read typed rows (`collection_rows`).
+impl MidgardClient {
+    /// The rows of `collection` as JSON, for a shell that renders the web consoles
+    /// themselves (the Windows client): decoded strictly as the collection's read
+    /// model and clearance-filtered exactly as [`collection_rows`](Self::collection_rows)
+    /// does, each shown row given as the JSON it was decoded from. `[FR-C-1]`
+    /// `[AC-C-13]` `[RF-CL-5]`
+    pub fn collection_json(&self, collection: String) -> Result<Vec<JsonRow>, ClientError> {
+        self.with_open(|o| {
+            let row_type = o
+                .session
+                .source()
+                .collections()
+                .into_iter()
+                .find(|(name, _)| *name == collection)
+                .map(|(_, t)| t)
+                .ok_or_else(|| ClientError::UnknownCollection {
+                    collection: collection.clone(),
+                })?;
+            json_rows(&mut o.session, &row_type, &collection)
+        })
     }
 }
 

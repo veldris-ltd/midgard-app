@@ -11,7 +11,7 @@ No shell implements cryptography, key handling, or sync-merge logic (**KDD-1**).
 | [`apple`](apple/) | Swift / SwiftUI | UniFFI (Swift), [`clients/ffi`](../ffi/) | iOS (App Store), macOS (DMG/App Store) |
 | [`android`](android/) | Kotlin / Jetpack Compose | UniFFI (Kotlin) | Android (Play + APK) |
 | [`linux-gtk`](linux-gtk/) | Rust / GTK4 | native link | Linux mobile + desktop (Flatpak/AUR) |
-| [`desktop-tauri`](desktop-tauri/) | Tauri 2.x + SvelteKit | native link + IPC | Windows (MSI), macOS, Linux desktop |
+| [`desktop-tauri`](desktop-tauri/) | Tauri 2.x, hosting the React consoles | native link + IPC | Windows (MSIX, Microsoft Store); macOS, Linux desktop later |
 | [`web`](web/) | SvelteKit + WASM | wasm-bindgen | Enclosure-hosted browser app |
 | [`extension`](extension/) | Minimal TS + WASM | wasm-bindgen + broker | Chrome / Firefox stores |
 
@@ -19,9 +19,12 @@ No shell implements cryptography, key handling, or sync-merge logic (**KDD-1**).
 shared Swift package `MidgardKit` are built and tested on a Mac
 ([`SHELL_BUILD.md`](SHELL_BUILD.md#apple-built)); the macOS and iPhone apps are built
 on the branches `clients_mac` and `clients_iphone` ([`apple/README.md`](apple/README.md)),
-with no data source, and no Apple audit has been recorded. The other five shells have no app
-project yet (their `manifest.toml` and `accessibility.toml`, and the web-family audit
-harness in `web/a11y/`).
+with no data source, and no Apple audit has been recorded. `desktop-tauri` is being built
+as the Windows client ([design](../../docs/plans/2026-12-09-windows-client-design.md)):
+its own Cargo workspace, built, tested and started on Windows CI
+(`.github/workflows/windows-client.yml`), so far one window and no commands (phase W0).
+The other four shells have no app project yet (their `manifest.toml` and
+`accessibility.toml`, and the web-family audit harness in `web/a11y/`).
 
 ## What is verifiable here, and what is not
 

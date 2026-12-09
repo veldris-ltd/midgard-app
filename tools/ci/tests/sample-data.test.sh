@@ -49,13 +49,15 @@ else
 fi
 
 # The sample is read from the tag's mocks, not the tree's: checked against a commit
-# whose mocks differ from the tag's (the last one that touched sdk/ts/src, when it is
-# after the tag), the committed sample is refused. Skipped while the tree's mocks are
-# still the tag's, or in a clone without the tag.
+# whose mocks differ from the tag's (the last one that touched sdk/ts/src/mock, when it
+# is after the tag), the committed sample is refused. Skipped while the tree's mocks are
+# still the tag's, or in a clone without the tag. Only the mocks are compared: the rest
+# of sdk/ts/src (the HTTP gateway, @midgard/sdk/core) can change without moving the
+# sample, and must not make this check fail. [AC-C-13] [FR-C-5]
 tag="v$release"
-last="$(git rev-list -1 HEAD -- sdk/ts/src 2>/dev/null)"
+last="$(git rev-list -1 HEAD -- sdk/ts/src/mock 2>/dev/null)"
 if git rev-parse -q --verify "$tag^{commit}" >/dev/null && [ -n "$last" ] \
-        && ! git diff --quiet "$tag" "$last" -- sdk/ts/src; then
+        && ! git diff --quiet "$tag" "$last" -- sdk/ts/src/mock; then
     out="$(MIDGARD_SAMPLE_TAG="$last" bash clients/demo/tools/extract-sample.sh --check 2>&1)"
     if [ $? -ne 0 ] && grep -q "is not what the $last mocks serve" <<<"$out"; then
         pass "the sample is the tag's mocks, not the tree's (mocks moved since $tag)"

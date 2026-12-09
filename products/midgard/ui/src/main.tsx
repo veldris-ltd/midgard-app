@@ -2,7 +2,7 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router'; // v7, one router package [AC-P4.2]
 import { initMode } from '@midgard/design-system';
-import { AuthGate, DemonstrationBanner } from '@midgard/ui-shared';
+import { AuthGate, CoreAppBar, DemonstrationBanner } from '@midgard/ui-shared';
 import {
   assertSafeBaseUrl,
   createHttpGateway,
@@ -37,7 +37,10 @@ initMode();
  * on loopback (the SSH tunnel). Any other URL is refused here, before a login form is
  * shown, as it is when the console is built (vite.config.ts) and inside the SDK.
  * [RC-24] [VLD-ANB-MIDGARD-0014] */
-const mode: 'http' | 'mock' = import.meta.env.VITE_GATEWAY === 'mock' ? 'mock' : 'http';
+// `core` is the Windows client: its gateway is supplied as a mock-mode client is, with no
+// login (the app signed in) and no demonstration banner (the app bar names the data).
+const mode: 'http' | 'mock' =
+  import.meta.env.VITE_GATEWAY === 'mock' || import.meta.env.VITE_GATEWAY === 'core' ? 'mock' : 'http';
 const baseUrl = import.meta.env.VITE_GATEWAY_URL ?? 'http://127.0.0.1:7710/api/v1';
 let refusal: string | null = null;
 if (mode === 'http') {
@@ -50,6 +53,20 @@ if (mode === 'http') {
 
 async function bootstrap() {
   let mockClient: GatewayClient | undefined;
+  let appBar: React.ReactNode = null;
+  // In the Windows client (`VITE_GATEWAY=core`): the core-backed gateway of the session
+  // the app signed in, under the app's bar; with the client locked, back to sign-in.
+  // [FR-C-1] [RF-CL-5]
+  if (import.meta.env.VITE_GATEWAY === 'core') {
+    const core = await import('@midgard/sdk/core');
+    const session = await core.openCoreSession(core.tauriInvoke());
+    if (session === null) {
+      window.location.replace('../index.html');
+      return;
+    }
+    mockClient = new core.MidgardCore(session);
+    appBar = <CoreAppBar session={session} product="midgard" />;
+  }
   // Tested on the build-time value itself, not on `mode`, so that every bundler folds
   // it to false in an http build and drops the import, not just leaves it unreached.
   if (import.meta.env.VITE_GATEWAY === 'mock') {
@@ -58,7 +75,7 @@ async function bootstrap() {
   }
   createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
-      {mode === 'mock' && <DemonstrationBanner />}
+      {appBar ?? (mode === 'mock' && <DemonstrationBanner />)}
       {refusal !== null ? (
         <main role="alert" style={{ padding: 24, fontSize: 14, color: 'var(--accent-danger, #e5484d)' }}>
           <h1 style={{ fontSize: 16 }}>This console cannot connect to its gateway</h1>

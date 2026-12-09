@@ -30,10 +30,12 @@
 #     MIDGARD_BIFROST_REGISTRY_PATH, MIDGARD_ALLOWED_SIGNERS_PATH and
 #     MIDGARD_EXTERNAL_IMAGES_PATH (the external images the air-gap bundle carries)
 #     naming files on it (the two passphrase variables reach the jobs under their own names);
-#   - for the apple shell audit: a runner tagged `macos`.
+#   - for the apple shell audit: a runner tagged `macos`;
+#   - for the Windows client: a runner tagged `windows`, with Git Bash, rustup and WebView2.
 #
-# Run a release dry run, a release, or the shell audits by hand from "Run pipeline",
-# setting MIDGARD_RELEASE_MODE to `dry-run`, `release` or `audit`.
+# Run a release dry run, a release, the shell audits or the Windows client's jobs by hand
+# from "Run pipeline", setting MIDGARD_RELEASE_MODE to `dry-run`, `release`, `audit` or
+# `windows-client`.
 
 stages:
   - hygiene
@@ -61,7 +63,7 @@ variables:
   MIDGARD_TOOLCHAIN_DIGEST: "unpublished"
   MIDGARD_RELEASE_MODE:
     value: ""
-    description: "Manual runs only. dry-run: gate everything, publish nothing. release: the release, on the kms runners. audit: the client shell audits."
+    description: "Manual runs only. dry-run: gate everything, publish nothing. release: the release, on the kms runners. audit: the client shell audits. windows-client: build, test, start and scan the Windows client."
   MIDGARD_PUBLISH_TAG:
     value: ""
     description: "release mode only, in a pipeline run on this tag: upload the files the tag's own release job made to the package registry under it. Nothing is built or signed again."
@@ -447,3 +449,26 @@ release-publish:
     - apk add --no-cache bash git curl unzip coreutils findutils gawk
   script:
     - bash tools/ci/run.sh release-publish
+
+# --- the Windows client [RF-CL-5] ----------------------------------------------------------
+# The GitHub workflow (.github/workflows/windows-client.yml) runs these on every change to
+# the client; here they run by hand, on a runner tagged `windows`. The client is its own
+# Cargo workspace, built only on Windows (docs/plans/2026-12-09-windows-client-design.md).
+
+.windows-client:
+  stage: verify
+  tags:
+    - windows
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web" && $MIDGARD_RELEASE_MODE == "windows-client"
+  needs: []
+
+windows-client:
+  extends: .windows-client
+  script:
+    - bash tools/ci/run.sh windows-client
+
+windows-client-scan:
+  extends: .windows-client
+  script:
+    - bash tools/ci/run.sh windows-client-scan

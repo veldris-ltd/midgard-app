@@ -62,7 +62,7 @@ count() {
         awk '/^members *= *\[/ { on = 1; next } on && /^\]/ { exit } on && /^ *"/ { n++ } END { print n + 0 }')"
 
     # Tracked *.rs outside vendor/: files, lines, and lines that are neither blank nor a
-    # //-comment; #[test] attributes, and #[ignore] attributes.
+    # //-comment; #[test] attributes, and #[ignore] attributes. [NFR-OSS-1]
     read -r rust_files rust_lines rust_code test_functions test_ignored < <(
         cd "$ROOT" && git ls-files -z -- '*.rs' ':(exclude)vendor' | xargs -0 awk '
             FNR == 1 { files++ }
@@ -73,7 +73,12 @@ count() {
                 if (line ~ /^#\[test\]/) tests++
                 if (line ~ /^#\[ignore/) ignored++
             }
-            END { print files + 0, lines + 0, code + 0, tests + 0, ignored + 0 }'
+            END { print files + 0, lines + 0, code + 0, tests + 0, ignored + 0 }' |
+            # xargs runs awk once per batch of files that fits on one command line, and
+            # Windows' limit (about 32 KB) splits this list into several: sum the
+            # batches' totals, so the count is the same on every platform.
+            awk '{ f += $1; l += $2; c += $3; t += $4; i += $5 }
+                 END { print f + 0, l + 0, c + 0, t + 0, i + 0 }'
     )
 
     # Criteria in Part C of the acceptance spec.

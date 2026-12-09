@@ -178,7 +178,9 @@ export function ConsoleShell({
   );
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: 'var(--bg-page)' }}>
+    // The Windows client's app bar (`CoreAppBar`) sets --midgard-app-bar to its height;
+    // everywhere else it is unset, and the frame fills the window as before. [RF-CL-5]
+    <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - var(--midgard-app-bar, 0px))', background: 'var(--bg-page)' }}>
       <ClassificationBanner level={cfg.banner.level} text={cfg.banner.text} compact={isNarrow} />
       <header
         style={{

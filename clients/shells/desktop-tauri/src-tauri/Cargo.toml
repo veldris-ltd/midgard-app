@@ -1,0 +1,35 @@
+[package]
+name = "midgard-desktop"
+version = "0.1.0"
+description = "Midgard for Windows: the six consoles over the shared client core [RF-CL-5]"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "midgard"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+# The shared core, through the same façade the Apple apps use (MidgardClient), called
+# as plain Rust: no UniFFI binding is generated or loaded here. [FR-C-1] [DD-6]
+midgard-client-ffi = { path = "../../../ffi" }
+serde = { version = "1", features = ["derive"] }
+# The live gateway connection (W4), made by the host, never the webview: Windows' own
+# TLS (Schannel, through native-tls) with the system's trust store, as the Mac app's
+# URLSession uses the Mac's. No redirects, cookies or caches (live.rs). [FR-C-1]
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+serde_json = { version = "1", features = ["raw_value"] }
+
+[target.'cfg(windows)'.dependencies]
+# The key root (NCrypt for the TPM, DPAPI) and the device's memory size. [FR-C-2]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_SystemInformation"] }
+
+[dev-dependencies]
+# live.rs's async tests. [RF-CL-5]
+tokio = { version = "1", features = ["macros", "rt"] }

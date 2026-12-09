@@ -8,6 +8,10 @@ use midgard_client_core::marking::{MarkingLevel, RowMarking, Visible};
 use midgard_client_core::session::Session;
 use midgard_client_core::source::DataSource;
 
+use attest::json::Json;
+use midgard_client_core::consoles::decode::{DecodeError, FromJson};
+use midgard_client_core::demo::canon;
+
 use crate::client::{MarkingChip, MarkingLevelChip};
 use crate::ClientError;
 
@@ -53,6 +57,74 @@ pub struct ConsoleRow {
     pub item: Option<RowItem>,
 }
 
+/// A row as a shell that renders the web consoles gets it (the Windows client): the
+/// JSON the row was decoded from, once the session has decoded it strictly as its
+/// read model, with the same marking chip and withholding as [`ConsoleRow`]. Not a
+/// UniFFI record: the Apple shells read typed rows. `[FR-C-1]` `[AC-C-13]` `[RF-CL-5]`
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsonRow {
+    /// Position in the collection.
+    pub position: u32,
+    /// `None` when withheld.
+    pub id: Option<String>,
+    /// The marking chip; a withheld row's names its level only.
+    pub marking: MarkingChip,
+    /// Above the session's clearance.
+    pub withheld: bool,
+    /// An audit row's signature status, as on [`ConsoleRow`].
+    pub signature: Option<SignatureStatus>,
+    /// The row's canonical JSON; `None` when withheld.
+    pub json: Option<String>,
+}
+
+/// Decodes as `T`, strictly, and keeps the JSON it decoded: a row reaches the webview
+/// only if it is a well-formed `T`.
+struct Checked<T> {
+    json: Json,
+    _t: std::marker::PhantomData<T>,
+}
+
+impl<T: FromJson> FromJson for Checked<T> {
+    fn from_json(v: &Json, path: &str) -> Result<Self, DecodeError> {
+        T::from_json(v, path)?;
+        Ok(Checked {
+            json: v.clone(),
+            _t: std::marker::PhantomData,
+        })
+    }
+}
+
+fn json_row(position: usize, audit: bool, v: Visible<Json>) -> JsonRow {
+    let position = u32::try_from(position).unwrap_or(u32::MAX);
+    match v {
+        Visible::Shown { id, marking, item } => JsonRow {
+            position,
+            id: Some(id),
+            marking: chip(&marking),
+            withheld: false,
+            signature: audit.then(|| {
+                let word = match item.get("pqSignature") {
+                    Some(Json::Str(w)) => w.as_str(),
+                    _ => "",
+                };
+                SignatureStatus::of(word)
+            }),
+            json: Some(canon::encode(&item)),
+        },
+        Visible::Withheld { level } => JsonRow {
+            position,
+            id: None,
+            marking: MarkingChip {
+                level: level_chip(level),
+                label: level.as_str().to_uppercase(),
+            },
+            withheld: true,
+            signature: None,
+            json: None,
+        },
+    }
+}
+
 pub(crate) fn level_chip(l: MarkingLevel) -> MarkingLevelChip {
     match l {
         MarkingLevel::Open => MarkingLevelChip::Open,
@@ -94,6 +166,20 @@ fn row(position: usize, v: Visible<RowItem>) -> ConsoleRow {
             signature: None,
             item: None,
         },
+    }
+}
+
+/// Leave the top-level `key` out of every row of a delivery (see `decoded_rows`).
+fn drop_extra_key_everywhere(delivered: &mut [midgard_client_core::source::Delivered], key: &str) {
+    let ids: Vec<String> = delivered
+        .iter()
+        .filter_map(|d| match d {
+            midgard_client_core::source::Delivered::Row { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    for id in ids {
+        midgard_client_core::user_data::drop_extra_key(delivered, &format!("$[{id}]"), key);
     }
 }
 
@@ -160,6 +246,10 @@ macro_rules! row_items {
                 if !midgard_client_core::user_data::drop_extra_key(&mut delivered, &e.path, key) {
                     break;
                 }
+                // Every row of the answer decodes as the same read model, so a top-level
+                // key it lacks is left out of all of them at once: a list longer than the
+                // pass limit (a gateway's 50 audit rows, each with `outcome`) decodes too.
+                drop_extra_key_everywhere(&mut delivered, key);
             }
             let malformed = |e: midgard_client_core::consoles::decode::DecodeError| ClientError::Malformed {
                 detail: format!("the gateway's answer does not decode as {type_name}: {e}"),
@@ -191,7 +281,99 @@ macro_rules! row_items {
                 })
                 .collect())
         }
+
+        /// A gateway's list answer as [`JsonRow`]s: decoded strictly as `type_name`, with
+        /// the same extra-key leniency as [`decoded_rows`], each row given as the JSON it
+        /// was decoded from. For the Windows client, whose consoles render JSON.
+        /// `[RF-CL-5]`
+        pub(crate) fn decoded_json_rows(
+            type_name: &str,
+            mut delivered: Vec<midgard_client_core::source::Delivered>,
+        ) -> Result<Vec<JsonRow>, ClientError> {
+            for _ in 0..16 {
+                let probe = match type_name {
+                    $(
+                        stringify!($ty) => midgard_client_core::source::decode_rows::<core::$module::$ty>(delivered.clone()).err(),
+                    )*
+                    _ => None,
+                };
+                let Some(e) = probe else { break };
+                let Some(key) = e.reason.strip_prefix("unknown key \"").and_then(|k| k.strip_suffix('"')) else { break };
+                if !midgard_client_core::user_data::drop_extra_key(&mut delivered, &e.path, key) {
+                    break;
+                }
+                // Every row of the answer decodes as the same read model, so a top-level
+                // key it lacks is left out of all of them at once: a list longer than the
+                // pass limit (a gateway's 50 audit rows, each with `outcome`) decodes too.
+                drop_extra_key_everywhere(&mut delivered, key);
+            }
+            let malformed = |e: midgard_client_core::consoles::decode::DecodeError| ClientError::Malformed {
+                detail: format!("the gateway's answer does not decode as {type_name}: {e}"),
+            };
+            let rows: Vec<Visible<Json>> = match type_name {
+                $(
+                    stringify!($ty) => midgard_client_core::source::decode_rows::<Checked<core::$module::$ty>>(delivered)
+                        .map_err(malformed)?
+                        .into_iter()
+                        .map(|v| v.map(|c| c.json))
+                        .collect(),
+                )*
+                other => {
+                    return Err(ClientError::Malformed {
+                        detail: format!("no binding for row type {other:?}"),
+                    })
+                }
+            };
+            let audit = type_name == "AuditRecord";
+            Ok(rows
+                .into_iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let mut r = json_row(i, audit, v);
+                    // This device checked no signature of the gateway's: no check mark.
+                    if r.signature.is_some() {
+                        r.signature = Some(SignatureStatus::Unsigned);
+                    }
+                    r
+                })
+                .collect())
+        }
+
+        /// The rows of `collection` as [`JsonRow`]s: decoded and clearance-filtered by
+        /// the session exactly as [`typed_rows`] does, each shown row given as the JSON
+        /// it was decoded from.
+        pub(crate) fn json_rows<K: Keystore + TrustRoot, S: DataSource>(
+            s: &mut Session<K, S>,
+            type_name: &str,
+            collection: &str,
+        ) -> Result<Vec<JsonRow>, ClientError> {
+            let rows: Vec<Visible<Json>> = match type_name {
+                $(
+                    stringify!($ty) => s
+                        .rows::<Checked<core::$module::$ty>>(collection)?
+                        .into_iter()
+                        .map(|v| v.map(|c| c.json))
+                        .collect(),
+                )*
+                other => {
+                    return Err(ClientError::Malformed {
+                        detail: format!("{collection}: no binding for row type {other:?}"),
+                    })
+                }
+            };
+            let audit = type_name == "AuditRecord";
+            Ok(rows.into_iter().enumerate().map(|(i, v)| json_row(i, audit, v)).collect())
+        }
     };
+}
+
+/// A gateway's list answer as JSON rows, for the Windows client: [`gateway_rows`]'s
+/// decoding, each row given as its JSON. Not exported through UniFFI. `[AC-C-13]`
+/// `[RF-CL-5]`
+pub fn gateway_json_rows(row_type: String, json: String) -> Result<Vec<JsonRow>, ClientError> {
+    let delivered = midgard_client_core::user_data::gateway_delivery(&json)
+        .map_err(|detail| ClientError::Malformed { detail })?;
+    decoded_json_rows(&row_type, delivered)
 }
 
 /// A gateway's list answer (`GET /object-types`, `/policies`, `/audit`, …) as the rows a

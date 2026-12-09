@@ -128,6 +128,8 @@ host; build the image first with `just ci toolchain`. See [BUILD_ENV.md](BUILD_E
 | `release-publish` | host | a draft pre-release (GitHub) or package-registry upload (GitLab) |
 | `shell-audit` | host | one client shell built and audited on a real runner |
 | `shell-audit-gate` | host | every shell has a fresh, passing audit record |
+| `windows-client` | host (Windows) | the Windows client (`clients/shells/desktop-tauri`, its own Cargo workspace, run through its `cargo.sh`): its UI built (`build-ui.sh`: the app's page and the six consoles with `VITE_GATEWAY=core`), formatting and clippy clean, built with `--locked`, its tests pass, and `midgard --smoke` signs in and opens each of the six consoles, each reading through the core |
+| `windows-client-scan` | host | advisory and licence scan of the Windows client's `Cargo.lock`, PR mode: its crates fetched into its git-ignored `vendor/`, then `mg-sbom` and `mg-scan` with the repository's policy and snapshots |
 
 ### Changing the web SDK: what the Apple apps check
 
@@ -162,8 +164,9 @@ both run in `js-build` and `release-dry-run`:
 | …that touches release machinery or a UI | `release.yml`: `js-build`, `release-dry-run` | `js-build`, `release-dry-run` |
 | a push to `main` or `dev` | `ci.yml`, plus `acceptance` | the same, plus `acceptance` |
 | a `v*` tag | `release.yml`: the release | the release |
+| a pull request or a push to `main` or `dev` that touches the Windows client, the client core or its FFI | `windows-client.yml`: `windows-client` (on `windows-latest`), `windows-client-scan` | by hand: `MIDGARD_RELEASE_MODE` `windows-client`, on a runner tagged `windows` |
 | weekly, Mondays 03:17 UTC | `advisory-refresh.yml`: `advisory-refresh` | a pipeline schedule: `advisory-refresh`, and nothing else |
-| by hand | *Run workflow* → `mode`: `dry-run` or `release` | *Run pipeline* → `MIDGARD_RELEASE_MODE`: `dry-run`, `release` or `audit` |
+| by hand | *Run workflow* → `mode`: `dry-run` or `release`; `windows-client.yml` too | *Run pipeline* → `MIDGARD_RELEASE_MODE`: `dry-run`, `release`, `audit` or `windows-client` |
 | by hand on `main` or `dev`, no mode | — (the toolchain image is built per run) | `toolchain-publish` |
 
 ## Dependency updates
