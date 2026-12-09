@@ -69,6 +69,13 @@ export function clearanceOf(label: string): MarkingLevel {
 /** How often an audit stream looks for new records. */
 export const AUDIT_POLL_MS = 4000;
 
+/** The session the host has signed in, or `null` when the client is locked (the page
+ * then sends the user to sign in). */
+export async function openCoreSession(invoke: CoreInvoke): Promise<CoreSession | null> {
+  const persona = await invoke<CorePersona | null>('persona');
+  return persona ? new CoreSession(invoke, persona) : null;
+}
+
 /** One signed-in session of the core, shared by every console's gateway. */
 export class CoreSession {
   readonly invoke: CoreInvoke;

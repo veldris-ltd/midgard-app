@@ -2,7 +2,7 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router'; // v7, one router package [AC-P4.2]
 import { initMode } from '@midgard/design-system';
-import { AuthGate, DemonstrationBanner } from '@midgard/ui-shared';
+import { AuthGate, CoreAppBar, DemonstrationBanner } from '@midgard/ui-shared';
 import { login, whoami, type HeimdallGateway, type Session } from '@midgard/sdk';
 import { router } from './app/routes';
 import { DATA_MODE } from './dataMode';
@@ -29,13 +29,26 @@ function noHttpGateway(): never {
 
 async function bootstrap() {
   let mockClient: HeimdallGateway | undefined;
-  if (mode === 'mock') {
+  let appBar: React.ReactNode = null;
+  // In the Windows client (`VITE_GATEWAY=core`): the core-backed gateway of the session
+  // the app signed in, under the app's bar; with the client locked, back to sign-in.
+  // Tested on the build-time value, so a web build drops the import. [FR-C-1] [RF-CL-5]
+  if (import.meta.env.VITE_GATEWAY === 'core') {
+    const core = await import('@midgard/sdk/core');
+    const session = await core.openCoreSession(core.tauriInvoke());
+    if (session === null) {
+      window.location.replace('../index.html');
+      return;
+    }
+    mockClient = new core.HeimdallCore(session);
+    appBar = <CoreAppBar session={session} product="heimdall" />;
+  } else if (mode === 'mock') {
     const { HeimdallMock } = await import('@midgard/sdk/mock');
     mockClient = new HeimdallMock();
   }
   createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
-      {mode === 'mock' && <DemonstrationBanner />}
+      {appBar ?? (mode === 'mock' && <DemonstrationBanner />)}
       <AuthGate<HeimdallGateway, Session>
         mode={mode}
         baseUrl={baseUrl}

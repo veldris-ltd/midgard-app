@@ -40,6 +40,9 @@ export default defineConfig(({ mode }) => {
         '@midgard/ui-shared': r('../../../ui/shared/src/index.ts'),
         // The mock entry, ahead of '@midgard/sdk', which would otherwise also match it.
         // Only a mock-mode build imports it. [AC-25.2]
+        // The Windows client's entry, likewise imported only by a `VITE_GATEWAY=core` build.
+        // [FR-C-1] [RF-CL-5]
+        '@midgard/sdk/core': r('../../../sdk/ts/src/core/index.ts'),
         '@midgard/sdk/mock': r('../../../sdk/ts/src/mock/index.ts'),
         '@midgard/sdk': r('../../../sdk/ts/src/index.ts'),
       },
