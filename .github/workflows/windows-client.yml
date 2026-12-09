@@ -54,8 +54,28 @@ jobs:
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: clients/shells/desktop-tauri/target
-          key: windows-client-${{ runner.arch }}-${{ hashFiles('clients/shells/desktop-tauri/Cargo.lock', 'rust-toolchain.toml') }}
+          key: windows-client-${{ runner.arch }}-${{ hashFiles('clients/shells/desktop-tauri/Cargo.lock', 'clients/shells/desktop-tauri/rust-toolchain.toml') }}
       - run: bash tools/ci/run.sh windows-client
+
+  # The Microsoft Store packages (x64 and ARM64 MSIX, and their bundle): two release
+  # builds, so by hand and on main, not on every change. Without the Partner Center
+  # identity (MIDGARD_MSIX_*) they carry a test identity; the owner builds the upload.
+  package:
+    name: Microsoft Store packages of the Windows client
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - run: bash tools/ci/run.sh windows-client-package
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: windows-client-msix
+          path: clients/shells/desktop-tauri/target/msix/*.msix*
+          if-no-files-found: error
 
   scan:
     name: advisory and licence scan of the Windows client

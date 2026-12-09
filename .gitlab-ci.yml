@@ -475,3 +475,11 @@ windows-client-scan:
   extends: .windows-client
   script:
     - bash tools/ci/run.sh windows-client-scan
+
+windows-client-package:
+  extends: .windows-client
+  script:
+    - bash tools/ci/run.sh windows-client-package
+  artifacts:
+    paths:
+      - clients/shells/desktop-tauri/target/msix/*.msix*
