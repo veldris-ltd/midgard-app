@@ -32,7 +32,7 @@ pub use client::*;
 pub use error::ClientError;
 pub use generated::KeyValue;
 pub use key_root::{KeyRoot, KeyRootError};
-pub use rows::{row_types, ConsoleRow, RowItem, SignatureStatus};
+pub use rows::{row_types, ConsoleRow, JsonRow, RowItem, SignatureStatus};
 
 /// The core version every shell links. `[AC-C-1]`
 #[uniffi::export]

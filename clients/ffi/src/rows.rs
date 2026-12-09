@@ -8,6 +8,10 @@ use midgard_client_core::marking::{MarkingLevel, RowMarking, Visible};
 use midgard_client_core::session::Session;
 use midgard_client_core::source::DataSource;
 
+use attest::json::Json;
+use midgard_client_core::consoles::decode::{DecodeError, FromJson};
+use midgard_client_core::demo::canon;
+
 use crate::client::{MarkingChip, MarkingLevelChip};
 use crate::ClientError;
 
@@ -51,6 +55,74 @@ pub struct ConsoleRow {
     pub signature: Option<SignatureStatus>,
     /// The row, typed; `None` when withheld.
     pub item: Option<RowItem>,
+}
+
+/// A row as a shell that renders the web consoles gets it (the Windows client): the
+/// JSON the row was decoded from, once the session has decoded it strictly as its
+/// read model, with the same marking chip and withholding as [`ConsoleRow`]. Not a
+/// UniFFI record: the Apple shells read typed rows. `[FR-C-1]` `[AC-C-13]` `[RF-CL-5]`
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsonRow {
+    /// Position in the collection.
+    pub position: u32,
+    /// `None` when withheld.
+    pub id: Option<String>,
+    /// The marking chip; a withheld row's names its level only.
+    pub marking: MarkingChip,
+    /// Above the session's clearance.
+    pub withheld: bool,
+    /// An audit row's signature status, as on [`ConsoleRow`].
+    pub signature: Option<SignatureStatus>,
+    /// The row's canonical JSON; `None` when withheld.
+    pub json: Option<String>,
+}
+
+/// Decodes as `T`, strictly, and keeps the JSON it decoded: a row reaches the webview
+/// only if it is a well-formed `T`.
+struct Checked<T> {
+    json: Json,
+    _t: std::marker::PhantomData<T>,
+}
+
+impl<T: FromJson> FromJson for Checked<T> {
+    fn from_json(v: &Json, path: &str) -> Result<Self, DecodeError> {
+        T::from_json(v, path)?;
+        Ok(Checked {
+            json: v.clone(),
+            _t: std::marker::PhantomData,
+        })
+    }
+}
+
+fn json_row(position: usize, audit: bool, v: Visible<Json>) -> JsonRow {
+    let position = u32::try_from(position).unwrap_or(u32::MAX);
+    match v {
+        Visible::Shown { id, marking, item } => JsonRow {
+            position,
+            id: Some(id),
+            marking: chip(&marking),
+            withheld: false,
+            signature: audit.then(|| {
+                let word = match item.get("pqSignature") {
+                    Some(Json::Str(w)) => w.as_str(),
+                    _ => "",
+                };
+                SignatureStatus::of(word)
+            }),
+            json: Some(canon::encode(&item)),
+        },
+        Visible::Withheld { level } => JsonRow {
+            position,
+            id: None,
+            marking: MarkingChip {
+                level: level_chip(level),
+                label: level.as_str().to_uppercase(),
+            },
+            withheld: true,
+            signature: None,
+            json: None,
+        },
+    }
 }
 
 pub(crate) fn level_chip(l: MarkingLevel) -> MarkingLevelChip {
@@ -190,6 +262,32 @@ macro_rules! row_items {
                     r
                 })
                 .collect())
+        }
+
+        /// The rows of `collection` as [`JsonRow`]s: decoded and clearance-filtered by
+        /// the session exactly as [`typed_rows`] does, each shown row given as the JSON
+        /// it was decoded from.
+        pub(crate) fn json_rows<K: Keystore + TrustRoot, S: DataSource>(
+            s: &mut Session<K, S>,
+            type_name: &str,
+            collection: &str,
+        ) -> Result<Vec<JsonRow>, ClientError> {
+            let rows: Vec<Visible<Json>> = match type_name {
+                $(
+                    stringify!($ty) => s
+                        .rows::<Checked<core::$module::$ty>>(collection)?
+                        .into_iter()
+                        .map(|v| v.map(|c| c.json))
+                        .collect(),
+                )*
+                other => {
+                    return Err(ClientError::Malformed {
+                        detail: format!("{collection}: no binding for row type {other:?}"),
+                    })
+                }
+            };
+            let audit = type_name == "AuditRecord";
+            Ok(rows.into_iter().enumerate().map(|(i, v)| json_row(i, audit, v)).collect())
         }
     };
 }

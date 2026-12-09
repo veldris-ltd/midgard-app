@@ -592,3 +592,49 @@ fn a_reset_during_the_prompt_wins() {
     assert!(c2.is_locked());
     drop(c);
 }
+
+/// The JSON rows a shell rendering the web consoles reads (the Windows client) are the
+/// typed rows, row for row: the same ids, markings, withholding and audit signature
+/// status, and each shown row's JSON is the row itself. [RF-CL-5] [AC-C-13] [FR-C-1]
+#[test]
+fn json_rows_are_the_typed_rows_as_json() {
+    let (c, _root, _keys) = signed_in("k.rao");
+    let mut withheld = 0;
+    for info in c.collections() {
+        let typed = c.collection_rows(info.name.clone()).unwrap();
+        let json = c.collection_json(info.name.clone()).unwrap();
+        assert_eq!(
+            typed.len(),
+            json.len(),
+            "{}: one JSON row per typed row",
+            info.name
+        );
+        for (t, j) in typed.iter().zip(&json) {
+            assert_eq!(t.position, j.position, "{}", info.name);
+            assert_eq!(t.id, j.id, "{}", info.name);
+            assert_eq!(t.marking, j.marking, "{}", info.name);
+            assert_eq!(t.withheld, j.withheld, "{}", info.name);
+            assert_eq!(t.signature, j.signature, "{}", info.name);
+            if j.withheld {
+                withheld += 1;
+                assert_eq!(
+                    j.json, None,
+                    "{}: a withheld row carries no JSON",
+                    info.name
+                );
+            } else {
+                let text = j.json.as_deref().expect("a shown row carries its JSON");
+                assert!(
+                    text.starts_with('{'),
+                    "{}: a row is a JSON object: {text}",
+                    info.name
+                );
+            }
+        }
+    }
+    assert!(withheld > 0, "the persona sees some rows only by level");
+    assert!(matches!(
+        c.collection_json("no.such".into()),
+        Err(ClientError::UnknownCollection { .. })
+    ));
+}
