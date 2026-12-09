@@ -167,6 +167,43 @@ else
 fi
 
 echo
+# ---- progress events (MG_EVENTS) and the host checks ---------------------------------
+# Each event is one JSON object per line, parsed back here; a title with quotes,
+# backslashes and a line break stays one valid string. A step run through run() writes
+# its start and its end. [RC-33]
+events="$work/events.jsonl"
+MG_EVENTS="$events" call event screen "number=2" 'title=SERVER "CHECK" \ one
+two' >/dev/null
+# LOG and INTERACTIVE_TERM after sourcing: the installer sets both when it loads.
+MG_EVENTS="$events" bash -c '. "$1"; LOG="$2"; INTERACTIVE_TERM=0
+    run "Writing the site" true; run "Failing on purpose" false' mg-install-test "$installer" "$work/install.log" \
+    >/dev/null 2>&1
+if command -v python3 >/dev/null 2>&1; then
+    if python3 - "$events" <<'PY'
+import json, sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+ev = [json.loads(l) for l in lines]
+assert ev[0]["event"] == "screen" and ev[0]["number"] == 2, ev[0]
+assert ev[0]["title"] == 'SERVER "CHECK" \\ one\ntwo', ev[0]["title"]
+names = [(e["event"], e.get("id")) for e in ev[1:]]
+assert names == [("step-start", "writing-the-site"), ("step-done", "writing-the-site"),
+                 ("step-start", "failing-on-purpose"), ("step-failed", "failing-on-purpose")], names
+assert ev[-1]["status"] == 1 and isinstance(ev[2]["seconds"], int)
+PY
+    then pass "progress events are one valid JSON object per line, for screens and for each step's start, end and failure"
+    else fail "progress events: $(cat "$events")"; fi
+    if python3 -I "$repo/deploy/installer/test_hostcheck.py" >"$work/hostcheck.out" 2>&1; then
+        pass "the host checks pass their own tests ($(grep -o 'Ran [0-9]* tests' "$work/hostcheck.out"))"
+    else
+        fail "the host checks' tests: $(tail -n 20 "$work/hostcheck.out")"
+    fi
+else
+    echo "skip  the progress-event and host-check cases: python3 is not installed"
+fi
+expect "without MG_EVENTS, no event is written" "" \
+    bash -c '. "$1"; unset MG_EVENTS; cd "$2" && event screen number=1 title=x && ls' mg-install-test "$installer" "$(mktemp -d)"
+
+echo
 if [ "$failures" -ne 0 ]; then
     echo "$failures test(s) failed."
     exit 1

@@ -1,0 +1,196 @@
+# Midgard server installer: design
+
+**Status:** proposed, 9 December 2026. Builds on the existing installer,
+`deploy/installer/mg-install` ([README](../../deploy/installer/README.md)). [RC-33]
+[NFR-SEC-1] [NFR-AVA-1]
+
+## Goal
+
+Install Midgard on a Linux server, clean and hardened, from a download that takes a
+minute to start:
+
+- one command from the repository starts it, and it installs the signed release, not a
+  build on the server;
+- a browser wizard in the Midgard design system walks through every option, and the same
+  steps run as a full-screen terminal UI and from an answers file;
+- it shows the host in detail, checks it for problems and signs of compromise, and
+  hardens it, each change shown before it is made, or only reports;
+- it finds an existing install and offers to check, repair or upgrade it;
+- every run is recorded, and its log and audit are readable in the wizard.
+
+## Owner decisions (9 Dec 2026)
+
+| Question | Decision |
+|---|---|
+| GUI | A browser wizard served on the server's loopback address, reached through an SSH tunnel with a one-time link; the same steps as a full-screen terminal UI and from an answers file, from one engine |
+| Source | The signed release by default: download, verify every signature with `mg-verify` against the release trust anchor, assemble images locally. Building from a source checkout stays an option |
+| Host | All of: OS updates and hardening; SSH and firewall; automatic updates and intrusion protection; kernel, audit and time; a report-only mode. Also: detect an existing install and offer upgrades; check the host's hardware and software for threats, compromise and problems; show detailed host information; show the audit and logs of installs |
+| Access | Loopback and an SSH tunnel by default, as today; publishing on a domain over HTTPS (Let's Encrypt or the owner's certificate) as an option |
+
+## What stays
+
+The existing installer is the base, not something replaced. Its sizing tiers, the four
+sector profiles and their guidance, the product, model, data and feed choices, the first
+users with a second factor, dual-control administrators, the egress firewall rule,
+loopback-only ports, Docker's key check, the install-folder checks, resumable steps, the
+self-check at the end, `status`, `backup`, `add-user` and `uninstall` all carry over, with
+their tests.
+
+## 1. One engine, three faces
+
+The install is a list of **steps**. Each step has an id, a title, what it will change
+(shown before anything runs), a check (is it already done?) and an action. A run is a
+plan of steps from the choices, then the actions, each emitting progress events as JSON
+lines. All three faces drive the same engine:
+
+- **Browser wizard.** `mg-install` starts a small local server, bound to `127.0.0.1` on a
+  random port, and prints a one-time link (a 256-bit token in the fragment) and the SSH
+  tunnel command. The server answers only that token, for this run, and stops when the
+  install ends or after 30 minutes idle. Its pages are a static app in the design system
+  (`ui/installer`, shipped in the release as `midgard-installer.ui.tar`), so they look
+  like the consoles. They read the plan and stream the progress.
+- **Terminal UI.** Full screen, keyboard-driven, the same screens as the wizard, for a
+  plain SSH session or a console with no browser.
+- **Answers file.** As today: `KEY=VALUE`, never executed, nothing changes without
+  `CONFIRM=yes`.
+
+The engine stays in Bash and Python 3.8+ (both already required), so nothing new is
+installed on the server to run it. The wizard's server uses Python's standard library
+only.
+
+## 2. Getting it
+
+`deploy/installer/get.sh` is the one command, and a release asset:
+
+```bash
+curl -fsSLO https://github.com/veldris-ltd/midgard-app/releases/download/<tag>/get.sh
+sudo bash get.sh
+```
+
+The trust chain: `get.sh` is fetched over HTTPS from the repository's releases. It holds
+the tag and the SHA-256 of that release's `mg-verify` for each architecture, written
+into it by the release pipeline. It downloads `mg-verify`, checks that hash, then uses
+`mg-verify` and the release trust anchor (`deploy/trust/release-trust.pub`, ML-DSA-87)
+to verify every other artefact before it is used: the installer, the service binaries,
+the console and installer UIs, and `images.lock`. Images are assembled from the verified
+binaries (`deploy/images/build.sh --verified`), so the server compiles nothing. Nothing
+unverified is run.
+
+**Architectures.** rc.4's release binaries are aarch64 only (the signing runner's). Most
+rented servers are x86_64, so the release pipeline must build, scan and sign both Linux
+architectures (phase I2). Until it does, an x86_64 server uses the source build, and the
+installer says why.
+
+The source build stays (`sudo deploy/installer/mg-install --from-source`), for
+development and for a checkout that is ahead of the latest release.
+
+## 3. The host
+
+### Information
+
+Shown first, and kept in the report: hardware (processor, cores, memory and whether it
+is ECC, disks with their size, health and RAID, GPU, TPM), firmware and Secure Boot,
+virtualisation, the OS and its support end date, kernel, time sync, network interfaces
+and listening ports, users who can use `sudo`, the SSH server's settings, the security
+modules (AppArmor or SELinux) and their mode, Docker's version and settings, and pending
+updates.
+
+### Checks
+
+Each check is **pass**, **warn** or **fail**, says why, and says what to do. They only
+read. Among them:
+
+- **Problems:** an unsupported or end-of-life OS, too little memory or disk, a failing
+  disk (SMART), memory errors (EDAC), a tainted kernel, clock drift, pending security
+  updates, Docker listening on a network port, ports Midgard needs already in use.
+- **Signs of compromise:** system packages whose files no longer match their checksums
+  (`debsums` or `rpm -Va`), set-user-ID programs no package owns, processes running from
+  deleted files or `/tmp`, unexpected listening services, unknown kernel modules, cron
+  entries and `authorized_keys` entries changed recently, repeated failed sign-ins, and
+  a sustained processor load from an unknown process. These are indicators, not proof:
+  the installer says so, and a failed indicator stops the install until the owner
+  confirms they have looked.
+- **Hardening baseline:** each hardening module below, checked without changing it.
+
+**Report only** runs the information and the checks, writes the report, and changes
+nothing: `sudo mg-install check --report`, or the first choice in the wizard.
+
+### Hardening
+
+Each module shows exactly what it will change (files and settings, before and after),
+can be switched off, and records what it changed so `mg-install harden --undo` puts it
+back:
+
+| Module | What it does |
+|---|---|
+| **OS updates** | applies pending updates (a reboot is offered, never forced) |
+| **SSH** | keys only, no root and no password sign-in, modern ciphers only. Applied only after the installer confirms the person running it has a working key, and with a safety net: the change reverts by itself unless confirmed from a **new** SSH session within five minutes |
+| **Firewall** | nftables, default-deny inbound, SSH allowed (and 443 if Midgard is published), with the same revert-unless-confirmed net. Docker's own rules are kept |
+| **Automatic updates** | security updates installed daily (`unattended-upgrades` or `dnf-automatic`), with an optional reboot window |
+| **Intrusion protection** | `sshguard` (or `fail2ban` where it is the distribution's choice) against password guessing |
+| **Kernel and network** | a sysctl baseline (CIS-style: no source routing or redirects, SYN cookies, restricted kernel pointers and `dmesg`, protected links) |
+| **Audit** | `auditd` rules for Midgard's folders and keys, Docker, sudo and SSH |
+| **Time** | `chrony`, checked to be in sync |
+
+## 4. An existing install
+
+The installer finds an install from its `install.env` (and Docker's `midgard` project if
+the file is gone), reads its version and choices, checks its health, and offers:
+
+- **Check and repair**, with the same choices (as today);
+- **Upgrade** to the release being installed: a backup first (required, verified), the
+  steps in [UPGRADING.md](../ops/UPGRADING.md) for the versions in between (the mesh
+  certificate reissue, token changes and so on), then the self-check; if the self-check
+  fails, it offers to restore the backup;
+- **Change the choices** (products, feeds, access);
+- **Remove**, keeping the data or not (as today).
+
+## 5. Publishing over HTTPS (optional)
+
+A domain name, then either a Let's Encrypt certificate (HTTP-01 on port 80, opened only
+while it is issued and renewed) or the owner's certificate and key. A reverse proxy on
+the host (nginx, with the console's security headers, HSTS and TLS 1.2+) serves the
+console and the gateway on 443; the firewall opens 443 only. The gateway's allowed
+origins gain the domain. Loopback stays as it is.
+
+## 6. Audit and logs
+
+Every run appends a record to `/opt/midgard/history/`: when, who (the `sudo` user), the
+choices, the plan, each step's result, and every host change the hardening made. Each
+record carries the SHA-256 of the one before, so a removed or altered record shows. The
+wizard shows the history, the current run's log, each service's log, and the result of
+verifying Midgard's signed audit ledgers. No record holds a secret.
+
+## 7. Phases
+
+| Phase | What | Done when |
+|---|---|---|
+| I1 | The step engine and its JSON events under today's installer; host information and checks; the report-only mode | `mg-install check --report` writes the full report on the supported distributions; today's install still passes its tests. *As built:* `deploy/installer/hostcheck.py` (standard library, every read through one `Host` object) gathers the details and runs 27 checks in the three groups; `mg-install check` shows the quick ones, `check --report [DIR]` all of them and writes the report (Markdown and JSON, mode 0600); the server screen runs them and a failed check needs `HOST_CHECKS_REVIEWED`; `run()` and `step()` write JSON events to `MG_EVENTS`. Tested by 24 unit tests on fake hosts and by the installer's test, and run on Ubuntu 24.04 (WSL, aarch64) as a user and as root, which found and fixed two false alarms (container image layers and merged `/usr` in the set-user-ID check). The other distributions are tested with the VM matrix (section 8) |
+| I2 | The release path: both Linux architectures built, scanned and signed by the release pipeline; `get.sh`; install from the verified release | A fresh x86_64 and aarch64 server installs a tagged release with nothing compiled |
+| I3 | The browser wizard (`ui/installer`, the local server, the one-time link) and the full-screen terminal UI | Both run every screen of today's installer and the report |
+| I4 | Host hardening modules, with the revert-unless-confirmed net and `harden --undo` | Each module applies and undoes on each supported distribution, and an SSH change that would lock the owner out reverts |
+| I5 | Existing installs: detection, upgrade with backup and restore, history and the log and audit views | rc.4 upgrades to the next release in place, and a failed upgrade restores |
+| I6 | Publishing over HTTPS | A domain serves the console with a valid certificate, and only 443 and SSH are open |
+
+Each phase is one or more PRs to `dev`, with the usual signed commits and checks.
+
+## 8. Testing
+
+Each phase runs on clean virtual machines of every supported distribution (Ubuntu 22.04
+and 24.04, Debian 12 and 13, Rocky Linux 9) on x86_64 and aarch64. GitHub's hosted
+runners cover Ubuntu on both; the others run in virtual machines started by the test. The
+hardening and its undo are tested there only, never on a developer's machine.
+
+## 9. Risks
+
+- **Locking the owner out.** SSH and firewall changes are the riskiest thing the
+  installer does. The key check, the five-minute revert and the new-session
+  confirmation are there for that; the report-only mode lets an owner see the changes
+  first.
+- **False alarms in the compromise checks.** They are indicators. Wording and the
+  "I have looked" confirmation keep them from being either ignored or alarming.
+- **The release's second architecture.** I2 depends on the release pipeline building
+  x86_64 on the signing runner (an aarch64 machine), by cross-compiling in the toolchain
+  image, with the same reproducibility checks.
+- **Distribution differences.** Package names, firewall and update tools differ: each
+  module names its commands per family (Debian, Red Hat) and is tested on each.
