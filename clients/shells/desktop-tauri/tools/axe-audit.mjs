@@ -99,6 +99,8 @@ const violations = new Map();
 const audited = [];
 async function audit(name) {
   await ev(`document.documentElement.style.fontSize = '200%'`);
+  // The page settles at that size (the consoles re-check their scrolling regions).
+  await sleep(1000);
   if (!(await ev('typeof axe !== "undefined"'))) await ev(axeSource + '\n;true');
   const r = await ev(`axe.run(document, { runOnly: { type: 'tag', values: ${JSON.stringify(AXE_TAGS)} } }).then(r => r.violations.map(v => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.slice(0, 5).map(n => n.target.join(' ')) })))`);
   audited.push({ page: name, violations: r });

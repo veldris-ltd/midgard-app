@@ -16,7 +16,8 @@ export function SectionLabel({ number, children, muted = false, style, ...rest }
       display: 'inline-flex', alignItems: 'baseline', gap: 8,
       fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)',
       letterSpacing: 'var(--ls-label)', textTransform: 'uppercase',
-      color: muted ? 'var(--text-faint)' : 'var(--accent)',
+      // The accent as text: lighter on ink, darker on paper, so it keeps AA contrast.
+      color: muted ? 'var(--text-faint)' : 'var(--accent-hover)',
       ...style,
     }} {...rest}>
       {number != null && <span>{String(number).padStart(2, '0')}&nbsp;//</span>}

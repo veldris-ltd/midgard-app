@@ -23,7 +23,8 @@ export function ClassificationBanner({
   const levels: Record<ClassificationLevel, { bg: string; fg: string; label: string }> = {
     confidential: { bg: 'var(--marking-confidential)', fg: '#fff', label: 'CONFIDENTIAL · RECIPIENT EYES ONLY' },
     restricted:   { bg: 'var(--marking-restricted)', fg: '#0a0b0d', label: 'RESTRICTED' },
-    internal:     { bg: 'var(--marking-internal)', fg: '#fff', label: 'INTERNAL' },
+    // Dark text, as on the other light markings: white on this blue is 3.3:1 (AA needs 4.5). [AC-C-11]
+    internal:     { bg: 'var(--marking-internal)', fg: '#0a0b0d', label: 'INTERNAL' },
     open:         { bg: 'var(--marking-open)', fg: '#0a0b0d', label: 'OPEN · UNCLASSIFIED' },
   };
   const l = levels[level] || levels.confidential;
