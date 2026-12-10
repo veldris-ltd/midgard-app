@@ -159,11 +159,17 @@ adopt /vol/forge-identity forge-worker /vol/forge-state/worker.ledger forge-work
 # certificate this release cannot read for the key it already holds, and writes the
 # trust anchor and the signed revocation list (mesh.crl) every service now needs. On
 # a service that is already current it changes nothing. [MG-SEC-02] [MG-SEC-03]
+#
+# issue <service> <roles> <out> <passphrase> [clearance]: the clearance band the
+# certificate grants, open when not given. The gateway holds a syncing workload to it
+# record by record, so the Forge worker, whose jobs mark what they sync internal, is
+# certified at internal; `upgrade` reissues a certificate granted less.
+# (AMN-CRY-046) [MG-SEC-04]
 issue() {
     local command=issue
     [ -f "$3/$1.keystore" ] && command=upgrade
     mg-admin mesh "$command" --state-dir "$CORE" --service "$1" --roles "$2" --out "$3" \
-        --identity-passphrase-file "$(pass "$4")"
+        --identity-passphrase-file "$(pass "$4")" ${5:+--clearance "$5"}
 }
 
 issue mimir-server inference-server /vol/mimir-identity mimir
@@ -175,7 +181,7 @@ issue heimdall-feed feed-gateway /vol/heimdall-identity heimdall
 issue feed-source-1 feed-source /vol/heimdall-clients heimdall-clients
 issue picture-analyst picture-reader /vol/heimdall-clients heimdall-clients
 issue http-gateway fabric-gateway /vol/gateway-identity core
-issue forge-worker forge-worker /vol/forge-identity forge
+issue forge-worker forge-worker /vol/forge-identity forge internal
 
 # place <source> <destination>
 place() {
