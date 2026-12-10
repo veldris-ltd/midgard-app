@@ -91,6 +91,8 @@ Services talk to each other over PQ-mTLS: a mutually authenticated handshake wit
   - [`crypto/pq-mtls/tests/security_attributes.rs::certificate_attributes_are_signed`](../../crypto/pq-mtls/tests/security_attributes.rs)
   - [`crypto/pq-mtls/tests/security_attributes.rs::a_v1_certificate_still_verifies_and_is_unconstrained`](../../crypto/pq-mtls/tests/security_attributes.rs)
   - [`tools/mg-admin/tests/mesh.rs::mesh_issue_binds_clearance_and_purposes_into_the_certificate`](../../tools/mg-admin/tests/mesh.rs)
+  - [`crypto/pq-mtls/tests/protocol_v3.rs::a_version_3_pair_never_settles_on_version_2`](../../crypto/pq-mtls/tests/protocol_v3.rs)
+  - [`crypto/pq-mtls/src/transcript.rs::the_transcript_determines_the_handshake`](../../crypto/pq-mtls/src/transcript.rs)
 - Service tests:
   - [`deploy/compose/smoke.sh:19`](../../deploy/compose/smoke.sh)
   - [`deploy/kind/smoke.sh:115`](../../deploy/kind/smoke.sh)
@@ -351,7 +353,7 @@ A principal logs in at the edge with a password, and a time-based one-time code 
 
 ### `plaintext-edge-guard` (operable)
 
-The gateway edge speaks plaintext HTTP and is kept off the network by default. It binds loopback only unless --allow-non-loopback is given with a state directory; development mode with its demo logins needs --dev and is loopback only with no override. The console refuses a plaintext gateway URL off loopback when it is built and when it starts, and its static server sends the same security headers on every location.
+The gateway edge speaks plaintext HTTP and is kept off the network by default. It binds loopback only unless --allow-non-loopback is given with a state directory; development mode with its demo logins needs --dev, is loopback only with no override, and exists only in builds with the dev-demo feature, which no release build has. The console refuses a plaintext gateway URL off loopback when it is built and when it starts, and its static server sends the same security headers on every location.
 
 **Limit.** TLS termination in front of the edge is a deployment responsibility. The code enforces it only by refusing non-loopback binds and URLs; style-src keeps unsafe-inline for the design system.
 
@@ -1022,7 +1024,7 @@ One shared client core in Rust: sealed local edits, clearance checks, and confli
   - [`clients/core/src/lib.rs:53`](../../clients/core/src/lib.rs)
   - [`clients/core/src/session.rs:1152:pub fn export_state`](../../clients/core/src/session.rs)
   - [`clients/core/src/device_audit.rs:135:pub struct DeviceAuditKey`](../../clients/core/src/device_audit.rs)
-  - [`tools/ci/no-test-backend.sh:51:demo-unpinned`](../../tools/ci/no-test-backend.sh)
+  - [`tools/ci/no-test-backend.sh:59:demo-unpinned`](../../tools/ci/no-test-backend.sh)
 - Tests:
   - [`clients/core/tests/one_core.rs::two_cores_converge_on_reconnect`](../../clients/core/tests/one_core.rs)
   - [`clients/core/tests/one_core.rs::the_core_is_generic_over_the_keystore`](../../clients/core/tests/one_core.rs)

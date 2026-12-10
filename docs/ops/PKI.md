@@ -251,9 +251,10 @@ authority so no single HSM/officer can sign alone:
   no single device holds a usable key. Maps onto the dual-control the platform already
   enforces (RT-31): a release/CA signature becomes a guarded action needing distinct
   approvers.
-- Status: **documented, optional.** The current implementation is single-HSM with
-  dual-control *ceremony*; threshold signing is a hardware/HSM-config upgrade behind the
-  same `MeshCa` / signer seam (no code change above it).
+- Status: **documented, optional, not built.** No HSM is wired today: custody is
+  software (see "Custody today is software" below), with a dual-control *ceremony*.
+  Threshold signing would be a hardware/HSM-config upgrade behind the same `MeshCa` /
+  signer seam once the HSM path exists. (AMN-CRY-042)
 
 ## Signing runner (release)
 
