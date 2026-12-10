@@ -15,7 +15,7 @@ States: **open**; **fixed** (the change named closes the acceptance criteria tha
 | AMN-FMV-003 | High | Yes | owner | Inherited from the certified module under Route B |
 | AMN-FMV-005 | High | Yes | fixed | `1b869ce7`: pair-wise consistency test on every ML-KEM, ML-DSA and SLH-DSA key pair, fault-injection tested |
 | AMN-FMV-006 | High | Yes | owner | Inherited from the certified module's DRBG under Route B |
-| AMN-FMV-008 | High | Yes | open | AES-GCM still takes the caller's IV; the internal-IV API change is next |
+| AMN-FMV-008 | High | Yes | fixed | `27853e05`: no encrypt call takes an IV; random IVs drawn inside the module with a use limit, or a counter that refuses rewind, skip and exhaustion. The laboratory must agree the IG C.H scenario |
 | AMN-FMV-011 | High | Yes | owner | Reduced to a security statement under Route B |
 | AMN-FMV-007 | Medium | Yes | owner | Inherited under Route B |
 | AMN-FMV-009 | Medium | No | external | Needs the laboratory's ruling on the hybrid combiner (FIPS_MODULE_ROUTE.md §3) |
@@ -45,11 +45,11 @@ States: **open**; **fixed** (the change named closes the acceptance criteria tha
 | AMN-CRY-010 | Medium | No | fixed | `878fcff8`: authenticated journal heads, mirrored off the server |
 | AMN-CRY-011 | Medium | No | partly | `237cd4f1`: signers sign inside custody; `expose_signing_key` removed. A PKCS#11 or TPM token needs a vendored library and hardware |
 | AMN-CRY-012 | Medium | No | fixed | `237cd4f1`: attestation against a pinned anchor with a nonce, fixed algorithm and domain label |
-| AMN-CRY-013 | Medium | No | partly | `237cd4f1`: keystore rewrap (`mg-model rewrap`, `mg-admin keystore rewrap`). Audit-key roll and data-root rotation in the data path remain |
+| AMN-CRY-013 | Medium | No | partly | `237cd4f1`, `7b0e132c`: keystore rewrap; the audit key rolls under a pin set; a data-sealing root rotates with old data readable. Re-sealing under the new root, and a mesh service's audit-key roll, remain |
 | AMN-CRY-014 | Medium | No | fixed | `1d6db921`: signed name, version and role checked before run; minimum version |
 | AMN-CRY-015 | Medium | No | fixed | `1d6db921`: anchor validity windows and revocation lines |
 | AMN-CRY-016 | Medium | No | owner | `76c7a4c5`: register agrees with the record. Moving the password database and rewrapping the model keystore are the owner's |
-| AMN-CRY-017 | Low | No | open |  |
+| AMN-CRY-017 | Low | No | fixed | `61040313`: revocation lists carry a signed next update and a stale one is refused; `mg-admin mesh refresh-crl`. Scheduling the refresh is the operator's |
 | AMN-CRY-018 | Low | No | fixed | `232ca684`: session and resumption secrets no longer public |
 | AMN-CRY-019 | Low | No | fixed | `5d0d90db`: Shamir sharing moved to its own crate |
 | AMN-CRY-020 | Low | No | fixed | `dd415082`: tokens carry audience and key id; separate token key |
@@ -62,16 +62,16 @@ States: **open**; **fixed** (the change named closes the acceptance criteria tha
 | AMN-CRY-027 | Low | No | fixed | `d6da353b`: assertions bound to the issuing gateway |
 | AMN-CRY-028 | Low | No | fixed | `247ed272`: bounded health listener |
 | AMN-CRY-029 | Low | No | fixed | `b0897ed4` |
-| AMN-CRY-030 | Low | No | partly | `878fcff8`: feed sequences and snapshots authenticated. Release floors, the Mimir revocation list and Forge refs remain |
-| AMN-CRY-031 | Low | No | open |  |
+| AMN-CRY-030 | Low | No | fixed | `878fcff8`, `c7909731`, `456a1b64`: floors, revocation state, refs and journals authenticated. A cell put back with its head is caught only by an off-server anchor |
+| AMN-CRY-031 | Low | No | fixed | `5615851c`: each signature carries its purpose |
 | AMN-CRY-032 | Low | No | fixed | `93747170`: recorded as an accepted residual with its reasoning |
 | AMN-CRY-033 | Low | No | fixed | `f78ba1ef` |
 | AMN-CRY-034 | Low | No | fixed | `2db1b00f` |
-| AMN-CRY-035 | Low | No | partly | `237cd4f1`: mesh identities take their own passphrase. The issuer and audit keystores still share one |
+| AMN-CRY-035 | Low | No | fixed | `237cd4f1`, `90d103fc`: separate passphrases for mesh identities and for the audit keystore |
 | AMN-CRY-036 | Low | No | fixed | `237cd4f1` |
 | AMN-CRY-037 | Low | No | fixed | `237cd4f1` |
 | AMN-CRY-038 | Low | No | fixed | `237cd4f1` |
-| AMN-CRY-039 | Low | No | partly | `dd415082`: a production ledger profile; deployments still start on the default |
+| AMN-CRY-039 | Low | No | partly | `dd415082`, `21e9a49e`: a production ledger profile, used by the compose deployment and mg-install. The Helm chart still starts on the default profile |
 | AMN-CRY-040 | Low | No | fixed | `dd415082` |
 | AMN-CRY-041 | Observation | No | owner | A high-assurance algorithm profile is an owner decision |
 | AMN-CRY-042 | Observation | No | owner | `cf2739e8`: documentation drift fixed; the rest recorded for the owner to confirm |
@@ -79,7 +79,7 @@ States: **open**; **fixed** (the change named closes the acceptance criteria tha
 | AMN-CRY-044 | Observation | No | fixed | `bbda6774`: demo logins and test hooks only in dev and test builds, checked in CI |
 | AMN-CRY-045 | Observation | No | fixed | `8e574976` |
 | AMN-CRY-046 | Observation | No | fixed | `776cf9c2`, `f35278ad`: every certificate held to its clearance |
-| AMN-CRY-047 | Observation | No | partly | `232ca684`: PQ-mTLS vectors; keystore-format vectors remain |
+| AMN-CRY-047 | Observation | No | fixed | `232ca684`, `e4baefe3`: PQ-mTLS and keystore vectors |
 | AMN-CRY-048 | Observation | No | open | Observation: client keystore in memory (RF-PER-5) |
 
 ## SOC 2 readiness
@@ -94,10 +94,10 @@ States: **open**; **fixed** (the change named closes the acceptance criteria tha
 | AMN-SOC-006 | Medium | No | fixed | `7ac0062f`, `625c0da9` |
 | AMN-SOC-007 | Medium | No | fixed | `2e2f38fe` |
 | AMN-SOC-008 | Medium | No | partly | `3dec613e`: register drafted; assurance reports to obtain |
-| AMN-SOC-009 | Medium | No | open | Erasure for each store |
+| AMN-SOC-009 | Medium | No | partly | `e19c0a7d`..`72834d3a`: per-record data keys and crypto-shred for the identity directory and object store, compaction, a recorded retention sweep. Forge datasets, subject export and the other stores remain |
 | AMN-SOC-010 | Medium | No | partly | `625c0da9`: plan updated; roles to assign and an exercise to hold |
 | AMN-SOC-011 | Low | No | partly | `71654506`: deputy procedure and review export. A second tag signer and retiring the shared key are the owner's |
-| AMN-SOC-012 | Low | No | open |  |
+| AMN-SOC-012 | Low | No | fixed | `13c5fc44`: each broker upstream names its destination CIDRs |
 | AMN-SOC-013 | Low | No | partly | `2a7ab70e`: policy; the toolchain digest and mirror remain |
 | AMN-SOC-014 | Low | No | fixed | `a0623a75` |
 | AMN-SOC-015 | Low | No | owner | Secret scanning, push protection and private vulnerability reporting are off; repository settings are the owner's |
