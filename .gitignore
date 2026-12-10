@@ -74,3 +74,6 @@ result-*
 /shell-audit/
 # GitLab dotenv report written by tools/ci/lib.sh.
 /ci.env
+
+# The compose edge terminator's locally minted certificate and key (AMN-CRY-003).
+/deploy/compose/edge-tls/

@@ -41,6 +41,10 @@ containers=$(tr -d '\r' < "$values" | grep -c '^  - name:')
 tools=$(( $(tr -d '\r' < "$values" | grep -c '^    seed: true') + $(tr -d '\r' < "$values" | grep -c '^    identity:') ))
 toolimage="$(tr -d '\r' < "$values" | sed -n '/^seedImage:/,/^[^ ]/{s/^  repository: //p}')@$(tr -d '\r' < "$values" | sed -n '/^seedImage:/,/^[^ ]/{s/^  digest: //p}')"
 nservices=$(echo $services | wc -w)
+# The gateway's TLS terminator, when enabled, is a third-party sidecar pinned by digest
+# in the values and pulled IfNotPresent. (AMN-CRY-003)
+sidecars=$(tr -d '\r' < "$values" | sed -n '/^edgeTls:/,/^[^ ]/{s/^  enabled: true$/1/p}')
+sidecars=${sidecars:-0}
 # The release builds an image for each one supply-chain/release-artefacts.txt names, and
 # set-digests refuses a lock naming an image the chart has no entry for: the two lists
 # must be the same, or a tagged release stops at its images step.
@@ -81,8 +85,8 @@ else
         test "$(count "^ *image: $toolimage\$" "$work/tag.yaml")" = "$tools"
     check "allowTag: every service image ($containers) is pulled Always" \
         test "$(count '^ *imagePullPolicy: Always$' "$work/tag.yaml")" = "$containers"
-    check "allowTag: only the pinned seedImage ($tools) is pulled IfNotPresent" \
-        test "$(count 'IfNotPresent' "$work/tag.yaml")" = "$tools"
+    check "allowTag: only the pinned seedImage ($tools) and pinned sidecars ($sidecars) are pulled IfNotPresent" \
+        test "$(count 'IfNotPresent' "$work/tag.yaml")" = "$((tools + sidecars))"
     check "allowTag: every pod is annotated unpinned" \
         test "$(count 'midgard.veldris.io/image-pinned: "false"' "$work/tag.yaml")" = 5
     check "the committed deploy/k8s/enclosure.yaml is the allowTag rendering" \
@@ -103,7 +107,7 @@ else
         test "$(grep -E '^ *image:' "$work/pinned.yaml" | grep -vc '@sha256:')" = 0
     check "pinned: no image line names the chart's tag" test "$(count '^ *image: .*:0\.1\.0-rc\.1' "$work/pinned.yaml")" = 0
     check "pinned: every image is pulled IfNotPresent" \
-        test "$(count '^ *imagePullPolicy: IfNotPresent$' "$work/pinned.yaml")" = "$((containers + tools))"
+        test "$(count '^ *imagePullPolicy: IfNotPresent$' "$work/pinned.yaml")" = "$((containers + tools + sidecars))"
     check "pinned: every pod is annotated pinned" \
         test "$(count 'midgard.veldris.io/image-pinned: "true"' "$work/pinned.yaml")" = 5
 

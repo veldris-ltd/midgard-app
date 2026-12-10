@@ -50,6 +50,7 @@ console-midgard-http:
 # containers (see deploy/compose/compose.yaml). Needs the acceptance toolchain image:
 # `docker build -t midgard-acceptance:1.82.0 deploy/acceptance`.
 compose-up:
+    bash deploy/installer/edge-tls-cert deploy/compose/edge-tls
     docker compose -f deploy/compose/compose.yaml up -d --build --wait
 
 compose-down:

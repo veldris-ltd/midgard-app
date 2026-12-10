@@ -5,9 +5,11 @@
 #   docker build -f deploy/installer/console.Dockerfile -t midgard/console:local .
 #
 # The build stage installs the console's JavaScript dependencies from the pinned lock
-# file (this needs the npm registry) and builds it against the gateway edge at
-# http://127.0.0.1:7710, the address it has on the operator's machine through an SSH
-# tunnel. GATEWAY_URL may name another edge only over https://: the console sends
+# file (this needs the npm registry) and builds it against the gateway's TLS terminator
+# at https://localhost:7443, the address it has on the operator's machine through an
+# SSH tunnel; mg-install serves the console through that terminator too, so the page
+# and the API share one TLS origin (AMN-CRY-003). GATEWAY_URL may name another edge only
+# over https://: the console sends
 # credentials and its bearer token there, and the build refuses a plaintext URL off
 # loopback, as the console itself does. [VLD-ANB-MIDGARD-0014] The runtime stage serves the built files as a non-root user, read-only,
 # and holds no secret: the console logs in to the gateway from the browser.
@@ -24,7 +26,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY sdk/ts sdk/ts
 COPY ui ui
 COPY products/midgard/ui products/midgard/ui
-ARG GATEWAY_URL=http://127.0.0.1:7710/api/v1
+ARG GATEWAY_URL=https://localhost:7443/api/v1
 RUN if ! printf '%s\n' "$GATEWAY_URL" | grep -Eq '^(https://|http://(127\.0\.0\.1|localhost|\[::1\])(:|/))'; then \
         echo "::fatal:: GATEWAY_URL=$GATEWAY_URL is a plaintext gateway URL off loopback; use https:// unless the edge is on loopback" >&2; \
         exit 1; \

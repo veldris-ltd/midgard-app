@@ -179,13 +179,21 @@ spec:
   policyTypes: [Ingress]
   ingress:
     - ports:
-        - { protocol: TCP, port: 7710 }
+        - { protocol: TCP, port: 7443 }
       from:
         - podSelector:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
                 values: ["console-edge"]
+    - ports:
+        - { protocol: TCP, port: 9443 }
+      from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: ["metrics-scraper"]
     - ports:
         - { protocol: TCP, port: 7711 }
       from:
@@ -352,6 +360,96 @@ data:
     # Populated by the key ceremony (RT-35) from deploy/trust/release-trust.pub
 ---
 # Source: midgard/templates/workload.yaml
+# The terminator's configuration, files/edge-tls.nginx.conf. (AMN-CRY-003)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: http-gateway-edge-tls
+  namespace: midgard-enclosure
+  labels:
+    app.kubernetes.io/name: http-gateway
+    app.kubernetes.io/part-of: midgard
+data:
+  default.conf: |
+    # The gateway's TLS terminator. (AMN-CRY-003) [NFR-SEC-1] [RC-24] [RC-37]
+    #
+    # It runs in the gateway's network namespace — a container sharing the gateway pod
+    # (Helm), or the gateway container's network (compose and mg-install) — and is the only
+    # way in: the gateway's plaintext edge listens on 127.0.0.1:7710, so a username,
+    # password, one-time code or bearer token crosses no unencrypted socket that leaves
+    # that namespace. TLS 1.3 only, with HSTS.
+    #
+    # 7443  the API (/api/), and the web console where one is installed (on 127.0.0.1:8080
+    #       in the same namespace). /metrics is not forwarded here.
+    # 9443  /metrics and /api/v1/ready only, for the in-enclosure scraper.
+    #
+    # The certificate and key are /etc/edge-tls/tls.crt and tls.key: minted by
+    # deploy/installer/edge-tls-cert (mg-install, compose, deploy/kind) or provisioned from
+    # key custody (the chart's <gateway>-edge-tls secret). The same file is the chart's
+    # ConfigMap and compose's mount, so the profiles cannot drift.
+    
+    ssl_protocols TLSv1.3;
+    ssl_certificate /etc/edge-tls/tls.crt;
+    ssl_certificate_key /etc/edge-tls/tls.key;
+    ssl_session_cache shared:edge_tls:1m;
+    ssl_session_tickets off;
+    server_tokens off;
+    
+    # The gateway refuses a body over 1 MiB itself; refuse it here first.
+    client_max_body_size 1m;
+    
+    # Hop-by-hop: one request per upstream connection, as the edge answers.
+    proxy_http_version 1.1;
+    proxy_set_header Connection close;
+    proxy_set_header Host $host;
+    # Replaced, never appended: the edge believes this header from this terminator only
+    # (--trusted-proxy 127.0.0.1), so a client cannot name another source for the login
+    # throttle. [VLD-ANB-MIDGARD-0005]
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 120s;
+    
+    server {
+        listen 7443 ssl;
+        server_name _;
+    
+        add_header Strict-Transport-Security "max-age=31536000" always;
+    
+        location = /metrics {
+            return 404;
+        }
+    
+        location /api/ {
+            proxy_pass http://127.0.0.1:7710;
+        }
+    
+        # The web console, when one shares the namespace. Without one this answers 502.
+        location / {
+            proxy_pass http://127.0.0.1:8080;
+        }
+    }
+    
+    server {
+        listen 9443 ssl;
+        server_name _;
+    
+        add_header Strict-Transport-Security "max-age=31536000" always;
+    
+        location = /metrics {
+            proxy_pass http://127.0.0.1:7710;
+        }
+    
+        location = /api/v1/ready {
+            proxy_pass http://127.0.0.1:7710;
+        }
+    
+        location / {
+            return 404;
+        }
+    }
+---
+# Source: midgard/templates/workload.yaml
 apiVersion: v1
 kind: Service
 metadata:
@@ -363,9 +461,12 @@ spec:
   selector:
     app.kubernetes.io/name: http-gateway
   ports:
-    - name: http
-      port: 7710
-      targetPort: 7710
+    - name: https
+      port: 7443
+      targetPort: 7443
+    - name: metrics
+      port: 9443
+      targetPort: 9443
     - name: mesh
       port: 7711
       targetPort: 7711
@@ -545,10 +646,8 @@ spec:
                 fieldRef: { fieldPath: status.podIP }
             - name: MIDGARD_KEYSTORE_PASSPHRASE_FILE
               value: /keystore-passphrase/passphrase
-          args: ["--state-dir","/state","--bind","0.0.0.0:7710","--allow-non-loopback","--mesh-bind","0.0.0.0:7711","--mesh-identity-dir","/identity"]
+          args: ["--state-dir","/state","--bind","127.0.0.1:7710","--trusted-proxy","127.0.0.1","--mesh-bind","0.0.0.0:7711","--mesh-identity-dir","/identity"]
           ports:
-            - name: http
-              containerPort: 7710
             - name: mesh
               containerPort: 7711
           securityContext:
@@ -564,12 +663,12 @@ spec:
               cpu: 100m
               memory: 64Mi
           readinessProbe:
-            httpGet: { path: /api/v1/health, port: 7710 }
+            httpGet: { path: /api/v1/health, port: 7443, scheme: HTTPS }
             initialDelaySeconds: 2
             periodSeconds: 5
             failureThreshold: 3
           livenessProbe:
-            httpGet: { path: /api/v1/health, port: 7710 }
+            httpGet: { path: /api/v1/health, port: 7443, scheme: HTTPS }
             initialDelaySeconds: 20
             periodSeconds: 10
             failureThreshold: 6
@@ -579,9 +678,45 @@ spec:
             - { name: identity, mountPath: /identity, readOnly: true }
             - { name: keystore-passphrase, mountPath: /keystore-passphrase, readOnly: true }
             - { name: trust, mountPath: /trust, readOnly: true }
+        # The gateway's TLS terminator, in its network namespace: TLS 1.3 with HSTS in,
+        # the plaintext edge on 127.0.0.1:7710 out. (AMN-CRY-003) [RC-24]
+        - name: edge-tls
+          image: nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: NGINX_ENTRYPOINT_QUIET_LOGS
+              value: "1"
+          ports:
+            - name: https
+              containerPort: 7443
+            - name: metrics
+              containerPort: 9443
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 64Mi
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: edge-tls-cache, mountPath: /var/cache/nginx }
+            - { name: edge-tls-config, mountPath: /etc/nginx/conf.d, readOnly: true }
+            - { name: edge-tls, mountPath: /etc/edge-tls, readOnly: true }
       volumes:
         - name: tmp
           emptyDir: {}
+        - name: edge-tls-cache
+          emptyDir: {}
+        - name: edge-tls-config
+          configMap: { name: http-gateway-edge-tls }
+        - name: edge-tls
+          csi: { driver: secrets-store.csi.k8s.io, readOnly: true, volumeAttributes: { secretProviderClass: http-gateway-edge-tls } }
         - name: identity
           csi: { driver: secrets-store.csi.k8s.io, readOnly: true, volumeAttributes: { secretProviderClass: http-gateway-identity } }
         - name: keystore-passphrase-source

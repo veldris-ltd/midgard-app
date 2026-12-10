@@ -87,7 +87,7 @@ What will happen, how long it takes, and the status note above.
 
 ### 2. Server check
 
-The measurements and a line for each check: architecture, distribution, sizing tier, free disk, Docker, ports 7710 and 5173, Plesk, a GEX131, a GPU, and internet access for the build. A red ✗ stops the install and says what to fix. If Docker is missing, the installer offers to install Docker Engine and the Compose plugin from Docker's own package repository (on Plesk servers it suggests Plesk's Docker extension first).
+The measurements and a line for each check: architecture, distribution, sizing tier, free disk, Docker, port 7443, Plesk, a GEX131, a GPU, and internet access for the build. A red ✗ stops the install and says what to fix. If Docker is missing, the installer offers to install Docker Engine and the Compose plugin from Docker's own package repository (on Plesk servers it suggests Plesk's Docker extension first).
 
 ### 3. What will you use it for?
 
@@ -206,17 +206,17 @@ The [Midgard sample datasets](../../samples/README.md) are real data recorded fr
 
 ## Opening Midgard from your computer
 
-Midgard listens only on the server's loopback address: the gateway on `127.0.0.1:7710` and the console on `127.0.0.1:5173`. Nothing is reachable from the internet. You reach both through an SSH tunnel, which encrypts the connection and needs no extra software on Windows 10 and 11, macOS or Linux.
+Midgard listens on one port, on the server's loopback address only: `127.0.0.1:7443`, TLS 1.3 with HSTS, served by the gateway's TLS terminator (`edge-tls`, nginx). The terminator shares the gateway container's network namespace and reaches the gateway's plaintext edge on that namespace's own loopback, so no password, one-time code or token crosses an unencrypted socket that leaves it (AMN-CRY-003). It serves the API under `/api/` and, when installed, the console at `/`, so the page and the API are one origin. Nothing is reachable from the internet. You reach it through an SSH tunnel, which needs no extra software on Windows 10 and 11, macOS or Linux.
+
+The installer mints the terminator's certificate under a CA of the server's own, in `<install folder>/site/edge-tls/` (`deploy/installer/edge-tls-cert`): `ca.crt` is the CA certificate, valid ten years; `tls.crt` names `localhost`, `127.0.0.1`, `::1` and the server's host name and is minted again when it is within 30 days of expiry. Copy `ca.crt` to your computer and trust it in your browser (or pass it to tools: `curl --cacert ca.crt`). `ca.key` signs nothing else; keep it owner-only, or move it offline and copy it back before a renewal.
 
 On your own computer, in a terminal (PowerShell on Windows), run this and leave it running:
 
 ```bash
-ssh -N -L 5173:127.0.0.1:5173 -L 7710:127.0.0.1:7710 you@your-server
+ssh -N -L 7443:127.0.0.1:7443 you@your-server
 ```
 
-Then open **http://localhost:5173** in your browser and sign in with the first user's name, password and authenticator code. The installer prints this command with your server's name filled in, and writes it into the install report.
-
-Both ports must be forwarded: the console runs in your browser and talks to the gateway at `127.0.0.1:7710`. The gateway accepts the console only from `http://localhost:5173` and `http://127.0.0.1:5173`.
+Then open **https://localhost:7443** in your browser and sign in with the first user's name, password and authenticator code. The installer prints this command with your server's name filled in, and writes it into the install report.
 
 ## After the install
 
@@ -338,7 +338,8 @@ So you know exactly what it did, and what to remove by hand if you ever need to:
 | Containers and networks | the `midgard` Compose project; networks `midgard_edge` (no masquerade, bridge `mg-edge0`) and `midgard_mesh` (internal) |
 | A firewall rule | two rules in Docker's `DOCKER-USER` chain (and ip6tables' if Docker manages one), tagged `midgard-edge-egress`, that stop anything on `midgard_edge` reaching outside the server; `sudo iptables -S DOCKER-USER` shows them |
 | A system service | `midgard-edge-egress.service` in `/etc/systemd/system`, enabled, which runs `/usr/local/sbin/midgard-edge-egress` to put the rules back after a reboot or a Docker restart |
-| Listening ports | `127.0.0.1:7710` (gateway) and `127.0.0.1:5173` (console) only |
+| Listening ports | `127.0.0.1:7443` (the TLS terminator: API and console) only |
+| A local CA | `<install folder>/site/edge-tls/` (the terminator's certificate, key and CA) |
 
 It changes no other firewall rule, no web server, no system service other than Docker and its own, and no user account. `sudo mg-install uninstall` removes the firewall rules and the service.
 
@@ -363,7 +364,7 @@ Not yet, and why it matters:
 - **Key custody is in software.** The enclosure's keys are sealed files in a Docker volume, not in an HSM. Protect the server, and its backups, accordingly.
 - **The model-signing key is a development key** kept on the same server, until the key ceremony commits `deploy/trust/model-signing.pub`. Its public half is kept in a volume of its own (`midgard-model-trust`), never beside the weights. In production the key stays in a separate staging enclave, and Mimir trusts only the committed anchor.
 - **Certificates do not expire.** To rotate a service's identity, remove its identity files from its volume and re-run the installer.
-- **The tunnel is the transport security for the console.** The gateway speaks plain HTTP on loopback; the SSH tunnel encrypts it between your computer and the server.
+- **The terminator's CA is the server's own.** Browsers warn until you trust `ca.crt`; the SSH tunnel still carries the connection, and inside the server only the terminator reaches the gateway's plaintext edge, on its container's loopback.
 
 ## Troubleshooting
 
@@ -372,7 +373,7 @@ Not yet, and why it matters:
 | A step fails | The screen shows the end of `/opt/midgard/install.log`. Fix the cause and run `sudo mg-install` again: it resumes. |
 | "Cannot reach Docker Hub or static.rust-lang.org" | The build needs them once. Check the server's outbound firewall and DNS, or any proxy. |
 | "Closing the gateway's network off" fails with "no DOCKER-USER chain" or "iptables is not installed" | Docker must run with its iptables firewall: install `iptables`, and remove `"iptables": false` or `"firewall-backend": "nftables"` from `/etc/docker/daemon.json`, then restart Docker and run the installer again. If `firewalld` is reloaded later, `sudo systemctl restart midgard-edge-egress` puts the rule back. |
-| "Port 7710 (or 5173) is already in use" | Another program holds it. Find it with `sudo ss -ltnp 'sport = :7710'`. |
+| "Port 7443 is already in use" | Another program holds it. Find it with `sudo ss -ltnp 'sport = :7443'`. |
 | Building the services fails with "No space left on device" | Free disk where Docker keeps images (`docker system df`, `docker builder prune`). |
 | Building the console fails | The npm registry is unreachable. Re-run and answer **no** to the web console; the gateway's API works without it. |
 | `mimir-server` never becomes ready with Granite | Usually memory: Granite needs about 4 GB more. Check `sudo mg-install logs mimir-llamacpp`, or reinstall with the reference engine. |
@@ -380,7 +381,8 @@ Not yet, and why it matters:
 | "These Forge jobs did not sync" | The step names each job and the reason, such as a value of the wrong type in a CSV file. Fix the file in `/opt/midgard/site/forge/` or the profile, and run the installer again. |
 | A feed replay refuses observations | The step prints the first refusals. A refusal usually means the feed has no identity: run the installer again, which issues any that are missing. |
 | "The picture could not be read back" | The picture outgrew the 1 MiB frame, usually because feeds were replayed by hand on top of the installer's. Choose fewer feed families, or start a fresh enclosure. |
-| The console loads but sign-in does nothing | Both ports must be forwarded, and the browser must use `http://localhost:5173` or `http://127.0.0.1:5173` exactly. |
+| The console loads but sign-in does nothing | The browser must use `https://localhost:7443` or `https://127.0.0.1:7443` exactly. |
+| The browser warns the connection is not private | Trust the server's CA, `<install folder>/site/edge-tls/ca.crt`, in the browser or the operating system. |
 | The authenticator code is refused | The server's and phone's clocks must agree within 30 seconds. Check the server with `timedatectl`. |
 | Signed out after an hour | Expected: a session lasts an hour, and survives restarts. Sign in again. |
 | Forget the first user's authenticator | Enrol a new user with `sudo mg-install add-user`. An enrolled user is never replaced. |

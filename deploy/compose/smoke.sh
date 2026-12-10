@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compose smoke test, on throwaway volumes under its own project name so it never
 # touches a running `midgard` project: build and start the enclosure, check the
-# edge answers, make a PQ-mTLS inference call as a certified consumer, restart
+# edge answers over TLS 1.3 only (AMN-CRY-003), make a PQ-mTLS inference call as a certified consumer, restart
 # mimir-server and check its audit ledger was recovered and continues. Tears
 # everything down, volumes included, on exit. [RC-33] [RC-09] [FR-MI-8]
 set -euo pipefail
@@ -10,11 +10,34 @@ cd "$(dirname "$0")"
 compose() { MIDGARD_EDGE_BRIDGE=mg-smoke0 docker compose -p midgard-smoke -f compose.yaml "$@"; }
 trap 'compose --profile probe --profile fleet --profile heimdall down -v --remove-orphans >/dev/null 2>&1 || true' EXIT
 
-compose up -d --build --wait gateway mimir-server bifrost-fleet heimdall-feed forge-worker
+# The terminator's certificate, minted on the host. (AMN-CRY-003)
+export MIDGARD_EDGE_TLS_DIR="$PWD/edge-tls"
+bash ../installer/edge-tls-cert "$MIDGARD_EDGE_TLS_DIR"
+compose up -d --build --wait gateway edge-tls mimir-server bifrost-fleet heimdall-feed forge-worker
 
-echo "--- the edge answers"
-curl -fsS http://127.0.0.1:7710/api/v1/health
-echo
+echo "--- the edge answers over TLS 1.3, with HSTS"
+edge=""
+for _ in $(seq 1 15); do
+    edge="$(curl -fsS -D - --tlsv1.3 --cacert "$MIDGARD_EDGE_TLS_DIR/ca.crt" \
+        https://127.0.0.1:7443/api/v1/health || true)"
+    [ -n "$edge" ] && break
+    sleep 1
+done
+echo "$edge"
+grep -qi '^strict-transport-security: max-age=' <<<"$edge"
+echo "--- TLS 1.2 is refused, /metrics is not forwarded, and the plaintext edge is not published"
+if curl -fsS --tls-max 1.2 --cacert "$MIDGARD_EDGE_TLS_DIR/ca.crt" \
+    https://127.0.0.1:7443/api/v1/health >/dev/null 2>&1; then
+    echo "the terminator accepted TLS 1.2" >&2
+    exit 1
+fi
+[ "$(curl -s -o /dev/null -w '%{http_code}' --cacert "$MIDGARD_EDGE_TLS_DIR/ca.crt" \
+    https://127.0.0.1:7443/metrics)" = 404 ]
+if curl -fsS --max-time 3 http://127.0.0.1:7710/api/v1/health >/dev/null 2>&1; then
+    echo "the plaintext edge answers on the host" >&2
+    exit 1
+fi
+echo "ok"
 
 echo "--- inference over PQ-mTLS, audited"
 first="$(compose run --rm probe)"
@@ -87,7 +110,7 @@ else
     # The control: the same probe, from the gateway's image and networks, reaches the
     # gateway itself over the mesh, so a failure below is the network's, not the probe's.
     compose run --rm --no-deps -T --entrypoint timeout gateway 10 \
-        bash -c 'exec 3<>/dev/tcp/gateway/7710'
+        bash -c 'exec 3<>/dev/tcp/gateway/7711'
     if compose run --rm --no-deps -T --entrypoint timeout gateway 10 \
         bash -c 'exec 3<>/dev/tcp/1.1.1.1/443'; then
         echo "the gateway opened a connection to 1.1.1.1:443" >&2

@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Mint the certificate the gateway's TLS terminator serves, once. (AMN-CRY-003)
+# [NFR-SEC-1] [RC-24]
+#
+#   edge-tls-cert DIR [NAME...]
+#
+# Writes into DIR, keeping what is already there and still valid for 30 days:
+#   ca.crt    a local CA, ECDSA P-256, valid ten years: give it to the browsers and
+#             tools that reach the edge (curl --cacert, the browser's trust store)
+#   ca.key    the CA's key, owner-only. It signs nothing but this terminator's
+#             certificate; move it offline once the certificate is minted
+#   tls.crt   the terminator's certificate, ECDSA P-256, valid 397 days, for
+#             localhost, 127.0.0.1, ::1, http-gateway and every NAME given
+#   tls.key   its key
+# The terminator speaks TLS 1.3 only (deploy/helm/midgard/files/edge-tls.nginx.conf),
+# in the gateway's network namespace, so the gateway's plaintext edge never leaves
+# loopback. A certificate for different names is minted again under the same CA.
+#
+# Run as root (mg-install does), the key is given to uid and gid 10001, the
+# terminator's user, mode 0400. Run as anyone else (a development checkout for
+# compose), the key is left readable to the terminator's user the only way a bind
+# mount allows, mode 0644, in a directory only its owner can list: a development key.
+#
+# Needs openssl.
+set -euo pipefail
+
+usage() { echo "usage: edge-tls-cert DIR [NAME...]" >&2; exit 2; }
+[ $# -ge 1 ] || usage
+dir="$1"
+shift
+command -v openssl >/dev/null 2>&1 || { echo "edge-tls-cert: openssl is missing" >&2; exit 1; }
+
+names=(localhost http-gateway "$@")
+ips=(127.0.0.1 ::1)
+san=""
+for n in "${names[@]}"; do
+    case "$n" in
+        *[!A-Za-z0-9.-]* | "" | -* | .*) echo "edge-tls-cert: '$n' is not a DNS name" >&2; exit 2 ;;
+    esac
+    san+="${san:+,}DNS:$n"
+done
+for ip in "${ips[@]}"; do san+=",IP:$ip"; done
+
+umask 077
+mkdir -p "$dir"
+chmod 0711 "$dir"
+
+# valid FILE: the certificate exists and is good for 30 more days.
+valid() { [ -s "$1" ] && openssl x509 -in "$1" -noout -checkend 2592000 >/dev/null 2>&1; }
+
+if ! valid "$dir/ca.crt" || [ ! -s "$dir/ca.key" ]; then
+    openssl ecparam -name prime256v1 -genkey -noout -out "$dir/ca.key.new"
+    openssl req -x509 -new -key "$dir/ca.key.new" -sha256 -days 3650 \
+        -subj "/CN=Midgard edge local CA" \
+        -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+        -addext "keyUsage=critical,keyCertSign,cRLSign" \
+        -out "$dir/ca.crt.new"
+    mv "$dir/ca.key.new" "$dir/ca.key"
+    mv "$dir/ca.crt.new" "$dir/ca.crt"
+    rm -f "$dir/tls.crt"
+fi
+
+# The certificate is minted again when it is close to expiry, was not issued by this
+# CA, or names something else.
+current_san() { openssl x509 -in "$dir/tls.crt" -noout -ext subjectAltName 2>/dev/null | tail -n +2 | tr -d ' \n'; }
+want_san="$(echo "$san" | sed -e 's/IP:::1/IPAddress:0:0:0:0:0:0:0:1/' -e 's/IP:/IPAddress:/g')"
+if ! valid "$dir/tls.crt" \
+    || ! openssl verify -CAfile "$dir/ca.crt" "$dir/tls.crt" >/dev/null 2>&1 \
+    || [ "$(current_san)" != "$want_san" ]; then
+    openssl ecparam -name prime256v1 -genkey -noout -out "$dir/tls.key.new"
+    openssl req -new -key "$dir/tls.key.new" -subj "/CN=${names[0]}" -out "$dir/tls.csr"
+    printf '%s\n' \
+        "basicConstraints=critical,CA:FALSE" \
+        "keyUsage=critical,digitalSignature" \
+        "extendedKeyUsage=serverAuth" \
+        "subjectAltName=$san" >"$dir/tls.ext"
+    openssl x509 -req -in "$dir/tls.csr" -CA "$dir/ca.crt" -CAkey "$dir/ca.key" \
+        -CAcreateserial -sha256 -days 397 -extfile "$dir/tls.ext" -out "$dir/tls.crt.new"
+    rm -f "$dir/tls.csr" "$dir/tls.ext" "$dir/ca.srl"
+    mv "$dir/tls.key.new" "$dir/tls.key"
+    mv "$dir/tls.crt.new" "$dir/tls.crt"
+fi
+
+chmod 0644 "$dir/ca.crt" "$dir/tls.crt"
+chmod 0600 "$dir/ca.key"
+if [ "$(id -u)" = 0 ]; then
+    chown 10001:10001 "$dir/tls.key" "$dir/tls.crt"
+    chmod 0400 "$dir/tls.key"
+    chmod 0755 "$dir"
+else
+    chmod 0644 "$dir/tls.key"
+fi
+echo "edge-tls-cert: $dir/tls.crt for ${names[*]} 127.0.0.1 ::1, issued by $dir/ca.crt"

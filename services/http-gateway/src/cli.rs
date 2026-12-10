@@ -23,8 +23,11 @@
 //!
 //! The edge speaks plaintext HTTP, so a state-directory gateway also listens on
 //! loopback only unless `--allow-non-loopback` says it sits behind PQ-mTLS or TLS 1.3
-//! termination, as a container does. Development mode has no such override.
-//! [RC-24] [VLD-ANB-MIDGARD-0032]
+//! termination. That override must name the terminator with `--trusted-proxy`, and
+//! then only the terminator is answered; it is logged and audited at start. The
+//! shipped profiles do not use it: their terminator shares the gateway's network
+//! namespace and reaches the edge on loopback. Development mode has no override.
+//! [RC-24] [VLD-ANB-MIDGARD-0032] (AMN-CRY-003)
 
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 
@@ -63,7 +66,9 @@ usage:
       development mode: seeded in-memory data and the published demo logins,
       on a loopback ADDR only (default 127.0.0.1:7710)
   --allow-non-loopback lets a state-directory gateway bind an address that is not
-      loopback; the plaintext edge must then sit behind PQ-mTLS or TLS 1.3 termination.
+      loopback; the plaintext edge must then sit behind PQ-mTLS or TLS 1.3 termination,
+      named with --trusted-proxy (required): a connection from any other peer is
+      refused, and the override is logged and recorded in the audit ledger at start.
       Development mode has no override.
 
   The keystores' custody roots are wrapped under a passphrase read from
@@ -249,6 +254,16 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
     };
     if serve.mesh_bind.is_some() != serve.mesh_identity_dir.is_some() {
         return Err("--mesh-bind and --mesh-identity-dir go together".into());
+    }
+    // Off loopback the plaintext edge must name what it trusts: the terminator(s) in
+    // front of it, the only peers it then answers. (AMN-CRY-003) [RC-24]
+    if serve.bind_policy == BindPolicy::AllowNonLoopback && serve.trusted_proxies.is_empty() {
+        return Err(
+            "--allow-non-loopback needs --trusted-proxy IP naming the TLS terminator in front \
+             of the edge: only that peer is answered. Better, run the terminator in the \
+             gateway's network namespace and keep the edge on loopback"
+                .into(),
+        );
     }
     // Refused here, before the state directory is opened or locked, as a usage error.
     check_bind(&serve.bind, serve.bind_policy)?;
