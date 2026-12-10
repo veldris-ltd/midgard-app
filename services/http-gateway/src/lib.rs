@@ -59,9 +59,9 @@ use http::{read_request_within, refuse_at_once, Incoming, Request, Response};
 #[cfg(any(test, feature = "test-hooks"))]
 use iam::Activation;
 use iam::{
-    verify_token_for, Activation, AuthError, Credentials, DenyList, Directory, DurableDirectory,
-    Enrollment, Idp, InMemoryDirectory, IssueError, MfaProof, PasswordHasher, PasswordUpgrade,
-    Pbkdf2Hasher, TokenClaims, TokenExpectations, UpgradingAuthenticator, UserRecord,
+    verify_token_for, AuthError, Credentials, DenyList, Directory, DurableDirectory, Enrollment,
+    Idp, InMemoryDirectory, IssueError, MfaProof, PasswordHasher, PasswordUpgrade, Pbkdf2Hasher,
+    TokenClaims, TokenExpectations, UpgradingAuthenticator, UserRecord,
 };
 use json::{parse, Json};
 use login_throttle::{Outcome, Refusal};

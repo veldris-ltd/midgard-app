@@ -2110,10 +2110,7 @@ fn a_token_for_another_audience_or_issuer_is_refused_at_the_edge() {
     .unwrap();
     let forge = |issuer: &str, audience: &str| {
         let root = keystore.signing_root().unwrap();
-        let sk = SigningKey::new(
-            keystore.alg,
-            SecretBytes::new(root.expose_signing_key().expose().to_vec()),
-        );
+        let sk = root.into_signing_key();
         let idp = iam::Idp::from_key(issuer, keystore.verifying_key.clone(), sk)
             .unwrap()
             .with_audience(audience);

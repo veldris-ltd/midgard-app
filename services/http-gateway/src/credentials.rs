@@ -52,10 +52,7 @@ fn keypair(path: &std::path::Path, wrap: &RootWrap) -> Result<(VerifyingKey, Sig
     let root = keystore
         .signing_root()
         .map_err(|e| format!("cannot unseal the token key: {e}"))?;
-    let signing_key = SigningKey::new(
-        keystore.alg,
-        SecretBytes::new(root.expose_signing_key().expose().to_vec()),
-    );
+    let signing_key = root.into_signing_key();
     Ok((keystore.verifying_key.clone(), signing_key))
 }
 
