@@ -101,6 +101,9 @@ fn provision(dir: &Path) -> StateDir {
         .unwrap();
     std::fs::write(state.policy(), render_policy(&policy()).unwrap()).unwrap();
     std::fs::write(state.ontology(), ONTOLOGY).unwrap();
+    // The gateway boots only on an approved policy and ontology. (AMN-CRY-021)
+    http_gateway::boot::approve_state_files(&state, &RootWrap::Passphrase(&test_passphrase()))
+        .unwrap();
     state
 }
 
@@ -159,6 +162,14 @@ fn issue(idp: &Idp, dir: &Path, service: &str, roles: &[&str]) {
     std::fs::write(dir.join("mesh.anchor"), encode_anchor(&idp.trust_anchor())).unwrap();
     let crl = idp.sign_crl(1, 0, Default::default()).unwrap();
     std::fs::write(dir.join("mesh.crl"), pq_mtls::encode_crl(&crl)).unwrap();
+    // What `mesh issue` also writes: the pinned audit key and the first-start marker.
+    // (AMN-CRY-009) [MG-SEC-05]
+    std::fs::write(
+        dir.join(format!("{service}.audit.pub")),
+        audit.export_verifying_key(),
+    )
+    .unwrap();
+    std::fs::write(dir.join(format!("{service}.ledger.first-start")), b"").unwrap();
 }
 
 fn worker(identities: &Path, service: &str, state: &Path, jobs: &Path, gateway: &str) -> Output {

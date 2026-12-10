@@ -712,7 +712,7 @@ impl SealedCell {
         // A crash between the file's rename and the head's leaves the file one
         // generation ahead; anything else must be exactly what the head commits to.
         let ahead = generation == head.count + 1 && !cell.sealer.accepts_legacy();
-        if !(generation == head.count && hash == head.hash) && !ahead {
+        if !(ahead || generation == head.count && hash == head.hash) {
             return Err(AuditError::JournalRolledBack(format!(
                 "{} is generation {generation}, its head commits to generation {}",
                 cell.path.display(),

@@ -152,7 +152,10 @@ mod tests {
             label: &[u8],
             msg: &[u8],
         ) -> Result<[u8; 32], audit_writer::AuditError> {
-            Ok(pqc_agility::hmac_sha256(b"test-origin-key", &[label, msg].concat()))
+            Ok(pqc_agility::hmac_sha256(
+                b"test-origin-key",
+                &[label, msg].concat(),
+            ))
         }
     }
 

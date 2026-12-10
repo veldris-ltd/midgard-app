@@ -408,7 +408,11 @@ fn boot(state: &StateDir) -> Result<http_gateway::boot::ServedEnclosure, String>
 }
 
 fn issuer(state: &StateDir) -> Keystore {
-    Keystore::read(&state.idp_keystore(), &RootWrap::Passphrase(&test_passphrase())).unwrap()
+    Keystore::read(
+        &state.idp_keystore(),
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .unwrap()
 }
 
 /// Re-seal each frame of the identity directory journal the way an earlier build did:
@@ -477,13 +481,18 @@ fn the_first_boot_reseals_an_earlier_builds_state_once() {
     let dir = scratch("upgrade");
     let state = provision(&dir);
     // An earlier build's ledger: checkpointed, no sealed-state record.
-    for p in [state.ledger(), audit_writer::checkpoint_path(&state.ledger())] {
+    for p in [
+        state.ledger(),
+        audit_writer::checkpoint_path(&state.ledger()),
+    ] {
         std::fs::remove_file(p).unwrap();
     }
     {
-        let audit =
-            Keystore::read(&state.audit_keystore(), &RootWrap::Passphrase(&test_passphrase()))
-                .unwrap();
+        let audit = Keystore::read(
+            &state.audit_keystore(),
+            &RootWrap::Passphrase(&test_passphrase()),
+        )
+        .unwrap();
         let sealer = KmsSealer::new(Kms::new(fips_provider(), audit.trust_root()));
         let ledger = audit_writer::FileLedger::create(
             state.ledger(),
@@ -513,7 +522,10 @@ fn the_first_boot_reseals_an_earlier_builds_state_once() {
     std::fs::remove_file(http_gateway::boot::approval_path(&state.policy())).unwrap();
 
     let served = boot(&state).expect("the first boot upgrades");
-    assert_eq!(served.principals, 2, "the directory's records survive the reseal");
+    assert_eq!(
+        served.principals, 2,
+        "the directory's records survive the reseal"
+    );
     drop(served);
     assert!(audit_writer::head_path(&state.directory()).exists());
 
@@ -544,19 +556,22 @@ fn an_unapproved_policy_refuses_to_boot_and_each_boot_records_the_digest() {
     let e = refused(&state, &pin(&state));
     assert!(e.contains("not the approved file"), "{e}");
 
-    let accepted = http_gateway::boot::approve_state_files(
-        &state,
+    let accepted =
+        http_gateway::boot::approve_state_files(&state, &RootWrap::Passphrase(&test_passphrase()))
+            .unwrap();
+    drop(boot(&state).expect("an approved policy boots"));
+
+    let audit = Keystore::read(
+        &state.audit_keystore(),
         &RootWrap::Passphrase(&test_passphrase()),
     )
     .unwrap();
-    drop(boot(&state).expect("an approved policy boots"));
-
-    let audit =
-        Keystore::read(&state.audit_keystore(), &RootWrap::Passphrase(&test_passphrase()))
-            .unwrap();
     let ledger = audit_writer::FileLedger::open(
         state.ledger(),
-        Box::new(KmsSealer::new(Kms::new(fips_provider(), audit.trust_root()))),
+        Box::new(KmsSealer::new(Kms::new(
+            fips_provider(),
+            audit.trust_root(),
+        ))),
         audit_writer::LedgerId(http_gateway::state_dir::LEDGER_ID.into()),
     )
     .unwrap();
