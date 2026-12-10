@@ -681,8 +681,9 @@ fn a_source_across_the_network_without_a_route_stops_the_worker() {
             "forge-worker-audit",
         )
         .unwrap();
-    // The override, then the failed run (the source's secret is not configured).
-    assert_eq!(ledger.entries().len(), 2, "{stdout}");
+    // The sealed-state record every new ledger starts with (AMN-CRY-001), the
+    // override, then the failed run (the source's secret is not configured).
+    assert_eq!(ledger.entries().len(), 3, "{stdout}");
 
     let _ = std::fs::remove_dir_all(&root);
 }
