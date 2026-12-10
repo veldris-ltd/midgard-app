@@ -38,9 +38,15 @@ CATALOGUE = {
          "feeds": ["energy"], "notes": []}],
     "components": [{"id": c, "title": c.title(), "description": "d"} for c in ("forge", "mimir", "bifrost", "heimdall")],
     "feed_families": [{"id": "energy", "present": 3, "total": 5}, {"id": "water", "present": 1, "total": 2}],
+    "hardening": [
+        {"id": "kernel", "title": "Kernel and network", "summary": "s", "risky": False, "undoable": True,
+         "status": "ready", "why": "", "changes": [{"what": "kernel.dmesg_restrict", "before": "0", "after": "1"}]},
+        {"id": "ssh", "title": "SSH", "summary": "s", "risky": True, "undoable": True,
+         "status": "blocked", "why": "alice has no key.", "changes": []}],
     "answer_keys": ["INSTALL_PYTHON", "FRESH", "SAMPLES_ZIP", "FEEDS", "INSTALL_DIR", "PROFILE", "COMPONENTS",
                     "MODEL", "MODEL_FILE", "CONSOLE", "OPERATOR", "OPERATOR_PASSWORD_FILE", "OPERATOR_TOTP",
-                    "ADMIN_1", "ADMIN_2", "INSTALL_DOCKER", "HOST_CHECKS_REVIEWED", "CONFIRM"],
+                    "ADMIN_1", "ADMIN_2", "INSTALL_DOCKER", "HOST_CHECKS_REVIEWED", "HARDEN",
+                    "HARDEN_REBOOT_TIME", "CONFIRM"],
 }
 
 FAKE = r"""#!/usr/bin/env bash
@@ -57,6 +63,7 @@ case "$1" in
             [ -n "$pw" ] && stat -c '%a' "$pw" && head -n1 "$pw"
             grep -c '^CONFIRM=yes$' "$answers"
             grep '^PROFILE=' "$answers"
+            grep '^HARDEN=' "$answers"
         } > "$FAKE_SEEN"
         ev() { printf '{"time":"t","event":"%s","id":"%s","title":"%s"%s}\n' "$1" "$2" "$3" "${4:-}" >> "$MG_EVENTS"; }
         ev step-start copy "Copying the source"
@@ -122,10 +129,19 @@ class Validate(Fixture):
             "different people": good_answers(ADMIN_2="a.jones"),
             "absolute": good_answers(SAMPLES_ZIP="samples.zip"),
             "yes or no": good_answers(CONSOLE="maybe"),
+            "hardening module": good_answers(HARDEN="kernel nope"),
+            "cannot be applied": good_answers(HARDEN="ssh"),
+            "time of day": good_answers(HARDEN="kernel", HARDEN_REBOOT_TIME="3am"),
         }
         for want, answers in cases.items():
             problems = engine.validate(CATALOGUE, answers, "a long password!")
             self.assertTrue(problems and any(want.lower() in p.lower() for p in problems), (want, problems))
+
+    def test_ready_hardening_is_on_by_default_and_valid(self):
+        d = engine.defaults(CATALOGUE, "legal")
+        self.assertEqual(d["HARDEN"], "kernel")
+        self.assertEqual(engine.validate(CATALOGUE, good_answers(HARDEN="kernel", HARDEN_REBOOT_TIME="03:30"),
+                                         "a long password!"), [])
 
     def test_a_short_password_is_refused(self):
         self.assertIn("12 characters", " ".join(engine.validate(CATALOGUE, good_answers(), "short")))
@@ -342,6 +358,8 @@ class Tui(Fixture):
             keys(nxt, nxt, nxt)                        # Products, AI and console, Data
             self.assertTrue(wait_for("THE FIRST USER"))
             keys("j.smith", tab, "a long password!", tab, "a long password!", tab, "a.jones", tab, "b.patel", nxt)
+            self.assertTrue(wait_for("cannot apply"), "the Hardening screen, with the blocked module")
+            keys(nxt)                                  # Hardening: Continue
             self.assertTrue(wait_for("Install folder"))
             keys(nxt)                                  # Review: Install
             self.assertTrue(wait_for("SET UP THE AUTHENTICATOR APP NOW"), "the key screen")
@@ -358,6 +376,7 @@ class Tui(Fixture):
         out = read(self.seen).split("\n")
         self.assertEqual(out[3], "a long password!")
         self.assertIn("PROFILE=legal", out)
+        self.assertIn("HARDEN=kernel", out, "the ready module, on by default, reaches the answers")
 
 
 class Pages(unittest.TestCase):

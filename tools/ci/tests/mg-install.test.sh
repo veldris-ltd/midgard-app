@@ -203,6 +203,13 @@ PY
     else
         fail "the wizard's tests: $(tail -n 30 "$work/wizard.out")"
     fi
+    # Hardening: every module's plan, apply and undo, and the SSH and firewall net, on a
+    # fake server in a folder. Nothing on this machine is changed. [RC-33] [NFR-SEC-1]
+    if python3 -I "$repo/deploy/installer/test_harden.py" >"$work/harden.out" 2>&1; then
+        pass "the hardening modules pass their own tests ($(grep -o 'Ran [0-9]* tests' "$work/harden.out"))"
+    else
+        fail "the hardening tests: $(tail -n 30 "$work/harden.out")"
+    fi
     # describe: what both faces read, as one JSON document, on this machine as it is.
     if MG_INSTALL_DIR="$work/no-install" bash "$installer" describe >"$work/describe.json" 2>"$work/describe.err" &&
         python3 -I - "$work/describe.json" <<'PY'

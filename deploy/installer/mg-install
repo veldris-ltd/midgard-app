@@ -267,7 +267,7 @@ valid_name() { [[ "$1" =~ ^[a-z][a-z0-9._-]{1,31}$ ]]; }
 
 # Answers files are read as KEY=VALUE lines, never executed.
 ANSWER_KEYS="INSTALL_PYTHON FRESH SAMPLES_ZIP FEEDS INSTALL_DIR PROFILE COMPONENTS MODEL MODEL_FILE CONSOLE OPERATOR
-  OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 INSTALL_DOCKER HOST_CHECKS_REVIEWED CONFIRM"
+  OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 INSTALL_DOCKER HOST_CHECKS_REVIEWED HARDEN HARDEN_REBOOT_TIME CONFIRM"
 read_answers() {
     local line key value
     [ -r "$1" ] || die "cannot read the answers file $1"
@@ -567,6 +567,13 @@ cmd_describe() {
     else
         printf ',"host":null'
     fi
+    # Each hardening module's plan: what it would change, before and after (harden.py,
+    # which only reads here). Root only: the plans read root's files.
+    local plans=""
+    if [ -n "$PYTHON_VERSION" ] && [ "$(id -u)" = 0 ]; then
+        plans="$(python3 -I "$HERE/harden.py" plan --json --install-dir "${MG_INSTALL_DIR:-$DEFAULT_DIR}" 2>/dev/null)" || plans=""
+    fi
+    printf ',"hardening":%s' "${plans:-null}"
     # An existing install, from its install.env (choices only, never a secret).
     local dir="${MG_INSTALL_DIR:-$DEFAULT_DIR}"
     printf ',"default_dir":%s' "$(js "$dir")"
@@ -2028,11 +2035,59 @@ install_now() {
     fi
     [ "$CONSOLE" = yes ] && run "Checking the web console is served" curl -fsS -o /dev/null http://127.0.0.1:5173/
     [ "$CONSOLE" = yes ] && run "Checking the web console sends its security headers" check_console_headers
+    harden_host
     ln -sf "$SRC/deploy/installer/mg-install" /usr/local/bin/mg-install
     STATUS=complete
     save_state
     write_report
     finish
+}
+
+# ---- hardening (harden.py) -------------------------------------------------------------
+# The modules the answers name (HARDEN), applied last, once Midgard runs and every check
+# has passed, from the installed copy in $SRC (the SSH and firewall revert runs it five
+# minutes later). A module that cannot be applied is reported and skipped; hardening
+# never fails an install that works. [RC-33] [NFR-SEC-1]
+harden_apply() {
+    # shellcheck disable=SC2086  # module ids are single words
+    python3 -I "$SRC/deploy/installer/harden.py" apply ${ANSWER[HARDEN]} --install-dir "$INSTALL_DIR" \
+        ${ANSWER[HARDEN_REBOOT_TIME]:+--reboot-time "${ANSWER[HARDEN_REBOOT_TIME]}"} || true
+}
+
+harden_host() {
+    [ -n "${ANSWER[HARDEN]:-}" ] || return 0
+    if ! python_ok; then
+        warn "Hardening needs Python 3.8 or later: skipped. Run sudo mg-install harden once it is installed."
+        return 0
+    fi
+    run "Hardening the host: ${ANSWER[HARDEN]}" harden_apply
+    local pending
+    pending="$(python3 -I "$SRC/deploy/installer/harden.py" status --json 2>/dev/null | python3 -I -c '
+import json, sys
+p = json.load(sys.stdin).get("pending")
+print(" ".join(p["modules"]) + "|" + p["until"] if p else "")' 2>/dev/null || true)"
+    if [ -n "$pending" ]; then
+        event harden-pending "modules=${pending%%|*}" "until=${pending#*|}"
+        echo
+        warn "The ${pending%%|*} change reverts by itself at ${pending#*|} unless you confirm it."
+        say "Open a NEW SSH session to this server now, and run there:  sudo mg-install harden --confirm"
+    fi
+}
+
+cmd_harden() {
+    need_root
+    python_ok || die "Hardening needs Python 3.8 or later."
+    local h=(python3 -I "$HERE/harden.py")
+    local dir="${MG_INSTALL_DIR:-$DEFAULT_DIR}"
+    case "${1:-}" in
+        "" | --plan | plan) exec "${h[@]}" plan "${@:2}" --install-dir "$dir" ;;
+        --apply | apply) [ -n "${2:-}" ] || die "Name the modules to apply, for example: mg-install harden --apply kernel audit"
+                         exec "${h[@]}" apply "${@:2}" --install-dir "$dir" ;;
+        --undo | undo) exec "${h[@]}" undo "${@:2}" ;;
+        --confirm | confirm) exec "${h[@]}" confirm ;;
+        --status | status) exec "${h[@]}" status ;;
+        *) die "mg-install harden [--plan | --apply MODULE... | --undo [MODULE...] | --confirm | --status]" ;;
+    esac
 }
 
 tunnel_command() {
@@ -2383,6 +2438,11 @@ mg-install $MG_INSTALL_VERSION: install and manage the Midgard Suite on one serv
   sudo mg-install backup [DIR]        archive every volume (default /var/backups/midgard)
   sudo mg-install handed-over         delete administrator passkeys once handed over
   sudo mg-install uninstall [--purge] remove the services; --purge also deletes all data
+  sudo mg-install harden [--plan]     what each hardening module would change; changes nothing
+  sudo mg-install harden --apply M... harden the host (ssh firewall auto-updates intrusion kernel
+                                      audit time updates), every change recorded
+  sudo mg-install harden --undo [M]   put back what hardening changed, newest first
+  sudo mg-install harden --confirm    keep an SSH or firewall change: run it from a NEW session
 
 The install folder is $DEFAULT_DIR; set MG_INSTALL_DIR to use another.
 EOF
@@ -2427,6 +2487,7 @@ main() {
         wizard) face wizard.py "${@:2}" ;;
         tui) face tui.py ;;
         describe) cmd_describe ;;
+        harden) cmd_harden "${@:2}" ;;
         --answers) [ -n "${2:-}" ] || die "--answers needs a file"; read_answers "$2"; wizard ;;
         --release)
             [ -n "${2:-}" ] || die "--release needs the folder get.sh verified the release into"
