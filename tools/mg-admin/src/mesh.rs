@@ -739,8 +739,8 @@ pub(crate) fn mesh_refresh_crl(o: &Options) -> Result<String, Failure> {
             "--out needs at least one service directory".into(),
         ));
     }
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     let _lock = StateLock::acquire(&state, "mg-admin mesh refresh-crl").map_err(Failure::Run)?;
     let idp = issuer(&state, &wrap)?;
     let crl = current_crl_refreshed(&state, &idp, true)?;
