@@ -80,6 +80,14 @@ fn issue(idp: &Idp, dir: &Path, service: &str, roles: &[&str]) {
             &mut OsRng,
         )
         .unwrap();
+    // What `mesh issue` also writes: the pinned audit key and the first-start marker.
+    // (AMN-CRY-009) [MG-SEC-05]
+    std::fs::write(
+        dir.join(format!("{service}.audit.pub")),
+        audit.export_verifying_key(),
+    )
+    .unwrap();
+    std::fs::write(dir.join(format!("{service}.ledger.first-start")), b"").unwrap();
     std::fs::write(dir.join(format!("{service}.cert")), encode_cert(&cert)).unwrap();
     std::fs::write(dir.join("mesh.anchor"), encode_anchor(&idp.trust_anchor())).unwrap();
     let crl = idp.sign_crl(1, 0, Default::default()).unwrap();
@@ -259,7 +267,7 @@ fn inference_is_served_over_pqmtls_audited_and_survives_a_restart() {
     std::fs::write(state.join("policy.json"), POLICY).unwrap();
 
     let server = start(&server_identity, &state);
-    assert_eq!(server.recovered, "0");
+    assert_eq!(server.recovered, "1");
     let (status, body) = get(&server.health, "/readyz");
     assert_eq!(status, 200, "{body}");
 
@@ -267,7 +275,7 @@ fn inference_is_served_over_pqmtls_audited_and_survives_a_restart() {
     assert!(served.status.success(), "{}", text(&served.stderr));
     let out = text(&served.stdout);
     assert!(out.contains("locality=InEnclosure"), "{out}");
-    assert!(out.contains("audit_seq=0"), "{out}");
+    assert!(out.contains("audit_seq=1"), "{out}");
 
     let unpermitted = probe(&consumers, "analyst-tool", &server.mesh);
     assert_eq!(
@@ -320,10 +328,10 @@ fn inference_is_served_over_pqmtls_audited_and_survives_a_restart() {
     // digests), the refused channels never reached it. [VLD-ANB-MIDGARD-0034]
     drop(server);
     let server = start(&server_identity, &state);
-    assert_eq!(server.recovered, "2");
+    assert_eq!(server.recovered, "3");
     let again = probe(&consumers, "forge-worker", &server.mesh);
     assert!(again.status.success(), "{}", text(&again.stderr));
-    assert!(text(&again.stdout).contains("audit_seq=2"));
+    assert!(text(&again.stdout).contains("audit_seq=3"));
 
     drop(server);
     let _ = std::fs::remove_dir_all(&root);
@@ -353,7 +361,7 @@ fn a_prompt_marked_above_the_model_accreditation_is_refused_and_audited() {
     // An unmarked prompt is within the accreditation: served (decision + completion).
     let served = probe(&consumers, "forge-worker", &server.mesh);
     assert!(served.status.success(), "{}", text(&served.stderr));
-    assert!(text(&served.stdout).contains("audit_seq=0"));
+    assert!(text(&served.stdout).contains("audit_seq=1"));
 
     // A prompt marked above it is refused by policy, on the decision entry after the
     // completion entry.
@@ -380,7 +388,7 @@ fn a_prompt_marked_above_the_model_accreditation_is_refused_and_audited() {
     // and one DENY entry for each refusal.
     drop(server);
     let server = start_with(&server_identity, &state, &["--model-marking", "SECRET"]);
-    assert_eq!(server.recovered, "4");
+    assert_eq!(server.recovered, "5");
 
     // An unknown level is refused at startup.
     drop(server);
@@ -988,7 +996,7 @@ fn a_revoked_model_stops_serving_within_the_interval() {
     // refused call's decision and its refusal, and the call after the resume and its
     // Infer:COMPLETE entry. [VLD-ANB-MIDGARD-0034]
     let server = fx.start();
-    assert_eq!(server.recovered, "6");
+    assert_eq!(server.recovered, "7");
     drop(server);
     let _ = std::fs::remove_dir_all(&fx.root);
 }

@@ -85,6 +85,14 @@ fn issue(idp: &Idp, dir: &Path, service: &str, roles: &[&str]) {
             &mut OsRng,
         )
         .unwrap();
+    // What `mesh issue` also writes: the pinned audit key and the first-start marker.
+    // (AMN-CRY-009) [MG-SEC-05]
+    std::fs::write(
+        dir.join(format!("{service}.audit.pub")),
+        audit.export_verifying_key(),
+    )
+    .unwrap();
+    std::fs::write(dir.join(format!("{service}.ledger.first-start")), b"").unwrap();
     std::fs::write(dir.join(format!("{service}.cert")), encode_cert(&cert)).unwrap();
     std::fs::write(dir.join("mesh.anchor"), encode_anchor(&idp.trust_anchor())).unwrap();
     let crl = idp.sign_crl(1, 0, Default::default()).unwrap();
@@ -229,7 +237,7 @@ fn agents_check_in_operators_read_the_fleet_and_it_survives_a_restart() {
     std::fs::write(state.join("channels.json"), CHANNELS).unwrap();
 
     let server = start(&server_identity, &state);
-    assert_eq!(server.recovered, "0");
+    assert_eq!(server.recovered, "1");
     assert_eq!(get(&server.health, "/readyz").0, 200);
 
     let a = agent(
@@ -240,7 +248,7 @@ fn agents_check_in_operators_read_the_fleet_and_it_survives_a_restart() {
     );
     assert!(a.status.success(), "{}", text(&a.stderr));
     assert!(
-        text(&a.stdout).contains("recorded at audit sequence 0"),
+        text(&a.stdout).contains("recorded at audit sequence 1"),
         "{}",
         text(&a.stdout)
     );
@@ -330,7 +338,7 @@ fn agents_check_in_operators_read_the_fleet_and_it_survives_a_restart() {
     // agent's read, the operator's check-in and the operator's read.
     drop(server);
     let server = start(&server_identity, &state);
-    assert_eq!(server.recovered, "9");
+    assert_eq!(server.recovered, "10");
     assert_eq!(server.installations, "2");
     let fleet = fleet_status(&clients, &server.mesh);
     assert_eq!(
@@ -346,7 +354,7 @@ fn agents_check_in_operators_read_the_fleet_and_it_survives_a_restart() {
         &["--channel", "stable", "--version", "1.5.0"],
     );
     assert!(upgraded.status.success(), "{}", text(&upgraded.stderr));
-    assert!(text(&upgraded.stdout).contains("recorded at audit sequence 10"));
+    assert!(text(&upgraded.stdout).contains("recorded at audit sequence 11"));
     let fleet = fleet_status(&clients, &server.mesh);
     assert_eq!(fleet.get("converged"), Some(&Json::Bool(true)));
 

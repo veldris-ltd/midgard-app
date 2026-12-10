@@ -484,6 +484,14 @@ fn issue(idp: &Idp, dir: &Path, service: &str, roles: &[&str]) {
             &mut OsRng,
         )
         .unwrap();
+    // What `mesh issue` also writes: the pinned audit key and the first-start marker.
+    // (AMN-CRY-009) [MG-SEC-05]
+    std::fs::write(
+        dir.join(format!("{service}.audit.pub")),
+        audit.export_verifying_key(),
+    )
+    .unwrap();
+    std::fs::write(dir.join(format!("{service}.ledger.first-start")), b"").unwrap();
     std::fs::write(dir.join(format!("{service}.cert")), encode_cert(&cert)).unwrap();
     std::fs::write(dir.join("mesh.anchor"), encode_anchor(&idp.trust_anchor())).unwrap();
     let crl = idp.sign_crl(1, 0, Default::default()).unwrap();
