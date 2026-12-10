@@ -57,10 +57,18 @@ impl TotpSecret {
         &self.secret
     }
 
-    /// The `otpauth://totp/...` provisioning URI for an authenticator app.
+    /// The `otpauth://totp/...` provisioning URI for an authenticator app. The label
+    /// and the issuer parameter are percent-encoded (RFC 3986 unreserved characters
+    /// pass through), so an account or issuer holding `?`, `&`, `#`, `:` or `/` cannot
+    /// change what the URI says. (AMN-CRY-045) The URI declares `algorithm=SHA256`,
+    /// which is what the codes are computed with: an authenticator app that ignores
+    /// the parameter and computes SHA-1 produces codes that are refused, which is why
+    /// activation asks for a first code before it completes. [RC-29]
     pub fn provisioning_uri(&self, issuer: &str, account: &str) -> String {
+        let issuer = percent_encode(issuer);
         format!(
-            "otpauth://totp/{issuer}:{account}?secret={}&issuer={issuer}&algorithm=SHA256&digits={DIGITS}&period={TIME_STEP}",
+            "otpauth://totp/{issuer}:{}?secret={}&issuer={issuer}&algorithm=SHA256&digits={DIGITS}&period={TIME_STEP}",
+            percent_encode(account),
             b32(&self.secret)
         )
     }
@@ -104,6 +112,30 @@ impl TotpSecret {
         }
         (found == 1).then_some(matched)
     }
+}
+
+/// Percent-encode every byte of `s` outside RFC 3986's unreserved set.
+/// (AMN-CRY-045)
+fn percent_encode(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            o.push(char::from(b));
+        } else {
+            o.push_str(&format!("%{b:02X}"));
+        }
+    }
+    o
+}
+
+/// Whether `subject` may name a principal: 1 to 64 characters, each an ASCII letter,
+/// digit, `.`, `_`, `-` or `@`, so it reads the same in a token, an audit row and a
+/// provisioning URI. (AMN-CRY-045) [RC-29]
+pub fn valid_subject(subject: &str) -> bool {
+    (1..=64).contains(&subject.len())
+        && subject
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'@'))
 }
 
 /// HOTP (RFC 4226) over HMAC-SHA256 with dynamic truncation → `DIGITS` digits.

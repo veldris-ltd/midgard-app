@@ -19,20 +19,39 @@
 //! activation, without the directory lock, so that work never holds up logins or
 //! enrolments; the lock is taken again to commit, and only while the same activation
 //! is still pending and unexpired. [NFR-SEC-1]
+//!
+//! ## Two steps: the factor, then its confirmation (AMN-CRY-045)
+//! A request with no `totp` field, and a valid code and acceptable password, is
+//! answered `202` with the TOTP provisioning URI and changes nothing. The principal
+//! adds it to their authenticator and sends the same request again with `totp`, a code
+//! from it: only if that code verifies is the password stored, the activation code
+//! spent and the code's step recorded. So an activation never completes with a second
+//! factor its owner's authenticator cannot produce (one that computes SHA-1 whatever
+//! the URI says, for example).
+//!
+//! ## Uniform work (AMN-CRY-023)
+//! Every request that reaches the check costs exactly one key derivation for the code:
+//! the code's verification when an unexpired activation is pending, and the same work
+//! spent on nothing otherwise, so an unknown name, an expired activation and a wrong
+//! code take the same time. Only a request that completes also hashes the password.
+//!
+//! ## The password (AMN-CRY-026)
+//! The password must pass [`iam::check_new_password`]: length, not one repeated
+//! character, not the name, and not on the deny list of known-compromised passwords.
 
 use std::net::SocketAddr;
 
 use fabric::{LedgerStore, ObjectStore};
-use iam::{Directory, PasswordHasher};
+use iam::{Activation, Directory, PasswordHasher};
 
 use crate::http::{Request, Response};
 use crate::json::{parse, Json};
-use crate::login_throttle::{Outcome, Refusal, MAX_PASSWORD_BYTES, MAX_USERNAME_BYTES};
+use crate::login_throttle::{
+    Outcome, Refusal, MAX_PASSWORD_BYTES, MAX_TOTP_CHARS, MAX_USERNAME_BYTES,
+};
 use crate::strict_json::{object, only_keys, text};
 use crate::{error_json, source_refused, Attempt, SecuredGateway};
 
-/// The shortest password a principal may choose at activation, in characters.
-pub const MIN_PASSWORD_CHARS: usize = 12;
 /// The issuer named in the TOTP provisioning URI, as `mg-admin` names it.
 const TOTP_ISSUER: &str = "Midgard";
 /// The longest activation code accepted, in bytes: twice the 32 hex characters an
@@ -53,15 +72,20 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 only_keys(
                     object(&body, at)?,
                     at,
-                    &["username", "activationCode", "password"],
+                    &["username", "activationCode", "password", "totp"],
                 )?;
+                let totp = match body.get("totp") {
+                    None => None,
+                    Some(_) => Some(text(&body, at, "totp")?.to_string()),
+                };
                 Ok((
                     text(&body, at, "username")?.to_string(),
                     text(&body, at, "activationCode")?.to_string(),
                     text(&body, at, "password")?.to_string(),
+                    totp,
                 ))
             });
-        let (username, code, password) = match fields {
+        let (username, code, password, totp) = match fields {
             Ok(fields) => fields,
             Err(e) => return Response::json(400, error_json(&e).encode()),
         };
@@ -71,6 +95,9 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             || username.chars().any(char::is_control)
             || code.len() > MAX_ACTIVATION_CODE_BYTES
             || password.len() > MAX_PASSWORD_BYTES
+            || totp
+                .as_ref()
+                .is_some_and(|t| t.chars().count() > MAX_TOTP_CHARS)
         {
             return Response::json(
                 400,
@@ -82,15 +109,11 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         if self.over_source_allowance(req, peer).is_some() {
             return source_refused();
         }
-        // A password too short to keep is refused before any work is spent on it.
-        if password.chars().count() < MIN_PASSWORD_CHARS {
-            return Response::json(
-                400,
-                error_json(&format!(
-                    "the password must be at least {MIN_PASSWORD_CHARS} characters"
-                ))
-                .encode(),
-            );
+        // A password that may not be kept is refused before any work is spent on it:
+        // too short, or on the deny list. It depends on nothing enrolled, so the
+        // refusal says nothing about the name. (AMN-CRY-026)
+        if let Err(why) = self.acceptable_password(&password, &username) {
+            return Response::json(400, error_json(&why).encode());
         }
 
         let throttled = |seconds: u64| {
@@ -145,27 +168,66 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 let activation = entry.credentials.activation.clone()?;
                 Some((entry.credentials.clone(), activation))
             });
-        let checked = match pending {
-            Some((credentials, activation))
-                if now < activation.expires_at
-                    && self.hasher.verify(code.as_bytes(), &activation.code_hash) =>
-            {
+        // Exactly one key derivation for the code, whatever the case. (AMN-CRY-023)
+        let code_ok = check_code(
+            &self.hasher,
+            pending.as_ref().map(|(_, activation)| activation),
+            &code,
+            now,
+        );
+        // The first code from the principal's authenticator, if they sent one: it
+        // confirms the factor before the activation completes. (AMN-CRY-045)
+        let confirmed = match (&pending, code_ok, &totp) {
+            (Some((credentials, _)), true, Some(first)) => credentials
+                .totp
+                .as_ref()
+                .and_then(|secret| secret.verify_step(first, now, credentials.totp_last_step))
+                .map(Some)
+                .ok_or(()),
+            _ => Ok(None),
+        };
+        let checked = match (pending, code_ok, totp.is_some(), confirmed) {
+            (Some((credentials, activation)), true, true, Ok(Some(step))) => {
                 let mut credentials = credentials;
                 credentials.password_hash = self.hasher.hash(password.as_bytes());
                 credentials.activation = None; // single use
-                Some((credentials, activation.code_hash))
+                credentials.totp_last_step = Some(step);
+                Step::Complete(credentials, activation.code_hash)
             }
-            _ => {
-                // An unknown name, no pending activation, an expired or wrong code:
-                // the same work and the same answer for each.
-                self.hasher.spend_verification(code.as_bytes());
-                None
-            }
+            (Some((credentials, _)), true, false, _) => Step::Provision(
+                credentials
+                    .totp
+                    .as_ref()
+                    .map(|secret| secret.provisioning_uri(TOTP_ISSUER, &username)),
+            ),
+            _ => Step::Refused,
         };
         self.between_check_and_commit();
         let outcome = match checked {
-            None => Err(None),
-            Some((credentials, code_hash)) => {
+            Step::Refused => Err(None),
+            Step::Provision(uri) => {
+                attempt.finish_attempt(Outcome::Error);
+                let mut reply = vec![
+                    ("state", Json::s("confirm the second factor")),
+                    (
+                        "next",
+                        Json::s(
+                            "add the otpauth URI to your authenticator, then send this request \
+                             again with \"totp\": a code from it",
+                        ),
+                    ),
+                ];
+                if let Some(uri) = &uri {
+                    reply.push(("otpauth", Json::s(uri)));
+                }
+                return self.record_login(
+                    &username,
+                    "ACTIVATE second factor provisioned",
+                    Response::json(202, Json::obj(reply).encode()),
+                    now,
+                );
+            }
+            Step::Complete(credentials, code_hash) => {
                 let mut directory = self
                     .directory
                     .lock()
@@ -179,12 +241,8 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                         activation.code_hash == code_hash && now < activation.expires_at
                     });
                 if still_pending {
-                    let uri = credentials
-                        .totp
-                        .as_ref()
-                        .map(|totp| totp.provisioning_uri(TOTP_ISSUER, &username));
                     match directory.update_credentials(&username, credentials) {
-                        Ok(true) => Ok(uri),
+                        Ok(true) => Ok(()),
                         Ok(false) => Err(None),
                         Err(e) => Err(Some(e)),
                     }
@@ -195,15 +253,18 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         };
 
         let (event, response) = match outcome {
-            Ok(uri) => {
+            Ok(()) => {
                 attempt.finish_attempt(Outcome::Success);
-                let mut reply = vec![("activated", Json::s(&username))];
-                if let Some(uri) = &uri {
-                    reply.push(("otpauth", Json::s(uri)));
-                }
                 (
                     "ACTIVATE succeeded",
-                    Response::json(200, Json::obj(reply).encode()),
+                    Response::json(
+                        200,
+                        Json::obj(vec![
+                            ("activated", Json::s(&username)),
+                            ("secondFactor", Json::s("totp confirmed")),
+                        ])
+                        .encode(),
+                    ),
                 )
             }
             Err(Some(e)) => {
@@ -225,5 +286,94 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             },
         };
         self.record_login(&username, event, response, now)
+    }
+}
+
+/// Where an activation request got to.
+enum Step {
+    /// Refused: unknown name, no or expired activation, wrong code, or a first code
+    /// that does not verify.
+    Refused,
+    /// The code verified and no first code was sent: the provisioning URI, nothing
+    /// changed. (AMN-CRY-045)
+    Provision(Option<String>),
+    /// The code and the first code verified: the credentials to commit and the hash of
+    /// the activation code checked.
+    Complete(iam::Credentials, String),
+}
+
+/// Whether `code` activates `pending` at `now`, at the cost of exactly one key
+/// derivation whatever the answer: the verification when an unexpired activation is
+/// pending, the same work spent on nothing otherwise. (AMN-CRY-023) [NFR-SEC-1]
+fn check_code(
+    hasher: &dyn PasswordHasher,
+    pending: Option<&Activation>,
+    code: &str,
+    now: u64,
+) -> bool {
+    match pending {
+        Some(activation) if now < activation.expires_at => {
+            hasher.verify(code.as_bytes(), &activation.code_hash)
+        }
+        _ => {
+            hasher.spend_verification(code.as_bytes());
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// A hasher that counts its key derivations. Its "hash" is the password itself.
+    #[derive(Default)]
+    struct Counting {
+        kdfs: Cell<u32>,
+    }
+
+    impl PasswordHasher for Counting {
+        fn hash(&self, password: &[u8]) -> String {
+            self.kdfs.set(self.kdfs.get() + 1);
+            String::from_utf8_lossy(password).into_owned()
+        }
+        fn verify(&self, password: &[u8], encoded: &str) -> bool {
+            self.kdfs.set(self.kdfs.get() + 1);
+            password == encoded.as_bytes()
+        }
+        fn spend_verification(&self, _password: &[u8]) {
+            self.kdfs.set(self.kdfs.get() + 1);
+        }
+    }
+
+    /// (AMN-CRY-023) [NFR-SEC-1] An unknown name, an expired activation, a wrong code
+    /// and the right code each cost exactly one key derivation.
+    #[test]
+    fn every_activation_check_costs_one_key_derivation() {
+        let live = Activation {
+            code_hash: "right".into(),
+            expires_at: 2_000,
+            totp_confirmed: false,
+        };
+        let expired = Activation {
+            expires_at: 500,
+            ..live.clone()
+        };
+        let cases: [(&str, Option<&Activation>, &str, bool); 4] = [
+            ("unknown name", None, "right", false),
+            ("expired", Some(&expired), "right", false),
+            ("wrong code", Some(&live), "wrong", false),
+            ("right code", Some(&live), "right", true),
+        ];
+        for (label, pending, code, expected) in cases {
+            let hasher = Counting::default();
+            assert_eq!(
+                check_code(&hasher, pending, code, 1_000),
+                expected,
+                "{label}"
+            );
+            assert_eq!(hasher.kdfs.get(), 1, "{label}");
+        }
     }
 }
