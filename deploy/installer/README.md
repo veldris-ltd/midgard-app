@@ -9,6 +9,16 @@ sudo deploy/installer/mg-install
 
 That is the whole install. The rest of this page explains each screen, the choices behind it and what to do afterwards.
 
+**Three ways through the same screens.** In a terminal, `mg-install` first asks how you would like to answer them. The install itself is the same whichever you choose.
+
+| | Start it with | What you get |
+|---|---|---|
+| In your browser (recommended) | `sudo mg-install wizard` | The screens in the Midgard design system, in the browser on your own computer. The server prints an SSH tunnel command and a one-time link: run the command on your computer, then open the link there. The wizard listens on the server's loopback address only, on a random port, and answers only that link's key. It stops 30 minutes after you last used it, but never while an install runs. |
+| Full screen in the terminal | `sudo mg-install tui` | The same screens in the SSH session, for a server you reach with no browser. Arrow keys move, Space chooses, F10 (or Ctrl+N) continues, Esc goes back. |
+| Line by line | `sudo mg-install lines` | The screens as questions, one after another, as before. |
+
+Both the wizard and the full-screen terminal need Python 3.8 or later, as the host checks do. With either, the first user's password goes only to the server, into a file only root can read, deleted when the install ends. The authenticator key is shown once and never written down. `mg-install describe` prints, as JSON, what all three show: the server, its checks, the profiles, the products and the feeds. It changes nothing.
+
 **From a signed release instead.** Each release from 0.1.0-rc.5 publishes `get.sh` with its assets. Download it from the release page and run it:
 
 ```bash

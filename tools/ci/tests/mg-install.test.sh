@@ -197,6 +197,28 @@ PY
     else
         fail "the host checks' tests: $(tail -n 20 "$work/hostcheck.out")"
     fi
+    # The browser wizard and the terminal UI: their engine, server and screens. [RC-33]
+    if python3 -I "$repo/deploy/installer/test_wizard.py" >"$work/wizard.out" 2>&1; then
+        pass "the wizard and the terminal UI pass their own tests ($(grep -o 'Ran [0-9]* tests' "$work/wizard.out"))"
+    else
+        fail "the wizard's tests: $(tail -n 30 "$work/wizard.out")"
+    fi
+    # describe: what both faces read, as one JSON document, on this machine as it is.
+    if MG_INSTALL_DIR="$work/no-install" bash "$installer" describe >"$work/describe.json" 2>"$work/describe.err" &&
+        python3 -I - "$work/describe.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+for key in ("server", "checks", "profiles", "components", "feed_families", "answer_keys", "install"):
+    assert key in d, key
+assert {p["id"] for p in d["profiles"]} == {"legal", "medical", "military", "utilities"}, d["profiles"]
+assert [c["id"] for c in d["components"]] == ["forge", "mimir", "bifrost", "heimdall"], d["components"]
+assert all(c["event"] == "check" and c["level"] in ("ok", "warn", "bad") for c in d["checks"]), d["checks"]
+assert d["checks"], "the server check's verdicts"
+assert d["install"] is None
+assert "OPERATOR_PASSWORD_FILE" in d["answer_keys"]
+PY
+    then pass "describe prints the server, its checks, the profiles, products and feeds as one JSON document"
+    else fail "describe: $(head -c 600 "$work/describe.json") $(cat "$work/describe.err")"; fi
 else
     echo "skip  the progress-event and host-check cases: python3 is not installed"
 fi

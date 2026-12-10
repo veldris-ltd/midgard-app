@@ -8,9 +8,11 @@
 #   bash tools/ci/installer-kit.sh build --out DIR build it twice, compare, emit
 #
 # The kit is the installer (deploy/installer), the compose deployment it drives
-# (deploy/compose), the trust keys (deploy/trust) and the sample data (samples): the
-# install's files, without the source it would otherwise compile. The binaries and the
-# console come from the release beside it, each verified before use.
+# (deploy/compose), the trust keys (deploy/trust), the sample data (samples), and the
+# design system's tokens and fonts the browser wizard is styled with
+# (ui/design-system/src/tokens and fonts): the install's files, without the source it
+# would otherwise compile. The binaries and the console come from the release beside
+# it, each verified before use.
 #
 # `build` writes, into DIR:
 #   midgard-installer-kit.tar.gz          the kit: entries sorted, times, owners and
@@ -23,7 +25,8 @@ cd "$(dirname "$0")/../.."
 
 ID=midgard-installer-kit
 FILE="$ID.tar.gz"
-PATHS=(deploy/installer deploy/compose deploy/trust samples)
+PATHS=(deploy/installer deploy/compose deploy/trust samples
+       ui/design-system/src/tokens ui/design-system/src/fonts)
 
 sha256() { (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | awk '{print $1}'; }
 
