@@ -337,9 +337,11 @@ job_scan() {
 # The vendored snapshots are only as good as their last refresh, so a schedule runs
 # this every week on both forges. The two downloads happen here on the runner; the
 # offline toolchain then rewrites vendor/advisory-db and vendor/advisory-db-npm from
-# them (the same just recipes a maintainer runs). If either snapshot moved, the change
-# is committed to deps/advisory-refresh-<date> and proposed as a pull or merge request
-# whose body carries the scan diff. Nothing is merged here: a person reviews it.
+# them (the same just recipes a maintainer runs). If either snapshot moved: on GitHub the
+# snapshots leave as the run's artefact and an issue, carrying the scan diff, asks a
+# maintainer to commit them signed (the workflow token cannot sign a commit that dev or
+# main accepts); on GitLab the change is committed to deps/advisory-refresh-<date> and
+# proposed as a merge request. Nothing is merged here: a person reviews it.
 RUSTSEC_REPO=https://github.com/rustsec/advisory-db.git
 NPM_OSV_EXPORT=https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip
 
@@ -426,10 +428,13 @@ job_advisory_refresh() {
 
     case "$(ci_platform)" in
         github)
-            : "${GH_TOKEN:?advisory-refresh: GH_TOKEN is not set}" "${GITHUB_REPOSITORY:?}"
-            remote="${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY.git"
-            base="${GITHUB_REF_NAME:?}"
-            user=x-access-token token=GH_TOKEN
+            # GitHub: no branch, no commit, no pull request. A commit to dev or main
+            # must be signed by a key in deploy/trust/commit_signers, which the
+            # workflow token is not, and the repository does not let Actions open
+            # pull requests. So the refreshed snapshots leave as a run artefact, and
+            # an issue asks a maintainer to commit them, signed.
+            advisory_refresh_github "$work" "$date"
+            return
             ;;
         gitlab)
             # CI_JOB_TOKEN can neither push nor open a merge request: a project access
@@ -454,26 +459,64 @@ job_advisory_refresh() {
     git -c credential.helper= -c credential.helper="$(token_helper "$user" "$token")" \
         push -q --force "$remote" "HEAD:refs/heads/$branch"
 
-    case "$(ci_platform)" in
-        github)
-            gh pr create --repo "$GITHUB_REPOSITORY" --base "$base" --head "$branch" \
-                --title "chore(advisories): refresh snapshots $date" --body-file "$work/body.md"
-            ;;
-        gitlab)
-            local header="$work/mr-token.header"
-            (umask 077 && printf 'PRIVATE-TOKEN: %s\n' "$MIDGARD_MR_TOKEN" > "$header")
-            curl --fail --silent --show-error -H @"$header" \
-                --data-urlencode "source_branch=$branch" \
-                --data-urlencode "target_branch=$base" \
-                --data-urlencode "title=chore(advisories): refresh snapshots $date" \
-                --data-urlencode "description@$work/body.md" \
-                --data-urlencode "labels=dependencies" \
-                --data-urlencode "remove_source_branch=true" \
-                "$CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests" >/dev/null
-            rm -f "$header"
-            echo "advisory-refresh: merge request opened from $branch into $base"
-            ;;
-    esac
+    local header="$work/mr-token.header"
+    (umask 077 && printf 'PRIVATE-TOKEN: %s\n' "$MIDGARD_MR_TOKEN" > "$header")
+    curl --fail --silent --show-error -H @"$header" \
+        --data-urlencode "source_branch=$branch" \
+        --data-urlencode "target_branch=$base" \
+        --data-urlencode "title=chore(advisories): refresh snapshots $date" \
+        --data-urlencode "description@$work/body.md" \
+        --data-urlencode "labels=dependencies" \
+        --data-urlencode "remove_source_branch=true" \
+        "$CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests" >/dev/null
+    rm -f "$header"
+    echo "advisory-refresh: merge request opened from $branch into $base"
+}
+
+# The issue the GitHub refresh opens, or the open one it adds to: a fixed title, so a
+# week the snapshots move again while nobody has committed the last ones adds a comment
+# rather than a second issue.
+ADVISORY_ISSUE_TITLE="Advisory snapshots refreshed: commit them, signed"
+
+# advisory_refresh_github WORK DATE: pack the refreshed snapshots as the run artefact
+# (the workflow uploads WORK/out as `advisory-refresh`) and open or update the issue
+# that says how to commit them. The token is GH_TOKEN, read by gh from the environment.
+advisory_refresh_github() {
+    local work="$1" date="$2" run_url issue
+    : "${GH_TOKEN:?advisory-refresh: GH_TOKEN is not set}" "${GITHUB_REPOSITORY:?}"
+    run_url="${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-}"
+    mkdir -p "$work/out"
+    tar -cf "$work/out/advisory-snapshots.tar" vendor/advisory-db vendor/advisory-db-npm
+    cp "$work/body.md" "$work/out/body.md"
+    {
+        echo "The weekly refresh on $date moved the vendored advisory snapshots. They are the"
+        echo "artefact \`advisory-refresh\` of $run_url. Commit them with a signed commit (a"
+        echo "key in \`deploy/trust/commit_signers\`) and propose that to \`dev\`, from the"
+        echo "repository root:"
+        echo
+        echo '```bash'
+        echo "gh run download ${GITHUB_RUN_ID:-<run>} --repo $GITHUB_REPOSITORY -n advisory-refresh -D target/advisory-refresh"
+        echo "rm -rf vendor/advisory-db vendor/advisory-db-npm"
+        echo "tar -xf target/advisory-refresh/advisory-snapshots.tar"
+        echo "git add -A vendor/advisory-db vendor/advisory-db-npm"
+        echo "git commit -m \"chore(advisories): refresh snapshots $date\""
+        echo '```'
+        echo
+        echo "The archive keeps the bytes as the refresh wrote them (vendor/ is \`-text\`). Close"
+        echo "this issue once the commit is on \`dev\`; while it is open, each later refresh adds"
+        echo "a comment here with its own run, and the newest one is the one to commit."
+        echo
+        cat "$work/body.md"
+    } > "$work/issue.md"
+    issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$ADVISORY_ISSUE_TITLE\" in:title" \
+        --json number,title --jq ".[] | select(.title == \"$ADVISORY_ISSUE_TITLE\") | .number" | head -1)"
+    if [ -n "$issue" ]; then
+        gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body-file "$work/issue.md"
+        echo "advisory-refresh: the snapshots moved; added this run to issue #$issue"
+    else
+        gh issue create --repo "$GITHUB_REPOSITORY" --title "$ADVISORY_ISSUE_TITLE" --body-file "$work/issue.md"
+        echo "advisory-refresh: the snapshots moved; opened an issue to commit them"
+    fi
 }
 
 job_acceptance() { bash tools/ci/gate-run.sh acceptance; }

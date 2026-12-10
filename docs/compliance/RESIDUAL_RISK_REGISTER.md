@@ -108,15 +108,18 @@ is gated by the deployment-tier suite (RT-40), in which RC-40.3 (HSM) and RC-40.
 
 ## SAD_06: Clients
 
-No client shell exists yet (RF-CL-1..7): the controls below live in the shared client
-core as a library and have not run on any device. The statuses describe that library.
+The macOS and iPhone/iPad shells (`clients/shells/apple`) build and link the shared
+client core through its UniFFI binding (`clients/ffi`), but they have not been audited
+on device; the other five (web, extension, Android, Linux GTK, desktop Tauri) still have
+no buildable project (RF-CL-2..7; gate B in `GA_READINESS.md`). The controls below live
+in the shared core; the statuses describe the core, not an audited shell.
 
 | Risk | Sev | Status | Control / rationale · residual |
 |------|-----|--------|--------------------------------|
 | Rooted/jailbroken device weakens keystore | Med | **ACCEPTED** | A fully-compromised host is outside the trust boundary. Compensating: `SecurityFloor` custody floors: the core `open()` fails closed below `min_floor`; no key material crosses into shell code (KDD-1). The floor is honest: the in-memory software keystore reports only `NonExtractable`, so it cannot meet a hardware floor, and the core is generic over the keystore so a platform keystore can supply a higher one (VLD-ANB-MIDGARD-0056). Residual: the client store and keystore are in-memory only (RF-PER-5). |
 | Extension store review | Med | **ACCEPTED** | External process. Compensating: minimal-privilege broker limits the extension's surface. |
 | On-device model tamper | Low | **MITIGATED** | Verify-before-load: a model with an invalid PQ signature is refused (AC-C-10 / `ModelSignatureInvalid`). Residual: there is no on-device runtime yet to load one (RF-CL-9). |
-| Binding-layer complexity | Med | **ACCEPTED** | Compensating: one shared core (KDD-1) with an FFI-shaped, opaque-blob surface (RT-58) so shells never touch merge internals. Residual: no UniFFI or wasm-bindgen bindings exist (RF-CL-1). |
+| Binding-layer complexity | Med | **ACCEPTED** | Compensating: one shared core (KDD-1) with an FFI-shaped, opaque-blob surface (RT-58) so shells never touch merge internals. Residual: the UniFFI binding exists for the Apple shells only (`clients/ffi`); there is no wasm-bindgen binding for the web and extension shells (RF-CL-1). |
 | Store policy divergence | Med | **ACCEPTED** | External, per-platform store policy. |
 | On-device model footprint | Med | **ACCEPTED** | Compensating: tiered inference (on-device / remote / hybrid) with a real PQ-mTLS remote bridge (RT-57). Residual: the on-device tier is implemented only by a mock (RF-CL-9); deployment sizing. |
 | Data key copies across the binding | Low | **ACCEPTED** | The device's data key crosses the UniFFI binding twice: to the platform key root at enrolment (sealed by the Secure Enclave or the keychain) and back at each unlock. The binding serialises it through buffers it frees without wiping, so a copy can stay in freed heap memory until reused. Compensating: on the Rust side the key lives only in mlocked `SecretBytes`, zeroised on drop, and the unsealed key moves into it without a copy; the Swift side wipes its own copy after sealing; reading freed heap needs code running in the app's process, which is outside the trust boundary (as for a rooted device). Residual: the binding's two buffers (`clients/ffi/src/key_root.rs`). |
