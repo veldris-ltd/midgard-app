@@ -126,11 +126,28 @@ not a release. Nothing was signed with a ceremony key, and nothing was published
 - The release workflow's image-list signing step did not pass the source revision.
 - `run-deployment-tier.sh` passed `kubectl` non-native paths under Git Bash.
 
-**Not yet exercised:**
-- the release workflow itself on a `[self-hosted, kms]` runner (no runner or secrets
-  exist yet);
-- keys from a ceremony, with committed trust anchors;
-- the publish job.
+**Not exercised by this rehearsal, and exercised since:**
+- the release keys came from the key ceremony of 6 November 2026
+  (`docs/ops/ceremonies/2026-11-06-release-keys.md`), with their trust anchors
+  committed in `deploy/trust/`;
+- the release workflow ran on the `[self-hosted, kms]` signing runner for
+  `v0.1.0-rc.3` (12 November 2026) and `v0.1.0-rc.4` (8 December 2026), and its
+  publish job published each as a pre-release (`docs/releases/`).
+
+**Still not exercised:** a release whose binaries cover both Linux architectures. The
+signing runner builds aarch64 only, so rc.4 ships no x86_64 binaries.
+
+## 4b. Readiness assessment — VLD-ASR-AMN-MIDGARD-20261204
+
+Veldris's AMUN assessment of `29202d54` (2 December 2026) found Midgard not ready
+for FIPS 140-3 validation, CAVP testing, a SOC 2 examination or ISO/IEC 27001
+certification, and its cryptography "ready with conditions": 84 findings, 1 Critical
+and 15 High, 15 of them blockers for a formal step. Its remediation is tracked
+finding by finding in [`AMUN_REMEDIATION.md`](AMUN_REMEDIATION.md). The FIPS 140-3
+route it asks the owner to choose is proposed in
+[`docs/security/FIPS_MODULE_ROUTE.md`](../security/FIPS_MODULE_ROUTE.md).
+GA also waits on the findings that report marks as blocking before Midgard holds real
+data: AMN-CRY-001 and AMN-CRY-002.
 
 ---
 
