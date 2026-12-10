@@ -347,6 +347,10 @@ impl Sealer for FailingSealer {
     fn unseal(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, AuditError> {
         self.inner.unseal(aad, sealed)
     }
+    // The journal head is tagged under the root's origin key. (AMN-CRY-010) [AC-M-4]
+    fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], AuditError> {
+        self.inner.authenticate(label, msg)
+    }
 }
 
 type FailingController =

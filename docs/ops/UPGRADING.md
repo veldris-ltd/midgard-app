@@ -192,6 +192,35 @@ The services, roles and directories the compose deployment uses (`deploy/compose
 A directory shared by several identities holds one `mesh.anchor` and one `mesh.crl`; run
 `mesh upgrade` for each identity in it.
 
+`mesh upgrade` also writes `<service>.audit.pub`, the audit key the service's ledger is
+pinned to, and `<service>.ledger.first-start`, which lets a service that has never run
+create its ledger. Every service now verifies its ledger and signed checkpoint under that
+pin before it appends, and one whose ledger is missing without the marker refuses to
+start. `mg-admin audit checkpoint --identity-dir` removes the marker once the ledger
+exists. (AMN-CRY-009)
+
+## 4a — Reseal sealed state with origin tags
+
+State written by an earlier build is sealed to each custody root's public key with no
+origin tag, and this build refuses such records (AMN-CRY-001). Each component reseals
+its own state on its first start on this build, once, and records that in its ledger:
+the gateway its whole state directory (and, with `--checkpoint-mirror`, it seeds the
+identity directory's and the revocations' heads in the mirror), each mesh service its
+journals, picture, fleet and sequence files. To do the gateway's part without serving:
+
+```bash
+mg-admin state upgrade --state-dir STATE --audit-pin /etc/midgard/audit.pin \
+    [--checkpoint-mirror /mnt/audit-mirror]
+```
+
+The same first boot approves the `policy.json` and `ontology.json` it finds. From then
+on the gateway refuses a policy or ontology changed after approval: review the change and
+run `mg-admin policy approve --state-dir STATE` (AMN-CRY-021). Every boot records the
+digests it accepted in the governance ledger.
+
+Back up every `*.head` and `*.mac` file with the file beside it from now on
+([BACKUP_RESTORE.md](BACKUP_RESTORE.md)).
+
 ## 5 — Change the gateway's command line
 
 ```bash

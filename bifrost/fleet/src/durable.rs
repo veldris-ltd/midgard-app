@@ -168,6 +168,11 @@ impl DurableFleet {
             heartbeat_interval: DEFAULT_HEARTBEAT,
             journalled_seen,
         };
+        // The one start that upgrades state an earlier build sealed: compacting
+        // reseals every record with its origin tag. (AMN-CRY-001) [AC-M-4]
+        if fleet.sealer.accepts_legacy() && fleet.op_seq > 0 {
+            fleet.compact()?;
+        }
         fleet.compact_if_due()?;
         Ok(fleet)
     }

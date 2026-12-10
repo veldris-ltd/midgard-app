@@ -89,6 +89,13 @@ fn provision(tag: &str) -> Dirs {
     }])
     .unwrap();
     std::fs::write(state.policy(), render_policy(&policy).unwrap()).unwrap();
+    // The gateway boots only on an approved policy and ontology. (AMN-CRY-021)
+    // [AC-M-4]
+    http_gateway::boot::approve_state_files(
+        &state,
+        &attest::RootWrap::Passphrase(&attest::keystore::test_support::test_passphrase()),
+    )
+    .unwrap();
 
     let sealer = KmsSealer::new(Kms::new(fips_provider(), idp.trust_root()));
     let mut directory = DurableDirectory::open(state.directory(), Box::new(sealer)).unwrap();
@@ -198,8 +205,9 @@ fn a_ledger_rolled_back_with_its_checkpoint_refuses_to_boot_with_a_mirror() {
     let d = provision("rollback");
     assert_eq!(
         mirrored(&d.mirror),
-        Some(0),
-        "init mirrors the empty checkpoint"
+        Some(1),
+        "init mirrors the checkpoint of its first entry, the sealed-state record \
+         (AMN-CRY-001)"
     );
     serve_once(&d);
     let backup = back_up(&d.state);

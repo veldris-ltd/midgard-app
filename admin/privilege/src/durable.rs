@@ -4,11 +4,20 @@
 //! [`SealedJournal`]). On [`DurablePrivilege::open`] the ledger is reopened and the
 //! action state replayed, so both the forensic lineage and pending dual-control
 //! approvals survive a restart. [FR-AD-5] [AC-M-4] [RC-14]
+//!
+//! The ledger opens through [`audit_writer::open_pinned`]: the signing key must be the
+//! pinned audit key, the ledger and its signed checkpoint verify under the pin before
+//! anything is appended, and a missing ledger is created only on a first start the
+//! caller vouches for (`mg-admin init`). A dual-control ledger cut short with a
+//! re-made checkpoint, or deleted, is refused. (AMN-CRY-009) [MG-SEC-05]
 
 use std::collections::BTreeMap;
 
-use audit_writer::{AuditWriter, FileLedger, LedgerId, SealedEntry, Sealer};
-use pqc_agility::{SignatureScheme, SigningKey, VerifyingKey};
+use audit_writer::{
+    open_pinned, record_sealed_state_upgrade, FileLedger, LedgerId, LedgerKeys, PinnedKey,
+    SealedEntry, Sealer,
+};
+use pqc_agility::{CryptoProvider, VerifyingKey};
 
 use crate::control::controls_for;
 use crate::error::PrivError;
@@ -28,24 +37,40 @@ pub struct DurablePrivilege {
 }
 
 impl DurablePrivilege {
-    /// Open (creating if absent) the durable privilege service rooted at `dir`.
+    /// Open the durable privilege service rooted at `dir`. The ledger opens under
+    /// `pin` ([`audit_writer::open_pinned`]); `audit_sealer(true)` is the upgrading
+    /// sealer for a ledger an earlier build wrote. `first_start` allows a missing
+    /// ledger to be created. (AMN-CRY-009) [FR-AD-5]
     #[allow(clippy::too_many_arguments)]
     pub fn open(
         dir: impl AsRef<std::path::Path>,
-        audit_sealer: Box<dyn Sealer>,
+        audit_sealer: &dyn Fn(bool) -> Box<dyn Sealer>,
         state_sealer: Box<dyn Sealer>,
-        scheme: Box<dyn SignatureScheme>,
-        signing_key: SigningKey,
-        verifying_key: VerifyingKey,
+        keys: LedgerKeys,
         ledger_id: LedgerId,
+        pin: &PinnedKey,
+        provider: &CryptoProvider,
+        first_start: bool,
     ) -> Result<Self, PrivError> {
         let dir = dir.as_ref();
         std::fs::create_dir_all(dir).map_err(|e| PrivError::Io(e.to_string()))?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
+            .to_string();
 
-        // Durable, PQ-signed audit ledger (fails closed on tamper).
-        let ledger =
-            FileLedger::open_or_create(dir.join(AUDIT_FILE), audit_sealer, ledger_id.clone())
-                .map_err(|e| PrivError::Io(e.to_string()))?;
+        // Durable, PQ-signed audit ledger, verified under the pin before any append.
+        let opened = open_pinned(
+            &dir.join(AUDIT_FILE),
+            ledger_id,
+            audit_sealer,
+            keys,
+            pin,
+            provider,
+            first_start,
+            &now,
+        )
+        .map_err(|e| PrivError::Io(e.to_string()))?;
 
         // Recover in-flight action state.
         let (journal, records) =
@@ -57,15 +82,17 @@ impl DurablePrivilege {
             actions.insert(entry.request.id.clone(), entry);
         }
 
-        let mut writer = AuditWriter::new(ledger, scheme, signing_key, verifying_key, ledger_id);
+        let mut writer = opened.writer;
         // A partial final frame a crash left was cut off when the ledger opened: record
         // the repair in the ledger. [VLD-ANB-MIDGARD-0040]
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
         writer
-            .record_recovery(&now.to_string())
+            .record_recovery(&now)
             .map_err(|e| PrivError::Io(e.to_string()))?;
+        // State an earlier build sealed has now been read and resealed. (AMN-CRY-001)
+        if opened.needs_upgrade {
+            record_sealed_state_upgrade(&mut writer, &now)
+                .map_err(|e| PrivError::Io(e.to_string()))?;
+        }
         let inner = PrivilegeService::restore(writer, actions);
         Ok(Self { inner, journal })
     }

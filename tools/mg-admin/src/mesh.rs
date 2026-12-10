@@ -54,6 +54,7 @@ use pq_mtls::{
 use pqc_agility::{OsRng, Rng, SecretBytes, SigningKey};
 
 use crate::{list, passphrase, passphrase_or_default, record_admin_event, Failure, Options};
+use service_runtime::{audit_pin_file, first_start_marker};
 
 /// The option naming the passphrase for a service's own keystores.
 const IDENTITY_PASSPHRASE: &str = "identity-passphrase-file";
@@ -330,6 +331,14 @@ pub(crate) fn mesh_issue(o: &Options) -> Result<String, Failure> {
     audit_key
         .write(&audit_path, &identity_wrap, &mut OsRng)
         .map_err(|e| Failure::Run(format!("cannot write {}: {e}", audit_path.display())))?;
+    // The service's ledger is pinned to this key, and it may create that ledger once:
+    // both beside the keystores, on the identity volume, not the service's state
+    // volume. (AMN-CRY-009) [MG-SEC-05]
+    write(
+        &audit_pin_file(out, service),
+        audit_key.export_verifying_key().as_bytes(),
+    )?;
+    write(&first_start_marker(out, service), b"")?;
     write(&cert_path, &encode_cert(&cert))?;
     write(&anchor_path, &encode_anchor(&idp.trust_anchor()))?;
     replace(&crl_path, &encode_crl(&crl))?;
@@ -462,6 +471,18 @@ pub(crate) fn mesh_upgrade(o: &Options) -> Result<String, Failure> {
             "reissued {} for its existing key, valid for {days} days ({grant})",
             cert_path.display()
         ));
+    }
+    // An identity an earlier build issued has no pinned audit key beside it: pin the
+    // key its audit keystore holds, and let the service create its ledger if it never
+    // has (`audit checkpoint --identity-dir` removes the marker once the ledger
+    // exists). (AMN-CRY-009)
+    let pin_path = audit_pin_file(out, service);
+    if !pin_path.exists() {
+        let audit_key = Keystore::read(&audit_path, &RootWrap::Passphrase(&identity_passphrase))
+            .map_err(|e| Failure::Run(format!("cannot read {}: {e}", audit_path.display())))?;
+        write(&pin_path, audit_key.export_verifying_key().as_bytes())?;
+        write(&first_start_marker(out, service), b"")?;
+        done.push(format!("pinned its audit key in {}", pin_path.display()));
     }
     let anchor_current = std::fs::read(&anchor_path)
         .ok()

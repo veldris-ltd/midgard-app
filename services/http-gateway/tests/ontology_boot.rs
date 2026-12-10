@@ -95,6 +95,13 @@ fn provision(dir: &Path) -> StateDir {
     .unwrap();
     std::fs::write(state.policy(), render_policy(&policy).unwrap()).unwrap();
     std::fs::write(state.ontology(), ONTOLOGY).unwrap();
+    // The gateway boots only on an approved policy and ontology. (AMN-CRY-021)
+    // [AC-M-4]
+    http_gateway::boot::approve_state_files(
+        &state,
+        &attest::RootWrap::Passphrase(&attest::keystore::test_support::test_passphrase()),
+    )
+    .unwrap();
 
     let internal = level_of("internal").unwrap();
     let directory_sealer = KmsSealer::new(Kms::new(fips_provider(), idp.trust_root()));
@@ -302,6 +309,13 @@ fn an_invalid_ontology_refuses_to_boot() {
     std::fs::write(
         state.ontology(),
         r#"{"version":1,"objectTypes":[{"id":"aircraft","title":"Aircraft","properties":[]}],"actions":[{"id":"a","name":"a","title":"A","objectType":"ship","marking":"internal","purposes":["operations"],"effect":{"kind":"set-property","property":"status","value":"x"}}]}"#,
+    )
+    .unwrap();
+    // The gateway boots only on an approved policy and ontology. (AMN-CRY-021)
+    // [AC-M-4]
+    http_gateway::boot::approve_state_files(
+        &state,
+        &attest::RootWrap::Passphrase(&attest::keystore::test_support::test_passphrase()),
     )
     .unwrap();
     match open_state_dir(

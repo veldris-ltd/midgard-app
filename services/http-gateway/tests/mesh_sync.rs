@@ -105,6 +105,13 @@ fn provision(dir: &Path) -> StateDir {
     .unwrap();
     std::fs::write(state.policy(), render_policy(&policy).unwrap()).unwrap();
     std::fs::write(state.ontology(), ONTOLOGY).unwrap();
+    // The gateway boots only on an approved policy and ontology. (AMN-CRY-021)
+    // [AC-M-4]
+    http_gateway::boot::approve_state_files(
+        &state,
+        &attest::RootWrap::Passphrase(&attest::keystore::test_support::test_passphrase()),
+    )
+    .unwrap();
     state
 }
 
@@ -255,8 +262,9 @@ fn a_permitted_workload_syncs_records_and_nothing_else_changes_the_fabric() {
     // Audited: each sync's decision, each applied sync's record, and the malformed
     // sync's record. Whatever a boot writes itself is the same on every boot, so it
     // cancels out. [VLD-ANB-MIDGARD-0073]
-    let after_syncs = audit_entries(&state);
-    let per_boot = audit_entries(&state) - after_syncs;
+    // The sealed-state record `init` writes once is not a boot's. (AMN-CRY-001)
+    let after_syncs = audit_entries(&state) - 1;
+    let per_boot = audit_entries(&state) - 1 - after_syncs;
     assert_eq!(
         after_syncs - per_boot,
         8,

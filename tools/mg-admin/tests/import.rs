@@ -104,6 +104,9 @@ fn an_import_fills_a_real_enclosure_that_a_gateway_then_serves() {
     assert!(init.status.success(), "{}", stderr(&init));
     let state = StateDir::new(&dir);
     std::fs::write(state.ontology(), ONTOLOGY).unwrap();
+    // The gateway boots only on an approved ontology. (AMN-CRY-021) [RC-29]
+    let approved = mg_admin(&["policy", "approve", "--state-dir", &dir_arg], "");
+    assert!(approved.status.success(), "{}", stderr(&approved));
 
     let data = dir.with_extension("data.jsonl");
     std::fs::write(&data, DATA).unwrap();
@@ -173,7 +176,17 @@ fn an_import_fills_a_real_enclosure_that_a_gateway_then_serves() {
             .iter()
             .map(|e| e.record.action.0.as_str())
             .collect();
-        assert_eq!(actions, ["IMPORT data", "ENROLL principal"]);
+        // After the sealed-state record a new ledger starts with. (AMN-CRY-001)
+        // [RC-29]
+        assert_eq!(
+            actions,
+            [
+                "STATE sealed records authenticated",
+                "APPROVE policy and ontology",
+                "IMPORT data",
+                "ENROLL principal"
+            ]
+        );
         let audit_vk = audit.verifying_key.clone();
         let vk_for = move |alg: SigId| -> Option<VerifyingKey> {
             (alg == governance::GOV_SIG_ALG).then(|| audit_vk.clone())

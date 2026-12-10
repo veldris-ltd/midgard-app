@@ -15,9 +15,32 @@
 //! The DEK is ephemeral and never stored; the payload is bound to the root by the
 //! encapsulation. Rotating the root re-wraps new data without touching old blobs
 //! (each blob records its root key id and suite → crypto-agility, no migration).
+//!
+//! ## Origin: who may write a record (AMN-CRY-001)
+//! Sealing needs only the root's *public* key, which sits in the clear in the
+//! keystore header, so an envelope on its own says nothing about who made it: anyone
+//! who can read the keystore file and write the state volume could seal a record the
+//! root opens. Every record a [`KmsSealer`] writes therefore also carries an
+//! HMAC-SHA256 tag under the root's **origin key**, a secret only the root holder
+//! can compute (format version 2, [`SEALED_RECORD_MAGIC`]).
+//!
+//! The origin key is derived through the [`TrustRoot`] seam, so a hardware root that
+//! never exposes its secret derives it too: the root decapsulates a fixed, public,
+//! domain-labelled ML-KEM-1024 ciphertext ([`origin_key`]). No one encapsulated it,
+//! so its shared secret is ML-KEM's implicit-rejection output (or the decryption of
+//! a message no one knows), a pseudorandom function of the root's secret key; HKDF
+//! with its own label turns it into the 256-bit origin key. Whoever lacks the root
+//! secret (the keystore passphrase, or the HSM) cannot compute it, so cannot forge a
+//! record, and the same key MACs the journal heads ([`audit_writer::SealedJournal`]).
+//!
+//! Records written before version 2 have no tag. A strict sealer refuses them,
+//! naming the upgrade command; only [`KmsSealer::upgrading`], which `mg-admin state
+//! upgrade` uses once, reads them so they can be resealed. [NFR-PQ-2] [AC-M-4]
 
 use audit_writer::{AuditError, Sealer};
-use pqc_agility::hash::hkdf_sha256_32;
+use std::sync::OnceLock;
+
+use pqc_agility::hash::{ct_eq, hkdf_sha256_32, hmac_sha256, sha256};
 use pqc_agility::{
     Aes256GcmAead, Ciphertext, Kem, KemPublicKey, KemSecretKey, KemSuiteId, OsRng, Rng,
     SharedSecret, Zeroizing, GCM_NONCE_LEN,
@@ -40,6 +63,20 @@ pub const WRAP_SUITE: KemSuiteId = KemSuiteId::MlKem1024;
 
 const KMS_HKDF_SALT: &[u8] = b"midgard-kms-v1";
 const KMS_HKDF_INFO: &[u8] = b"data-encryption-key";
+
+/// The label the fixed origin ciphertext is expanded from. (AMN-CRY-001)
+const ORIGIN_CIPHERTEXT_LABEL: &[u8] = b"midgard-kms/origin-ciphertext/v1";
+const ORIGIN_HKDF_SALT: &[u8] = b"midgard-kms-origin-v1";
+const ORIGIN_HKDF_INFO: &[u8] = b"origin-authentication-key";
+/// The MAC label of a sealed record's tag.
+const RECORD_MAC_LABEL: &[u8] = b"midgard-kms/sealed-record/v2";
+
+/// The first bytes of a version 2 sealed record: `magic || tag(32) || SealedBlob`.
+/// A version 1 record is a bare [`SealedBlob`], whose first four bytes are the
+/// little-endian length of a root key id; read as one, the magic is over 800 MB, so
+/// the two never collide. (AMN-CRY-001) [AC-M-4]
+pub const SEALED_RECORD_MAGIC: &[u8; 4] = b"MGS2";
+const TAG_LEN: usize = 32;
 
 /// Where the root key material lives and where unwrapping happens. A software
 /// implementation holds the key in memory; an HSM/TPM implementation performs the
@@ -274,40 +311,162 @@ pub fn unseal_from_root(
         .map_err(|_| KmsError::Aead)
 }
 
+/// The fixed, public ML-KEM ciphertext the origin key is decapsulated from: the
+/// label expanded with SHA-256 to `len` bytes. No one encapsulated it. (AMN-CRY-001)
+fn origin_ciphertext(len: usize) -> Ciphertext {
+    let mut bytes = Vec::with_capacity(len + 32);
+    let mut counter = 0u32;
+    while bytes.len() < len {
+        let mut block = ORIGIN_CIPHERTEXT_LABEL.to_vec();
+        block.extend_from_slice(&counter.to_be_bytes());
+        bytes.extend_from_slice(&sha256(&block));
+        counter += 1;
+    }
+    bytes.truncate(len);
+    Ciphertext::new(WRAP_SUITE, bytes)
+}
+
+/// The origin key of `root`: a 256-bit secret only the holder of the root's secret
+/// key can compute, which authenticates every record sealed to it. The root
+/// decapsulates [`origin_ciphertext`] (on the device, for a hardware root) and HKDF
+/// derives the key from the result under its own label, so it is unrelated to any
+/// data-encryption key. See the crate documentation. (AMN-CRY-001) [NFR-PQ-2]
+pub fn origin_key(
+    provider: &pqc_agility::CryptoProvider,
+    root: &dyn TrustRoot,
+) -> Result<Zeroizing<[u8; 32]>, KmsError> {
+    let kem = provider
+        .kem_for(WRAP_SUITE)
+        .map_err(|_| KmsError::SuiteUnavailable)?;
+    let ss = root.unwrap(kem, &origin_ciphertext(kem.sizes().ciphertext))?;
+    let mut info = ORIGIN_HKDF_INFO.to_vec();
+    info.extend_from_slice(root.key_id().as_bytes());
+    Ok(Zeroizing::new(hkdf_sha256_32(
+        ORIGIN_HKDF_SALT,
+        ss.expose(),
+        &info,
+    )))
+}
+
+/// HMAC-SHA256 under `key` of `label` and `msg`, each length-prefixed.
+fn origin_mac(key: &[u8; 32], label: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+    let mut m = Vec::new();
+    for part in std::iter::once(label).chain(parts.iter().copied()) {
+        m.extend_from_slice(&(part.len() as u64).to_le_bytes());
+        m.extend_from_slice(part);
+    }
+    hmac_sha256(key, &m)
+}
+
 /// A [`Sealer`](audit_writer::Sealer) backed by this KMS: it seals opaque bytes at
 /// rest with the envelope scheme (AES-256-GCM under an ML-KEM-1024-wrapped key,
-/// sealed to the trust root). This is how the durable audit
-/// [`FileLedger`](audit_writer::FileLedger) encrypts every entry. [NFR-PQ-2] [AC-M-4]
+/// sealed to the trust root) and tags each record with an HMAC under the root's
+/// [`origin_key`], so a record made from the public key alone is refused. This is how
+/// the durable audit [`FileLedger`](audit_writer::FileLedger) and every
+/// [`SealedJournal`](audit_writer::SealedJournal) protect their records.
+/// (AMN-CRY-001) [NFR-PQ-2] [AC-M-4]
 pub struct KmsSealer<R: TrustRoot> {
     kms: Kms<R>,
+    /// Derived on first use: one decapsulation per sealer.
+    origin: OnceLock<Result<Zeroizing<[u8; 32]>, String>>,
+    /// Read version 1 (untagged) records too. Only [`KmsSealer::upgrading`] sets it.
+    legacy: bool,
 }
 
 impl<R: TrustRoot> KmsSealer<R> {
-    /// Wrap a KMS as a sealer.
+    /// Wrap a KMS as a sealer. It writes and reads only version 2 records.
     pub fn new(kms: Kms<R>) -> Self {
-        Self { kms }
+        Self {
+            kms,
+            origin: OnceLock::new(),
+            legacy: false,
+        }
     }
+
+    /// A sealer that also **reads** version 1 records, which carry no origin tag, so
+    /// that an operator's one-off upgrade (`mg-admin state upgrade`) can reseal state
+    /// written before AMN-CRY-001 was fixed. It writes version 2 only. Never a boot
+    /// path: a legacy record proves nothing about who wrote it. (AMN-CRY-001)
+    pub fn upgrading(kms: Kms<R>) -> Self {
+        Self {
+            legacy: true,
+            ..Self::new(kms)
+        }
+    }
+
     /// Borrow the underlying KMS.
     pub fn kms(&self) -> &Kms<R> {
         &self.kms
+    }
+
+    fn origin_key(&self) -> Result<&[u8; 32], AuditError> {
+        self.origin
+            .get_or_init(|| {
+                origin_key(&self.kms.provider, &self.kms.root).map_err(|e| e.to_string())
+            })
+            .as_ref()
+            .map(|k| &**k)
+            .map_err(|e| AuditError::Store(format!("kms origin key: {e}")))
     }
 }
 
 impl<R: TrustRoot + Send + Sync> Sealer for KmsSealer<R> {
     fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, AuditError> {
+        let key = self.origin_key()?;
         // Production randomness from the OS CSPRNG (a syscall — offline). [NFR-PRV-1]
         let mut rng = OsRng;
         let blob = self
             .kms
             .seal(aad, plaintext, &mut rng)
-            .map_err(|e| AuditError::Store(format!("kms seal: {e}")))?;
-        Ok(blob.encode())
+            .map_err(|e| AuditError::Store(format!("kms seal: {e}")))?
+            .encode();
+        let tag = origin_mac(key, RECORD_MAC_LABEL, &[aad, &blob]);
+        let mut out = Vec::with_capacity(SEALED_RECORD_MAGIC.len() + TAG_LEN + blob.len());
+        out.extend_from_slice(SEALED_RECORD_MAGIC);
+        out.extend_from_slice(&tag);
+        out.extend_from_slice(&blob);
+        Ok(out)
     }
+
     fn unseal(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, AuditError> {
-        let blob = SealedBlob::decode(sealed)
-            .map_err(|e| AuditError::Store(format!("kms decode: {e}")))?;
+        let blob = match sealed.strip_prefix(SEALED_RECORD_MAGIC.as_slice()) {
+            Some(rest) => {
+                if rest.len() < TAG_LEN {
+                    return Err(AuditError::Store("kms decode: truncated origin tag".into()));
+                }
+                let (tag, blob) = rest.split_at(TAG_LEN);
+                let key = self.origin_key()?;
+                // Checked before anything is decapsulated: an untrusted record costs
+                // one HMAC. (AMN-CRY-001)
+                if !ct_eq(tag, &origin_mac(key, RECORD_MAC_LABEL, &[aad, blob])) {
+                    return Err(AuditError::Unauthenticated(
+                        "the record's origin tag does not verify under the custody root".into(),
+                    ));
+                }
+                blob
+            }
+            None if self.legacy => sealed,
+            None => {
+                return Err(AuditError::Unauthenticated(
+                    "the record has no origin tag: it was sealed before records were \
+                     authenticated (or forged from the public custody root); run `mg-admin \
+                     state upgrade` once to reseal state written by an earlier build"
+                        .into(),
+                ))
+            }
+        };
+        let blob =
+            SealedBlob::decode(blob).map_err(|e| AuditError::Store(format!("kms decode: {e}")))?;
         self.kms
             .unseal(aad, &blob)
             .map_err(|e| AuditError::Store(format!("kms unseal: {e}")))
+    }
+
+    fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], AuditError> {
+        Ok(origin_mac(self.origin_key()?, label, &[msg]))
+    }
+
+    fn accepts_legacy(&self) -> bool {
+        self.legacy
     }
 }

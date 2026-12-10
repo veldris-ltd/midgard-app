@@ -146,6 +146,13 @@ fn provision(dir: &Path) -> (StateDir, Devices) {
     };
     let policy = PolicySet::new(vec![read, audit]).unwrap();
     std::fs::write(state.policy(), render_policy(&policy).unwrap()).unwrap();
+    // The gateway boots only on an approved policy and ontology. (AMN-CRY-021)
+    // [AC-M-4]
+    http_gateway::boot::approve_state_files(
+        &state,
+        &attest::RootWrap::Passphrase(&attest::keystore::test_support::test_passphrase()),
+    )
+    .unwrap();
 
     let sealer = || Box::new(KmsSealer::new(Kms::new(fips_provider(), idp.trust_root())));
     let mut passkeys =
@@ -452,14 +459,21 @@ fn privilege(state: &StateDir) -> DurablePrivilege {
         alg,
         SecretBytes::new(root.expose_signing_key().expose().to_vec()),
     );
+    // Under the pinned audit key, verified before any append. (AMN-CRY-009) [FR-AD-5]
+    let pin = audit_writer::PinnedKey::new(verifying_key.clone());
     DurablePrivilege::open(
         state.admin_privilege(),
+        &|_| sealer(&state.audit_keystore()),
         sealer(&state.audit_keystore()),
-        sealer(&state.audit_keystore()),
-        Box::new(FipsSig::new(alg)),
-        signing_key,
-        verifying_key,
+        audit_writer::LedgerKeys {
+            scheme: Box::new(FipsSig::new(alg)),
+            signing_key,
+            verifying_key,
+        },
         LedgerId(PRIVILEGE_LEDGER_ID.into()),
+        &pin,
+        &fips_provider(),
+        false,
     )
     .unwrap()
 }

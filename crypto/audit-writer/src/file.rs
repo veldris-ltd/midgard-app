@@ -4,10 +4,23 @@
 //! KMS envelope encryption — AES-256-GCM under an ML-KEM-1024-wrapped key; see
 //! `kms::KmsSealer`) and written as a length-framed record with `O_APPEND` +
 //! per-entry `fsync` and `0600` permissions. On [`FileLedger::open`] every frame
-//! is decrypted and decoded back into memory; any at-rest tamper fails the AEAD
-//! authentication and the open fails closed. The caller then re-verifies the hash
-//! chain, signatures and checkpoint with [`crate::verify::verify_ledger`].
+//! is decrypted and decoded back into memory; a frame that was altered, or that does
+//! not carry the custody root's origin tag, fails to unseal and the open fails
+//! closed.
+//!
+//! What authenticates a ledger is its **signatures**, not its sealing: the AEAD
+//! envelope is sealed to the root's public key, which anyone holding the keystore
+//! file can read, so on its own it shows only that a frame was not changed after it
+//! was sealed. `kms::KmsSealer` adds an HMAC under a key only the root holder can
+//! derive (AMN-CRY-001), and every entry and checkpoint is signed with the audit key;
+//! the caller must re-verify the chain, signatures and checkpoint under a pinned key
+//! with [`crate::verify::verify_ledger`] before relying on any entry.
 //! [AC-M-4] [NFR-PQ-3]
+//!
+//! Opened through a sealer that [`accepts legacy`](Sealer::accepts_legacy) records
+//! (the operator's one-off `mg-admin state upgrade`), a ledger is rewritten with
+//! every frame sealed afresh, so nothing written by an earlier build stays
+//! unauthenticated ([`FileLedger::reseal`]).
 //!
 //! Beside the ledger sits its signed [`LedgerCheckpoint`] (`<ledger>.checkpoint`),
 //! replaced atomically after every append. [`FileLedger::open`] refuses a ledger
@@ -54,8 +67,60 @@ pub trait Sealer: Send + Sync {
     /// bytes to persist.
     fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, AuditError>;
     /// Unseal bytes produced by [`Sealer::seal`] under the same `aad`. Fails closed
-    /// on any tamper.
+    /// on any tamper, and on a record whose origin is not authenticated (AMN-CRY-001).
     fn unseal(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, AuditError>;
+
+    /// A MAC of `msg` under `label` with the sealer's **origin key**: a secret only
+    /// the holder of the custody root can compute, unlike sealing, which needs only
+    /// its public key. [`crate::SealedJournal`] authenticates its head with it.
+    ///
+    /// The default refuses: a sealer with no origin secret cannot vouch for a
+    /// journal, and a wrapper that forgets to delegate fails closed rather than
+    /// quietly downgrading. (AMN-CRY-001, AMN-CRY-010)
+    fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], AuditError> {
+        let _ = (label, msg);
+        Err(AuditError::Unauthenticated(
+            "this sealer holds no origin key to authenticate with".into(),
+        ))
+    }
+
+    /// Whether [`unseal`](Sealer::unseal) also reads records written before records
+    /// carried an origin tag. Only the operator's one-off upgrade uses such a sealer;
+    /// a store opened through one rewrites itself with every record sealed afresh.
+    /// (AMN-CRY-001)
+    fn accepts_legacy(&self) -> bool {
+        false
+    }
+}
+
+impl<S: Sealer + ?Sized> Sealer for Box<S> {
+    fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, AuditError> {
+        (**self).seal(aad, plaintext)
+    }
+    fn unseal(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, AuditError> {
+        (**self).unseal(aad, sealed)
+    }
+    fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], AuditError> {
+        (**self).authenticate(label, msg)
+    }
+    fn accepts_legacy(&self) -> bool {
+        (**self).accepts_legacy()
+    }
+}
+
+impl<S: Sealer + ?Sized> Sealer for std::sync::Arc<S> {
+    fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, AuditError> {
+        (**self).seal(aad, plaintext)
+    }
+    fn unseal(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, AuditError> {
+        (**self).unseal(aad, sealed)
+    }
+    fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], AuditError> {
+        (**self).authenticate(label, msg)
+    }
+    fn accepts_legacy(&self) -> bool {
+        (**self).accepts_legacy()
+    }
 }
 
 const FRAME_DS: &[u8] = b"midgard-audit-file-v1";
@@ -219,6 +284,7 @@ impl FileLedger {
             recovered = Some(cut_torn_tail(&path, at, loaded.len)?);
         }
         let entries = loaded.entries;
+        reseal_if_upgrading(&path, sealer.as_ref(), &ledger_id, &entries)?;
         let file = append_handle(&path, false)?;
         Ok(Self {
             path,
@@ -263,6 +329,7 @@ impl FileLedger {
                     None => None,
                 };
                 let entries = loaded.entries;
+                reseal_if_upgrading(&path, sealer.as_ref(), &ledger_id, &entries)?;
                 let file = append_handle(&path, false)?;
                 return Ok(Self {
                     path,
@@ -299,6 +366,7 @@ impl FileLedger {
             return Err(AuditError::LedgerExists(checkpoint.display().to_string()));
         }
         let entries = read_ledger(&path, sealer.as_ref(), &ledger_id)?.whole()?;
+        reseal_if_upgrading(&path, sealer.as_ref(), &ledger_id, &entries)?;
         let file = append_handle(&path, false)?;
         Ok(Self {
             path,
@@ -553,6 +621,31 @@ fn load_frames(
         torn_at,
         len: buf.len(),
     })
+}
+
+/// Through a sealer that [`accepts_legacy`](Sealer::accepts_legacy) records (the
+/// operator's one-off upgrade), rewrite the ledger with every entry sealed afresh,
+/// so no frame an earlier build wrote stays without its origin tag. The entries, and
+/// so the chain and checkpoint, are unchanged. (AMN-CRY-001)
+fn reseal_if_upgrading(
+    path: &Path,
+    sealer: &dyn Sealer,
+    ledger_id: &LedgerId,
+    entries: &[SealedEntry],
+) -> Result<(), AuditError> {
+    if !sealer.accepts_legacy() {
+        return Ok(());
+    }
+    let mut out = Vec::new();
+    for entry in entries {
+        let sealed = sealer.seal(
+            &entry_aad(ledger_id, entry.seq),
+            &encode_sealed_entry(entry),
+        )?;
+        out.extend_from_slice(&(sealed.len() as u32).to_le_bytes());
+        out.extend_from_slice(&sealed);
+    }
+    write_atomic(path, &out).map_err(io)
 }
 
 /// Cut the ledger file back to `at`, the start of its partial final frame, and make

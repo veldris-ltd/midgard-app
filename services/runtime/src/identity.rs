@@ -12,16 +12,33 @@
 //! Both keystores are opened under the [`RootWrap`] the caller passes (the binary
 //! reads the operator's passphrase file); this crate never reads the environment.
 //! The audit keystore is unlocked once, at load, and kept. [VLD-ANB-MIDGARD-0007]
+//!
+//! The service's own ledger opens through [`audit_writer::open_pinned`]: its signing
+//! key must be the audit key pinned in the identity directory
+//! (`<service>.audit.pub`, written by `mg-admin mesh issue` and `mesh upgrade`, on
+//! the identity volume rather than the service's state volume), the whole ledger and
+//! its signed checkpoint are verified under that pin before the first append, and a
+//! missing ledger is created only when the identity directory holds the first-start
+//! marker (`<service>.ledger.first-start`) `mesh issue` writes. Deleting a started
+//! service's ledger and checkpoint therefore refuses its start. (AMN-CRY-009)
+//! [MG-SEC-05]
+//!
+//! State sealed by an earlier build, before records carried an origin tag, is
+//! resealed once: when the ledger does not yet record
+//! [`audit_writer::SEALED_STATE_AUTHENTICATED`], [`ServiceIdentity::data_sealer`]
+//! hands out sealers that also read untagged records for the rest of that start,
+//! and the ledger records the upgrade. (AMN-CRY-001)
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use attest::keystore::KeystoreRoot;
 use attest::{Keystore, RootWrap};
 use audit_writer::{
-    adopt_ledger, verify_chain, Adoption, AdoptionKeys, AuditWriter, FileLedger, LedgerId,
-    PinnedKey, Sealer,
+    adopt_ledger, open_pinned, record_sealed_state_upgrade, Adoption, AdoptionKeys, AuditError,
+    AuditWriter, FileLedger, LedgerId, LedgerKeys, PinnedKey, Sealer,
 };
 use kms::{Kms, KmsSealer};
 use pq_mtls::{
@@ -38,6 +55,19 @@ pub const CRL_RELOAD_INTERVAL: Duration = Duration::from_secs(30);
 /// The revocation list file in a service's identity directory.
 pub const CRL_FILE: &str = "mesh.crl";
 
+/// The pinned audit key of `service`'s ledger, in its identity directory: one
+/// `<alg> <key-id> <hex>` line. (AMN-CRY-009)
+pub fn audit_pin_file(identity_dir: &Path, service: &str) -> PathBuf {
+    identity_dir.join(format!("{service}.audit.pub"))
+}
+
+/// The marker that lets `service` create its ledger: written by `mg-admin mesh issue`
+/// on the identity volume, removed by `mg-admin audit checkpoint --identity-dir` once
+/// the ledger exists. Without it a missing ledger refuses the start. (AMN-CRY-009)
+pub fn first_start_marker(identity_dir: &Path, service: &str) -> PathBuf {
+    identity_dir.join(format!("{service}.ledger.first-start"))
+}
+
 /// Everything a service presents and verifies on the mesh.
 pub struct ServiceIdentity {
     /// The service's name, as its certificate states it.
@@ -50,6 +80,10 @@ pub struct ServiceIdentity {
     pub anchor: TrustAnchor,
     /// The audit keystore, unlocked at load, if the directory has one.
     audit: Option<(Keystore, PathBuf)>,
+    /// The identity directory.
+    dir: PathBuf,
+    /// This start reseals state an earlier build wrote (AMN-CRY-001).
+    upgrading: AtomicBool,
 }
 
 impl ServiceIdentity {
@@ -131,6 +165,8 @@ impl ServiceIdentity {
             signing_key: Arc::new(signing_key),
             anchor,
             audit,
+            dir,
+            upgrading: AtomicBool::new(false),
         })
     }
 
@@ -151,9 +187,17 @@ impl ServiceIdentity {
 
     /// A sealer for the service's own durable state — its journals and stores — under
     /// the custody root of its audit keystore, the root its ledger is sealed under.
-    /// [RC-12]
+    /// During the one start that upgrades state an earlier build sealed (see the
+    /// module documentation), it also reads records without an origin tag, and the
+    /// stores opened through it reseal themselves. Call it after
+    /// [`audit_writer`](Self::audit_writer). (AMN-CRY-001) [RC-12]
     pub fn data_sealer(&self) -> Result<Box<dyn Sealer>, String> {
-        Ok(Box::new(KmsSealer::new(self.data_kms()?)))
+        let kms = self.data_kms()?;
+        Ok(if self.upgrading.load(Ordering::SeqCst) {
+            Box::new(KmsSealer::upgrading(kms))
+        } else {
+            Box::new(KmsSealer::new(kms))
+        })
     }
 
     /// The KMS over the same custody root, for stores that seal through a KMS directly
@@ -163,46 +207,85 @@ impl ServiceIdentity {
         Ok(Kms::new(fips_provider(), keystore.trust_root()))
     }
 
+    /// The audit key the service's ledger is pinned to, from the identity directory.
+    /// (AMN-CRY-009)
+    pub fn audit_pin(&self) -> Result<PinnedKey, String> {
+        let path = audit_pin_file(&self.dir, &self.service);
+        PinnedKey::read(&path).map_err(|e| {
+            format!(
+                "cannot read the pinned audit key {}: {e} (`mg-admin mesh upgrade` writes it \
+                 for an identity issued by an earlier build)",
+                path.display()
+            )
+        })
+    }
+
     /// Open the service's own durable audit ledger at `path` — sealed under, and signed
-    /// with, its audit keystore — and re-verify every recovered entry before returning
-    /// it, so nothing is appended to a chain that does not verify.
+    /// with, its audit keystore — through [`audit_writer::open_pinned`]: the signing
+    /// key must be the pinned one, the whole ledger and its checkpoint verify under the
+    /// pin before anything is appended, and a missing ledger is created only on a
+    /// first start (the identity directory's marker). (AMN-CRY-009) [MG-SEC-05]
     pub fn audit_writer(
         &self,
         path: impl AsRef<Path>,
         ledger_id: &str,
     ) -> Result<AuditWriter<FileLedger>, String> {
         let (keystore, keystore_path) = self.audit_keystore()?;
-        let sealer = KmsSealer::new(Kms::new(fips_provider(), keystore.trust_root()));
+        let pin = self.audit_pin()?;
         let (verifying_key, signing_key, alg) = unseal_keystore(keystore, keystore_path)?;
-
-        let ledger =
-            FileLedger::open_or_create(path.as_ref(), Box::new(sealer), LedgerId(ledger_id.into()))
-                .map_err(|e| format!("the audit ledger does not open: {e}"))?;
-        let mut writer = AuditWriter::new(
-            ledger,
-            Box::new(FipsSig::new(alg)),
-            signing_key,
-            verifying_key.clone(),
+        let sealer = |upgrading: bool| -> Box<dyn Sealer> {
+            let kms = Kms::new(fips_provider(), keystore.trust_root());
+            if upgrading {
+                Box::new(KmsSealer::upgrading(kms))
+            } else {
+                Box::new(KmsSealer::new(kms))
+            }
+        };
+        let path = path.as_ref();
+        let first_start = first_start_marker(&self.dir, &self.service).exists();
+        let now = crate::unix_seconds().to_string();
+        let opened = open_pinned(
+            path,
             LedgerId(ledger_id.into()),
-        );
-        let resolver =
-            move |a: SigId| -> Option<VerifyingKey> { (a == alg).then(|| verifying_key.clone()) };
-        verify_chain(
-            writer.entries(),
+            &sealer,
+            LedgerKeys {
+                scheme: Box::new(FipsSig::new(alg)),
+                signing_key,
+                verifying_key,
+            },
+            &pin,
             &fips_provider(),
-            &LedgerId(ledger_id.into()),
-            &resolver,
+            first_start,
+            &now,
         )
-        .map_err(|e| format!("the audit ledger does not re-verify: {e:?}"))?;
+        .map_err(|e| match e {
+            AuditError::LedgerMissing(_) => format!(
+                "the audit ledger does not open: {e}; a service that has started before \
+                 never starts again without its ledger (restore it from backup)"
+            ),
+            e => format!("the audit ledger does not open or re-verify: {e}"),
+        })?;
+        let mut writer = opened.writer;
         // A partial final frame a crash left was cut off when the ledger opened; the
         // repair is recorded before anything else is. [VLD-ANB-MIDGARD-0040]
         if writer
-            .record_recovery(&crate::unix_seconds().to_string())
+            .record_recovery(&now)
             .map_err(|e| format!("the audit ledger repair cannot be recorded: {e}"))?
             .is_some()
         {
             Logger::new(&self.service, &StdoutJsonSink).warn(
                 "audit ledger repaired: a partial final frame left by a crash was cut off",
+                &[("ledger", ledger_id)],
+            );
+        }
+        if opened.needs_upgrade {
+            // State an earlier build sealed is resealed as this start opens it; the
+            // ledger records that it was. (AMN-CRY-001)
+            self.upgrading.store(true, Ordering::SeqCst);
+            record_sealed_state_upgrade(&mut writer, &now)
+                .map_err(|e| format!("the sealed-state upgrade cannot be recorded: {e}"))?;
+            Logger::new(&self.service, &StdoutJsonSink).warn(
+                "sealed state from an earlier build is resealed with origin tags on this start",
                 &[("ledger", ledger_id)],
             );
         }
@@ -245,7 +328,10 @@ pub fn checkpoint_service_ledger(
     }
     let path = identity_dir.join(format!("{service}.audit.keystore"));
     let keystore = open_keystore(&path, "audit keystore", wrap)?;
-    let sealer = KmsSealer::new(Kms::new(fips_provider(), keystore.trust_root()));
+    // A ledger an earlier build wrote has frames without an origin tag; its entries
+    // are verified by signature here, so it is read, and resealed, through the
+    // upgrading sealer. (AMN-CRY-001)
+    let sealer = KmsSealer::upgrading(Kms::new(fips_provider(), keystore.trust_root()));
     let (verifying_key, signing_key, alg) = unseal_keystore(&keystore, &path)?;
     if let Some(pin) = pin {
         pin.check(&verifying_key)

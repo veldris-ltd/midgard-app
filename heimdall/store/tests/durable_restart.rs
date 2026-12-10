@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use audit_writer::{verify_chain, LedgerId, Sealer};
+use audit_writer::{
+    checkpoint_path, verify_chain, LedgerCheckpoint, LedgerId, LedgerKeys, PinnedKey, Sealer,
+};
 use heimdall_picture::{
     Classification, ClassificationSource, EntityId, Layer, LayerId, Picture, PictureDelta, Track,
     TrackedEntity,
@@ -444,18 +446,81 @@ fn audit_keypair() -> (VerifyingKey, SigningKey) {
 }
 
 fn open_workflow(dir: &PathBuf) -> DurableWorkflow {
+    try_open_workflow(dir, true)
+        .unwrap()
+        .with_catalog(catalog())
+}
+
+/// The workflow at `dir`, its ledger under the pinned audit key; a missing ledger is
+/// created only when `first_start`. (AMN-CRY-009) [FR-H-5]
+fn try_open_workflow(
+    dir: &PathBuf,
+    first_start: bool,
+) -> Result<DurableWorkflow, heimdall_store::StoreError> {
     let (vk, sk) = audit_keypair();
+    let pin = PinnedKey::new(vk.clone());
     DurableWorkflow::open(
         dir,
+        &|_| -> Box<dyn Sealer> { Box::new(sealer()) },
         Box::new(sealer()),
-        Box::new(sealer()),
-        Box::new(FipsSig::new(SIG_ALG)),
-        sk,
-        vk,
+        LedgerKeys {
+            scheme: Box::new(FipsSig::new(SIG_ALG)),
+            signing_key: sk,
+            verifying_key: vk,
+        },
         LedgerId("heimdall-workflow".into()),
+        &pin,
+        &fips_provider(),
+        first_start,
     )
-    .unwrap()
-    .with_catalog(catalog())
+}
+
+// AMN-CRY-009 acceptance for the workflow ledger: a ledger cut short with a
+// re-made checkpoint not signed by the pinned key, or deleted with its checkpoint,
+// is refused. [FR-H-5] [MG-SEC-05]
+#[test]
+fn a_deleted_or_truncated_workflow_ledger_is_refused() {
+    let dir = scratch("wf-009");
+    {
+        let mut wf = open_workflow(&dir);
+        for id in ["t-1", "t-2"] {
+            wf.propose(
+                "operator-1",
+                ProposedAction::new(id, "cue-sensor", "look"),
+                "2026-07-24T00:00:00Z",
+            )
+            .unwrap();
+        }
+    }
+    let ledger = dir.join("audit.ledger");
+    let checkpoint = checkpoint_path(&ledger);
+    let whole = std::fs::read(&ledger).unwrap();
+    let whole_cp = std::fs::read(&checkpoint).unwrap();
+
+    let first = 4 + u32::from_le_bytes(whole[..4].try_into().unwrap()) as usize;
+    std::fs::write(&ledger, &whole[..first]).unwrap();
+    assert!(try_open_workflow(&dir, false).is_err());
+    let mut forged = LedgerCheckpoint::decode(&whole_cp).unwrap();
+    let (_, attacker) = FipsSig::new(SIG_ALG).keypair(&mut SeedRng(666)).unwrap();
+    forged.count = 1;
+    forged.signature = FipsSig::new(SIG_ALG).sign(&attacker, b"x").unwrap();
+    std::fs::write(&checkpoint, forged.encode()).unwrap();
+    assert!(
+        try_open_workflow(&dir, false).is_err(),
+        "a re-made checkpoint not signed by the pinned key is refused"
+    );
+
+    std::fs::remove_file(&ledger).unwrap();
+    std::fs::remove_file(&checkpoint).unwrap();
+    assert!(
+        try_open_workflow(&dir, false).is_err(),
+        "a deleted ledger is not a first start"
+    );
+
+    std::fs::write(&ledger, &whole).unwrap();
+    std::fs::write(&checkpoint, &whole_cp).unwrap();
+    assert!(try_open_workflow(&dir, false).is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn verify_workflow_chain(

@@ -74,9 +74,19 @@ impl DurablePicture {
         };
 
         // A journal set aside by a compaction that stopped before deleting it: the
-        // snapshot that replaced it was already durable, so it holds nothing new.
+        // snapshot that replaced it was already durable, so it holds nothing new. A
+        // compaction sets the journal's head aside first, so a set-aside head means
+        // the journal (wherever it got to) is already folded into the snapshot.
+        // (AMN-CRY-010) [FR-H-1]
         let retired = retired_path(&path);
-        if retired.exists() {
+        let retired_head = audit_writer::head_path(&retired);
+        if retired_head.exists() {
+            let journal = journal_path(&path);
+            for p in [&journal, &audit_writer::head_path(&journal), &retired] {
+                remove_if_present(p)?;
+            }
+            std::fs::remove_file(&retired_head).map_err(crate::util::io)?;
+        } else if retired.exists() {
             std::fs::remove_file(&retired).map_err(crate::util::io)?;
         }
         let (journal, records) = SealedJournal::open(
@@ -95,6 +105,11 @@ impl DurablePicture {
             journal,
             sealer,
         };
+        // The one start that upgrades state an earlier build sealed: compacting
+        // reseals the snapshot with its origin tag. (AMN-CRY-001) [FR-H-1]
+        if store.sealer.accepts_legacy() && store.path.exists() {
+            store.compact()?;
+        }
         store.compact_if_due()?;
         Ok(store)
     }
@@ -183,6 +198,10 @@ impl DurablePicture {
 
         let journal = journal_path(&self.path);
         let retired = retired_path(&self.path);
+        // The head first: once it is set aside, open knows the journal is folded in.
+        let retired_head = audit_writer::head_path(&retired);
+        std::fs::rename(audit_writer::head_path(&journal), &retired_head)
+            .map_err(crate::util::io)?;
         std::fs::rename(&journal, &retired).map_err(crate::util::io)?;
         let (fresh, _) = SealedJournal::open(
             &journal,
@@ -192,6 +211,7 @@ impl DurablePicture {
         .map_err(seal)?;
         self.journal = fresh;
         std::fs::remove_file(&retired).map_err(crate::util::io)?;
+        std::fs::remove_file(&retired_head).map_err(crate::util::io)?;
         Ok(())
     }
 
@@ -217,6 +237,24 @@ impl Sealer for SharedSealer {
     }
     fn unseal(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, AuditError> {
         self.0.unseal(aad, sealed)
+    }
+
+    // The journal's head is tagged under the origin key, and the operator's upgrade
+    // reads untagged records: both must reach the real sealer. (AMN-CRY-001)
+    // [AC-M-4]
+    fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], AuditError> {
+        self.0.authenticate(label, msg)
+    }
+
+    fn accepts_legacy(&self) -> bool {
+        self.0.accepts_legacy()
+    }
+}
+
+fn remove_if_present(path: &Path) -> Result<(), StoreError> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(crate::util::io(e)),
+        _ => Ok(()),
     }
 }
 

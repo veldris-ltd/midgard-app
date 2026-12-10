@@ -71,6 +71,9 @@ else
     # a policy that lets it; an existing enclosure keeps whatever it has.
     cp /etc/midgard/core-ontology.json "$CORE/ontology.json"
     cp /etc/midgard/core-policy.json "$CORE/policy.json"
+    # The gateway boots only on a policy and ontology the audit root vouches for.
+    # (AMN-CRY-021)
+    mg-admin policy approve --state-dir "$CORE"
     echo "init: wrote the demonstration ontology and policy"
 fi
 

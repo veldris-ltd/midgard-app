@@ -35,6 +35,10 @@ log, which is always valid and re-verifiable).
    - `fsync` the store's data directory,
    - copy every `*.journal` file to the backup vault, tagged with a monotonic
      snapshot id + timestamp,
+   - with every journal, its `.head` (its authenticated length and running hash,
+     AMN-CRY-010), taken just after the journal: a journal restored without its head,
+     or shorter than it, does not open; and `policy.json` / `ontology.json` with their
+     `.mac` files (AMN-CRY-021),
    - for an audit ledger, copy the ledger **and then** its `.checkpoint` at once. A
      ledger without its checkpoint does not open, and one an append moved past (or
      short of) its copied checkpoint fails the verify step below as truncated or
@@ -67,8 +71,12 @@ is not yet wired to a device; once it is, the root is recovered from the device 
    (the software keystore, which is the only custody implemented), or, once a hardware
    root is wired, the device with its attestation confirmed. Check each restored
    keystore unlocks with `mg-admin keystore verify --keystore FILE`.
-2. Copy the chosen snapshot's journal file(s) into the replacement node's data
-   directory for that store.
+2. Copy the chosen snapshot's journal file(s), with their `.head` files, into the
+   replacement node's data directory for that store. With a checkpoint mirror, a
+   journal older than the head the mirror holds (the identity directory, the revocation
+   journal) refuses to open: that is a rollback, and accepting it means re-seeding the
+   mirror with `mg-admin audit checkpoint --checkpoint-mirror` after recording the
+   restore as an incident. (AMN-CRY-010)
 3. **Boot the store** via its `open()` — this **replays** the journal into memory and
    **re-verifies** the signed chain. Fail-closed: a corrupt/tampered snapshot is
    rejected here; fall back to the previous snapshot.

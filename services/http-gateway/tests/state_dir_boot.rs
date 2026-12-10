@@ -87,6 +87,13 @@ fn provision(dir: &Path) -> StateDir {
     }])
     .unwrap();
     std::fs::write(state.policy(), render_policy(&policy).unwrap()).unwrap();
+    // The gateway boots only on an approved policy and ontology. (AMN-CRY-021)
+    // [AC-M-4]
+    http_gateway::boot::approve_state_files(
+        &state,
+        &attest::RootWrap::Passphrase(&attest::keystore::test_support::test_passphrase()),
+    )
+    .unwrap();
 
     let sealer = KmsSealer::new(Kms::new(fips_provider(), idp.trust_root()));
     let mut directory = DurableDirectory::open(state.directory(), Box::new(sealer)).unwrap();
@@ -141,7 +148,9 @@ fn a_state_directory_serves_a_real_enclosure_across_restarts() {
         )
         .expect("the state directory boots");
         assert_eq!(served.principals, 2);
-        assert_eq!(served.audit_entries, 0, "a fresh ledger");
+        // A fresh ledger holds only the sealed-state record `init` writes.
+        // (AMN-CRY-001)
+        assert_eq!(served.audit_entries, 1, "a fresh ledger");
         let gw = &served.gateway;
 
         // Nothing compiled in: the demo credential does not exist here.
@@ -231,8 +240,11 @@ fn a_tampered_ledger_refuses_to_boot() {
         )
         .expect("boots");
         // The login is recorded in the ledger, and so is the authorised request.
+        // Before it: the sealed-state record and this boot's accepted policy.
+        // (AMN-CRY-001, AMN-CRY-021)
+        assert_eq!(served.gateway.audit_len(), 2);
         let token = login(&served.gateway, "olivia");
-        assert_eq!(served.gateway.audit_len(), 1, "the login is audited");
+        assert_eq!(served.gateway.audit_len(), 3, "the login is audited");
         let r = call(
             &served.gateway,
             "GET",
@@ -364,6 +376,7 @@ fn an_audit_keystore_that_is_not_the_pinned_key_refuses_to_boot() {
         .unwrap();
     std::fs::remove_file(state.ledger()).unwrap();
     std::fs::remove_file(audit_writer::checkpoint_path(&state.ledger())).unwrap();
+    std::fs::remove_dir_all(state.admin_privilege()).unwrap();
     http_gateway::boot::init_audit_ledger(&state, &RootWrap::Passphrase(&test_passphrase()))
         .unwrap();
     let e = refused(&state, &genuine);
@@ -383,4 +396,175 @@ fn pin(state: &StateDir) -> audit_writer::PinnedKey {
         .unwrap()
         .verifying_key,
     )
+}
+
+fn boot(state: &StateDir) -> Result<http_gateway::boot::ServedEnclosure, String> {
+    open_state_dir(
+        state,
+        Vec::new(),
+        &pin(state),
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+}
+
+fn issuer(state: &StateDir) -> Keystore {
+    Keystore::read(&state.idp_keystore(), &RootWrap::Passphrase(&test_passphrase())).unwrap()
+}
+
+/// Re-seal each frame of the identity directory journal the way an earlier build did:
+/// the bare envelope, which needs only the issuer root's public key. Removes its head.
+fn reseal_directory_as_before(state: &StateDir) {
+    let root = issuer(state).trust_root();
+    let strict = KmsSealer::new(Kms::new(fips_provider(), issuer(state).trust_root()));
+    let buf = std::fs::read(state.directory()).unwrap();
+    let (mut pos, mut seq, mut out) = (0usize, 0u64, Vec::new());
+    while pos < buf.len() {
+        let len = u32::from_le_bytes(buf[pos..pos + 4].try_into().unwrap()) as usize;
+        let frame = &buf[pos + 4..pos + 4 + len];
+        let mut aad = b"iam-directory-v1".to_vec();
+        aad.extend_from_slice(&seq.to_le_bytes());
+        let plaintext = audit_writer::Sealer::unseal(&strict, &aad, frame).unwrap();
+        let legacy = kms::seal_to_root(&fips_provider(), &root, &aad, &plaintext, &mut OsRng)
+            .unwrap()
+            .encode();
+        out.extend_from_slice(&(legacy.len() as u32).to_le_bytes());
+        out.extend_from_slice(&legacy);
+        pos += 4 + len;
+        seq += 1;
+    }
+    std::fs::write(state.directory(), out).unwrap();
+    std::fs::remove_file(audit_writer::head_path(&state.directory())).unwrap();
+}
+
+// AMN-CRY-001 acceptance at the gateway: an enrolment forged from the issuer root's
+// public key (all a keystore header gives away) and appended to the identity
+// directory refuses to boot, and so does the directory cut back to an earlier copy
+// (AMN-CRY-010). [RC-29] [AC-M-4]
+#[test]
+fn a_forged_or_rolled_back_directory_refuses_to_boot() {
+    let dir = scratch("forged-dir");
+    let state = provision(&dir);
+    drop(boot(&state).expect("boots"));
+    let genuine = std::fs::read(state.directory()).unwrap();
+
+    // Re-sealing the journal from the public root, as an attacker without the
+    // passphrase can, leaves records with no origin tag.
+    let head = std::fs::read(audit_writer::head_path(&state.directory())).unwrap();
+    reseal_directory_as_before(&state);
+    let e = refused(&state, &pin(&state));
+    assert!(e.contains("identity directory"), "{e}");
+    assert!(e.contains("unauthenticated"), "{e}");
+
+    // The genuine journal cut at a frame boundary under its genuine head.
+    std::fs::write(audit_writer::head_path(&state.directory()), &head).unwrap();
+    let first = 4 + u32::from_le_bytes(genuine[..4].try_into().unwrap()) as usize;
+    std::fs::write(state.directory(), &genuine[..first]).unwrap();
+    let e = refused(&state, &pin(&state));
+    assert!(e.contains("rolled back"), "{e}");
+
+    // Whole again, it boots.
+    std::fs::write(state.directory(), &genuine).unwrap();
+    drop(boot(&state).expect("boots"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// AMN-CRY-001 migration: an enclosure an earlier build wrote (untagged records, no
+// heads, no sealed-state record in its ledger) is resealed by its first boot on this
+// build, which records it; from then on an untagged record refuses to boot.
+// [RC-29] [AC-M-4]
+#[test]
+fn the_first_boot_reseals_an_earlier_builds_state_once() {
+    let dir = scratch("upgrade");
+    let state = provision(&dir);
+    // An earlier build's ledger: checkpointed, no sealed-state record.
+    for p in [state.ledger(), audit_writer::checkpoint_path(&state.ledger())] {
+        std::fs::remove_file(p).unwrap();
+    }
+    {
+        let audit =
+            Keystore::read(&state.audit_keystore(), &RootWrap::Passphrase(&test_passphrase()))
+                .unwrap();
+        let sealer = KmsSealer::new(Kms::new(fips_provider(), audit.trust_root()));
+        let ledger = audit_writer::FileLedger::create(
+            state.ledger(),
+            Box::new(sealer),
+            audit_writer::LedgerId(http_gateway::state_dir::LEDGER_ID.into()),
+        )
+        .unwrap();
+        let root = audit.signing_root().unwrap();
+        let sk = pqc_agility::SigningKey::new(
+            audit.alg,
+            pqc_agility::SecretBytes::new(root.expose_signing_key().expose().to_vec()),
+        );
+        audit_writer::AuditWriter::new(
+            ledger,
+            Box::new(pqc_agility::backend::fips::FipsSig::new(audit.alg)),
+            sk,
+            audit.verifying_key.clone(),
+            audit_writer::LedgerId(http_gateway::state_dir::LEDGER_ID.into()),
+        )
+        .seal_checkpoint()
+        .unwrap();
+    }
+    // No dual-control ledger yet (the earlier gateway never booted), an untagged
+    // directory, and no approval of the policy.
+    std::fs::remove_dir_all(state.admin_privilege()).unwrap();
+    reseal_directory_as_before(&state);
+    std::fs::remove_file(http_gateway::boot::approval_path(&state.policy())).unwrap();
+
+    let served = boot(&state).expect("the first boot upgrades");
+    assert_eq!(served.principals, 2, "the directory's records survive the reseal");
+    drop(served);
+    assert!(audit_writer::head_path(&state.directory()).exists());
+
+    // From now on it boots strictly...
+    drop(boot(&state).expect("boots again"));
+    // ...and an untagged record is refused, even though the ledger was upgraded.
+    reseal_directory_as_before(&state);
+    let e = refused(&state, &pin(&state));
+    assert!(e.contains("identity directory"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// AMN-CRY-021 acceptance: the gateway refuses a policy file changed after it was
+// approved, until `mg-admin policy approve` vouches for it again, and every boot
+// records the digests of the policy and ontology it accepted. [AC-M-4]
+#[test]
+fn an_unapproved_policy_refuses_to_boot_and_each_boot_records_the_digest() {
+    let dir = scratch("policy-mac");
+    let state = provision(&dir);
+    drop(boot(&state).expect("boots"));
+
+    let mut text = std::fs::read_to_string(state.policy()).unwrap();
+    text = text.replace("operator-read", "operator-read-all");
+    std::fs::write(state.policy(), &text).unwrap();
+    let e = refused(&state, &pin(&state));
+    assert!(e.contains("not the approved file"), "{e}");
+    std::fs::remove_file(http_gateway::boot::approval_path(&state.policy())).unwrap();
+    let e = refused(&state, &pin(&state));
+    assert!(e.contains("not the approved file"), "{e}");
+
+    let accepted = http_gateway::boot::approve_state_files(
+        &state,
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .unwrap();
+    drop(boot(&state).expect("an approved policy boots"));
+
+    let audit =
+        Keystore::read(&state.audit_keystore(), &RootWrap::Passphrase(&test_passphrase()))
+            .unwrap();
+    let ledger = audit_writer::FileLedger::open(
+        state.ledger(),
+        Box::new(KmsSealer::new(Kms::new(fips_provider(), audit.trust_root()))),
+        audit_writer::LedgerId(http_gateway::state_dir::LEDGER_ID.into()),
+    )
+    .unwrap();
+    let boots: Vec<_> = audit_writer::LedgerStore::entries(&ledger)
+        .iter()
+        .filter(|e| e.record.action.0 == http_gateway::boot::STATE_FILES_ACCEPTED)
+        .collect();
+    assert_eq!(boots.len(), 2, "each boot records what it accepted");
+    assert_eq!(boots[1].record.resource.0, accepted);
+    let _ = std::fs::remove_dir_all(&dir);
 }

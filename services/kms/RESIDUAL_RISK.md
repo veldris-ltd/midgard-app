@@ -28,6 +28,20 @@ architecture is testable without hardware.
 - **Rotation** (`RotatingKms`) seals new data to the new root and keeps prior roots
   for unsealing — **old blobs are never rewritten**.
 
+## Origin: sealing alone does not say who wrote a record (AMN-CRY-001)
+
+Sealing needs only the root's public key, which sits in the clear in every keystore
+header, so an envelope proves confidentiality and that a blob was not altered after it
+was sealed, not who sealed it. `KmsSealer` therefore tags every record with
+HMAC-SHA256 under the root's **origin key** (`kms::origin_key`): the root decapsulates
+a fixed, public ML-KEM-1024 ciphertext no one encapsulated (on the device, for a
+hardware root), and HKDF-SHA256 derives the key from that implicit-rejection output.
+Only the root holder can compute it, so a record made from public material is refused,
+and the same key authenticates journal heads (AMN-CRY-010) and the approved policy
+and ontology (AMN-CRY-021). Callers of `Kms::seal` directly (not through `KmsSealer`)
+get confidentiality only and must authenticate origin themselves. See
+`docs/ops/PKI.md`, *Data at rest: which key authenticates it*.
+
 ## Residual risk if you launch with `SoftwareTrustRoot`
 
 Launching software-only is supported for development but carries real risk in

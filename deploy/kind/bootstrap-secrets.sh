@@ -156,9 +156,15 @@ identity() {
     # mounted file and the service re-reads it within 30 seconds. [MG-SEC-03]
     local args=(--from-file="$(native "$dir/mesh.anchor")" --from-file="$(native "$dir/mesh.crl")")
     for svc in "$@"; do
-        for f in "$svc.keystore" "$svc.audit.keystore" "$svc.cert"; do
+        for f in "$svc.keystore" "$svc.audit.keystore" "$svc.cert" "$svc.audit.pub"; do
             args+=(--from-file="$(native "$dir/$f")")
         done
+        # The marker that lets the service create its ledger on its first start; a
+        # Secret is read-only, so it stays, and a deleted ledger is created again here.
+        # (AMN-CRY-009)
+        if [ -f "$dir/$svc.ledger.first-start" ]; then
+            args+=(--from-file="$(native "$dir/$svc.ledger.first-start")")
+        fi
     done
     $KUBECTL -n "$NS" create secret generic "$name" "${args[@]}"
 }

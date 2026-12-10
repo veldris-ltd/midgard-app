@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use admin_config::{ConfigState, DurableConfigStore};
+use audit_writer::head_path;
 use kms::{Kms, KmsSealer, SoftwareTrustRoot};
 use pqc_agility::backend::fips::{provider as fips_provider, FipsSig};
 use pqc_agility::{Rng, SigId, SignatureScheme};
@@ -108,6 +109,9 @@ fn dr_restore_drill_recovers_the_platform_within_rto_rpo() {
     // ---- 2. Snapshot backup (the RPO checkpoint): copy the sealed journal. ----
     // The journal is append-only + fsync'd, so a file copy is a consistent snapshot.
     std::fs::copy(&primary, &backup).expect("snapshot the sealed journal");
+    // With its authenticated head: a journal restored without one refuses to open.
+    // (AMN-CRY-010) [RC-34]
+    std::fs::copy(head_path(&primary), head_path(&backup)).expect("snapshot the head");
     let snapshot_history = 3usize;
 
     // ---- 3. Writes AFTER the snapshot — these fall inside the RPO loss window. ----
@@ -135,6 +139,7 @@ fn dr_restore_drill_recovers_the_platform_within_rto_rpo() {
     let start = Instant::now();
     // 5a. Retrieve the backup onto the replacement node.
     std::fs::copy(&backup, &restored_path).expect("restore the snapshot to the new node");
+    std::fs::copy(head_path(&backup), head_path(&restored_path)).expect("restore its head");
     // 5b. Boot the store: replay-on-open recovers state; then re-verify the signed chain.
     let restored = open(&restored_path);
     restored
@@ -193,6 +198,7 @@ fn dr_restore_of_a_tampered_backup_fails_closed() {
             .unwrap();
     }
     std::fs::copy(&primary, &backup).unwrap();
+    std::fs::copy(head_path(&primary), head_path(&backup)).unwrap();
 
     // Corrupt the backup at rest (a bit-flip in transit / on the backup medium).
     let mut bytes = std::fs::read(&backup).unwrap();
@@ -205,6 +211,7 @@ fn dr_restore_of_a_tampered_backup_fails_closed() {
     let restore_node = scratch("t-restored");
     let restored_path = restore_node.join("config.journal");
     std::fs::copy(&backup, &restored_path).unwrap();
+    std::fs::copy(head_path(&backup), head_path(&restored_path)).unwrap();
     let (vk, sk) = FipsSig::new(ALG).keypair(&mut SeedRng(500)).unwrap();
     let result = DurableConfigStore::open(
         &restored_path,

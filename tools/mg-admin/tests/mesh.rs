@@ -137,11 +137,21 @@ fn mesh_issue_writes_a_verifiable_identity_and_never_overwrites_one() {
         .collect();
     assert_eq!(
         rows,
-        [(
-            "ISSUE workload certificate",
-            "service:mimir-server:audited,inference-server"
-        )]
+        [
+            // A new ledger's first entry. (AMN-CRY-001) [MG-SEC-02]
+            (
+                "STATE sealed records authenticated",
+                "ledger:midgard-governance"
+            ),
+            (
+                "ISSUE workload certificate",
+                "service:mimir-server:audited,inference-server"
+            )
+        ]
     );
+    // The service's ledger is pinned, and it may create it once. (AMN-CRY-009)
+    assert!(service_runtime::audit_pin_file(&out, "mimir-server").exists());
+    assert!(service_runtime::first_start_marker(&out, "mimir-server").exists());
 
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&out);
@@ -771,7 +781,9 @@ fn audit_checkpoint_adopts_a_mesh_services_own_ledger() {
     let adopted = adopt(&[]);
     assert!(adopted.status.success(), "{}", stderr(&adopted));
     assert!(
-        String::from_utf8_lossy(&adopted.stdout).contains("vouches for 2 entries"),
+        // Its first entry is the sealed-state record a new ledger starts with.
+        // (AMN-CRY-001) [MG-SEC-05]
+        String::from_utf8_lossy(&adopted.stdout).contains("vouches for 3 entries"),
         "{}",
         String::from_utf8_lossy(&adopted.stdout)
     );

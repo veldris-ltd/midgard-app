@@ -9,12 +9,16 @@
 //! — so after a restart every object, link, and index is recovered and queries
 //! return identical results. A tampered on-disk record fails AEAD authentication
 //! and the open fails closed. [SAD_00 §8.3] [RC-10]
+//!
+//! The journal is an [`audit_writer::SealedJournal`] (its domain is the store's
+//! former per-record AAD prefix, so a journal an earlier build wrote reads unchanged):
+//! every record carries the custody root's origin tag, so one sealed from the public
+//! root alone is refused, and the journal's authenticated head refuses a journal cut
+//! short or put back to an earlier copy. (AMN-CRY-001, AMN-CRY-010) [AC-M-4]
 
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use audit_writer::Sealer;
+use audit_writer::{SealedJournal, Sealer};
 use policy::{ClassificationLevel, Compartment, Marking, Purpose};
 
 use crate::error::FabricError;
@@ -30,11 +34,8 @@ const OP_PUT_LINK: u8 = 1;
 /// encrypted append-only journal that makes every write survive a restart.
 pub struct DurableObjectStore {
     inner: InMemoryStore,
-    file: File,
+    journal: SealedJournal,
     path: PathBuf,
-    sealer: Box<dyn Sealer>,
-    store_id: String,
-    op_seq: u64,
     poison: Option<String>,
 }
 
@@ -50,56 +51,18 @@ impl DurableObjectStore {
         let path = path.as_ref().to_path_buf();
         let store_id = store_id.into();
         let mut inner = InMemoryStore::new();
-        let mut op_seq = 0u64;
-
-        if path.exists() {
-            let mut buf = Vec::new();
-            File::open(&path)
-                .map_err(io)?
-                .read_to_end(&mut buf)
-                .map_err(io)?;
-            let mut pos = 0usize;
-            while pos < buf.len() {
-                if pos + 4 > buf.len() {
-                    return Err(FabricError::Store("truncated frame header".into()));
-                }
-                let len = u32::from_le_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]])
-                    as usize;
-                pos += 4;
-                let end = pos
-                    .checked_add(len)
-                    .ok_or_else(|| FabricError::Store("frame length overflow".into()))?;
-                if end > buf.len() {
-                    return Err(FabricError::Store("truncated frame body".into()));
-                }
-                let plaintext = sealer
-                    .unseal(&aad(&store_id, op_seq), &buf[pos..end])
-                    .map_err(|e| FabricError::Store(e.to_string()))?;
-                pos = end;
-                match decode_op(&plaintext)? {
-                    Op::PutObject(o) => inner.put_object(o),
-                    Op::PutLink(l) => inner.put_link(l),
-                }
-                op_seq += 1;
+        let (journal, records) = SealedJournal::open(&path, sealer, &domain(&store_id))
+            .map_err(|e| FabricError::Store(e.to_string()))?;
+        for plaintext in &records {
+            match decode_op(plaintext)? {
+                Op::PutObject(o) => inner.put_object(o),
+                Op::PutLink(l) => inner.put_link(l),
             }
         }
-
-        let mut opts = OpenOptions::new();
-        opts.create(true).append(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let file = opts.open(&path).map_err(io)?;
-
         Ok(Self {
             inner,
-            file,
+            journal,
             path,
-            sealer,
-            store_id,
-            op_seq,
             poison: None,
         })
     }
@@ -136,19 +99,11 @@ impl DurableObjectStore {
         &self.path
     }
 
-    /// Seal + frame + fsync one op's plaintext, advancing the sequence.
+    /// Seal + frame + fsync one op's plaintext, then commit the journal's head.
     fn journal(&mut self, plaintext: &[u8]) -> Result<(), FabricError> {
-        let sealed = self
-            .sealer
-            .seal(&aad(&self.store_id, self.op_seq), plaintext)
-            .map_err(|e| FabricError::Store(e.to_string()))?;
-        let mut frame = Vec::with_capacity(4 + sealed.len());
-        frame.extend_from_slice(&(sealed.len() as u32).to_le_bytes());
-        frame.extend_from_slice(&sealed);
-        self.file.write_all(&frame).map_err(io)?;
-        self.file.sync_all().map_err(io)?;
-        self.op_seq += 1;
-        Ok(())
+        self.journal
+            .append(plaintext)
+            .map_err(|e| FabricError::Store(e.to_string()))
     }
 }
 
@@ -179,17 +134,13 @@ impl ObjectStore for DurableObjectStore {
     }
 }
 
-fn io(e: std::io::Error) -> FabricError {
-    FabricError::Store(e.to_string())
-}
-
-/// AAD binding an op to its store and journal position (anti-splice/anti-reorder).
-fn aad(store_id: &str, seq: u64) -> Vec<u8> {
-    let mut a = Vec::with_capacity(JOURNAL_DS.len() + 4 + store_id.len() + 8);
+/// The journal domain: the former per-record AAD prefix, so `domain || seq` is the
+/// AAD an earlier build sealed each record under.
+fn domain(store_id: &str) -> Vec<u8> {
+    let mut a = Vec::with_capacity(JOURNAL_DS.len() + 4 + store_id.len());
     a.extend_from_slice(JOURNAL_DS);
     a.extend_from_slice(&(store_id.len() as u32).to_le_bytes());
     a.extend_from_slice(store_id.as_bytes());
-    a.extend_from_slice(&seq.to_le_bytes());
     a
 }
 

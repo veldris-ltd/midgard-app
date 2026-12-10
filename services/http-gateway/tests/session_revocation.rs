@@ -226,6 +226,13 @@ fn provision(dir: &Path) -> StateDir {
     }])
     .unwrap();
     std::fs::write(state.policy(), render_policy(&policy).unwrap()).unwrap();
+    // The gateway boots only on an approved policy and ontology. (AMN-CRY-021)
+    // [AC-M-4]
+    http_gateway::boot::approve_state_files(
+        &state,
+        &attest::RootWrap::Passphrase(&attest::keystore::test_support::test_passphrase()),
+    )
+    .unwrap();
 
     let sealer = Box::new(KmsSealer::new(Kms::new(fips_provider(), idp.trust_root())));
     let mut directory = DurableDirectory::open(state.directory(), sealer).unwrap();

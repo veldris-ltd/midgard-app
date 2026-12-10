@@ -7,16 +7,24 @@
 //! it on every transition. On [`DurableWorkflow::open`] the ledger is reopened and
 //! the state snapshot unsealed, and the engine is rebuilt from both — so both the
 //! audit chain and the pending workflows come back intact. [FR-H-5] [AC-M-4] [RC-13]
+//!
+//! The ledger opens through [`audit_writer::open_pinned`]: under a pinned audit key,
+//! verified with its signed checkpoint before the first append, and created only on
+//! a first start the caller vouches for, so a workflow ledger cut short with a re-made
+//! checkpoint, or deleted, is refused. (AMN-CRY-009) [MG-SEC-05]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use audit_writer::{AuditWriter, FileLedger, LedgerId, SealedEntry, Sealer};
+use audit_writer::{
+    open_pinned, record_sealed_state_upgrade, FileLedger, LedgerId, LedgerKeys, PinnedKey,
+    SealedEntry, Sealer,
+};
 use heimdall_workflow::{
     ActionRecord, ActionTypeCatalog, ActuationOutcome, Actuator, ProposedAction, WorkflowEngine,
     WorkflowState,
 };
-use pqc_agility::{SignatureScheme, SigningKey, VerifyingKey};
+use pqc_agility::CryptoProvider;
 
 use crate::error::StoreError;
 use crate::util::{atomic_write, io, put_str, Reader};
@@ -33,30 +41,45 @@ pub struct DurableWorkflow {
 }
 
 impl DurableWorkflow {
-    /// Open (creating if absent) the durable workflow rooted at `dir`.
+    /// Open the durable workflow rooted at `dir`.
     ///
-    /// `audit_sealer` encrypts the audit `FileLedger` at rest; `state_sealer`
-    /// encrypts the in-flight-state snapshot (both KMS envelopes over the same trust
-    /// root). The signing key/scheme sign the audit chain and MUST be stable across
-    /// restarts so the chain continues and verifies.
+    /// `audit_sealer(false)` encrypts the audit `FileLedger` at rest (`true` gives the
+    /// upgrading sealer for a ledger an earlier build wrote); `state_sealer` encrypts
+    /// the in-flight-state snapshot (both KMS envelopes over the same trust root). The
+    /// ledger must be signed by the key `pin` names and verifies under it before
+    /// anything is appended; a missing ledger is created only when `first_start`.
+    /// (AMN-CRY-009)
     #[allow(clippy::too_many_arguments)]
     pub fn open(
         dir: impl AsRef<Path>,
-        audit_sealer: Box<dyn Sealer>,
+        audit_sealer: &dyn Fn(bool) -> Box<dyn Sealer>,
         state_sealer: Box<dyn Sealer>,
-        scheme: Box<dyn SignatureScheme>,
-        signing_key: SigningKey,
-        verifying_key: VerifyingKey,
+        keys: LedgerKeys,
         ledger_id: LedgerId,
+        pin: &PinnedKey,
+        provider: &CryptoProvider,
+        first_start: bool,
     ) -> Result<Self, StoreError> {
         let dir = dir.as_ref();
         std::fs::create_dir_all(dir).map_err(io)?;
         let state_path = dir.join(STATE_FILE);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
+            .to_string();
 
-        // 1. Reopen the durable, PQ-signed audit ledger (fails closed on tamper).
-        let ledger =
-            FileLedger::open_or_create(dir.join(AUDIT_FILE), audit_sealer, ledger_id.clone())
-                .map_err(|e| StoreError::Seal(e.to_string()))?;
+        // 1. Reopen the durable, PQ-signed audit ledger, verified under the pin.
+        let opened = open_pinned(
+            &dir.join(AUDIT_FILE),
+            ledger_id,
+            audit_sealer,
+            keys,
+            pin,
+            provider,
+            first_start,
+            &now,
+        )
+        .map_err(|e| StoreError::Seal(e.to_string()))?;
 
         // 2. Recover the in-flight workflow state snapshot.
         let actions = if state_path.exists() {
@@ -70,15 +93,24 @@ impl DurableWorkflow {
         };
 
         // 3. Rebuild the engine over both.
-        let mut writer = AuditWriter::new(ledger, scheme, signing_key, verifying_key, ledger_id);
+        let mut writer = opened.writer;
         // A partial final frame a crash left was cut off when the ledger opened: record
         // the repair in the ledger. [VLD-ANB-MIDGARD-0040]
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
         writer
-            .record_recovery(&now.to_string())
+            .record_recovery(&now)
             .map_err(|e| StoreError::Seal(e.to_string()))?;
+        // The snapshot an earlier build sealed was read: reseal it now and record that
+        // the state is authenticated. (AMN-CRY-001)
+        if opened.needs_upgrade {
+            if state_sealer.accepts_legacy() && state_path.exists() {
+                let sealed = state_sealer
+                    .seal(STATE_AAD, &encode_actions(&actions))
+                    .map_err(|e| StoreError::Seal(e.to_string()))?;
+                atomic_write(&state_path, &sealed)?;
+            }
+            record_sealed_state_upgrade(&mut writer, &now)
+                .map_err(|e| StoreError::Seal(e.to_string()))?;
+        }
         let engine = WorkflowEngine::restore(writer, actions);
 
         Ok(Self {

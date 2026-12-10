@@ -11,7 +11,9 @@ use admin_identity::{
 use admin_privilege::{
     ActionClass, ActionState, AdminActionRequest, Disposition, DurablePrivilege,
 };
-use audit_writer::{verify_chain, LedgerId};
+use audit_writer::{
+    checkpoint_path, verify_chain, LedgerCheckpoint, LedgerId, LedgerKeys, PinnedKey,
+};
 use kms::{Kms, KmsSealer, SoftwareTrustRoot};
 use pqc_agility::backend::fips::{provider as fips_provider, FipsSig};
 use pqc_agility::{CryptoProvider, Rng, SigId, SignatureScheme, VerifyingKey};
@@ -51,17 +53,31 @@ fn sealer() -> KmsSealer<SoftwareTrustRoot> {
 }
 
 fn open(dir: &PathBuf) -> DurablePrivilege {
+    try_open(dir, true).unwrap()
+}
+
+/// The dual-control service at `dir`, its ledger under the pinned audit key; a
+/// missing ledger is created only when `first_start`. (AMN-CRY-009)
+fn try_open(
+    dir: &PathBuf,
+    first_start: bool,
+) -> Result<DurablePrivilege, admin_privilege::PrivError> {
     let (vk, sk) = FipsSig::new(ALG).keypair(&mut SeedRng(500)).unwrap();
+    let pin = PinnedKey::new(vk.clone());
     DurablePrivilege::open(
         dir,
+        &|_| -> Box<dyn audit_writer::Sealer> { Box::new(sealer()) },
         Box::new(sealer()),
-        Box::new(sealer()),
-        Box::new(FipsSig::new(ALG)),
-        sk,
-        vk,
+        LedgerKeys {
+            scheme: Box::new(FipsSig::new(ALG)),
+            signing_key: sk,
+            verifying_key: vk,
+        },
         LedgerId("admin-privilege".into()),
+        &pin,
+        &fips_provider(),
+        first_start,
     )
-    .unwrap()
 }
 
 fn provider() -> CryptoProvider {
@@ -174,4 +190,69 @@ fn privilege_ledger_and_inflight_state_survive_restart() {
     verify(&svc);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// AMN-CRY-009 acceptance for the dual-control ledger: deleting the ledger and its
+// checkpoint on an initialised service refuses the start, and a ledger cut short
+// with a re-made checkpoint not signed by the pinned key is rejected. [FR-AD-5]
+// [MG-SEC-05]
+#[test]
+fn a_deleted_or_truncated_privilege_ledger_is_refused() {
+    let dir = scratch();
+    let kms = ResourceScope::all("kms");
+    let idir = directory(&kms);
+    {
+        let mut svc = open(&dir);
+        for id in ["act-1", "act-2"] {
+            let req = AdminActionRequest {
+                id: id.into(),
+                requester: AdminId("alice".into()),
+                action_class: ActionClass::KeyRotation,
+                scope: kms.clone(),
+                justification: "rotate".into(),
+            };
+            svc.submit(&idir, &ready_session("alice", &kms), req, NOW, 300, "t0")
+                .unwrap();
+        }
+    }
+    let ledger = dir.join(admin_privilege::LEDGER_FILE);
+    let checkpoint = checkpoint_path(&ledger);
+    let (whole, whole_cp) = (
+        std::fs::read(&ledger).unwrap(),
+        std::fs::read(&checkpoint).unwrap(),
+    );
+
+    // Truncated to its first frame, with a checkpoint re-made for that length under a
+    // key that is not the pinned one.
+    let first = 4 + u32::from_le_bytes(whole[..4].try_into().unwrap()) as usize;
+    std::fs::write(&ledger, &whole[..first]).unwrap();
+    let mut forged = LedgerCheckpoint::decode(&whole_cp).unwrap();
+    let (_, attacker) = FipsSig::new(ALG).keypair(&mut SeedRng(666)).unwrap();
+    let svc = try_open(&dir, false);
+    assert!(
+        svc.is_err(),
+        "a truncated ledger under its old checkpoint is refused"
+    );
+    forged.count = 1;
+    forged.signature = FipsSig::new(ALG)
+        .sign(&attacker, b"not the preimage")
+        .unwrap();
+    std::fs::write(&checkpoint, forged.encode()).unwrap();
+    assert!(
+        try_open(&dir, false).is_err(),
+        "a re-made checkpoint not signed by the pinned key is refused"
+    );
+
+    // Deleted with its checkpoint: not a first start.
+    std::fs::remove_file(&ledger).unwrap();
+    std::fs::remove_file(&checkpoint).unwrap();
+    assert!(
+        try_open(&dir, false).is_err(),
+        "a deleted ledger on an initialised service is refused"
+    );
+
+    // Restored whole, it opens again.
+    std::fs::write(&ledger, &whole).unwrap();
+    std::fs::write(&checkpoint, &whole_cp).unwrap();
+    assert!(try_open(&dir, false).is_ok());
 }

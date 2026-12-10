@@ -44,7 +44,9 @@ pub use args::Args;
 pub use attest::keystore::{load_passphrase, PASSPHRASE_ENV, PASSPHRASE_FLAG};
 pub use attest::RootWrap;
 pub use health_http::spawn_health_port;
-pub use identity::{checkpoint_service_ledger, ServiceIdentity};
+pub use identity::{
+    audit_pin_file, checkpoint_service_ledger, first_start_marker, ServiceIdentity,
+};
 pub use lock::DirLock;
 pub use mesh::mesh_context;
 pub use serve::{

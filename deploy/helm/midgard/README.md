@@ -9,7 +9,7 @@ come from is an explicit choice, `secrets.provider`. [VLD-ANB-MIDGARD-0018]
 
 | Name | Holds | Where the service sees it |
 |------|-------|---------------------------|
-| `<name>-identity` | `<name>.keystore`, `<name>.audit.keystore`, `<name>.cert`, `mesh.anchor`, `mesh.crl` | `/identity`, read-only |
+| `<name>-identity` | `<name>.keystore`, `<name>.audit.keystore`, `<name>.cert`, `<name>.audit.pub` (the pinned audit key), `<name>.ledger.first-start` (lets the service create its ledger; AMN-CRY-009), `mesh.anchor`, `mesh.crl` | `/identity`, read-only |
 | `<name>-keystore-passphrase` | `passphrase`: the passphrase the keystores are wrapped under (keystore format version 3) | `/keystore-passphrase/passphrase`, through `MIDGARD_KEYSTORE_PASSPHRASE_FILE` |
 | `<name>-seed` (http-gateway, mimir-server, bifrost-fleet, heimdall-feed) | `seed.tar`: keys, trust anchors and configuration, unpacked into `/state` on first start only | `/state` |
 
@@ -88,7 +88,8 @@ The chart renders one `external-secrets.io/v1beta1` `ExternalSecret` per Secret 
 workload mounts, populating exactly the names the `kubernetes` provider expects, so the
 pod template is the same. Secret `<name>-identity` reads remote key
 `<keyPrefix><name>-identity` with one property per file (`<name>.keystore`,
-`<name>.audit.keystore`, `<name>.cert`, `mesh.anchor`, `mesh.crl`);
+`<name>.audit.keystore`, `<name>.cert`, `<name>.audit.pub`, `<name>.ledger.first-start`,
+`mesh.anchor`, `mesh.crl`);
 `<name>-keystore-passphrase` reads its own remote key, property `passphrase`; and
 `<name>-seed` reads property `seed.tar`. Store each property base64-encoded (keystores
 and seeds are binary). Keep the passphrase under a different access policy from the

@@ -7,72 +7,63 @@
 //! [VLD-ANB-MIDGARD-0041] [FR-H-3] [RC-13]
 
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Mutex;
 
-use audit_writer::Sealer;
+use audit_writer::{SealedCell, Sealer};
 use heimdall_feed_gateway::ReplayGuard;
 use heimdall_picture::FeedId;
 use heimdall_store::StoreError;
 
-/// Domain separation for the sealed sequence file.
-const AAD: &[u8] = b"midgard-heimdall-feed-sequences-v1";
+/// The AAD an earlier build sealed the whole file under, read once by the upgrade.
+const LEGACY_AAD: &[u8] = b"midgard-heimdall-feed-sequences-v1";
+/// The sealing domain of the file: its generation is bound into each seal.
+const DOMAIN: &[u8] = b"midgard-heimdall-feed-sequences-v2";
 /// The plaintext layout version.
 const VERSION: u8 = 1;
 
-/// The sealed file of each feed's last admitted sequence.
+/// The sealed file of each feed's last admitted sequence: an
+/// [`audit_writer::SealedCell`], so its origin is authenticated and a generation that
+/// rises on every save is committed in its head. An earlier copy of the file restored
+/// under a newer head, or the file deleted while its head remains, refuses to start,
+/// rather than forgetting sequences and re-admitting replays. (AMN-CRY-030)
+/// [VLD-ANB-MIDGARD-0041]
 pub struct SequenceFile {
-    path: PathBuf,
-    sealer: Box<dyn Sealer>,
+    cell: Mutex<SealedCell>,
 }
 
 impl SequenceFile {
-    /// Open the file at `path` (absent means no feed has a sequence yet) and return it
-    /// with the sequences it holds. Fails closed on tamper or corruption: a service
-    /// that cannot read its replay state does not start without it.
+    /// Open the file at `path` (absent, with no head, means no feed has a sequence
+    /// yet) and return it with the sequences it holds. Fails closed on tamper,
+    /// corruption or rollback: a service that cannot read its replay state does not
+    /// start without it.
     pub fn open(
         path: impl AsRef<Path>,
         sealer: Box<dyn Sealer>,
     ) -> Result<(Self, BTreeMap<FeedId, u64>), StoreError> {
-        let path = path.as_ref().to_path_buf();
-        let sequences = if path.exists() {
-            let sealed = fs::read(&path).map_err(io)?;
-            let plaintext = sealer
-                .unseal(AAD, &sealed)
-                .map_err(|e| StoreError::Seal(e.to_string()))?;
-            decode(&plaintext)?
-        } else {
-            BTreeMap::new()
-        };
-        Ok((Self { path, sealer }, sequences))
-    }
-
-    /// Seal and write the guard's current sequences, replacing the file atomically.
-    pub fn save(&self, guard: &ReplayGuard) -> Result<(), StoreError> {
-        let sealed = self
-            .sealer
-            .seal(AAD, &encode(&guard.last_sequences()))
+        let (cell, value) = SealedCell::open(path, sealer, DOMAIN, Some(LEGACY_AAD))
             .map_err(|e| StoreError::Seal(e.to_string()))?;
-        let tmp = self.path.with_extension("tmp");
-        {
-            let mut opts = OpenOptions::new();
-            opts.create(true).write(true).truncate(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                opts.mode(0o600);
-            }
-            let mut f = opts.open(&tmp).map_err(io)?;
-            f.write_all(&sealed).map_err(io)?;
-            f.sync_all().map_err(io)?;
-        }
-        fs::rename(&tmp, &self.path).map_err(io)
+        let sequences = match value {
+            Some(plaintext) => decode(&plaintext)?,
+            None => BTreeMap::new(),
+        };
+        Ok((
+            Self {
+                cell: Mutex::new(cell),
+            },
+            sequences,
+        ))
     }
-}
 
-fn io(e: std::io::Error) -> StoreError {
-    StoreError::Io(e.to_string())
+    /// Seal and write the guard's current sequences as the next generation, replacing
+    /// the file atomically.
+    pub fn save(&self, guard: &ReplayGuard) -> Result<(), StoreError> {
+        self.cell
+            .lock()
+            .map_err(|_| StoreError::Seal("the sequence file lock is poisoned".into()))?
+            .write(&encode(&guard.last_sequences()))
+            .map_err(|e| StoreError::Seal(e.to_string()))
+    }
 }
 
 fn encode(sequences: &BTreeMap<FeedId, u64>) -> Vec<u8> {
@@ -142,5 +133,54 @@ mod tests {
         let mut other = bytes;
         other[0] = 2;
         assert!(decode(&other).is_err());
+    }
+
+    /// Frames with the AAD and MACs under a fixed key: the sealing is the KMS's
+    /// business, the rollback check is this test's.
+    struct TestSealer;
+    impl Sealer for TestSealer {
+        fn seal(&self, aad: &[u8], p: &[u8]) -> Result<Vec<u8>, audit_writer::AuditError> {
+            Ok([aad, p].concat())
+        }
+        fn unseal(&self, aad: &[u8], s: &[u8]) -> Result<Vec<u8>, audit_writer::AuditError> {
+            s.strip_prefix(aad)
+                .map(<[u8]>::to_vec)
+                .ok_or_else(|| audit_writer::AuditError::Store("wrong aad".into()))
+        }
+        fn authenticate(
+            &self,
+            label: &[u8],
+            msg: &[u8],
+        ) -> Result<[u8; 32], audit_writer::AuditError> {
+            Ok(pqc_agility::hmac_sha256(b"test-origin-key", &[label, msg].concat()))
+        }
+    }
+
+    // AMN-CRY-030: an earlier copy of the sequence file restored under a newer head,
+    // or the file deleted while its head remains, refuses to open rather than
+    // forgetting sequences. [VLD-ANB-MIDGARD-0041] [FR-H-3]
+    #[test]
+    fn an_earlier_sequence_file_is_refused() {
+        let ptr = Box::into_raw(Box::new(0u8)) as usize;
+        let dir = std::env::temp_dir().join(format!("feed-seq-{}-{ptr}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("feed-sequences.sealed");
+        let guard = ReplayGuard::new();
+        let (file, _) = SequenceFile::open(&path, Box::new(TestSealer)).unwrap();
+        guard.restore(FeedId("radar-1".into()), 7);
+        file.save(&guard).unwrap();
+        let earlier = std::fs::read(&path).unwrap();
+        guard.restore(FeedId("radar-1".into()), 9);
+        file.save(&guard).unwrap();
+        drop(file);
+
+        let (_, sequences) = SequenceFile::open(&path, Box::new(TestSealer)).unwrap();
+        assert_eq!(sequences.get(&FeedId("radar-1".into())), Some(&9));
+
+        std::fs::write(&path, &earlier).unwrap();
+        assert!(SequenceFile::open(&path, Box::new(TestSealer)).is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(SequenceFile::open(&path, Box::new(TestSealer)).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

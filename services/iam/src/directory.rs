@@ -26,7 +26,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use audit_writer::{AuditError, SealedJournal, Sealer};
+use audit_writer::{AuditError, JournalHeadMirror, SealedJournal, Sealer};
 use policy::{ClassificationLevel, Clearance, Compartment, Purpose, Role};
 use pqc_agility::{SigId, VerifyingKey};
 
@@ -123,6 +123,24 @@ impl DurableDirectory {
         domain: &[u8],
     ) -> Result<Self, AuditError> {
         let (journal, records) = SealedJournal::open(path, sealer, domain)?;
+        Self::replay(journal, records)
+    }
+
+    /// [`Self::open`], with the journal's authenticated head also checked against,
+    /// and published to, `mirror` off the server, so the directory cannot be put back
+    /// to an earlier copy (a disabled account re-enabled, a revoked passkey restored)
+    /// together with its head. A mirror that holds no head for it yet is seeded
+    /// ([`SealedJournal::open_mirrored`]). (AMN-CRY-010) [RC-29] [MG-SEC-05]
+    pub fn open_mirrored(
+        path: impl AsRef<Path>,
+        sealer: Box<dyn Sealer>,
+        mirror: Box<dyn JournalHeadMirror>,
+    ) -> Result<Self, AuditError> {
+        let (journal, records) = SealedJournal::open_mirrored(path, sealer, DOMAIN, mirror)?;
+        Self::replay(journal, records)
+    }
+
+    fn replay(journal: SealedJournal, records: Vec<Vec<u8>>) -> Result<Self, AuditError> {
         let mut entries = BTreeMap::new();
         for rec in records {
             match decode_record(&rec)
