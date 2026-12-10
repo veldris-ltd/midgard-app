@@ -137,7 +137,7 @@ impl JournalHead {
     }
 
     /// Check the tag under `sealer`'s origin key and that the head is for `domain`.
-    pub fn verify(&self, sealer: &dyn Sealer, domain: &[u8]) -> Result<(), AuditError> {
+    pub fn check_tag(&self, sealer: &dyn Sealer, domain: &[u8]) -> Result<(), AuditError> {
         if self.domain != domain {
             return Err(AuditError::Unauthenticated(
                 "the journal head is for another journal".into(),
@@ -375,7 +375,7 @@ impl SealedJournal {
         let local = match std::fs::read(head_path(&path)) {
             Ok(bytes) => {
                 let head = JournalHead::decode(&bytes)?;
-                head.verify(sealer.as_ref(), &domain)?;
+                head.check_tag(sealer.as_ref(), &domain)?;
                 Some(head)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -385,7 +385,7 @@ impl SealedJournal {
             Some(m) => {
                 let head = m.latest_head(&domain)?;
                 if let Some(h) = &head {
-                    h.verify(sealer.as_ref(), &domain)?;
+                    h.check_tag(sealer.as_ref(), &domain)?;
                 }
                 head
             }
@@ -814,7 +814,7 @@ impl SealedCell {
         let head = match std::fs::read(head_path(&path)) {
             Ok(bytes) => {
                 let head = JournalHead::decode(&bytes)?;
-                head.verify(sealer.as_ref(), &domain)?;
+                head.check_tag(sealer.as_ref(), &domain)?;
                 Some(head)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,

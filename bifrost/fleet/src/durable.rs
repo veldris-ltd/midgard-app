@@ -465,7 +465,7 @@ fn read_head(
         Err(e) => return Err(io(e)),
     };
     let head = JournalHead::decode(&bytes).map_err(|e| FleetIoError(e.to_string()))?;
-    head.verify(sealer, domain)
+    head.check_tag(sealer, domain)
         .map_err(|e| FleetIoError(format!("{}: {e}", path.display())))?;
     Ok(Some(head))
 }

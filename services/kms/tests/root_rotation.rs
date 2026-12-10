@@ -73,7 +73,7 @@ fn old_records_and_heads_open_after_rotation_and_new_ones_use_the_new_root() {
         },
     ));
     assert!(forgot.unseal(b"aad", &sealed).is_err());
-    assert!(head.verify(&forgot, DOMAIN).is_err());
+    assert!(head.check_tag(&forgot, DOMAIN).is_err());
 
     // The rotation keeps the old root as a retired root.
     let KmsSealerParts { old, sealed, head } = sealed_under_old();
@@ -88,7 +88,7 @@ fn old_records_and_heads_open_after_rotation_and_new_ones_use_the_new_root() {
         rotated.unseal(b"aad", &sealed).unwrap(),
         b"sealed before the rotation"
     );
-    head.verify(&rotated, DOMAIN)
+    head.check_tag(&rotated, DOMAIN)
         .expect("a head tagged before the rotation verifies");
 
     let new = rotated.seal(b"aad", b"sealed after").unwrap();
