@@ -104,6 +104,18 @@ architectures through the gate, the registry and publishing; **I2b** multi-archi
 images and the air-gap bundle; **I2c** `get.sh` and installing from the verified release.
 An rc.5 release on the signing runner proves the three together.
 
+*I2b as built:* `service.Dockerfile`'s prep stage runs on the build machine's platform
+and takes each architecture's binaries by `TARGETARCH`; the runtime stage has no `RUN`,
+so one `buildx --platform linux/amd64,linux/arm64` build makes both with no emulation,
+twice, to the same index digest (BuildKit's own provenance and SBOM attestations off:
+they record the build's time). Each binary starts through the entrypoint on the host's
+architecture always, on the other where the machine emulates it; `release-images`
+requires both, so the signing runner needs QEMU's binfmt handlers, which the preflight
+checks (docs/ops/PKI.md, "Signing runner", 1). The air-gap bundle and its install
+already handle image indexes, as the external images are ones. Checked on an aarch64
+host: `http-gateway` built for both architectures, reproducible, and started on
+aarch64.
+
 The source build stays (`sudo deploy/installer/mg-install --from-source`), for
 development and for a checkout that is ahead of the latest release.
 

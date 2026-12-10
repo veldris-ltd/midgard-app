@@ -694,6 +694,9 @@ job_release() {
 # The chart is rendered from the lock's digests, also on the host (helm), and the
 # values file and the rendering are signed beside it, so a release deploys each
 # service's signed image by digest and never by a tag. [VLD-ANB-MIDGARD-0012]
+# Each image holds both architectures, and a release starts every binary on both:
+# the runner emulates the one that is not its own (QEMU through binfmt_misc; docs/ops/
+# PKI.md, "Signing runner"), and an image that cannot be started there fails the job.
 job_release_images() {
     local version out=target/release-out mounts
     version="$(release_name)"
@@ -702,7 +705,8 @@ job_release_images() {
         exit 1
     }
     need "${HELM:-helm}" "release-images: helm is not on PATH; it renders the release chart"
-    bash deploy/images/build.sh --version "$version" --verified "$out" \
+    MIDGARD_IMAGES_START_ALL="${MIDGARD_IMAGES_START_ALL:-1}" \
+        bash deploy/images/build.sh --version "$version" --verified "$out" \
         --trust "${MIDGARD_TRUST_ANCHORS:-deploy/trust/release-trust.pub}" --out "$out/images"
     bash deploy/helm/set-digests.sh "$out/images/images.lock" deploy/helm/midgard/values.yaml \
         --out "$out/chart/values.yaml"
