@@ -489,12 +489,23 @@ spec:
         - { protocol: TCP, port: {{ .port }} }
     {{- end }}
     {{- if $broker }}
-    {{- range $eb.upstreamPorts }}
-    # An egress broker upstream port, outside the cluster.
+    {{- /* Each upstream names the destinations it may reach; a broker that names none for
+    a port does not render, and the open internet is reachable only if a value says
+    0.0.0.0/0 in so many words. (AMN-SOC-012) [NFR-SEC-1] */}}
+    {{- if $eb.upstreamPorts }}
+    {{- fail "egressBroker.upstreamPorts is replaced by egressBroker.upstreams: each entry names its port and the destination CIDRs it may reach (AMN-SOC-012)" }}
+    {{- end }}
+    {{- range $eb.upstreams }}
+    {{- if not .cidrs }}
+    {{- fail (printf "egressBroker.upstreams: port %v names no destination cidrs; list the upstream's address blocks (0.0.0.0/0 only if that is meant)" .port) }}
+    {{- end }}
+    # An egress broker upstream, outside the cluster, on port {{ .port }}.
     - to:
-        - ipBlock: { cidr: 0.0.0.0/0 }
+        {{- range .cidrs }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
       ports:
-        - { protocol: TCP, port: {{ . }} }
+        - { protocol: TCP, port: {{ .port }} }
     {{- end }}
     {{- end }}
 {{- end }}

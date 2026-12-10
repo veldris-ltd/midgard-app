@@ -591,7 +591,8 @@ egressBroker:
   enabled: true                          # for forge-worker
   routesConfigMap: forge-egress-routes   # routes.json
   caSecret: forge-egress-ca              # exports-ca.pem, ...
-  upstreamPorts: [9000]                  # the only ports the pod may reach outside the cluster
+  upstreams:                             # the only destinations the pod may reach outside the cluster
+    - { port: 9000, cidrs: [10.20.0.15/32] }   # the exports host's address block (AMN-SOC-012)
 ```
 
 Set `sourcesSecret` on the `forge-worker` service to the Secret holding what the jobs' sources name (passwords, secret keys), mounted for `--secrets-dir`. Each entry is `<name>.sealed`, written by `mg-admin forge seal-credential --identity-dir <the worker's identity> --name <name> --out <dir>` with the value on standard input: sealed under the custody root of the worker's audit keystore and bound to its name, so the Secret, and etcd behind it, hold no credential in clear. The worker unseals one only for the run that uses it, and checks at start that every secret its jobs name is there. A plaintext entry is read only with `--plaintext-secrets`, and only if it is mode 0400 or 0600, which a Secret volume mounted for the pod's group is not (AMN-CRY-006).

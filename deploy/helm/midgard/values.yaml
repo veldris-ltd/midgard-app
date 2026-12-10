@@ -278,14 +278,17 @@ modelServing:
 # ConfigMap (key routes.json), refusing any job that would reach around it; HAProxy
 # runs beside the worker, originating TLS 1.3 to each route's upstream against the CA
 # files in caSecret; the worker is started with --egress-routes; and the pod may reach
-# only upstreamPorts outside the cluster.
+# outside the cluster only the upstreams listed: each a port and the CIDR blocks of the
+# sources behind it, e.g. { port: 5432, cidrs: [10.20.0.0/24] }. An upstream without
+# cidrs refuses to render; 0.0.0.0/0 reaches anywhere and must be written out.
+# (AMN-SOC-012)
 egressBroker:
   enabled: false
   service: forge-worker
   routesConfigMap: forge-egress-routes
   caSecret: forge-egress-ca
   image: haproxy@sha256:34cc7d1f6142464d7d2b73e2a1eef7392556dbf304160aef543e513cfd9e5162
-  upstreamPorts: []
+  upstreams: []
 
 # The gateway's TLS terminator: nginx in the gateway's pod, sharing its network
 # namespace, speaking TLS 1.3 only with HSTS and proxying to the edge on 127.0.0.1:7710,
