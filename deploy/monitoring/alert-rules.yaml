@@ -1,0 +1,90 @@
+# Midgard alert rules, in Prometheus rule-file format. [AMN-SOC-007] [AC-RF-OBS-1a]
+#
+# Load with `rule_files:` in an in-enclosure Prometheus that scrapes each service's
+# health port (/metrics on 9090; see docs/ops/MONITORING.md for who may reach it).
+# Every expression names a metric a Midgard service exports today; tools/ci/tests/
+# monitoring.test.sh checks that each one does. Alerts go to the route in
+# alertmanager.yaml, whose receiver is the on-call role.
+groups:
+  - name: midgard-security
+    rules:
+      # Authentication failures: a burst of failed or refused logins, from one source or
+      # many. The gateway counts every login attempt by outcome.
+      - alert: MidgardLoginFailuresHigh
+        expr: sum(increase(login_attempts_total{outcome=~"failed|refused"}[10m])) > 20
+        for: 0m
+        labels: {severity: page, area: authentication}
+        annotations:
+          summary: More than 20 failed or refused logins in 10 minutes
+          runbook: docs/ops/RUNBOOKS.md
+      - alert: MidgardAccountsLocking
+        expr: sum(increase(login_attempts_total{outcome="locked"}[30m])) > 0
+        labels: {severity: ticket, area: authentication}
+        annotations:
+          summary: An account was locked after repeated failures
+      - alert: MidgardSourceThrottled
+        expr: sum(increase(login_attempts_total{outcome="source_throttled"}[10m])) > 0
+        labels: {severity: ticket, area: authentication}
+        annotations:
+          summary: A client source hit the login allowance
+      - alert: MidgardAuthRejections
+        expr: sum by (class) (increase(http_auth_rejections_total[10m])) > 50
+        labels: {severity: ticket, area: authentication}
+        annotations:
+          summary: Many requests rejected for their credentials
+      - alert: MidgardMeshRefusals
+        expr: sum(increase(mesh_connections_total{outcome="refused"}[10m])) > 10
+        labels: {severity: page, area: mesh}
+        annotations:
+          summary: PQ-mTLS peers are being refused; a misissued or revoked identity is in use
+  - name: midgard-integrity
+    rules:
+      # An audit chain or sealed store that fails to verify stops its service from
+      # starting (fail closed), so a chain break shows as a service that is down.
+      - alert: MidgardServiceDown
+        expr: up{job=~"midgard.*"} == 0
+        for: 2m
+        labels: {severity: page, area: integrity}
+        annotations:
+          summary: "{{ $labels.instance }} is not answering; check its log for a refused ledger or store"
+          runbook: docs/ops/INCIDENT_RESPONSE.md
+      - alert: MidgardLockPoisonRecovered
+        expr: sum(increase(lock_poison_recoveries_total[1h])) > 0
+        labels: {severity: ticket, area: integrity}
+        annotations:
+          summary: A service recovered a poisoned lock after a panic
+      - alert: MidgardMetricsSeriesDropped
+        expr: sum(increase(metrics_series_dropped_total[1h])) > 0
+        labels: {severity: ticket, area: observability}
+        annotations:
+          summary: Metric series were dropped at the cardinality cap
+  - name: midgard-slo
+    rules:
+      - alert: MidgardSloBreach
+        expr: max by (slo) (slo_breaching) == 1
+        for: 5m
+        labels: {severity: page, area: slo}
+        annotations:
+          summary: "SLO {{ $labels.slo }} is breaching its objective"
+      - alert: MidgardInferenceRefusals
+        expr: sum by (reason) (increase(inference_refused_total[10m])) > 20
+        labels: {severity: ticket, area: slo}
+        annotations:
+          summary: Mimir is refusing inference requests
+  - name: midgard-time
+    rules:
+      # Log records and audit entries are stamped with the host clock. A host whose
+      # clock is not synchronised makes them unreliable. Needs node_exporter's timex
+      # collector on each host.
+      - alert: MidgardClockNotSynchronised
+        expr: node_timex_sync_status == 0
+        for: 10m
+        labels: {severity: page, area: time}
+        annotations:
+          summary: "{{ $labels.instance }}'s clock is not synchronised"
+      - alert: MidgardClockOffset
+        expr: abs(node_timex_offset_seconds) > 0.5
+        for: 10m
+        labels: {severity: ticket, area: time}
+        annotations:
+          summary: "{{ $labels.instance }}'s clock is more than 0.5 s off"

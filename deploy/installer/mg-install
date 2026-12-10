@@ -283,6 +283,16 @@ tier_rank() { case "$1" in S) echo 1 ;; M) echo 2 ;; G) echo 3 ;; *) echo 0 ;; e
 
 reachable() { curl -s -o /dev/null --max-time 8 "$1"; }
 
+# clock_synchronised: yes, no, or unknown, from systemd's view of NTP synchronisation.
+clock_synchronised() {
+    command -v timedatectl >/dev/null 2>&1 || { echo unknown; return 0; }
+    case "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" in
+        yes) echo yes ;;
+        no) echo no ;;
+        *) echo unknown ;;
+    esac
+}
+
 # preflight: print the server check. Returns 1 if the install cannot go ahead.
 preflight() {
     local blocking=0 major
@@ -318,6 +328,13 @@ preflight() {
     else
         ok "$DISK_FREE_GB GB free disk."
     fi
+    # Log records and audit entries carry the host's time, so the clock must be kept
+    # synchronised. [AMN-SOC-007] [AC-RF-RT-3a]
+    case "$(clock_synchronised)" in
+        yes) ok "The system clock is synchronised." ;;
+        no) warn "The system clock is not synchronised. Turn on NTP (timedatectl set-ntp true): log and audit times depend on it." ;;
+        *) warn "Could not tell whether the clock is synchronised (no timedatectl). Make sure NTP or chrony runs: log and audit times depend on it." ;;
+    esac
     if [ -n "$PYTHON_VERSION" ]; then
         ok "Python $PYTHON_VERSION, for preparing the sample data and feeds."
     else

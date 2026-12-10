@@ -38,7 +38,7 @@ Outside the journals:
 | Keystores and keystore passphrases | None (keys) | Life of the key; destroyed on rotation per [PKI.md](../ops/PKI.md) |
 | Backups and snapshots | A copy of every store above | The snapshot policy of [BACKUP_RESTORE.md](../ops/BACKUP_RESTORE.md). Until crypto-shred exists, an erased record survives in every backup taken before the erasure; with it, destroying the data key erases the record from the backups too |
 | Kubernetes seeds (`<service>-seed`) | None: keys, trust anchors, configuration and the empty governance ledger only (deploy/kind/bootstrap-secrets.sh) | Until the first start; delete the Secret after the pods have started |
-| Logs and metrics | Principal identifiers in structured logs | The in-enclosure collector's retention, set by the operator |
+| Logs and metrics | Principal identifiers in structured logs | 90 days for service logs and 30 days for metrics by default ([MONITORING.md](../ops/MONITORING.md)); an operator who needs another period records it |
 
 ## The operator's obligations as controller
 

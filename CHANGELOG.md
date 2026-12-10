@@ -22,6 +22,12 @@ finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
   encrypts every archive.** Data volumes are archived AES-256-encrypted under a backup
   key held apart; passphrase volumes are archived only with `--secrets-to`, to a folder
   apart from the data (AMN-SOC-004).
+- **Every log record carries its time, and the deployment has alert rules and a time
+  requirement.** Log lines lead with `ts`, RFC 3339 UTC with milliseconds;
+  `deploy/monitoring/` holds Prometheus alert rules for authentication failures, service
+  and chain failures, SLO breach and clock drift, and an Alertmanager route to the
+  on-call role; `mg-install check` reports clock synchronisation; `docs/ops/MONITORING.md`
+  sets log retention at 90 days (AMN-SOC-007).
 
 ## [0.1.0-rc.4] — release candidate
 

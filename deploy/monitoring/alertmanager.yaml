@@ -1,0 +1,30 @@
+# Alert route for deploy/monitoring/alert-rules.yaml, in Alertmanager format.
+# [AMN-SOC-007]
+#
+# Pages go to the on-call role, tickets to the operations queue. The receivers are
+# placeholders: the deploying organisation fills in its own paging and ticketing
+# endpoints, inside the enclosure or across its own approved boundary. Nothing here
+# sends telemetry outside the enclosure by default.
+route:
+  receiver: operations-queue
+  group_by: [alertname, instance]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: [severity="page"]
+      receiver: on-call
+      repeat_interval: 30m
+receivers:
+  - name: on-call
+    # webhook_configs:
+    #   - url: http://pager.internal.example/alertmanager   # the on-call role's pager
+  - name: operations-queue
+    # webhook_configs:
+    #   - url: http://tickets.internal.example/alertmanager
+inhibit_rules:
+  # A host whose clock is unsynchronised makes time-window alerts unreliable;
+  # keep paging for it, and mute the offset ticket that would duplicate it.
+  - source_matchers: [alertname="MidgardClockNotSynchronised"]
+    target_matchers: [alertname="MidgardClockOffset"]
+    equal: [instance]
