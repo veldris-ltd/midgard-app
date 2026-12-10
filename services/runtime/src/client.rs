@@ -2,12 +2,11 @@
 //! how an agent or an operator tool reaches a service that serves a
 //! [`gateway::Router`]. [NFR-SEC-1]
 
-use std::collections::BTreeSet;
 use std::net::TcpStream;
 use std::time::Duration;
 
 use gateway::{close_stream, decode_response, encode_request, status, RECORD_AAD};
-use policy::{ClassificationLevel, Purpose};
+use policy::Purpose;
 use pq_mtls::{
     read_frame, run_initiator, write_frame, Initiator, Posture, Role, ServiceId, TcpChannel,
 };
@@ -18,6 +17,16 @@ use crate::ServiceIdentity;
 
 /// How long a call waits for the service to answer.
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The posture a client asks to be authorised at: the clearance its own certificate
+/// grants, no more. The service authorises the channel at the lesser of what the
+/// certificate grants and what is asked for (`pq_mtls::effective_clearance`), and since
+/// AMN-CRY-046 every peer is held to that clearance record by record; asking for
+/// UNCLASSIFIED, as this client did, left a certified workload unable to sync anything
+/// marked above it. [MG-SEC-04] [VLD-ANB-MIDGARD-0063]
+pub fn requested_posture(identity: &ServiceIdentity) -> Posture {
+    identity.cert.terms.clearance.clone()
+}
 
 /// Call `method` with `payload` on the service `server` at `addr`, authenticated as
 /// `identity` and declaring `purpose`, and return the handler's response. Whoever
@@ -47,10 +56,7 @@ pub fn call(
         identity.anchor.clone(),
         ServiceId(server.to_string()),
         Purpose(purpose.to_string()),
-        Posture {
-            level: ClassificationLevel::UNCLASSIFIED,
-            compartments: BTreeSet::new(),
-        },
+        requested_posture(identity),
         &mut rng,
     );
     let mut channel = TcpChannel::new(stream);
