@@ -162,6 +162,17 @@ fn issue(idp: &Idp, dir: &Path, service: &str, roles: &[&str]) {
 }
 
 fn worker(identities: &Path, service: &str, state: &Path, jobs: &Path, gateway: &str) -> Output {
+    worker_with(identities, service, state, jobs, gateway, &[])
+}
+
+fn worker_with(
+    identities: &Path,
+    service: &str,
+    state: &Path,
+    jobs: &Path,
+    gateway: &str,
+    extra: &[&str],
+) -> Output {
     Command::new(env!("CARGO_BIN_EXE_forge-worker"))
         .env(
             "MIDGARD_KEYSTORE_PASSPHRASE_FILE",
@@ -180,6 +191,7 @@ fn worker(identities: &Path, service: &str, state: &Path, jobs: &Path, gateway: 
             gateway,
             "--once",
         ])
+        .args(extra)
         .output()
         .expect("forge-worker runs")
 }
@@ -353,4 +365,313 @@ fn pin(state: &StateDir) -> audit_writer::PinnedKey {
         .unwrap()
         .verifying_key,
     )
+}
+
+const S3_ACCESS_KEY: &str = "forge-reader";
+const S3_SECRET_KEY: &str = "s3cr3t/key+sealed-for-the-worker";
+
+/// An S3-compatible server holding one object of facilities under `exports/`, which
+/// answers only requests signed with [`S3_SECRET_KEY`]; returns its address and the
+/// number of requests whose signature verified.
+fn fake_s3() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let verified = Arc::new(AtomicUsize::new(0));
+    let counter = verified.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            let target = line.split_whitespace().nth(1).unwrap_or("").to_string();
+            let mut headers = Vec::new();
+            loop {
+                let mut h = String::new();
+                if reader.read_line(&mut h).unwrap_or(0) == 0 {
+                    break;
+                }
+                let h = h.trim_end();
+                if h.is_empty() {
+                    break;
+                }
+                let (k, v) = h.split_once(':').unwrap();
+                headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
+            }
+            let header = |name: &str| {
+                headers
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or_default()
+            };
+            let (path, query_string) = target.split_once('?').unwrap_or((&target, ""));
+            let query: Vec<(String, String)> = query_string
+                .split('&')
+                .filter(|p| !p.is_empty())
+                .map(|p| {
+                    let (k, v) = p.split_once('=').unwrap_or((p, ""));
+                    (k.to_string(), v.replace("%2F", "/"))
+                })
+                .collect();
+            let signed: Vec<(String, String)> = ["host", "x-amz-content-sha256", "x-amz-date"]
+                .iter()
+                .map(|h| (h.to_string(), header(h)))
+                .collect();
+            let expected = forge_connector_sdk::sigv4::authorization(
+                &forge_connector_sdk::sigv4::Request {
+                    method: "GET",
+                    path,
+                    query: &query,
+                    headers: &signed,
+                    payload_sha256: &header("x-amz-content-sha256"),
+                },
+                "eu-west-2",
+                "s3",
+                &header("x-amz-date"),
+                forge_connector_sdk::sigv4::Credentials {
+                    access_key: S3_ACCESS_KEY,
+                    secret_key: S3_SECRET_KEY,
+                },
+            );
+            let (status, body) = if header("authorization") != expected {
+                (
+                    "403 Forbidden",
+                    "<Error><Code>SignatureDoesNotMatch</Code></Error>".to_string(),
+                )
+            } else {
+                counter.fetch_add(1, Ordering::SeqCst);
+                if path == "/fleet" {
+                    (
+                        "200 OK",
+                        "<ListBucketResult><Contents><Key>exports/facilities.csv</Key>\
+                         <LastModified>2026-09-01T10:00:00.000Z</LastModified><Size>1</Size>\
+                         </Contents><IsTruncated>false</IsTruncated></ListBucketResult>"
+                            .to_string(),
+                    )
+                } else {
+                    ("200 OK", "key,name\nFAC-E,East\nFAC-W,West\n".to_string())
+                }
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nContent-Type: application/xml\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (addr, verified)
+}
+
+/// The worker binary starts with a credential sealed under its own custody root, as
+/// `mg-admin forge seal-credential` writes it, and completes a sync from an S3 source
+/// that checks every request's signature; the secrets directory holds nothing in
+/// clear. (AMN-CRY-006) [NFR-SEC-1] [NFR-PQ-2] [FR-F-2]
+#[test]
+fn the_worker_syncs_with_a_sealed_credential() {
+    let root = scratch("sealed");
+    let state = provision(&root.join("enclosure"));
+    let idp = Idp::generate("midgard-idp", &mut OsRng).unwrap();
+    let identities = root.join("identities");
+    issue(&idp, &identities, "http-gateway", &["fabric-gateway"]);
+    issue(&idp, &identities, "forge-worker", &["forge-worker"]);
+
+    let (s3, verified) = fake_s3();
+    let (host, port) = s3.rsplit_once(':').unwrap();
+    let data = root.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let jobs = data.join("jobs.json");
+    std::fs::write(
+        &jobs,
+        format!(
+            r#"{{ "version": 1, "jobs": [ {{ "id": "facilities", "every": 300,
+              "source": {{ "s3": {{ "host": "{host}", "port": {port}, "region": "eu-west-2",
+                                   "bucket": "fleet", "prefix": "exports/",
+                                   "accessKey": "{S3_ACCESS_KEY}", "secretKey": "fleet-key" }},
+                          "columns": [ {{ "name": "key", "type": "text" }},
+                                       {{ "name": "name", "type": "text" }} ] }},
+              "objects": {{ "type": "facility", "key": "key", "marking": "internal",
+                            "purposes": ["operations"], "properties": {{ "name": "name" }} }} }} ] }}"#
+        ),
+    )
+    .unwrap();
+
+    // Sealed for the worker, as `mg-admin forge seal-credential` seals it.
+    let secrets = root.join("secrets");
+    std::fs::create_dir_all(&secrets).unwrap();
+    let worker_identity = ServiceIdentity::load(
+        &identities,
+        "forge-worker",
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .unwrap();
+    let sealed = forge_connector_sdk::seal_credential(
+        &worker_identity.data_kms().unwrap(),
+        &forge_connector_sdk::CredentialRef::new("fleet-key"),
+        S3_SECRET_KEY.as_bytes(),
+        &mut OsRng,
+    )
+    .unwrap();
+    std::fs::write(secrets.join("fleet-key.sealed"), sealed.encode()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let sealed_file = secrets.join("fleet-key.sealed");
+        std::fs::set_permissions(&sealed_file, std::fs::Permissions::from_mode(0o440)).unwrap();
+    }
+    let secrets_arg = secrets.display().to_string();
+
+    let (gateway, _lock) = open_state_dir(
+        &state,
+        Vec::new(),
+        &pin(&state),
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .unwrap()
+    .into_parts();
+    let mesh = spawn_mesh_listener(
+        Arc::new(gateway),
+        &ServiceIdentity::load(
+            &identities,
+            "http-gateway",
+            &RootWrap::Passphrase(&test_passphrase()),
+        )
+        .unwrap(),
+        DefaultPdp::new(policy()),
+        "127.0.0.1:0",
+        PURPOSE,
+        MeshLimits::default(),
+    )
+    .unwrap()
+    .to_string();
+
+    let run = worker_with(
+        &identities,
+        "forge-worker",
+        &root.join("worker"),
+        &jobs,
+        &mesh,
+        &["--secrets-dir", &secrets_arg],
+    );
+    assert!(
+        run.status.success(),
+        "{}{}",
+        text(&run.stdout),
+        text(&run.stderr)
+    );
+    assert!(
+        run_line(&text(&run.stdout), "facilities").contains("2 created"),
+        "{}",
+        text(&run.stdout)
+    );
+    assert!(verified.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+    let fabric = store(&state);
+    assert_eq!(
+        fabric
+            .get_object("facility/FAC-W")
+            .and_then(|o| o.properties.get("name")),
+        Some(&Value::Text("West".into()))
+    );
+
+    // A plaintext secret is not read without --plaintext-secrets: the worker stops at
+    // start, naming the command that seals it.
+    std::fs::remove_file(secrets.join("fleet-key.sealed")).unwrap();
+    std::fs::write(secrets.join("fleet-key"), S3_SECRET_KEY).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let plain = secrets.join("fleet-key");
+        std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o400)).unwrap();
+    }
+    let refused = worker_with(
+        &identities,
+        "forge-worker",
+        &root.join("worker"),
+        &jobs,
+        &mesh,
+        &["--secrets-dir", &secrets_arg],
+    );
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        text(&refused.stderr).contains("seal-credential"),
+        "{}",
+        text(&refused.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A job that names a source across the network, with no egress route, stops the
+/// worker at start — before it loads its identity or connects anywhere — unless the
+/// operator overrides it; the override is logged as a security event and recorded in
+/// the worker's audit ledger. (AMN-CRY-002) [NFR-SEC-1]
+#[test]
+fn a_source_across_the_network_without_a_route_stops_the_worker() {
+    let root = scratch("plaintext");
+    let data = root.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let jobs = data.join("jobs.json");
+    std::fs::write(
+        &jobs,
+        r#"{ "version": 1, "jobs": [ { "id": "warehouse", "every": 60,
+          "source": { "postgres": { "host": "db.example.org", "port": 5432, "database": "d",
+                                    "user": "u", "password": "pg-reader", "query": "select 1" },
+                      "columns": [ { "name": "key", "type": "text" } ] },
+          "objects": { "type": "facility", "key": "key", "marking": "internal",
+                       "purposes": ["operations"] } } ] }"#,
+    )
+    .unwrap();
+
+    // No identity at all: the refusal comes first.
+    let refused = worker(
+        &root.join("no-identities"),
+        "forge-worker",
+        &root.join("worker"),
+        &jobs,
+        "127.0.0.1:1",
+    );
+    assert_eq!(refused.status.code(), Some(1));
+    let stderr = text(&refused.stderr);
+    assert!(stderr.contains("db.example.org:5432"), "{stderr}");
+    assert!(stderr.contains("--allow-plaintext-egress"), "{stderr}");
+    assert!(!root.join("worker").join("worker.ledger").exists());
+
+    // Overridden: the worker starts, warns, and audits the override before any run.
+    let idp = Idp::generate("midgard-idp", &mut OsRng).unwrap();
+    let identities = root.join("identities");
+    issue(&idp, &identities, "forge-worker", &["forge-worker"]);
+    let overridden = worker_with(
+        &identities,
+        "forge-worker",
+        &root.join("worker"),
+        &jobs,
+        "127.0.0.1:1",
+        &["--allow-plaintext-egress"],
+    );
+    let stdout = text(&overridden.stdout);
+    assert!(
+        stdout.contains("SECURITY") && stdout.contains("OVERRIDE plaintext egress"),
+        "{stdout}{}",
+        text(&overridden.stderr)
+    );
+    let identity = ServiceIdentity::load(
+        &identities,
+        "forge-worker",
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .unwrap();
+    let ledger = identity
+        .audit_writer(
+            root.join("worker").join("worker.ledger"),
+            "forge-worker-audit",
+        )
+        .unwrap();
+    // The override, then the failed run (the source's secret is not configured).
+    assert_eq!(ledger.entries().len(), 2, "{stdout}");
+
+    let _ = std::fs::remove_dir_all(&root);
 }

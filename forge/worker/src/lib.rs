@@ -56,6 +56,7 @@ use std::path::{Path, PathBuf};
 
 use audit_writer::{SealedJournal, Sealer};
 use fabric::{LinkInstance, ObjectInstance, ObjectStore, Value};
+use forge_connector_sdk::unseal_credential;
 use forge_connector_sdk::{
     Connector, ConnectorError, CredentialRef, CredentialResolver, FileConnector, KafkaConnector,
     PostgresConnector, S3Connector, SandboxPolicy, Secret, StartFrom, SyncContext,
@@ -165,6 +166,29 @@ pub struct Job {
 }
 
 impl Job {
+    /// The `host:port` the job's source is reached at, or `None` for a file.
+    pub fn network_target(&self) -> Option<(&str, u16)> {
+        match &self.source {
+            Source::File { .. } => None,
+            Source::Postgres { host, port, .. }
+            | Source::S3 { host, port, .. }
+            | Source::Kafka { host, port, .. } => Some((host.as_str(), *port)),
+        }
+    }
+
+    /// The names of the secrets the job's source reads.
+    pub fn secret_names(&self) -> Vec<&str> {
+        match &self.source {
+            Source::File { .. } | Source::Kafka { sasl: None, .. } => Vec::new(),
+            Source::Postgres { password, .. }
+            | Source::Kafka {
+                sasl: Some((_, password)),
+                ..
+            } => vec![password.as_str()],
+            Source::S3 { secret_key, .. } => vec![secret_key.as_str()],
+        }
+    }
+
     /// The connector that reads this job's source.
     pub fn connector(&self) -> Box<dyn Connector> {
         let schema = self.schema.clone();
@@ -641,32 +665,144 @@ fn column(at: &str, item: &Json) -> Result<Column, String> {
     })
 }
 
-/// Credentials from a directory holding one secret per file, named for its reference —
-/// a mounted Kubernetes Secret, for instance. A reference must be a plain file name, so
-/// nothing outside the directory can be read; one trailing line break is dropped.
-/// [NFR-SEC-1]
-#[derive(Debug, Clone)]
-pub struct SecretsDir(pub PathBuf);
+/// Credentials from a directory — a mounted Kubernetes Secret, for instance — holding
+/// each secret sealed under the worker's custody root, as `NAME.sealed` (what
+/// `mg-admin forge seal-credential` writes). A secret is unsealed each time a run
+/// needs it and the clear value is zeroised after use; nothing in the directory is
+/// readable in clear. (AMN-CRY-006) [NFR-SEC-1] [NFR-PQ-2]
+///
+/// A plaintext file `NAME` is read only when the operator allowed it
+/// (`--plaintext-secrets`), and only if no one but its owner can read it: a plaintext
+/// secret that is group- or world-readable is refused. A sealed file is ciphertext,
+/// so it may be group-readable (a Kubernetes Secret mounted for the pod's fsGroup is),
+/// but never world-readable. A reference must be a plain file name, so nothing outside
+/// the directory can be read; one trailing line break of a plaintext file is dropped.
+pub struct SecretsDir<R: TrustRoot> {
+    dir: PathBuf,
+    kms: kms::Kms<R>,
+    plaintext: bool,
+}
 
-impl CredentialResolver for SecretsDir {
-    fn resolve(&self, cref: &CredentialRef) -> Result<Secret, ConnectorError> {
-        let name = &cref.0;
+/// The suffix of a sealed secret's file.
+pub const SEALED_SUFFIX: &str = ".sealed";
+
+/// Mode bits a plaintext secret file must not have: any group or other access.
+const PLAINTEXT_FORBIDDEN_MODE: u32 = 0o077;
+/// Mode bits a sealed secret file must not have: any access by others.
+const SEALED_FORBIDDEN_MODE: u32 = 0o007;
+
+impl<R: TrustRoot> SecretsDir<R> {
+    /// Secrets in `dir`, unsealed under `kms`; plaintext files too when `plaintext`.
+    pub fn new(dir: impl Into<PathBuf>, kms: kms::Kms<R>, plaintext: bool) -> Self {
+        Self {
+            dir: dir.into(),
+            kms,
+            plaintext,
+        }
+    }
+
+    /// Check, without reading any secret, that every name has a file the worker will
+    /// accept: sealed, or plaintext when allowed, and not readable by others. The
+    /// worker runs this at start, so a bad secrets volume stops it there.
+    pub fn check<'n>(&self, names: impl IntoIterator<Item = &'n str>) -> Result<(), String> {
+        for name in names {
+            // In full: this is the operator's start-up diagnosis, not a run's log line.
+            self.locate(name).map_err(|e| e.diagnostic())?;
+        }
+        Ok(())
+    }
+
+    /// The file holding `name`, and whether it is sealed.
+    fn locate(&self, name: &str) -> Result<(PathBuf, bool), ConnectorError> {
         if !valid_secret_name(name) {
             return Err(ConnectorError::secret(name, "is not a secret name"));
         }
-        let mut bytes = std::fs::read(self.0.join(name)).map_err(|e| {
-            ConnectorError::secret(
-                name,
-                format!("cannot be read from {}: {e}", self.0.display()),
-            )
-        })?;
-        if bytes.last() == Some(&b'\n') {
-            bytes.pop();
-            if bytes.last() == Some(&b'\r') {
-                bytes.pop();
-            }
+        let sealed = self.dir.join(format!("{name}{SEALED_SUFFIX}"));
+        if mode_check(name, &sealed, SEALED_FORBIDDEN_MODE)? {
+            return Ok((sealed, true));
         }
-        Ok(Secret::new(bytes))
+        let plain = self.dir.join(name);
+        if !self.plaintext {
+            return Err(ConnectorError::secret(
+                name,
+                format!(
+                    "has no sealed file {name}{SEALED_SUFFIX} in {}: seal it with `mg-admin \
+                     forge seal-credential` (a plaintext file is read only with \
+                     --plaintext-secrets)",
+                    self.dir.display()
+                ),
+            ));
+        }
+        if mode_check(name, &plain, PLAINTEXT_FORBIDDEN_MODE)? {
+            return Ok((plain, false));
+        }
+        Err(ConnectorError::secret(
+            name,
+            format!(
+                "has neither {name}{SEALED_SUFFIX} nor {name} in {}",
+                self.dir.display()
+            ),
+        ))
+    }
+}
+
+/// Whether `path` exists; refuses it if its mode grants any of `forbidden`.
+fn mode_check(name: &str, path: &Path, forbidden: u32) -> Result<bool, ConnectorError> {
+    let meta = match std::fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => {
+            return Err(ConnectorError::secret(
+                name,
+                format!("cannot be read from {}: {e}", path.display()),
+            ))
+        }
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & forbidden != 0 {
+            return Err(ConnectorError::secret(
+                name,
+                format!(
+                    "{} has mode {mode:03o}, which lets others read it; it must be {}",
+                    path.display(),
+                    if forbidden == PLAINTEXT_FORBIDDEN_MODE {
+                        "0400 or 0600"
+                    } else {
+                        "0440 or tighter"
+                    }
+                ),
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (meta, forbidden);
+    Ok(true)
+}
+
+impl<R: TrustRoot> CredentialResolver for SecretsDir<R> {
+    fn resolve(&self, cref: &CredentialRef) -> Result<Secret, ConnectorError> {
+        let name = &cref.0;
+        let (path, sealed) = self.locate(name)?;
+        let bytes = Secret::new(std::fs::read(&path).map_err(|e| {
+            ConnectorError::secret(name, format!("cannot be read from {}: {e}", path.display()))
+        })?);
+        if sealed {
+            let blob = kms::SealedBlob::decode(bytes.expose()).map_err(|e| {
+                ConnectorError::secret(
+                    name,
+                    format!("{} is not a sealed blob: {e:?}", path.display()),
+                )
+            })?;
+            return unseal_credential(&self.kms, cref, &blob);
+        }
+        let mut value = bytes.expose();
+        if let Some(rest) = value.strip_suffix(b"\n") {
+            value = rest.strip_suffix(b"\r").unwrap_or(rest);
+        }
+        Ok(Secret::new(value.to_vec()))
     }
 }
 
@@ -1116,17 +1252,93 @@ mod tests {
         }
     }
 
+    fn test_kms() -> kms::Kms<kms::SoftwareTrustRoot> {
+        let provider = pqc_agility::backend::fips::provider();
+        let root = kms::SoftwareTrustRoot::generate(&provider, "forge", &mut FixedRng).unwrap();
+        kms::Kms::new(provider, root)
+    }
+
+    #[cfg(unix)]
+    fn chmod(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    // Plaintext secrets are read only when allowed, and only from their directory.
+    // (AMN-CRY-006) [NFR-SEC-1]
     #[test]
     fn secrets_come_only_from_their_directory() {
         let dir = scratch("secrets");
         std::fs::write(dir.join("pg-reader"), "correct horse\n").unwrap();
         std::fs::write(dir.join("windows.txt"), "line\r\n").unwrap();
-        let secrets = SecretsDir(dir.join(""));
+        #[cfg(unix)]
+        for name in ["pg-reader", "windows.txt"] {
+            chmod(&dir.join(name), 0o600);
+        }
+        let secrets = SecretsDir::new(dir.join(""), test_kms(), true);
         let read = |name: &str| secrets.resolve(&CredentialRef::new(name));
         assert_eq!(read("pg-reader").unwrap().expose(), b"correct horse");
         assert_eq!(read("windows.txt").unwrap().expose(), b"line");
         for bad in ["missing", "../pg-reader", "", ".hidden", "a/b"] {
             assert!(read(bad).is_err(), "{bad}");
+        }
+        // Without --plaintext-secrets, a plaintext file is not read at all.
+        let sealed_only = SecretsDir::new(dir.join(""), test_kms(), false);
+        let e = sealed_only
+            .resolve(&CredentialRef::new("pg-reader"))
+            .unwrap_err()
+            .diagnostic();
+        assert!(e.contains("seal-credential"), "{e}");
+        assert!(sealed_only.check(["pg-reader"]).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // A sealed secret unseals under the worker's root, only as the reference it was
+    // sealed for; a plaintext secret others can read is refused, at start and at use.
+    // (AMN-CRY-006) [NFR-SEC-1] [NFR-PQ-2]
+    #[test]
+    fn sealed_secrets_unseal_and_readable_plaintext_is_refused() {
+        let dir = scratch("sealed");
+        let kms = test_kms();
+        let sealed = forge_connector_sdk::seal_credential(
+            &kms,
+            &CredentialRef::new("pg-reader"),
+            b"correct horse",
+            &mut FixedRng,
+        )
+        .unwrap();
+        std::fs::write(dir.join("pg-reader.sealed"), sealed.encode()).unwrap();
+        std::fs::write(dir.join("other.sealed"), sealed.encode()).unwrap();
+        #[cfg(unix)]
+        for name in ["pg-reader.sealed", "other.sealed"] {
+            chmod(&dir.join(name), 0o440);
+        }
+        let secrets = SecretsDir::new(dir.join(""), kms, false);
+        secrets.check(["pg-reader"]).unwrap();
+        assert_eq!(
+            secrets
+                .resolve(&CredentialRef::new("pg-reader"))
+                .unwrap()
+                .expose(),
+            b"correct horse"
+        );
+        // The same blob under another name does not unseal.
+        assert!(secrets.resolve(&CredentialRef::new("other")).is_err());
+
+        #[cfg(unix)]
+        {
+            chmod(&dir.join("pg-reader.sealed"), 0o444);
+            assert!(secrets.check(["pg-reader"]).is_err());
+            let plain = SecretsDir::new(dir.join(""), test_kms(), true);
+            std::fs::write(dir.join("loose"), "secret").unwrap();
+            for mode in [0o640, 0o604, 0o644] {
+                chmod(&dir.join("loose"), mode);
+                let e = plain.check(["loose"]).unwrap_err();
+                assert!(e.contains("lets others read it"), "{mode:o}: {e}");
+                assert!(plain.resolve(&CredentialRef::new("loose")).is_err());
+            }
+            chmod(&dir.join("loose"), 0o400);
+            plain.check(["loose"]).unwrap();
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

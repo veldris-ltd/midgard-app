@@ -4,16 +4,25 @@
 //! ```text
 //! forge-worker --identity-dir DIR --state-dir DIR --jobs FILE --gateway HOST:PORT
 //!              [--service NAME] [--gateway-service NAME] [--purpose P] [--secrets-dir DIR]
-//!              [--egress-routes FILE] [--health-bind ADDR] [--once] [--diagnostics]
+//!              [--egress-routes FILE] [--allow-plaintext-egress] [--plaintext-secrets]
+//!              [--health-bind ADDR] [--once] [--diagnostics]
 //! ```
 //!
 //! `--identity-dir` holds what `mg-admin mesh issue --service NAME` wrote (NAME defaults
 //! to `forge-worker`). `--state-dir` holds the worker's sealed dataset store
 //! (`datasets/`), its checkpoints (`checkpoints.journal`) and audit ledger
 //! (`worker.ledger`), and is locked while it runs. `--jobs` is the jobs file (see the
-//! crate docs); the secrets its sources name are files in `--secrets-dir`. With
-//! `--egress-routes`, every network source must be one of the egress broker's local
-//! ports, or the worker refuses to start. Records are synced to the enclosure's gateway
+//! crate docs); the secrets its sources name are files in `--secrets-dir`, each sealed
+//! under the worker's custody root as `NAME.sealed` (`mg-admin forge seal-credential`)
+//! and unsealed only for the run that uses it; a plaintext file is read only with
+//! `--plaintext-secrets`, and never if others can read it. (AMN-CRY-006)
+//!
+//! The connectors do not speak TLS. With `--egress-routes`, every network source must
+//! be one of the egress broker's local ports (the broker originates TLS 1.3 to a pinned
+//! CA); without, every network source must be on loopback. Either way a job that
+//! breaks the rule stops the worker at start, before anything connects, unless
+//! `--allow-plaintext-egress` accepts the exposure: then the worker starts, logs a
+//! security warning and records the override in its audit ledger. (AMN-CRY-002) Records are synced to the enclosure's gateway
 //! mesh door at `--gateway`, declared for `--purpose` (default `data-integration`). The
 //! door must hold the mesh identity `--gateway-service` (default `http-gateway`); any
 //! other is refused before records are sent.
@@ -35,6 +44,7 @@ use std::time::Duration;
 use fabric::LedgerStore;
 use forge_connector_sdk::{CredentialResolver, NoCredentials};
 use forge_dataset_store::DurableDatasetStore;
+use forge_worker::egress::check_transport;
 use forge_worker::{parse_jobs, record_failed_run, run_job, Checkpoints, Job, SecretsDir};
 use governance::Governance;
 use kms::TrustRoot;
@@ -45,7 +55,8 @@ use telemetry::{HealthRegistry, Level, Logger, MetricsRegistry, StdoutJsonSink, 
 const USAGE: &str = "usage: forge-worker --identity-dir DIR [--keystore-passphrase-file PATH] --state-dir DIR --jobs FILE \
                      --gateway HOST:PORT [--service NAME] [--gateway-service NAME] \
                      [--purpose P] [--secrets-dir DIR] \
-                     [--egress-routes FILE] [--health-bind ADDR] [--once] [--diagnostics]";
+                     [--egress-routes FILE] [--allow-plaintext-egress] [--plaintext-secrets] \
+                     [--health-bind ADDR] [--once] [--diagnostics]";
 
 /// The id of the worker's audit ledger.
 const LEDGER_ID: &str = "forge-worker-audit";
@@ -74,7 +85,12 @@ fn main() {
             "secrets-dir",
             "egress-routes",
         ],
-        &["once", "diagnostics"],
+        &[
+            "once",
+            "diagnostics",
+            "allow-plaintext-egress",
+            "plaintext-secrets",
+        ],
     ) {
         Ok(args) => args,
         Err(e) => {
@@ -100,12 +116,39 @@ fn run(args: &Args) -> Result<(), String> {
         .map_err(|e| format!("cannot read {}: {e}", jobs_path.display()))?;
     let base = jobs_path.parent().unwrap_or(Path::new("."));
     let jobs = parse_jobs(&jobs_text, base).map_err(|e| format!("{}: {e}", jobs_path.display()))?;
-    if let Some(routes_path) = args.get("egress-routes") {
-        let routes_text = std::fs::read_to_string(routes_path)
-            .map_err(|e| format!("cannot read {routes_path}: {e}"))?;
-        let routes = forge_worker::egress::parse_routes(&routes_text)
-            .map_err(|e| format!("{routes_path}: {e}"))?;
-        forge_worker::egress::check_jobs(&jobs, &routes)?;
+    let routes = match args.get("egress-routes") {
+        Some(routes_path) => {
+            let routes_text = std::fs::read_to_string(routes_path)
+                .map_err(|e| format!("cannot read {routes_path}: {e}"))?;
+            Some(
+                forge_worker::egress::parse_routes(&routes_text)
+                    .map_err(|e| format!("{routes_path}: {e}"))?,
+            )
+        }
+        None => None,
+    };
+    // Nothing connects before this: a source the connectors would read in clear across
+    // the network stops the worker here, unless the operator accepts it, which is a
+    // security event. (AMN-CRY-002) [NFR-SEC-1]
+    let mut overrides: Vec<(&str, String)> = Vec::new();
+    if let Err(e) = check_transport(&jobs, routes.as_deref()) {
+        if !args.flag("allow-plaintext-egress") {
+            return Err(e);
+        }
+        overrides.push(("OVERRIDE plaintext egress", e));
+    }
+    if args.flag("plaintext-secrets") {
+        overrides.push((
+            "OVERRIDE plaintext secrets",
+            "--plaintext-secrets: connector secrets may be read from plaintext files".into(),
+        ));
+    }
+    let security = Logger::new(service, &StdoutJsonSink);
+    for (event, detail) in &overrides {
+        security.warn(
+            "SECURITY: a transport or secret protection is overridden",
+            &[("event", event), ("detail", detail)],
+        );
     }
 
     let metrics = Arc::new(MetricsRegistry::new());
@@ -148,8 +191,20 @@ fn run(args: &Args) -> Result<(), String> {
         state_dir.join("checkpoints.journal"),
         identity.data_sealer()?,
     )?;
+    for (event, detail) in &overrides {
+        audit
+            .record_event(service, event, detail, unix_seconds())
+            .map_err(|e| format!("the override cannot be audited, so it is refused: {e:?}"))?;
+    }
     let credentials: Box<dyn CredentialResolver> = match args.get("secrets-dir") {
-        Some(dir) => Box::new(SecretsDir(dir.into())),
+        Some(dir) => {
+            let secrets =
+                SecretsDir::new(dir, identity.data_kms()?, args.flag("plaintext-secrets"));
+            // Every secret a job names must be there, sealed (or plaintext when
+            // allowed) and not readable by others, before any job runs. (AMN-CRY-006)
+            secrets.check(jobs.iter().flat_map(Job::secret_names))?;
+            Box::new(secrets)
+        }
         None => Box::new(NoCredentials),
     };
 
