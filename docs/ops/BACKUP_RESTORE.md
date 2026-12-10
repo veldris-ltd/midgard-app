@@ -55,7 +55,10 @@ wrapped under that keystore's passphrase (keystore format version 3: PBKDF2-HMAC
 the secret store, separately from the data backup and from the keystores, and never
 copy it into the backup vault. The backup is useless to an attacker without it, which
 is the point; without it the stores cannot be unsealed either, so a lost passphrase is
-a lost enclosure. Custody today is this software keystore and nothing else: no HSM or
+a lost enclosure. The single-server installer follows this: `mg-install backup` archives the data
+volumes encrypted under a backup key held apart from them, and archives the passphrase
+volumes only with `--secrets-to`, to a folder that must be apart from the data backup
+([installer README](../../deploy/installer/README.md#restore)). [AMN-SOC-004] Custody today is this software keystore and nothing else: no HSM or
 TPM holds the root. Keystore version 3 can also seal the root to an external trust root
 (`RootWrap::External`, tested against the SoftHSM stand-in), which is the GA target but
 is not yet wired to a device; once it is, the root is recovered from the device instead

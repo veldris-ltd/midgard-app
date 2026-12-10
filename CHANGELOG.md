@@ -9,6 +9,20 @@ CONTRIBUTING.md for the version policy.
 
 ## [Unreleased]
 
+Remediation of Veldris's AMUN readiness assessment VLD-ASR-AMN-MIDGARD-20261204; each
+finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
+
+### Security
+- **No claim of a validation that does not exist.** The crypto backend was called
+  ACVP-validated in five places; no CAVP or FIPS 140-3 certificate is held. The wording
+  is corrected and `tools/ci/validation-claims.sh` fails the claims job on any such claim
+  (AMN-CAV-003). `docs/security/FIPS_MODULE_ROUTE.md` proposes binding to a certified
+  module.
+- **`mg-install backup` keeps the keystore passphrases out of the data backup and
+  encrypts every archive.** Data volumes are archived AES-256-encrypted under a backup
+  key held apart; passphrase volumes are archived only with `--secrets-to`, to a folder
+  apart from the data (AMN-SOC-004).
+
 ## [0.1.0-rc.4] — release candidate
 
 The fourth release candidate. `v0.1.0-rc.3` was published as a pre-release on

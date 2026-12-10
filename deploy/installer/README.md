@@ -263,23 +263,33 @@ Re-running `sudo mg-install` rewrites `/opt/midgard/site` from the profile, so k
 ```bash
 sudo mg-install backup                 # to /var/backups/midgard/<timestamp>/
 sudo mg-install backup /mnt/backups    # or anywhere else
+sudo mg-install backup /mnt/backups --secrets-to /mnt/secret-store   # passphrases too, apart
 ```
 
-The services stop while each Docker volume is archived, then start again. The folder gets one `.tar.gz` per volume, a `SHA256SUMS` file and a copy of `install.env`. The stores are encrypted at rest, but the `core-state` archive holds the enclosure's sealed keys: protect the backup as you would the server.
+The services stop while each Docker volume is archived, then start again. Each data volume becomes one `<volume>.tar.gpg`, encrypted with AES-256 under the **backup key** (`/etc/midgard/backup.key`, made on the first backup; `--key-file` names another). The folder also gets a `SHA256SUMS` file and a copy of `install.env`.
 
-<a id="restore"></a>To restore onto a fresh install with the same choices:
+Two secrets are deliberately kept out of that folder:
+
+- **The keystore passphrases.** The data set holds the keystores, so it never holds the passphrases that open them. By default they are not backed up at all: they are recovery secrets, and belong in your secret store. `--secrets-to DIR` archives them, encrypted the same way, to a folder that must be apart from the backup folder.
+- **The backup key.** Copy it to your secret store as soon as it is made. Without it no archive can be read; kept beside the backups, it would open them.
+
+<a id="restore"></a>To restore onto a fresh install with the same choices, with the backup key at `backup.key` (and, if you archived them, the passphrase volumes' `.tar.gpg` files copied into the same folder from where you keep them):
 
 ```bash
 cd /var/backups/midgard/<timestamp> && sha256sum -c SHA256SUMS
 sudo mg-install stop
-for f in *.tar.gz; do
-  v="${f%.tar.gz}"
+for f in *.tar.gpg; do
+  v="${f%.tar.gpg}"
   docker volume create "$v" >/dev/null
-  docker run --rm -u 0 --network none -v "$v:/v" -v "$PWD:/b:ro" midgard/dev:local \
-    sh -c "find /v -mindepth 1 -delete && tar -C /v -xzf /b/$f"
+  docker run --rm -u 0 --network none -v "$v:/v" -v "$PWD:/b:ro" \
+    -v /path/to/backup.key:/k/backup.key:ro midgard-acceptance:1.82.0 \
+    bash -o pipefail -c "find /v -mindepth 1 -delete && GNUPGHOME=\$(mktemp -d) gpg --batch \
+      --quiet --pinentry-mode loopback --passphrase-file /k/backup.key -d /b/$f | tar -C /v -xzf -"
 done
 sudo mg-install start
 ```
+
+If you did not archive the passphrase volumes, recreate each `<holder>-passphrase` volume from your secret store before `start`, with the passphrase in a file named `passphrase`.
 
 Every store re-verifies its signed chain when it opens, so a damaged or altered archive is refused at start rather than served. The design behind this is in [BACKUP_RESTORE.md](../../docs/ops/BACKUP_RESTORE.md).
 

@@ -1946,30 +1946,108 @@ cmd_add_user() {
     dc up -d --wait gateway >/dev/null 2>&1 && ok "The gateway is running again."
 }
 
+# The backup key: a random secret that encrypts every backup archive. It is made once,
+# on the first backup, and kept on the server so later backups can use it; a copy must
+# go to the secret store, because without it no archive can be read.
+BACKUP_KEY_DEFAULT=/etc/midgard/backup.key
+
+# backup_set VOLUME: which backup set a volume belongs in. A keystore passphrase volume
+# (`<holder>-passphrase`, and the model-signing keystore's) is a recovery secret and goes
+# in the secrets set; everything else, the keystores included, goes in the data set. No
+# set ever holds a keystore and the passphrase that opens it. [AMN-SOC-004]
+# [VLD-ANB-MIDGARD-0007]
+backup_set() {
+    case "$1" in
+        *-passphrase) echo secrets ;;
+        *) echo data ;;
+    esac
+}
+
+# backup_dir_apart DATA_DIR SECRETS_DIR: succeed only when neither directory is the
+# other or inside it, so the two sets never land in one place. Both must be absolute.
+backup_dir_apart() {
+    local a="${1%/}/" b="${2%/}/"
+    [[ "$a" == /* && "$b" == /* ]] || return 1
+    [[ "$a" != "$b"* && "$b" != "$a"* ]]
+}
+
+# backup_archive VOLUME DIR KEYFILE: write DIR/VOLUME.tar.gpg, the volume's files as a
+# tar stream encrypted with AES-256 under KEYFILE (OpenPGP symmetric, with integrity
+# protection). Runs in the toolchain image, which carries gpg, with no network.
+backup_archive() {
+    docker run --rm --network none -u 0 \
+        -v "$1:/v:ro" -v "$2:/b" -v "$3:/k/backup.key:ro" "$TOOLCHAIN_IMAGE" \
+        bash -o pipefail -c "tar -C /v -czf - . | GNUPGHOME=\$(mktemp -d) gpg --batch --quiet \
+            --pinentry-mode loopback --passphrase-file /k/backup.key --symmetric \
+            --cipher-algo AES256 --s2k-digest-algo SHA512 --s2k-mode 3 \
+            --s2k-count 65011712 --force-mdc -o '/b/$1.tar.gpg'"
+}
+
 cmd_backup() {
     need_root
     find_install
-    local dest v n=0
-    dest="${1:-/var/backups/midgard}/$(date -u +%Y%m%dT%H%M%SZ)"
+    local root="" secrets_root="" key="${MIDGARD_BACKUP_KEY_FILE:-$BACKUP_KEY_DEFAULT}"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --secrets-to) [ -n "${2:-}" ] || die "--secrets-to needs a directory"; secrets_root="$2"; shift 2 ;;
+            --key-file) [ -n "${2:-}" ] || die "--key-file needs a file"; key="$2"; shift 2 ;;
+            -*) die "backup: unknown option $1" ;;
+            *) [ -z "$root" ] || die "backup takes one directory"; root="$1"; shift ;;
+        esac
+    done
+    root="${root:-/var/backups/midgard}"
+    local stamp v n=0 s=0 dest secrets=""
+    stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+    dest="$root/$stamp"
+    if [ -n "$secrets_root" ]; then
+        secrets="$secrets_root/$stamp"
+        backup_dir_apart "$root" "$secrets_root" ||
+            die "--secrets-to must be an absolute directory apart from $root: a backup that holds a keystore and its passphrase together opens itself"
+    fi
+    if [ ! -s "$key" ]; then
+        install -d -m 0700 "$(dirname "$key")"
+        (umask 077 && head -c 32 /dev/urandom | od -An -vtx1 | tr -d ' \n' >"$key")
+        chmod 0400 "$key"
+        warn "Made a new backup key, $key. Copy it to your secret store now:"
+        note "  without it no backup can be read, and it must not be kept beside the backups."
+    fi
+    case "$(readlink -f "$key")/" in
+        "$(readlink -f "$root" 2>/dev/null || echo "$root")"/*) die "the backup key $key is inside $root; keep it apart from the backups" ;;
+    esac
     install -d -m 0700 "$dest"
+    [ -z "$secrets" ] || install -d -m 0700 "$secrets"
     banner
-    say "Backing up every Midgard volume to $dest"
-    note "  The stores are encrypted at rest, but the archive of core-state holds the enclosure's"
-    note "  sealed keys. Protect the backup as you would the server itself."
+    say "Backing up Midgard's data volumes to $dest, encrypted under $key"
+    if [ -n "$secrets" ]; then
+        say "and the keystore passphrases, apart, to $secrets"
+    else
+        note "  The keystore passphrases are not backed up: they are recovery secrets, and belong in"
+        note "  your secret store, apart from the data. Add --secrets-to DIR, a place apart from"
+        note "  $root, to archive them there instead."
+    fi
     echo
     dc stop >/dev/null 2>&1
     for v in $(docker volume ls -q --filter label=com.docker.compose.project=midgard) midgard-models midgard-model-signing midgard-model-signing-passphrase midgard-model-trust; do
         docker volume inspect "$v" >/dev/null 2>&1 || continue
-        docker run --rm --network none -u 0 -v "$v:/v:ro" -v "$dest:/b" "$DEV_IMAGE" \
-            tar -C /v -czf "/b/$v.tar.gz" . && ok "$v" && n=$((n + 1))
+        if [ "$(backup_set "$v")" = secrets ]; then
+            [ -n "$secrets" ] || continue
+            backup_archive "$v" "$secrets" "$key" && ok "$v (secrets set)" && s=$((s + 1))
+        else
+            backup_archive "$v" "$dest" "$key" && ok "$v" && n=$((n + 1))
+        fi
     done
-    (cd "$dest" && sha256sum ./*.tar.gz >SHA256SUMS)
+    (cd "$dest" && sha256sum ./*.tar.gpg >SHA256SUMS)
     cp "$STATE_FILE" "$dest/install.env"
     chmod 0600 "$dest"/*
+    if [ -n "$secrets" ]; then
+        (cd "$secrets" && sha256sum ./*.tar.gpg >SHA256SUMS)
+        chmod 0600 "$secrets"/*
+    fi
     # shellcheck disable=SC2046
     dc up -d --wait $(services_of) >/dev/null 2>&1 && ok "Services restarted."
     echo
-    ok "$n volumes saved, with SHA256SUMS. Restore steps: $SRC/deploy/installer/README.md#restore"
+    ok "$n data volumes saved, encrypted, with SHA256SUMS${secrets:+; $s passphrase volumes saved apart}."
+    note "  Restore steps: $SRC/deploy/installer/README.md#restore"
 }
 
 cmd_uninstall() {
@@ -2030,7 +2108,10 @@ mg-install $MG_INSTALL_VERSION: install and manage the Midgard Suite on one serv
   sudo mg-install start | stop | restart
   sudo mg-install logs [SERVICE]      e.g. gateway, mimir-server, forge-worker
   sudo mg-install add-user            enrol someone who can sign in
-  sudo mg-install backup [DIR]        archive every volume (default /var/backups/midgard)
+  sudo mg-install backup [DIR] [--secrets-to DIR2] [--key-file FILE]
+                                      encrypted archive of the data volumes (default
+                                      /var/backups/midgard); passphrases only with
+                                      --secrets-to, apart from DIR
   sudo mg-install handed-over         delete administrator passkeys once handed over
   sudo mg-install uninstall [--purge] remove the services; --purge also deletes all data
 
@@ -2054,7 +2135,7 @@ main() {
         restart) need_root; find_install; dc restart ;;
         logs) need_root; find_install; dc logs --tail 200 -f ${2:+"$2"} ;;
         add-user) cmd_add_user ;;
-        backup) cmd_backup "${2:-}" ;;
+        backup) shift; cmd_backup "$@" ;;
         handed-over) cmd_handed_over ;;
         uninstall) cmd_uninstall "${2:-}" ;;
         *) usage; exit 2 ;;

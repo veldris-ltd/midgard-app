@@ -166,6 +166,28 @@ else
     echo "skip  the Docker key cases: gpg is not installed"
 fi
 
+# The backup never puts a keystore and its passphrase in one set, and the two sets go to
+# separate places. [AMN-SOC-004] [NFR-SEC-1]
+set_of() { call backup_set "$1"; }
+for v in midgard_core-passphrase midgard_forge-passphrase midgard-model-signing-passphrase; do
+    if [ "$(set_of "$v")" = secrets ]; then pass "$v is in the secrets set"
+    else fail "$v should be in the secrets set"; fi
+done
+for v in midgard_core-state midgard_gateway-identity midgard-model-signing midgard-models; do
+    if [ "$(set_of "$v")" = data ]; then pass "$v is in the data set"
+    else fail "$v should be in the data set"; fi
+done
+accepts "separate backup and secrets folders" call backup_dir_apart /var/backups/midgard /srv/secret-backups
+if call backup_dir_apart /var/backups/midgard /var/backups/midgard/secrets; then
+    fail "a secrets folder inside the backup folder should be refused"
+else pass "a secrets folder inside the backup folder is refused"; fi
+if call backup_dir_apart /var/backups /var/backups; then
+    fail "one folder for both sets should be refused"
+else pass "one folder for both sets is refused"; fi
+if call backup_dir_apart relative/dir /srv/x; then
+    fail "a relative folder should be refused"
+else pass "a relative folder is refused"; fi
+
 echo
 if [ "$failures" -ne 0 ]; then
     echo "$failures test(s) failed."
