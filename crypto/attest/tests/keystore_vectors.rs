@@ -1,8 +1,10 @@
 //! Golden-file test vectors for the keystore format (version 3), in the style of
 //! `crypto/pq-mtls/tests/vectors/`. A keystore generated from fixed seeds and encoded
-//! under the test passphrase is compared byte for byte with
+//! under the test passphrase is compared field by field with
 //! `tests/vectors/keystore_v3.txt`, so any change to the layout, the header the root's
-//! AAD binds, the wrap or the sealed signing key fails here first; and the committed
+//! AAD binds, the wrap or the sealed signing key fails here first. The AES-GCM IVs
+//! are drawn inside pqc-agility (AMN-FMV-008), so those and the ciphertexts under
+//! them are checked for length only; the committed
 //! file is decoded and used to sign, so a reader that stopped opening keystores
 //! already on disk fails too. An independent implementation can be checked against
 //! the file. Regenerate it only for an intended format change, with
@@ -101,7 +103,7 @@ fn golden(name: &str) -> Vec<u8> {
         .1
 }
 
-/// The encoder still writes exactly the committed bytes from the same seeds.
+/// The encoder still writes the committed layout from the same seeds.
 #[test]
 fn the_keystore_encoding_matches_the_golden_file() {
     let (keystore, bytes) = generated();
@@ -122,7 +124,70 @@ fn the_keystore_encoding_matches_the_golden_file() {
     assert_eq!(committed.len(), entries.len(), "number of vectors changed");
     for ((want_k, want_v), (got_k, got_v)) in committed.iter().zip(&entries) {
         assert_eq!(want_k, got_k);
-        assert_eq!(hex(want_v), hex(got_v), "{got_k}: vector changed");
+        match *got_k {
+            // The file, and so its hash, carries IVs the module draws. (AMN-FMV-008)
+            "file_sha256" => assert_eq!(
+                hex(want_v),
+                hex(&pqc_agility::hash::sha256(&golden("file"))),
+                "file_sha256 is not the committed file's hash"
+            ),
+            "file" => assert_same_layout(want_v, got_v),
+            _ => assert_eq!(hex(want_v), hex(got_v), "{got_k}: vector changed"),
+        }
+    }
+}
+
+/// The fields whose bytes come from an IV pqc-agility draws inside the module, so no
+/// seed fixes them: the AES-GCM IVs and the ciphertexts under them. (AMN-FMV-008)
+const DRAWN: [&str; 4] = ["root_nonce", "root_cipher", "sealed_nonce", "sealed_cipher"];
+
+/// A passphrase-wrapped version 3 keystore split into its named fields, in the
+/// order of the layout in `attest::keystore`.
+fn fields(file: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
+    let mut at = 0;
+    let mut out = Vec::new();
+    let fixed = |name: &'static str, n: usize, at: &mut usize, out: &mut Vec<_>| {
+        out.push((name, file[*at..*at + n].to_vec()));
+        *at += n;
+    };
+    let var = |name: &'static str, at: &mut usize, out: &mut Vec<(&'static str, Vec<u8>)>| {
+        let n = u32::from_le_bytes(file[*at..*at + 4].try_into().unwrap()) as usize;
+        out.push((name, file[*at..*at + 4 + n].to_vec()));
+        *at += 4 + n;
+    };
+    fixed("magic", MAGIC.len(), &mut at, &mut out);
+    fixed("version", 1, &mut at, &mut out);
+    var("key_id", &mut at, &mut out);
+    fixed("sig_alg", 1, &mut at, &mut out);
+    var("verifying_key", &mut at, &mut out);
+    var("root_key_id", &mut at, &mut out);
+    fixed("root_suite", 1, &mut at, &mut out);
+    var("root_public", &mut at, &mut out);
+    fixed("wrap_kind", 1, &mut at, &mut out);
+    fixed("kdf_salt", 32, &mut at, &mut out);
+    fixed("kdf_iterations", 4, &mut at, &mut out);
+    fixed("root_nonce", 12, &mut at, &mut out);
+    var("root_cipher", &mut at, &mut out);
+    fixed("sealed_suite", 1, &mut at, &mut out);
+    var("sealed_root_id", &mut at, &mut out);
+    var("sealed_wrapped", &mut at, &mut out);
+    fixed("sealed_nonce", 12, &mut at, &mut out);
+    var("sealed_cipher", &mut at, &mut out);
+    assert_eq!(at, file.len(), "bytes after the last field");
+    out
+}
+
+/// The encoder writes the committed layout: every field byte for byte, except the
+/// IVs and ciphertexts the module draws, which keep their length.
+fn assert_same_layout(want: &[u8], got: &[u8]) {
+    let (want, got) = (fields(want), fields(got));
+    assert_eq!(want.len(), got.len());
+    for ((name, w), (_, g)) in want.iter().zip(&got) {
+        if DRAWN.contains(name) {
+            assert_eq!(w.len(), g.len(), "{name}: length changed");
+        } else {
+            assert_eq!(hex(w), hex(g), "{name}: field changed");
+        }
     }
 }
 
