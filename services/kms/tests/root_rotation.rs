@@ -102,7 +102,7 @@ fn old_records_and_heads_open_after_rotation_and_new_ones_use_the_new_root() {
     // New heads are tagged under the new root.
     JournalHead::new(&rotated, DOMAIN, 4, [8; 32])
         .unwrap()
-        .verify(&rotated, DOMAIN)
+        .check_tag(&rotated, DOMAIN)
         .unwrap();
 }
 
