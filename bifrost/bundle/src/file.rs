@@ -5,6 +5,7 @@
 //! ```text
 //! "MGBUNDLE" u8:version
 //! sig_alg:u8  sig:bytes                          -- the bundle ML-DSA signature
+//! [0xFFFFFFFF u8:2 u64:sequence]                -- signed sequence, when non-zero
 //! bundle_id:str  label:str                       -- signed manifest header
 //! entries: u32 count, each { id:str version:str component:str payload[32] sbom[32] }
 //! artefacts: u32 count, each SignedArtefact {
@@ -32,7 +33,7 @@ use pqc_agility::{SigId, Signature, VerifyingKey};
 
 use crate::bundle::OfflineBundle;
 use crate::error::BundleError;
-use crate::manifest::{manifest_extent, BundleEntry, BundleManifest};
+use crate::manifest::{manifest_extent, BundleManifest};
 
 const MAGIC: &[u8; 8] = b"MGBUNDLE";
 const FORMAT_VERSION: u8 = 1;
@@ -44,7 +45,8 @@ pub const STREAMING_FORMAT_VERSION: u8 = 2;
 /// reader allocate.
 pub const MAX_CHUNK_SIZE: u32 = 256 * 1024 * 1024;
 
-/// The fewest bytes a manifest entry can occupy: three empty strings and two digests.
+/// The fewest bytes a manifest entry (or an artefact's leading fields) can occupy:
+/// three empty strings and two digests.
 const MIN_ENTRY_BYTES: usize = 3 * 4 + 32 + 32;
 
 /// The fewest bytes an artefact can occupy: an entry's worth, an empty SBOM, an empty
@@ -60,17 +62,8 @@ pub fn to_bytes(bundle: &OfflineBundle) -> Vec<u8> {
     // Bundle signature (over the manifest).
     o.push(bundle.signature.alg().as_u8());
     put_bytes(&mut o, bundle.signature.as_bytes());
-    // Signed manifest header.
-    put_str(&mut o, &bundle.manifest.bundle_id);
-    put_str(&mut o, &bundle.manifest.label);
-    o.extend_from_slice(&(bundle.manifest.entries.len() as u32).to_le_bytes());
-    for e in &bundle.manifest.entries {
-        put_str(&mut o, &e.id);
-        put_str(&mut o, &e.version);
-        put_str(&mut o, &e.component);
-        o.extend_from_slice(&e.payload_sha256);
-        o.extend_from_slice(&e.sbom_sha256);
-    }
+    // The signed manifest, exactly the bytes its signature covers.
+    o.extend_from_slice(&bundle.manifest.encode());
     // Contained artefacts.
     o.extend_from_slice(&(bundle.artefacts.len() as u32).to_le_bytes());
     for a in &bundle.artefacts {
@@ -99,19 +92,9 @@ pub fn from_bytes(b: &[u8]) -> Result<OfflineBundle, BundleError> {
         return Err(BundleError::Io("unsupported bundle format version".into()));
     }
     let signature = r.signature()?;
-    let bundle_id = r.string()?;
-    let label = r.string()?;
-    let nentries = r.count(MIN_ENTRY_BYTES)?;
-    let mut entries = Vec::with_capacity(nentries);
-    for _ in 0..nentries {
-        entries.push(BundleEntry {
-            id: r.string()?,
-            version: r.string()?,
-            component: r.string()?,
-            payload_sha256: r.arr32()?,
-            sbom_sha256: r.arr32()?,
-        });
-    }
+    // The manifest, framed by its length prefixes and decoded strictly (it re-encodes to
+    // the same bytes), sequenced or not. (AMN-CRY-007)
+    let manifest = BundleManifest::decode(r.take(manifest_extent(&b[r.p..])?)?)?;
     let nart = r.count(MIN_ARTEFACT_BYTES)?;
     let mut artefacts = Vec::with_capacity(nart);
     for index in 0..nart {
@@ -140,11 +123,7 @@ pub fn from_bytes(b: &[u8]) -> Result<OfflineBundle, BundleError> {
         return Err(BundleError::Io("trailing bytes after bundle".into()));
     }
     Ok(OfflineBundle {
-        manifest: BundleManifest {
-            bundle_id,
-            label,
-            entries,
-        },
+        manifest,
         artefacts,
         signature,
     })

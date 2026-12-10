@@ -28,6 +28,9 @@ pub enum BundleError {
         /// The damaged chunk, counting from 0.
         chunk: u64,
     },
+    /// The bundle is older than one already imported: its signed sequence is below the
+    /// importer's floor, or it is unsequenced after a sequenced one. (AMN-CRY-007)
+    Rollback(String),
     /// A file-format error reading or writing the on-disk `.mgbundle` (bad magic,
     /// unsupported version, or a truncated/oversized frame). Fail closed. [AC-B-3]
     Io(String),
@@ -51,6 +54,7 @@ impl std::fmt::Display for BundleError {
                     "artefact {index}: chunk {chunk} is damaged (it does not match its digest)"
                 )
             }
+            BundleError::Rollback(m) => write!(f, "bundle refused (anti-rollback): {m}"),
             BundleError::Io(m) => write!(f, "bundle file error: {m}"),
         }
     }

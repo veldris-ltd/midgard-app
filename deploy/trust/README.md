@@ -33,9 +33,22 @@ hold one or more lines in the format `mg-sign keygen --export-verifying-key` (an
 ML-DSA-87 midgard-release-2026 <hex public key>
 ```
 
-Blank lines and `#` comments are ignored. The release workflow's preflight refuses to
-run unless all three files exist, hold a key of the right algorithm, and hold nothing
-private.
+Blank lines and `#` comments are ignored. A key line may end with a validity period,
+and a file may revoke a key id (AMN-CRY-015):
+
+```text
+ML-DSA-87 midgard-release-2027 <hex public key> not-before=2027-01-01 not-after=2028-12-31
+revoked midgard-release-2026 compromised 2026-12-01, MG-1234
+```
+
+`not-before=` / `not-after=` take a UTC date (a date-only `not-after` runs to the end of
+the day) or `YYYY-MM-DDTHH:MM:SSZ`; a line without them is open-ended, which is how the
+keys committed by the 2026-11-06 ceremony read. A key outside its validity, or revoked in
+any anchor file a verifier is given, is refused like an unknown one by `mg-verify`,
+`mg-bundle import`, `mimir-server` and `mg-model verify`. The emergency revocation
+procedure is in [`docs/ops/PKI.md`](../../docs/ops/PKI.md), "Emergency revocation of a
+release, admission or model key". The release workflow's preflight refuses to run unless
+all three files exist, hold a key of the right algorithm, and hold nothing private.
 
 The images carry this directory read-only at `/etc/midgard/trust` (the development image
 from `deploy/compose/Dockerfile`, the release images from
@@ -58,5 +71,6 @@ anchors are absent, and verification **fails closed**. That is the correct postu
 a bug. Do not commit a placeholder or development key: an unpinned or fake anchor would
 defeat the purpose.
 
-To rotate, append the new key's line and keep the old one, so artefacts signed under
-the previous key keep verifying until they are re-signed; then remove the old line.
+To rotate, append the new key's line (with its validity) and keep the old one, giving it
+a `not-after`, so artefacts signed under the previous key keep verifying until they are
+re-signed; then remove the old line. To withdraw a key at once, add `revoked <key-id>`.

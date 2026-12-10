@@ -9,6 +9,9 @@ description = "Air-gap bundle tool: pack signed artefacts into a portable, ML-DS
 [features]
 default = ["backend-fips"]
 backend-fips = ["bifrost-bundle/backend-fips", "bifrost-artefact/backend-fips", "pqc-agility/backend-fips"]
+# The plaintext `--key` signing mode, for development only. No release build enables it,
+# and mg-sign's tests assert the release scripts never do. (AMN-CRY-037)
+dev-plaintext-keys = []
 
 [dev-dependencies]
 # Keystore fixtures: the inert test passphrase. [VLD-ANB-MIDGARD-0007]
@@ -24,3 +27,5 @@ bifrost-artefact = { path = "../../bifrost/artefact", features = ["backend-fips"
 pqc-agility = { path = "../../crypto/pqc-agility", features = ["backend-fips"] }
 # The sealed keystore a release signs the bundle from, as mg-register and mg-sign do.
 attest = { path = "../../crypto/attest", features = ["backend-fips"] }
+# The custodian the keystore's key signs inside. (AMN-CRY-011)
+kms = { path = "../../services/kms" }

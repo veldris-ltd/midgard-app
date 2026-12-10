@@ -14,6 +14,13 @@
 //! seals an ML-DSA key under an ML-KEM-1024 root and only ever reconstructs a
 //! [`SoftwareSigningRoot`] in memory after unsealing through [`crate::TrustRoot`].
 //!
+//! ## Keys leave a custodian only by being sealed or moved
+//! [`SoftwareSigningRoot::seal_signing_key`] re-seals the key under another root without
+//! returning it; [`SoftwareSigningRoot::into_signing_key`] (feature `key-export`) moves
+//! it into the one in-process signer that holds it. There is no borrowing accessor: the
+//! release, admission and model-signing tools sign through [`SigningRoot::sign`] and do
+//! not enable `key-export`. (AMN-CRY-011)
+//!
 //! ## Honest limitation
 //! A [`SoftwareSigningRoot`] holds its secret in process memory while it lives,
 //! so it is software-tier custody — equivalent to a software HSM, not to a
@@ -131,12 +138,28 @@ impl SoftwareSigningRoot {
         })
     }
 
-    /// Borrow the signing key so the caller can place it into custody at rest
-    /// (seal it). This is the one deliberate escape hatch, and it is **not** on
-    /// the [`SigningRoot`] trait — a custodian reached through the trait can
-    /// never be asked for its key.
-    pub fn expose_signing_key(&self) -> &SigningKey {
-        &self.signing_key
+    /// Seal the signing key to `root` under `aad`, for custody at rest (a keystore
+    /// re-sealing its key under a new root). The key goes from this custodian straight
+    /// into the KEM-DEM envelope; it is never returned. [NFR-PQ-2] (AMN-CRY-011)
+    pub fn seal_signing_key(
+        &self,
+        root: &dyn crate::TrustRoot,
+        aad: &[u8],
+        rng: &mut dyn Rng,
+    ) -> Result<crate::SealedBlob, KmsError> {
+        crate::seal_to_root(&self.provider, root, aad, self.signing_key.expose(), rng)
+    }
+
+    /// Give up the custodian and hand its signing key to the one in-process signer that
+    /// holds it (the IdP issuer, an audit writer, a mesh identity, an administrator's
+    /// passkey: components that sign with a `SigningKey` of their own). The key is moved,
+    /// not copied. Compiled only with the `key-export` feature, so every crate that takes
+    /// a key out of custody says so in its manifest; the release, admission and
+    /// model-signing tools do not enable it and sign through [`SigningRoot::sign`].
+    /// There is no borrowing accessor any more. [NFR-PQ-3] (AMN-CRY-011)
+    #[cfg(any(test, feature = "key-export"))]
+    pub fn into_signing_key(self) -> SigningKey {
+        self.signing_key
     }
 }
 
@@ -237,7 +260,7 @@ mod tests {
             b.verifying_key().clone(),
             pqc_agility::SigningKey::new(
                 a.algorithm(),
-                pqc_agility::SecretBytes::new(a.expose_signing_key().expose().to_vec()),
+                pqc_agility::SecretBytes::new(a.into_signing_key().expose().to_vec()),
             ),
         )
         .expect_err("mismatched key algorithms must be rejected");
@@ -257,7 +280,7 @@ mod tests {
             b.verifying_key().clone(),
             pqc_agility::SigningKey::new(
                 a.algorithm(),
-                pqc_agility::SecretBytes::new(a.expose_signing_key().expose().to_vec()),
+                pqc_agility::SecretBytes::new(a.into_signing_key().expose().to_vec()),
             ),
         )
         .expect_err("a verifying key from another pair must be rejected");
@@ -267,20 +290,18 @@ mod tests {
     #[test]
     fn round_trips_through_from_key() {
         let r = root(RELEASE_SIG_ALG);
+        let (key_id, vk) = (r.key_id().to_string(), r.verifying_key().clone());
         let rebuilt = SoftwareSigningRoot::from_key(
             pqc_agility::backend::fips::provider(),
-            r.key_id(),
-            r.verifying_key().clone(),
-            pqc_agility::SigningKey::new(
-                r.algorithm(),
-                pqc_agility::SecretBytes::new(r.expose_signing_key().expose().to_vec()),
-            ),
+            &key_id,
+            vk.clone(),
+            r.into_signing_key(),
         )
         .expect("rebuild");
 
         let sig = rebuilt.sign(b"payload").expect("sign");
         pqc_agility::backend::fips::FipsSig::new(RELEASE_SIG_ALG)
-            .verify(r.verifying_key(), b"payload", &sig)
+            .verify(&vk, b"payload", &sig)
             .expect("a rebuilt root signs under the same identity");
     }
 }

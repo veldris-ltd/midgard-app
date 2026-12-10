@@ -52,6 +52,35 @@ finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
 - **The incident response plan** has an owner, roles to assign, notification criteria and time limits (ICO 72 hours, customers, NCSC, contractual) and a tabletop schedule with a record template; no exercise has been held (AMN-SOC-010).
 - **Documents under `docs/ops` and `docs/compliance` carry a document control table**; the compliance matrix uses ISO/IEC 27001:2022 Annex A numbering and maps the SOC 2 Trust Services Criteria; stale statements about the rulesets export, the pipelines' runs, certificate expiry and tagged releases are corrected (AMN-ISO-006).
 
+### Security
+- Verify-before-run binds identity and version: the signed attestation records the
+  release version and role (`mg-sign --version/--role`), and `mg-verify` refuses a validly
+  signed binary whose signed name is not the service it starts, or older than
+  `--min-version` / `--min-version-file` (AMN-CRY-014).
+- Release, admission and model trust anchors take `not-before=` / `not-after=` and
+  `revoked <key-id>` lines; every verifier refuses a revoked or out-of-validity key, and
+  `docs/ops/PKI.md` holds the emergency revocation procedure (AMN-CRY-015).
+- Client delivery cannot be rolled back: installs and updates are admitted against a
+  release floor sealed in the client store, bundle installs keep only client artefacts,
+  and bundles carry a signed sequence that `mg-bundle import --bundle-floor` and clients
+  refuse to go below (AMN-CRY-007).
+- Release, admission and model signatures are made inside the custodian
+  (`SigningRoot::sign`); the borrowing `expose_signing_key` accessor is gone, and keys
+  reach in-process signers only through the `key-export` feature (AMN-CRY-011).
+- Root attestation is verified against a pinned anchor, over a verifier nonce, at a
+  fixed algorithm and domain; a production anchor refuses the simulated token
+  (AMN-CRY-012).
+- `mg-model rewrap` and `mg-admin keystore rewrap` change a keystore's passphrase without
+  overwriting it in place, keeping a backup; `PKI.md` no longer claims data-sealing roots
+  rotate (AMN-CRY-013).
+- `mg-admin mesh issue` requires an explicit identity passphrase (AMN-CRY-035).
+- Keystores are read down to a minimum PBKDF2 count kept apart from the count written,
+  re-wrapping raises it, and new keystores take only a strong passphrase (AMN-CRY-036).
+- The plaintext signing-key modes of `mg-sign` and `mg-bundle` exist only in development
+  builds, and a test asserts no release script enables them (AMN-CRY-037).
+- `mg-model keygen` creates its directory 0700 and self-tests the new key before it
+  reports success (AMN-CRY-038).
+
 ## [0.1.0-rc.4] — release candidate
 
 The fourth release candidate. `v0.1.0-rc.3` was published as a pre-release on

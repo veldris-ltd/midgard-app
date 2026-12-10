@@ -318,3 +318,109 @@ fn keygen_writes_keystore_v2_under_a_passphrase() {
     assert!(!bare.join("model-signing.keystore").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// AC (AMN-CRY-038): keygen creates the key directory 0700 and the keystore 0600, and the
+// keypair it leaves has passed its sign-and-verify self-test (the keystore signs, read
+// back from disk, under the exported trust key). A weak passphrase is refused before
+// anything is written. (AMN-CRY-036) [NFR-PQ-3]
+#[test]
+fn keygen_writes_an_owner_only_directory_and_a_self_tested_key() {
+    use attest::keystore::test_support::test_passphrase;
+    use attest::{Keystore, KmsSigner, RootWrap};
+
+    let dir = scratch("keygen-perms");
+    let keys = dir.join("keys");
+    let out = mg_model(&["keygen", "--out", s(&keys)]);
+    assert!(out.status.success(), "{}", text(&out));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&keys), 0o700);
+        assert_eq!(mode(&keys.join("model-signing.keystore")), 0o600);
+    }
+    // What the self-test proved, shown again from outside.
+    let ks = Keystore::read(
+        &keys.join("model-signing.keystore"),
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .unwrap();
+    let anchors = attest::TrustAnchors::parse(
+        &std::fs::read_to_string(keys.join("model-signing.pub")).unwrap(),
+    )
+    .unwrap();
+    let signer = KmsSigner::new(ks.into_signing_root().unwrap());
+    let sig = attest::accept::sign_with(&attest::accept::MIMIR_MODEL_FILE, b"x", &signer).unwrap();
+    let (_, key) = anchors.iter().next().unwrap();
+    attest::accept::accept(
+        &attest::accept::MIMIR_MODEL_FILE,
+        b"x",
+        key,
+        &sig,
+        &[model_server::VELDRIS_MODEL_SIG_ALG],
+    )
+    .unwrap();
+
+    // A weak passphrase: refused, nothing written.
+    let weak = dir.join("weak.passphrase");
+    std::fs::write(&weak, "aaaaaaaaaaaaaaaaaaaa").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&weak, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let other = dir.join("other");
+    let out = mg_model(&[
+        "keygen",
+        "--out",
+        s(&other),
+        "--keystore-passphrase-file",
+        s(&weak),
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(!other.join("model-signing.keystore").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// AC (AMN-CRY-013): `mg-model rewrap` moves the model keystore to a new passphrase with
+// the same keys, keeps the original as a backup, and never leaves the keystore half
+// written. (AMN-CRY-016)
+#[test]
+fn rewrap_changes_the_passphrase_and_keeps_a_backup() {
+    use attest::keystore::test_support::{shared_test_passphrase_file, test_passphrase};
+    use attest::{Keystore, RootWrap};
+    use pqc_agility::SecretBytes;
+
+    let dir = scratch("rewrap");
+    let keys = dir.join("keys");
+    assert!(mg_model(&["keygen", "--out", s(&keys)]).status.success());
+    let path = keys.join("model-signing.keystore");
+    let before = Keystore::read(&path, &RootWrap::Passphrase(&test_passphrase())).unwrap();
+
+    let new_pass = b"7d1e93a05c4b28f6e0a9b3c7d2f8e4a1".to_vec();
+    let new_file = dir.join("new.passphrase");
+    std::fs::write(&new_file, &new_pass).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&new_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let old_file = shared_test_passphrase_file();
+    let out = mg_model(&[
+        "rewrap",
+        "--keystore",
+        s(&path),
+        "--keystore-passphrase-file",
+        s(&old_file),
+        "--new-passphrase-file",
+        s(&new_file),
+    ]);
+    assert!(out.status.success(), "{}", text(&out));
+    let after = Keystore::read(&path, &RootWrap::Passphrase(&SecretBytes::new(new_pass))).unwrap();
+    assert_eq!(after.verifying_key, before.verifying_key);
+    assert!(Keystore::read(&path, &RootWrap::Passphrase(&test_passphrase())).is_err());
+    let backup = keys.join("model-signing.keystore.pre-rewrap");
+    Keystore::read(&backup, &RootWrap::Passphrase(&test_passphrase()))
+        .expect("the original is kept under the old passphrase");
+    let _ = std::fs::remove_dir_all(&dir);
+}

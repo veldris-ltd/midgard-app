@@ -4,8 +4,11 @@
 //! verified and fails closed on tampering. [NFR-PQ-2] [RC-28]
 #![cfg(feature = "backend-fips")]
 
-use kms::hardware::HardwareToken;
-use kms::{HardwareTrustRoot, Kms, RotatingKms, SoftHsmToken, SoftwareTrustRoot, WRAP_SUITE};
+use kms::hardware::{HardwareToken, NONCE_LEN};
+use kms::{
+    AttestationAnchor, DeviceClass, HardwareTrustRoot, Kms, RotatingKms, SoftHsmToken,
+    SoftwareTrustRoot, WRAP_SUITE,
+};
 use pqc_agility::backend::fips::provider as fips_provider;
 use pqc_agility::Rng;
 
@@ -79,34 +82,88 @@ fn decapsulation_happens_on_the_device_not_in_the_process() {
 
 #[test]
 fn root_attestation_verifies_and_fails_closed_on_tamper() {
+    // [RC-28] (AMN-CRY-012): checked against a pinned anchor, for the verifier's nonce.
     let provider = fips_provider();
     let token = SoftHsmToken::provision("hsm-A", "root-hw-1", &mut SeedRng(7)).unwrap();
+    let anchor = token.development_anchor();
+    let nonce = [5u8; NONCE_LEN];
 
-    // A genuine quote verifies under the device attestation key.
-    let good = token.attest();
-    good.verify(&provider, token.attestation_key())
+    // A genuine quote verifies under the pinned (development) anchor.
+    let good = token.attest(&nonce).unwrap();
+    good.verify(&provider, &anchor, &nonce)
         .expect("genuine attestation verifies");
 
     // Tamper: clear the non-exportable claim → rejected.
-    let mut forged = token.attest();
+    let mut forged = token.attest(&nonce).unwrap();
     forged.non_exportable = false;
     assert!(
-        forged.verify(&provider, token.attestation_key()).is_err(),
+        forged.verify(&provider, &anchor, &nonce).is_err(),
         "an exportable-key claim must be rejected"
     );
 
-    // A different device's attestation key must not verify this quote.
+    // A replayed quote, for another verifier's nonce, is rejected.
+    assert!(good.verify(&provider, &anchor, &[6u8; NONCE_LEN]).is_err());
+
+    // Another device's anchor must not verify this quote.
     let other = SoftHsmToken::provision("hsm-B", "root-hw-2", &mut SeedRng(8)).unwrap();
     assert!(
-        good.verify(&provider, other.attestation_key()).is_err(),
+        good.verify(&provider, &other.development_anchor(), &nonce)
+            .is_err(),
         "wrong attestation key must fail"
     );
+
+    // The algorithm is the verifier's, not the attestation's.
+    let mut relabelled = token.attest(&nonce).unwrap();
+    relabelled.sig_alg = pqc_agility::SigId::MlDsa87;
+    assert!(relabelled.verify(&provider, &anchor, &nonce).is_err());
 
     // The root-level check also binds the quote to this root's id + public key.
     let hw_root = HardwareTrustRoot::new(Box::new(token));
     hw_root
-        .verify_attestation(&provider)
+        .verify_attestation(&provider, &anchor, &mut SeedRng(9))
         .expect("root attestation binds id + public key");
+}
+
+// AC (AMN-CRY-012): verify_attestation takes a pinned anchor and a nonce and fails for a
+// token that self-issues; SoftHsmToken is rejected under a production anchor, even one
+// that is its own key. [RC-28]
+#[test]
+fn a_simulated_token_is_rejected_under_a_production_anchor() {
+    let provider = fips_provider();
+    let token = SoftHsmToken::provision("soft-hsm", "root-hw-1", &mut SeedRng(20)).unwrap();
+    let nonce = [1u8; NONCE_LEN];
+    let quote = token.attest(&nonce).unwrap();
+    assert_eq!(quote.device_class, DeviceClass::Simulated);
+
+    // A manufacturer root the verifier pinned: the self-issued quote does not verify.
+    let (manufacturer, _) = provider
+        .sig_for(kms::hardware::ATTEST_SIG_ALG)
+        .unwrap()
+        .keypair(&mut SeedRng(21))
+        .unwrap();
+    let production = AttestationAnchor::production(manufacturer).unwrap();
+    assert!(quote.verify(&provider, &production, &nonce).is_err());
+
+    // Even pinning the token's own key as a production anchor refuses it: the device
+    // class is signed, and a production anchor accepts hardware only.
+    let own = token.development_anchor();
+    quote
+        .verify(&provider, &own, &nonce)
+        .expect("development accepts it");
+    let own_as_production = AttestationAnchor::production(own.key().clone()).unwrap();
+    assert!(quote.verify(&provider, &own_as_production, &nonce).is_err());
+    let hw_root = HardwareTrustRoot::new(Box::new(token));
+    assert!(hw_root
+        .verify_attestation(&provider, &production, &mut SeedRng(22))
+        .is_err());
+
+    // An anchor of another algorithm is refused when it is pinned.
+    let (wrong_alg, _) = provider
+        .sig_for(pqc_agility::SigId::MlDsa87)
+        .unwrap()
+        .keypair(&mut SeedRng(23))
+        .unwrap();
+    assert!(AttestationAnchor::production(wrong_alg).is_err());
 }
 
 #[test]

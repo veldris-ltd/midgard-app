@@ -32,6 +32,7 @@
 //!   mg-admin keystore migrate --keystore <file> [--state-dir <dir>]
 //!   mg-admin keystore verify --keystore <file> [--state-dir <dir>]
 //!   mg-admin keystore rotate-root --keystore <file> [--state-dir <dir>]
+//!   mg-admin keystore rewrap --keystore <file> --new-passphrase-file <file> [--state-dir <dir>]
 //!
 //! Every command opens keystores, and every keystore's custody root is wrapped under a
 //! passphrase read from `--keystore-passphrase-file <file>`, or from the file named by
@@ -85,7 +86,7 @@ use policy::{
     Rule, RuleId, Selector,
 };
 use pqc_agility::backend::fips::{provider as fips_provider, FipsSig};
-use pqc_agility::{OsRng, Rng, SecretBytes, SigningKey};
+use pqc_agility::{OsRng, Rng, SecretBytes};
 use service_runtime::checkpoint_service_ledger;
 
 const USAGE: &str = "\
@@ -109,7 +110,7 @@ USAGE:
                          --id <enrolment> --reason <text>
   mg-admin enrol list    --gateway <url> --admin <name> --keystore <path> [--totp <code>]
   mg-admin mesh issue --state-dir <dir> --service <name> --roles <r,..> --out <dir> \\
-                      [--days <n>] [--clearance <band>] [--compartments <c,..>] \\
+                      --identity-passphrase-file <file> [--days <n>] [--clearance <band>] [--compartments <c,..>] \\
                       [--purposes <p,..>]
   mg-admin mesh renew --state-dir <dir> --service <name> --out <dir> [--within <days>] \\
                       [--days <n>] [--clearance <band>] [--compartments <c,..>] \\
@@ -124,11 +125,13 @@ USAGE:
   mg-admin keystore migrate --keystore <file> [--state-dir <dir>]
   mg-admin keystore verify --keystore <file> [--state-dir <dir>]
   mg-admin keystore rotate-root --keystore <file> [--state-dir <dir>]
+  mg-admin keystore rewrap --keystore <file> --new-passphrase-file <file> [--state-dir <dir>]
 
   Every command also takes --keystore-passphrase-file <file> (default: the file named
-  by MIDGARD_KEYSTORE_PASSPHRASE_FILE; with neither it refuses). mesh issue, renew and
-  upgrade take --identity-passphrase-file for the service's keystores, and admin add and
-  enrol take --passkey-passphrase-file for the passkey; both default to it.
+  by MIDGARD_KEYSTORE_PASSPHRASE_FILE; with neither it refuses). mesh issue requires
+  --identity-passphrase-file for the new service's keystores, a strong passphrase of the
+  service's own (AMN-CRY-035); mesh renew and upgrade take it too, and admin add and
+  enrol take --passkey-passphrase-file for the passkey; those default to it.
 
 COMMANDS:
   init       create <dir> with fresh issuer and audit keystores, their verifying keys
@@ -232,6 +235,18 @@ COMMANDS:
              directory's keystores and a mesh service's audit keystore are refused,
              since their root seals the enclosure's data. With --state-dir the rotation
              is recorded in that enclosure's audit ledger.
+  keystore rewrap
+             change a keystore's passphrase (the one --keystore-passphrase-file names)
+             to the one in --new-passphrase-file, which must be a strong one, re-wrapping
+             the same root at the current PBKDF2 cost: the signing key, the verifying key
+             and everything the root seals are unchanged, so it suits every keystore,
+             a state directory's included (re-wrap both of its keystores under the same
+             new passphrase, as the gateway opens them with one). The file is never
+             overwritten in place: the new one is staged, read back and checked, then
+             renamed over it, and the original is kept as <file>.pre-rewrap for the
+             operator to destroy, with every copy of the old passphrase, once the new
+             passphrase is in place. With --state-dir the re-wrap is recorded in that
+             enclosure's audit ledger first. (AMN-CRY-013, AMN-CRY-036)
 
 init, user, import, admin add and admin totp-reset need the state directory's lock, which a
 running gateway holds: stop it first. The enrol commands talk to the running gateway
@@ -394,6 +409,11 @@ fn run(argv: &[String]) -> Result<String, Failure> {
         ["keystore", "verify", rest @ ..] => {
             keystore_verify(&options(rest, &["keystore", "state-dir"], &[])?)
         }
+        ["keystore", "rewrap", rest @ ..] => keystore_rewrap(&options(
+            rest,
+            &["keystore", "state-dir", "new-passphrase-file"],
+            &[],
+        )?),
         ["keystore", "rotate-root", rest @ ..] => {
             keystore_rotate_root(&options(rest, &["keystore", "state-dir"], &[])?)
         }
@@ -626,6 +646,23 @@ struct AdminEvent {
     resource: String,
 }
 
+/// Whether `root` holds `expected`'s signing key: a probe it signs verifies under
+/// `expected`'s verifying key. No key bytes leave either custodian. (AMN-CRY-011)
+fn same_signing_key(root: &kms::SoftwareSigningRoot, expected: &kms::SoftwareSigningRoot) -> bool {
+    use kms::SigningRoot as _;
+    let probe = b"mg-admin/keystore-replace-probe/v1";
+    root.verifying_key() == expected.verifying_key()
+        && root.sign(probe).is_ok_and(|signature| {
+            fips_provider()
+                .sig_for(expected.algorithm())
+                .is_ok_and(|scheme| {
+                    scheme
+                        .verify(expected.verifying_key(), probe, &signature)
+                        .is_ok()
+                })
+        })
+}
+
 /// Put `bytes`, a replacement for the keystore at `path`, in its place: written beside
 /// it as `FILE.<suffix>`, owner-only, read back from disk under `wrap` and checked to
 /// unseal `expected`'s signing key under the same verifying key (and to pass `also`),
@@ -654,10 +691,7 @@ fn replace_keystore(
     let keystore = match reread {
         Ok((keystore, root))
             if keystore.verifying_key == *expected.verifying_key()
-                && pqc_agility::ct_eq(
-                    root.expose_signing_key().expose(),
-                    expected.expose_signing_key().expose(),
-                )
+                && same_signing_key(&root, expected)
                 && also(&keystore) =>
         {
             keystore
@@ -789,6 +823,46 @@ fn rotation_refusal(path: &Path, keystore: &Keystore) -> Option<String> {
             root.display()
         )
     })
+}
+
+/// `keystore rewrap --keystore FILE --new-passphrase-file NEW`: the keystore's root
+/// under a new passphrase, the same keys, never overwritten in place
+/// (`attest::rewrap::rewrap_file`). With --state-dir the re-wrap is recorded first,
+/// while the audit keystore still opens under the old passphrase. (AMN-CRY-013)
+/// (AMN-CRY-036) [VLD-ANB-MIDGARD-0007]
+fn keystore_rewrap(o: &Options) -> Result<String, Failure> {
+    let path = PathBuf::from(o.require("keystore")?);
+    let old = passphrase(o)?;
+    let new =
+        attest::rewrap::new_passphrase_from_file(Path::new(o.require("new-passphrase-file")?))
+            .map_err(|e| Failure::Run(e.to_string()))?;
+    let (old_wrap, new_wrap) = (RootWrap::Passphrase(&old), RootWrap::Passphrase(&new));
+    let keystore = Keystore::read(&path, &old_wrap).map_err(|e| Failure::Run(e.to_string()))?;
+    let _lock = match o.get("state-dir") {
+        Some(state) => {
+            let state = StateDir::new(state);
+            let lock =
+                StateLock::acquire(&state, "mg-admin keystore rewrap").map_err(Failure::Run)?;
+            record_admin_event(
+                &state,
+                &old_wrap,
+                "REWRAP keystore",
+                &format!("keystore:{}", keystore.key_id),
+            )?;
+            Some(lock)
+        }
+        None => None,
+    };
+    let backup = attest::rewrap::rewrap_file(&path, &old_wrap, &new_wrap, &mut OsRng)
+        .map_err(|e| Failure::Run(format!("cannot re-wrap {}: {e}", path.display())))?;
+    Ok(format!(
+        "re-wrapped {} ({}) under the new passphrase; its keys are unchanged. The original \
+         is kept as {}: destroy it, and every copy of the old passphrase, once the new \
+         passphrase is in place",
+        path.display(),
+        keystore.key_id,
+        backup.display()
+    ))
 }
 
 /// `keystore verify --keystore FILE`: unlock it with the passphrase, unseal its
@@ -1082,10 +1156,7 @@ fn record_admin_event(
         .into_signing_root()
         .map_err(|e| Failure::Run(format!("cannot unseal the audit key: {e}")))?;
     // The writer owns its key, and a signing key is deliberately not cloneable.
-    let signing_key = SigningKey::new(
-        alg,
-        SecretBytes::new(root.expose_signing_key().expose().to_vec()),
-    );
+    let signing_key = root.into_signing_key();
 
     let ledger = FileLedger::open(state.ledger(), Box::new(sealer), LedgerId(LEDGER_ID.into()))
         .map_err(|e| Failure::Run(format!("cannot open the audit ledger: {e}")))?;

@@ -47,7 +47,9 @@ governance = { path = "../../services/governance" }
 # The state-directory layout, the policy-file codec and the marking bands, shared with
 # the gateway that serves the directory.
 http-gateway = { path = "../../services/http-gateway" }
-kms = { path = "../../services/kms" }
+# key-export: the issuer, audit and identity keys are handed to the in-process signers
+# that hold them (AMN-CRY-011).
+kms = { path = "../../services/kms", features = ["key-export"] }
 # A mesh service's own audit ledger, adopted by `audit checkpoint --identity-dir`.
 service-runtime = { path = "../../services/runtime", features = ["backend-fips"] }
 policy = { path = "../../crypto/policy" }

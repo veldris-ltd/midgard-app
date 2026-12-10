@@ -907,6 +907,7 @@ dependencies = [
  "attest",
  "bifrost-artefact",
  "bifrost-bundle",
+ "kms",
  "pqc-agility",
 ]
 
@@ -1002,8 +1003,13 @@ dependencies = [
 name = "midgard-client-delivery"
 version = "0.1.0-rc.4"
 dependencies = [
+ "attest",
  "bifrost-artefact",
  "bifrost-bundle",
+ "kms",
+ "midgard-client-keystore",
+ "midgard-client-store",
+ "policy",
  "pqc-agility",
 ]
 

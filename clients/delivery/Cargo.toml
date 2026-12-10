@@ -13,6 +13,10 @@ backend-fips = [
     "bifrost-artefact/backend-fips",
     "bifrost-bundle/backend-fips",
     "pqc-agility/backend-fips",
+    "attest/backend-fips",
+    "kms/backend-fips",
+    "midgard-client-store/backend-fips",
+    "midgard-client-keystore/backend-fips",
 ]
 
 [dependencies]
@@ -21,6 +25,15 @@ backend-fips = [
 bifrost-artefact = { path = "../../bifrost/artefact" }
 bifrost-bundle = { path = "../../bifrost/bundle" }
 pqc-agility = { path = "../../crypto/pqc-agility", default-features = false }
+# The release floor (anti-rollback), verifier side only, and the sealed client store
+# it is kept in. (AMN-CRY-007) [AC-C-7]
+attest = { path = "../../crypto/attest", default-features = false }
+kms = { path = "../../services/kms", default-features = false }
+midgard-client-store = { path = "../store", default-features = false }
+midgard-client-keystore = { path = "../keystore", default-features = false }
+
+[dev-dependencies]
+policy = { path = "../../crypto/policy" }
 
 [lib]
 path = "src/lib.rs"

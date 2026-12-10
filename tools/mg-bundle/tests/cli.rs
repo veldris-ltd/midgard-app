@@ -275,3 +275,89 @@ fn image_archives_and_deploy_files_pack_and_import_byte_for_byte() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// AC (AMN-CRY-007): with --bundle-floor, importing an older signed bundle after a newer
+// one is refused, and the floor persists between runs. [AC-B-3]
+#[test]
+fn an_older_bundle_is_refused_after_a_newer_one() {
+    let dir = scratch("floor");
+    let (admission, anchor) = keystore(&dir, "bifrost-admission", SigId::MlDsa65);
+    let payload = dir.join("app");
+    std::fs::write(&payload, b"app").unwrap();
+    let spec = format!("client=app:1.0.0:{}", s(&payload));
+    let pack = |name: &str, sequence: &str| {
+        let out = dir.join(name);
+        let r = mg_bundle(&[
+            "pack",
+            "--out",
+            s(&out),
+            "--id",
+            "app",
+            "--label",
+            name,
+            "--sequence",
+            sequence,
+            "--keystore",
+            s(&admission),
+            &spec,
+        ]);
+        assert!(r.status.success(), "{}", stderr(&r));
+        out
+    };
+    let newer = pack("newer.mgbundle", "2000");
+    let older = pack("older.mgbundle", "1000");
+    let floor = dir.join("bundle.floor");
+    let import = |bundle: &Path| {
+        mg_bundle(&[
+            "import",
+            "--trust-anchor",
+            s(&anchor),
+            "--bundle-floor",
+            s(&floor),
+            s(bundle),
+        ])
+    };
+    let ok = import(&newer);
+    assert!(ok.status.success(), "{}", stderr(&ok));
+    let refused = import(&older);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        stderr(&refused).contains("anti-rollback"),
+        "{}",
+        stderr(&refused)
+    );
+    // The same bundle again is not a rollback.
+    assert!(import(&newer).status.success());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// AC (AMN-CRY-037): a release build of mg-bundle refuses a plaintext signing key.
+#[cfg(not(feature = "dev-plaintext-keys"))]
+#[test]
+fn a_release_build_refuses_a_plaintext_key() {
+    let dir = scratch("plain");
+    let key = dir.join("dev.key");
+    std::fs::write(&key, "alg=ML-DSA-65\nsk=00\n").unwrap();
+    let payload = dir.join("app");
+    std::fs::write(&payload, b"app").unwrap();
+    let spec = format!("app:1.0.0:{}", s(&payload));
+    let out = mg_bundle(&[
+        "pack",
+        "--out",
+        s(&dir.join("b.mgbundle")),
+        "--id",
+        "b",
+        "--label",
+        "l",
+        "--key",
+        s(&key),
+        &spec,
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("not supported by this build"),
+        "{}",
+        stderr(&out)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

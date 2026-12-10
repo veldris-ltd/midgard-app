@@ -256,7 +256,40 @@ impl ReleaseFloor {
                 )))
             }
         };
-        let corrupt = |what: &str| RollbackError::Io(format!("{}: {what}", path.display()));
+        floor.marks = Self::parse_marks(&text, &path.display().to_string())?;
+        Ok(floor)
+    }
+
+    /// A floor held in memory, read from the text [`to_text`](Self::to_text) wrote: for
+    /// a caller that keeps the floor somewhere other than a plain file, such as a client
+    /// that seals it into its encrypted store. Refused, never treated as empty, if it
+    /// does not read back exactly. (AMN-CRY-007)
+    pub fn from_text(text: &str) -> Result<Self, RollbackError> {
+        Ok(Self {
+            path: None,
+            marks: Self::parse_marks(text, "release floor")?,
+        })
+    }
+
+    /// The floor's text form, as [`open`](Self::open) and [`from_text`](Self::from_text)
+    /// read it. (AMN-CRY-007)
+    pub fn to_text(&self) -> String {
+        let mut text = String::from(FILE_HEADER);
+        text.push('\n');
+        for (id, mark) in &self.marks {
+            text.push_str(&format!(
+                "{} {} {}\n",
+                hex(id.as_bytes()),
+                mark.version,
+                hex(&mark.digest)
+            ));
+        }
+        text
+    }
+
+    fn parse_marks(text: &str, origin: &str) -> Result<BTreeMap<String, Mark>, RollbackError> {
+        let mut marks = BTreeMap::new();
+        let corrupt = |what: &str| RollbackError::Io(format!("{origin}: {what}"));
         let mut lines = text.lines();
         if lines.next() != Some(FILE_HEADER) {
             return Err(corrupt("not a release floor file"));
@@ -278,11 +311,20 @@ impl ReleaseFloor {
                 parsed,
                 digest,
             };
-            if floor.marks.insert(id, mark).is_some() {
+            if marks.insert(id, mark).is_some() {
                 return Err(corrupt("an id appears twice"));
             }
         }
-        Ok(floor)
+        Ok(marks)
+    }
+
+    /// A copy held in memory only: admitting to it persists nothing, so a caller can
+    /// try a series of admissions and keep them only if all pass. (AMN-CRY-007)
+    pub fn clone_in_memory(&self) -> Self {
+        Self {
+            path: None,
+            marks: self.marks.clone(),
+        }
     }
 
     /// Whether the floor file exists yet (always `false` in memory).
@@ -419,16 +461,7 @@ impl ReleaseFloor {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let mut text = String::from(FILE_HEADER);
-        text.push('\n');
-        for (id, mark) in &self.marks {
-            text.push_str(&format!(
-                "{} {} {}\n",
-                hex(id.as_bytes()),
-                mark.version,
-                hex(&mark.digest)
-            ));
-        }
+        let text = self.to_text();
         let io = |e: std::io::Error| RollbackError::Io(format!("{}: {e}", path.display()));
         let tmp = path.with_extension("tmp");
         {
@@ -535,5 +568,17 @@ mod tests {
             Err(RollbackError::Io(_))
         ));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // (AMN-CRY-007) [AC-C-7]: a floor kept outside a plain file round-trips through its
+    // text form, and a damaged text is refused rather than read as no floor.
+    #[test]
+    fn a_floor_round_trips_through_its_text() {
+        let mut floor = ReleaseFloor::in_memory();
+        floor.admit("client", "1.2.0", &[3u8; 32]).unwrap();
+        let back = ReleaseFloor::from_text(&floor.to_text()).unwrap();
+        assert_eq!(back.get("client"), Some(("1.2.0", &[3u8; 32])));
+        assert!(ReleaseFloor::from_text("").is_err());
+        assert!(ReleaseFloor::from_text("midgard-release-floor 1\nzz 1 00\n").is_err());
     }
 }

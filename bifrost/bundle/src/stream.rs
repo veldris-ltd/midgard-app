@@ -11,6 +11,7 @@
 //! ```text
 //! "MGBUNDLE" u8:2
 //! sig_alg:u8  sig:bytes                          -- the bundle ML-DSA signature
+//! [0xFFFFFFFF u8:2 u64:sequence]                -- signed sequence, when non-zero
 //! bundle_id:str  label:str                       -- signed manifest header
 //! entries: u32 count, each { id:str version:str component:str payload[32] sbom[32] }
 //! artefacts: u32 count, each {
@@ -46,11 +47,12 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use attest::ReleaseFloor;
 use bifrost_artefact::{ArtefactManifest, ArtefactRef, VerifyError, BIFROST_SIG_ALG};
 use pqc_agility::hash::{sha256, Digest, Sha256};
 use pqc_agility::{SigId, Signature, SigningKey, VerifyingKey};
 
-use crate::bundle::import;
+use crate::bundle::{admit_bundle, check_bundle_floor, import, import_with_floor};
 use crate::error::BundleError;
 use crate::file::{read_verified_bundle, MAX_CHUNK_SIZE, STREAMING_FORMAT_VERSION};
 use crate::manifest::{BundleEntry, BundleManifest, MAX_MANIFEST};
@@ -62,6 +64,43 @@ pub const DEFAULT_CHUNK_SIZE: u32 = 16 * 1024 * 1024;
 
 /// The longest string field (an id, a label, an SBOM) a reader accepts.
 const MAX_FIELD: usize = 64 * 1024 * 1024;
+
+/// Who signs a bundle and its artefacts. (AMN-CRY-011)
+pub enum BundleSigner<'a> {
+    /// A key held in this process: tests and development tools.
+    Key(&'a SigningKey),
+    /// A custodian (`attest::KmsSigner` over a `kms::SigningRoot`): the key never
+    /// leaves it. Release and admission tools sign this way.
+    Custodian(&'a dyn attest::SigningBackend),
+}
+
+impl BundleSigner<'_> {
+    /// Sign `body` in `domain`.
+    pub(crate) fn sign(
+        &self,
+        domain: &attest::accept::Domain,
+        body: &[u8],
+    ) -> Result<Signature, BundleError> {
+        match self {
+            BundleSigner::Key(key) => attest::accept::sign_in_domain(domain, body, key)
+                .map_err(|e| BundleError::Io(format!("signing failed: {e}"))),
+            BundleSigner::Custodian(signer) => attest::accept::sign_with(domain, body, *signer)
+                .map_err(|e| BundleError::Io(format!("signing failed: {e}"))),
+        }
+    }
+}
+
+/// What a bundle's manifest says about the bundle itself.
+#[derive(Debug, Clone)]
+pub struct BundleHeader {
+    /// Stable bundle id.
+    pub bundle_id: String,
+    /// A provenance label (e.g. a release tag).
+    pub label: String,
+    /// The signed, monotonic sequence an importer's floor orders bundles by (the issue
+    /// time in seconds, by default); 0 writes an unsequenced bundle. (AMN-CRY-007)
+    pub sequence: u64,
+}
 
 /// An artefact to pack, from a file on disk.
 #[derive(Debug, Clone)]
@@ -117,6 +156,29 @@ pub fn pack_streaming(
     signing_key: &SigningKey,
     chunk_size: u32,
 ) -> Result<BundleManifest, BundleError> {
+    let header = BundleHeader {
+        bundle_id: bundle_id.into(),
+        label: label.into(),
+        sequence: 0,
+    };
+    pack_streaming_signed(
+        path,
+        header,
+        artefacts,
+        &BundleSigner::Key(signing_key),
+        chunk_size,
+    )
+}
+
+/// [`pack_streaming`] under a [`BundleHeader`] — so with a sequence — signed by
+/// `signer`, which may be a custodian. [FR-B-5] (AMN-CRY-007) (AMN-CRY-011)
+pub fn pack_streaming_signed(
+    path: impl AsRef<Path>,
+    header: BundleHeader,
+    artefacts: &[FileArtefact],
+    signer: &BundleSigner<'_>,
+    chunk_size: u32,
+) -> Result<BundleManifest, BundleError> {
     let mut files = artefacts
         .iter()
         .map(|a| {
@@ -136,7 +198,7 @@ pub fn pack_streaming(
             expect_sha256: None,
         })
         .collect();
-    pack_streaming_open(path, bundle_id, label, &mut open, signing_key, chunk_size)
+    pack_streaming_open_signed(path, header, &mut open, signer, chunk_size)
 }
 
 /// [`pack_streaming`] from payloads the caller holds open: each is rewound and read
@@ -148,6 +210,29 @@ pub fn pack_streaming_open(
     label: impl Into<String>,
     artefacts: &mut [OpenArtefact<'_>],
     signing_key: &SigningKey,
+    chunk_size: u32,
+) -> Result<BundleManifest, BundleError> {
+    let header = BundleHeader {
+        bundle_id: bundle_id.into(),
+        label: label.into(),
+        sequence: 0,
+    };
+    pack_streaming_open_signed(
+        path,
+        header,
+        artefacts,
+        &BundleSigner::Key(signing_key),
+        chunk_size,
+    )
+}
+
+/// [`pack_streaming_open`] under a [`BundleHeader`], signed by `signer`. [FR-B-5]
+/// [MG-SEC-14] (AMN-CRY-007) (AMN-CRY-011)
+pub fn pack_streaming_open_signed(
+    path: impl AsRef<Path>,
+    header: BundleHeader,
+    artefacts: &mut [OpenArtefact<'_>],
+    signer: &BundleSigner<'_>,
     chunk_size: u32,
 ) -> Result<BundleManifest, BundleError> {
     if chunk_size == 0 || chunk_size > MAX_CHUNK_SIZE {
@@ -175,11 +260,7 @@ pub fn pack_streaming_open(
             payload_sha256,
             sbom_sha256: sha256(artefact.sbom.as_bytes()),
         };
-        let signature = sign(
-            &attest::accept::BIFROST_ARTEFACT,
-            &manifest.encode(),
-            signing_key,
-        )?;
+        let signature = signer.sign(&attest::accept::BIFROST_ARTEFACT, &manifest.encode())?;
         signed.push(Signed {
             manifest,
             len,
@@ -187,15 +268,12 @@ pub fn pack_streaming_open(
         });
     }
     let manifest = BundleManifest {
-        bundle_id: bundle_id.into(),
-        label: label.into(),
+        bundle_id: header.bundle_id,
+        label: header.label,
         entries: signed.iter().map(|s| entry_of(&s.manifest)).collect(),
+        sequence: header.sequence,
     };
-    let signature = sign(
-        &attest::accept::BIFROST_BUNDLE,
-        &manifest.encode(),
-        signing_key,
-    )?;
+    let signature = signer.sign(&attest::accept::BIFROST_BUNDLE, &manifest.encode())?;
 
     // 2. Write the container, re-reading each payload a chunk at a time.
     let path = path.as_ref();
@@ -227,6 +305,20 @@ pub fn import_streaming(
     trust_key: &VerifyingKey,
     out_dir: Option<&Path>,
 ) -> Result<Vec<ArtefactRef>, BundleError> {
+    import_streaming_with_floor(path, trust_key, out_dir, None)
+}
+
+/// [`import_streaming`], refusing a bundle older than one `floor` has already admitted
+/// (its signed sequence is below the floor's) and raising the floor to it once every
+/// check has passed and before anything is written out. The floor is checked as soon as
+/// the manifest's signature holds, before any payload is read. [FR-B-5] [AC-B-3]
+/// (AMN-CRY-007)
+pub fn import_streaming_with_floor(
+    path: impl AsRef<Path>,
+    trust_key: &VerifyingKey,
+    out_dir: Option<&Path>,
+    floor: Option<&mut ReleaseFloor>,
+) -> Result<Vec<ArtefactRef>, BundleError> {
     let path = path.as_ref();
     let file = File::open(path).map_err(io)?;
     let len = file.metadata().map_err(io)?.len();
@@ -238,7 +330,7 @@ pub fn import_streaming(
         return Err(BundleError::Io("bad magic (not an MGBUNDLE file)".into()));
     }
     match r.u8()? {
-        1 => return import_whole(path, trust_key, out_dir),
+        1 => return import_whole(path, trust_key, out_dir, floor),
         STREAMING_FORMAT_VERSION => {}
         _ => return Err(BundleError::Io("unsupported bundle format version".into())),
     }
@@ -256,6 +348,9 @@ pub fn import_streaming(
     )
     .map_err(|_| BundleError::BadBundleSignature)?;
     let manifest = BundleManifest::decode(&raw)?;
+    if let Some(floor) = floor.as_deref() {
+        check_bundle_floor(floor, &manifest)?;
+    }
 
     let staging = match out_dir {
         Some(dir) => Some(Staging::begin(dir, &manifest.entries)?),
@@ -354,6 +449,9 @@ pub fn import_streaming(
     if r.left != 0 {
         return Err(BundleError::Io("trailing bytes after bundle".into()));
     }
+    if let Some(floor) = floor {
+        admit_bundle(floor, &manifest)?;
+    }
     if let Some(staging) = staging {
         staging.commit()?;
     }
@@ -366,9 +464,13 @@ fn import_whole(
     path: &Path,
     trust_key: &VerifyingKey,
     out_dir: Option<&Path>,
+    floor: Option<&mut ReleaseFloor>,
 ) -> Result<Vec<ArtefactRef>, BundleError> {
     let bundle = read_verified_bundle(path, trust_key)?;
-    let refs = import(trust_key, &bundle)?;
+    let refs = match floor {
+        Some(floor) => import_with_floor(trust_key, &bundle, floor)?,
+        None => import(trust_key, &bundle)?,
+    };
     if let Some(dir) = out_dir {
         let staging = Staging::begin(dir, &bundle.manifest.entries)?;
         for artefact in &bundle.artefacts {
@@ -404,15 +506,6 @@ fn entry_of(m: &ArtefactManifest) -> BundleEntry {
     }
 }
 
-fn sign(
-    domain: &attest::accept::Domain,
-    body: &[u8],
-    signing_key: &SigningKey,
-) -> Result<Signature, BundleError> {
-    attest::accept::sign_in_domain(domain, body, signing_key)
-        .map_err(|e| BundleError::Io(format!("signing failed: {e}")))
-}
-
 /// Stream a payload through SHA-256 from its start: its length and digest.
 fn digest_payload(payload: &mut dyn PayloadSource) -> Result<(u64, [u8; 32]), BundleError> {
     payload.seek(SeekFrom::Start(0)).map_err(io)?;
@@ -444,16 +537,8 @@ fn write_container(
     w.write_all(MAGIC).map_err(io)?;
     w.write_all(&[STREAMING_FORMAT_VERSION]).map_err(io)?;
     put_signature(&mut w, signature)?;
-    put_bytes(&mut w, manifest.bundle_id.as_bytes())?;
-    put_bytes(&mut w, manifest.label.as_bytes())?;
-    w.write_all(&(manifest.entries.len() as u32).to_le_bytes())
-        .map_err(io)?;
-    for e in &manifest.entries {
-        put_fields(&mut w, &e.id, &e.version, &e.component)?;
-        w.write_all(&e.payload_sha256)
-            .and_then(|()| w.write_all(&e.sbom_sha256))
-            .map_err(io)?;
-    }
+    // The signed manifest, exactly the bytes its signature covers. (AMN-CRY-007)
+    w.write_all(&manifest.encode()).map_err(io)?;
     w.write_all(&(signed.len() as u32).to_le_bytes())
         .map_err(io)?;
     let mut chunk = vec![0u8; chunk_size as usize];
@@ -663,7 +748,15 @@ impl Source {
     /// decoded, and at most [`MAX_MANIFEST`] bytes are read. [MG-SEC-14]
     fn raw_manifest(&mut self) -> Result<Vec<u8>, BundleError> {
         let mut raw = Vec::new();
-        self.raw_field(&mut raw)?; // bundle id
+        // A sequenced manifest starts with a marker, its version and the sequence
+        // (AMN-CRY-007); otherwise these four bytes are the bundle id's length.
+        let first = self.raw_fixed::<4>(&mut raw)?;
+        if first == [0xff; 4] {
+            self.raw_fixed::<9>(&mut raw)?; // version and sequence
+            self.raw_field(&mut raw)?; // bundle id
+        } else {
+            self.raw_body(&mut raw, u32::from_le_bytes(first) as usize)?; // bundle id
+        }
         self.raw_field(&mut raw)?; // label
         let count = self.raw_fixed::<4>(&mut raw)?;
         for _ in 0..u32::from_le_bytes(count) {
@@ -686,6 +779,10 @@ impl Source {
 
     fn raw_field(&mut self, raw: &mut Vec<u8>) -> Result<(), BundleError> {
         let len = u32::from_le_bytes(self.raw_fixed::<4>(raw)?) as usize;
+        self.raw_body(raw, len)
+    }
+
+    fn raw_body(&mut self, raw: &mut Vec<u8>, len: usize) -> Result<(), BundleError> {
         if raw.len() + len > MAX_MANIFEST || len as u64 > self.left {
             return Err(BundleError::Io("the bundle manifest is oversized".into()));
         }

@@ -113,6 +113,22 @@ pub enum VerifyError {
     /// No trust anchors were supplied. Absence of anchors is a refusal, never a
     /// bypass. `[AC-RF-SC-8a]`
     NoTrustAnchors,
+    /// The signing key is anchored but not usable now: revoked, or outside its
+    /// validity. (AMN-CRY-015)
+    KeyNotUsable { key_id: String, reason: String },
+    /// The signed attestation does not read as this format's, or describes other
+    /// bytes than it is signed with. (AMN-CRY-014)
+    AttestationInvalid(String),
+    /// The signed attestation names another artefact, or another role, than the
+    /// verifier expects. (AMN-CRY-014)
+    IdentityMismatch {
+        field: &'static str,
+        expected: String,
+        signed: String,
+    },
+    /// The signed release version is missing or older than the configured minimum.
+    /// (AMN-CRY-014)
+    BelowMinimum(String),
 }
 
 impl fmt::Display for VerifyError {
@@ -145,6 +161,19 @@ impl fmt::Display for VerifyError {
             VerifyError::BackendUnavailable { alg } => {
                 write!(f, "no backend available to verify {alg}")
             }
+            VerifyError::KeyNotUsable { key_id, reason } => {
+                write!(f, "signing key {key_id:?} is not usable: {reason}")
+            }
+            VerifyError::AttestationInvalid(m) => write!(f, "invalid attestation: {m}"),
+            VerifyError::IdentityMismatch {
+                field,
+                expected,
+                signed,
+            } => write!(
+                f,
+                "the signed {field} is {signed:?}, not the expected {expected:?}"
+            ),
+            VerifyError::BelowMinimum(m) => write!(f, "release refused: {m}"),
             VerifyError::BadSignature => write!(
                 f,
                 "signature does not verify — the artefact, its SBOM, or its attestation was altered"

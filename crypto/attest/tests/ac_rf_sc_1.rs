@@ -17,9 +17,11 @@
 use std::path::{Path, PathBuf};
 
 use attest::{
-    att_path, sig_path, verify_artefact, DevKeyFile, FileSigner, Keystore, KmsSigner, Provenance,
-    ReproEntry, SignError, TrustAnchors, VerifyError,
+    att_path, sig_path, verify_artefact, Keystore, KmsSigner, Provenance, ReproEntry, SignError,
+    TrustAnchors, VerifyError,
 };
+#[cfg(feature = "dev-file-signer")]
+use attest::{DevKeyFile, FileSigner};
 use kms::{KmsError, SigningRoot};
 use pqc_agility::{SigId, Signature, VerifyingKey};
 
@@ -92,6 +94,7 @@ fn provenance() -> Provenance {
             package: "mg-sbom".into(),
             sha256: "cd".repeat(32),
         }],
+        ..Default::default()
     }
 }
 
@@ -312,6 +315,7 @@ fn signing_refuses_when_the_signature_does_not_match_the_advertised_key() {
 /// process-wide environment variable, and `cargo test` runs tests in parallel
 /// threads of a single process. Splitting them would make the pair race, and a
 /// flaky security test is worse than none.
+#[cfg(feature = "dev-file-signer")]
 #[test]
 fn ac_rf_sc_1d_file_signing_requires_the_explicit_env_opt_in() {
     let restore = std::env::var(attest::backend::FILE_SIGNING_ENV).ok();
@@ -630,6 +634,9 @@ fn the_verdict_line_holds_each_field_exactly_once() {
         key_id: "release key".into(),
         alg: SigId::MlDsa87,
         components: 3,
+        signed_name: "app".into(),
+        version: None,
+        role: None,
     };
     let line = verdict.line();
     assert_eq!(

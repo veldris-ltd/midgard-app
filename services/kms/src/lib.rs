@@ -31,7 +31,9 @@ pub mod signing;
 
 pub use error::KmsError;
 #[cfg(feature = "backend-fips")]
-pub use hardware::{HardwareToken, HardwareTrustRoot, RootAttestation, SoftHsmToken};
+pub use hardware::{
+    AttestationAnchor, DeviceClass, HardwareToken, HardwareTrustRoot, RootAttestation, SoftHsmToken,
+};
 pub use rotation::RotatingKms;
 pub use signing::{SigningRoot, SoftwareSigningRoot, RELEASE_SIG_ALG};
 

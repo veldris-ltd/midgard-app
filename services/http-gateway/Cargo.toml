@@ -45,7 +45,9 @@ telemetry = { path = "../telemetry" }
 # keys, and the KMS sealers their custody roots seal the directory, ledger and store
 # under. [RC-09] [RC-10] [RC-29]
 attest = { path = "../../crypto/attest" }
-kms = { path = "../kms" }
+# key-export: the issuer, audit and identity keys are handed to the in-process signers
+# that hold them (AMN-CRY-011).
+kms = { path = "../kms", features = ["key-export"] }
 # Online enrolment under dual control: administrators' passkeys and role bindings, and
 # the privilege service that parks a request until a second administrator approves.
 # [FR-AD-5] [RC-29]

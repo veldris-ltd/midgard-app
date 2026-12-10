@@ -12,12 +12,23 @@
 //!
 //! ```text
 //! mg-verify <artefact> --trust-anchor <path> [--trust-anchor <path>…] [--quiet]
-//! mg-verify --trust-anchor <path> --run-service <service options>…
+//!           [--expect-name <name>] [--expect-role <role>]
+//!           [--min-version <v> | --min-version-file <path>]
+//! mg-verify --trust-anchor <path> [--min-version-file <path>] --run-service <service options>…
 //! ```
 //!
 //! Trust anchors are mandatory and explicit. There is no default anchor location
 //! and no "no anchors means accept anything" path: absence is a refusal.
-//! Distribution, rotation and revocation of anchors are RF-SC-8.
+//! An anchor line may carry a validity period and an anchor file may revoke a key id
+//! (`attest::anchors`); a key outside its validity, or revoked in any anchor file given,
+//! is refused like an unknown one. (AMN-CRY-015)
+//!
+//! The signed attestation records the artefact's name and, for artefacts signed since
+//! AMN-CRY-014, its release version and role. `--expect-name` refuses a validly signed
+//! artefact recorded under another name, `--expect-role` one of another role, and
+//! `--min-version` (or `--min-version-file`, one line) one older than the minimum or
+//! recording no version: a renamed binary of another service, or an older release
+//! signed in its day, no longer passes as the one asked for. (AMN-CRY-014)
 //!
 //! On success it prints one machine-readable line to **stdout** and exits 0:
 //!
@@ -38,39 +49,50 @@
 //! tool's: the trust anchor is the one on the image's own command line, and nothing
 //! in the environment or the container's arguments can name another. A service
 //! started with no options is refused rather than started on a default address.
+//! `--run-service` always expects the signed name to be `$MIDGARD_SERVICE`: the binary
+//! started is the service asked for, by what was signed and not by its file name.
 //! [AC-B-1] [NFR-PQ-3] [MG-SEC-06] [MG-SEC-14] [VLD-ANB-MIDGARD-0068]
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use attest::{verify_artefact, verify_artefact_bytes, TrustAnchors};
+use attest::{verify_artefact_with, TrustAnchors, VerifyPolicy};
 
 const USAGE: &str = "\
 usage:
   mg-verify <artefact> --trust-anchor <path> [--trust-anchor <path>...] [--quiet]
-  mg-verify --trust-anchor <path> [--quiet] --run-service [--] <service options>...
+            [--expect-name <name>] [--expect-role <role>]
+            [--min-version <v> | --min-version-file <path>]
+  mg-verify --trust-anchor <path> [--quiet] [--expect-role <role>]
+            [--min-version <v> | --min-version-file <path>]
+            --run-service [--] <service options>...
 
 Verifies, and refuses unless every one of these holds:
   * <artefact>.sig, <artefact>.sbom.cdx.json and <artefact>.att all exist
   * the .sig envelope parses and carries the release domain label
   * the algorithm is approved for release signing
-  * the signing key id is present in the trust anchor set
+  * the signing key id is present in the trust anchor set, not revoked in any
+    anchor file, and inside its validity (not-before= / not-after=)
   * the anchor and the signature agree on the algorithm
   * the signature verifies over the artefact, SBOM and attestation digests
     recomputed from disk
   * the SBOM is well-formed CycloneDX 1.5 with at least one component, each
     carrying a purl
+  * the signed attestation describes these bytes, and records the --expect-name
+    name, the --expect-role role and a version no older than --min-version
 
 Trust anchors are lines of `<alg> <key-id> <hex>`, as written by
-`mg-sign keygen --export-verifying-key`. They are mandatory: with none supplied,
-verification refuses.
+`mg-sign keygen --export-verifying-key`, optionally followed by
+`not-before=YYYY-MM-DD` and `not-after=YYYY-MM-DD`, and `revoked <key-id>` lines.
+They are mandatory: with none supplied, verification refuses.
 
 --run-service verifies $MIDGARD_APP_DIR/$MIDGARD_SERVICE ($MIDGARD_APP_DIR is /app
 when unset) the same way and, only if it verifies, runs it in place of mg-verify
 with every argument after --run-service (a leading `--` is dropped). It takes no
 artefact path, and a service given no options is refused (exit 2). A binary that
-does not verify is refused (exit 1) and never started.
+does not verify is refused (exit 1) and never started. The binary's signed name
+must be $MIDGARD_SERVICE.
 ";
 
 /// See `mg-sign`: ML-DSA verification holds large fixed-size arrays by value, so
@@ -144,30 +166,55 @@ struct Options {
     artefact: Option<PathBuf>,
     anchor_paths: Vec<PathBuf>,
     quiet: bool,
+    policy: VerifyPolicy,
 }
 
 fn run(argv: &[String]) -> Result<String, Failure> {
     let opts = parse(argv)?;
     let artefact = opts
         .artefact
+        .clone()
         .ok_or_else(|| Failure::Usage("no artefact given".into()))?;
-    verify(&artefact, None, &opts.anchor_paths, opts.quiet)
+    verify(&artefact, None, &opts)
 }
 
 fn parse(argv: &[String]) -> Result<Options, Failure> {
     let mut artefact: Option<PathBuf> = None;
     let mut anchor_paths: Vec<PathBuf> = Vec::new();
     let mut quiet = false;
+    let mut policy = VerifyPolicy::default();
+    let mut min_version_file: Option<PathBuf> = None;
 
     let mut i = 0;
     while i < argv.len() {
+        let value = |flag: &str| {
+            argv.get(i + 1)
+                .filter(|v| !v.starts_with("--"))
+                .cloned()
+                .ok_or_else(|| Failure::Usage(format!("{flag} requires a value")))
+        };
         match argv[i].as_str() {
             "--trust-anchor" => {
-                let v = argv
-                    .get(i + 1)
-                    .filter(|v| !v.starts_with("--"))
-                    .ok_or_else(|| Failure::Usage("--trust-anchor requires a path".into()))?;
-                anchor_paths.push(PathBuf::from(v));
+                anchor_paths.push(PathBuf::from(value("--trust-anchor")?));
+                i += 2;
+            }
+            flag @ ("--expect-name" | "--expect-role" | "--min-version" | "--min-version-file") => {
+                let v = value(flag)?;
+                let slot = match flag {
+                    "--expect-name" => &mut policy.expect_name,
+                    "--expect-role" => &mut policy.expect_role,
+                    "--min-version" => &mut policy.min_version,
+                    _ => {
+                        if min_version_file.replace(PathBuf::from(&v)).is_some() {
+                            return Err(Failure::Usage(format!("{flag} is given twice")));
+                        }
+                        i += 2;
+                        continue;
+                    }
+                };
+                if slot.replace(v).is_some() {
+                    return Err(Failure::Usage(format!("{flag} is given twice")));
+                }
                 i += 2;
             }
             "--quiet" => {
@@ -194,22 +241,55 @@ fn parse(argv: &[String]) -> Result<Options, Failure> {
         }
     }
 
+    if let Some(path) = min_version_file {
+        if policy.min_version.is_some() {
+            return Err(Failure::Usage(
+                "--min-version and --min-version-file are mutually exclusive".into(),
+            ));
+        }
+        policy.min_version = Some(read_min_version(&path)?);
+    }
+    if let Some(v) = &policy.min_version {
+        attest::ReleaseVersion::parse(v)
+            .map_err(|e| Failure::Usage(format!("the minimum version: {e}")))?;
+    }
+
     Ok(Options {
         artefact,
         anchor_paths,
         quiet,
+        policy,
     })
+}
+
+/// The minimum version in a `--min-version-file`: one version label, alone on its line
+/// (a trailing newline and `#` comment lines are allowed). An unreadable or empty file
+/// is a usage error, never "no minimum". (AMN-CRY-014)
+fn read_min_version(path: &Path) -> Result<String, Failure> {
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        Failure::Usage(format!(
+            "cannot read the minimum version {}: {e}",
+            path.display()
+        ))
+    })?;
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'));
+    match (lines.next(), lines.next()) {
+        (Some(v), None) => Ok(v.to_string()),
+        _ => Err(Failure::Usage(format!(
+            "{} must hold exactly one version",
+            path.display()
+        ))),
+    }
 }
 
 /// Verify one artefact against the anchor files, giving its verdict line. With
 /// `bytes`, those are the artefact (already read), and the file at `artefact` is not
 /// opened; only its sidecars are read.
-fn verify(
-    artefact: &Path,
-    bytes: Option<&[u8]>,
-    anchor_paths: &[PathBuf],
-    quiet: bool,
-) -> Result<String, Failure> {
+fn verify(artefact: &Path, bytes: Option<&[u8]>, opts: &Options) -> Result<String, Failure> {
+    let anchor_paths = &opts.anchor_paths;
     if anchor_paths.is_empty() {
         // Explicit, because "I forgot the anchors" and "this artefact is fine"
         // must never look the same to an operator or a script.
@@ -219,13 +299,20 @@ fn verify(
     }
 
     let anchors = load_anchors(anchor_paths)?;
-    let verdict = match bytes {
-        Some(bytes) => verify_artefact_bytes(bytes, artefact, &anchors),
-        None => verify_artefact(artefact, &anchors),
-    }
-    .map_err(|e| Failure::Refused(format!("{} — {e}", artefact.display())))?;
+    let read;
+    let bytes = match bytes {
+        Some(bytes) => bytes,
+        None => {
+            read = std::fs::read(artefact).map_err(|e| {
+                Failure::Refused(format!("cannot read artefact {}: {e}", artefact.display()))
+            })?;
+            &read
+        }
+    };
+    let verdict = verify_artefact_with(bytes, artefact, &anchors, &opts.policy)
+        .map_err(|e| Failure::Refused(format!("{} — {e}", artefact.display())))?;
 
-    if !quiet {
+    if !opts.quiet {
         eprintln!(
             "mg-verify: {} verified against {} trust anchor(s)",
             artefact.display(),
@@ -289,12 +376,7 @@ fn run_service(own: &[String], service: &[String]) -> ExitCode {
             return code;
         }
     };
-    match verify(
-        &plan.bin,
-        Some(&bytes),
-        &plan.opts.anchor_paths,
-        plan.opts.quiet,
-    ) {
+    match verify(&plan.bin, Some(&bytes), &plan.opts) {
         Ok(line) => println!("{line}"),
         Err(failure) => {
             let code = failure.report();
@@ -312,7 +394,7 @@ fn run_service(own: &[String], service: &[String]) -> ExitCode {
 
 /// Work out what `--run-service` would start, refusing anything it must not.
 fn service_plan<'a>(own: &[String], service: &'a [String]) -> Result<ServicePlan<'a>, Failure> {
-    let opts = parse(own)?;
+    let mut opts = parse(own)?;
     if opts.artefact.is_some() {
         return Err(Failure::Usage(format!(
             "{RUN_SERVICE} verifies $MIDGARD_SERVICE; it takes no artefact path"
@@ -343,6 +425,15 @@ fn service_plan<'a>(own: &[String], service: &'a [String]) -> Result<ServicePlan
             "MIDGARD_SERVICE must name a binary, not a path: {name:?}"
         )));
     }
+    // The binary started must be the service asked for by what was signed, not merely
+    // by its file name. (AMN-CRY-014)
+    if opts.policy.expect_name.is_some() {
+        return Err(Failure::Usage(format!(
+            "{RUN_SERVICE} expects the signed name $MIDGARD_SERVICE; --expect-name is not \
+             taken with it"
+        )));
+    }
+    opts.policy.expect_name = Some(name.clone());
     let app_dir = std::env::var_os("MIDGARD_APP_DIR")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)

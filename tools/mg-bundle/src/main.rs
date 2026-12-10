@@ -2,8 +2,8 @@
 //! [AC-B-3]
 //!
 //! Producer (connected side):
-//!   mg-bundle pack --out FILE --id ID --label LABEL (--keystore KEYSTORE | --key KEYFILE)
-//!                  SPEC...
+//!   mg-bundle pack --out FILE --id ID --label LABEL [--sequence N]
+//!                  (--keystore KEYSTORE | --key KEYFILE) SPEC...
 //!     where SPEC = [<component>=]<id>:<version>:<path>
 //!     <component> is service (the default), tool, client, model-bundle, attestation,
 //!     ui-bundle or npm-package (the release's JavaScript artefacts,
@@ -13,23 +13,33 @@
 //!     SBOM if present.
 //!
 //! Consumer (air-gapped site, fully offline):
-//!   mg-bundle import (--trust-anchor ANCHORS | --trust-key TRUSTFILE) [--out-dir DIR] FILE
+//!   mg-bundle import (--trust-anchor ANCHORS | --trust-key TRUSTFILE) [--out-dir DIR]
+//!                    [--bundle-floor FLOORFILE] FILE
 //!     verifies the bundle signature, the manifest against the contents and every
 //!     contained artefact, and prints the deployable refs (`id@version`). Exits
 //!     non-zero (fail closed) on any verification failure. With --out-dir — only once
 //!     everything has verified — writes each artefact's payload to DIR/<id> and its
 //!     SBOM to DIR/<id>.sbom.cdx.json, refusing to overwrite a file.
 //!
+//! Anti-rollback (AMN-CRY-007). `pack` signs a monotonic sequence into the bundle
+//! manifest: `--sequence N`, by default the time of packing in seconds. `import
+//! --bundle-floor FLOORFILE` refuses a bundle whose sequence is below the highest one
+//! that floor file has admitted (or an unsequenced bundle once a sequenced one has
+//! been), and raises the floor, persisted, only once the bundle has fully verified.
+//!
 //! Keys. A bundle and every artefact in it are signed with the Bifrost admission key,
 //! ML-DSA-65 (`BIFROST_SIG_ALG`), the only algorithm import accepts:
 //!   --keystore      a sealed keystore (`mg-sign keygen --alg ML-DSA-65`); the signing key
-//!                   is unsealed in memory only. Its root is wrapped under the passphrase
-//!                   in --keystore-passphrase-file, or the file
+//!                   is unsealed inside the custodian (`kms::SigningRoot`) and every
+//!                   signature is made there (AMN-CRY-011). Its root is wrapped under the
+//!                   passphrase in --keystore-passphrase-file, or the file
 //!                   MIDGARD_KEYSTORE_PASSPHRASE_FILE names. [VLD-ANB-MIDGARD-0007]
 //!   --trust-anchor  the `<alg> <key-id> <hex>` lines a keygen exports; each ML-DSA-65
 //!                   anchor in the file is tried in turn
-//!   --key, --trust-key  the older plaintext `alg=`/`keyid=`/`vk=`/`sk=` hex files, kept
-//!                   for development and tests; a release signs from the keystore.
+//!   --key           the older plaintext `alg=`/`keyid=`/`vk=`/`sk=` hex file: compiled
+//!                   only with the `dev-plaintext-keys` feature, which no release build
+//!                   enables (AMN-CRY-037); a release signs from the keystore.
+//!   --trust-key     the public half of such a file (`alg=`/`vk=`), for verifying.
 //!
 //! Size. `pack` writes format version 2 and `import` reads it a chunk at a time
 //! (`bifrost_bundle::stream`), so an artefact larger than memory — a model's weights —
@@ -38,11 +48,15 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use attest::{KmsSigner, ReleaseFloor};
 use bifrost_artefact::{generate_sbom, SbomComponent, BIFROST_SIG_ALG};
 use bifrost_bundle::{
-    import_streaming, pack_streaming, BundleError, FileArtefact, DEFAULT_CHUNK_SIZE,
+    import_streaming_with_floor, pack_streaming_signed, BundleError, BundleHeader, BundleSigner,
+    FileArtefact, DEFAULT_CHUNK_SIZE,
 };
-use pqc_agility::{SecretBytes, SigId, SigningKey, VerifyingKey};
+#[cfg(feature = "dev-plaintext-keys")]
+use pqc_agility::{SecretBytes, SigningKey};
+use pqc_agility::{SigId, VerifyingKey};
 
 /// The components an artefact in a bundle may be: every kind the release gates and
 /// admits (supply-chain/release-artefacts.txt and tools/ci/js-artefacts.sh), so the
@@ -128,11 +142,13 @@ fn pack(args: &[String]) -> ExitCode {
     let mut key = None;
     let mut keystore = None;
     let mut passphrase_file = None;
+    let mut sequence = None;
     let mut specs = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--out" => out = it.next().cloned(),
+            "--sequence" => sequence = it.next().cloned(),
             "--id" => id = it.next().cloned(),
             "--label" => label = it.next().cloned(),
             "--key" => key = it.next().cloned(),
@@ -157,7 +173,16 @@ fn pack(args: &[String]) -> ExitCode {
         Ok(specs) => specs,
         Err(e) => return fail(&e),
     };
-    let signing_key = match signing_key(
+    // The signed sequence an importer's floor orders bundles by: given, or the time of
+    // packing, so each bundle a release packs is newer than the last. (AMN-CRY-007)
+    let sequence = match sequence {
+        Some(n) => match n.parse::<u64>() {
+            Ok(n) if n > 0 => n,
+            _ => return fail(&format!("--sequence must be a positive integer, not {n:?}")),
+        },
+        None => attest::anchors::now(),
+    };
+    let signer = match signer(
         keystore.as_deref(),
         key.as_deref(),
         passphrase_file.as_deref(),
@@ -196,18 +221,23 @@ fn pack(args: &[String]) -> ExitCode {
     }
 
     // A chunk at a time, so an artefact larger than memory — a model's weights — packs.
-    match pack_streaming(
-        &out,
-        id,
+    let header = BundleHeader {
+        bundle_id: id,
         label,
+        sequence,
+    };
+    match pack_streaming_signed(
+        &out,
+        header,
         &artefacts,
-        &signing_key,
+        &signer.bundle_signer(),
         DEFAULT_CHUNK_SIZE,
     ) {
         Ok(manifest) => {
             eprintln!(
-                "mg-bundle: packed {} artefact(s) -> {out}",
-                manifest.entries.len()
+                "mg-bundle: packed {} artefact(s), sequence {} -> {out}",
+                manifest.entries.len(),
+                manifest.sequence
             );
             ExitCode::SUCCESS
         }
@@ -219,11 +249,13 @@ fn do_import(args: &[String]) -> ExitCode {
     let mut anchors = None;
     let mut trust = None;
     let mut out_dir = None;
+    let mut floor_path = None;
     let mut file = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--trust-anchor" => anchors = it.next().cloned(),
+            "--bundle-floor" => floor_path = it.next().cloned(),
             "--trust-key" => trust = it.next().cloned(),
             "--out-dir" => out_dir = it.next().cloned(),
             other => file = Some(other.to_string()),
@@ -240,10 +272,14 @@ fn do_import(args: &[String]) -> ExitCode {
     // that did not sign the bundle is refused at the bundle signature, before any payload
     // is read, so the next anchor is tried; any other refusal is final.
     let out = out_dir.as_deref().map(Path::new);
+    let mut floor = match floor_path.as_deref().map(ReleaseFloor::open).transpose() {
+        Ok(floor) => floor,
+        Err(e) => return fail(&format!("bundle floor: {e}")),
+    };
     let mut last_error = None;
     let mut verified = None;
     for vk in &keys {
-        match import_streaming(&file, vk, out) {
+        match import_streaming_with_floor(&file, vk, out, floor.as_mut()) {
             Ok(refs) => {
                 verified = Some(refs);
                 break;
@@ -277,15 +313,42 @@ fn do_import(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// The bundle signing key, from a sealed keystore or a plaintext key file. Only the
-/// Bifrost admission algorithm is accepted: a bundle signed with anything else could
-/// never be imported.
-fn signing_key(
+/// Who signs a bundle: the custodian unsealed from a keystore, or (development builds
+/// only) a plaintext key.
+enum Signer {
+    Custodian(KmsSigner<kms::SoftwareSigningRoot>),
+    #[cfg(feature = "dev-plaintext-keys")]
+    Plain(SigningKey),
+}
+
+impl Signer {
+    fn bundle_signer(&self) -> BundleSigner<'_> {
+        match self {
+            Signer::Custodian(s) => BundleSigner::Custodian(s),
+            #[cfg(feature = "dev-plaintext-keys")]
+            Signer::Plain(k) => BundleSigner::Key(k),
+        }
+    }
+
+    fn alg(&self) -> SigId {
+        match self {
+            Signer::Custodian(s) => s.algorithm(),
+            #[cfg(feature = "dev-plaintext-keys")]
+            Signer::Plain(k) => k.alg(),
+        }
+    }
+}
+
+/// The bundle signer, from a sealed keystore (signing inside the custodian; the key is
+/// never copied out of it, AMN-CRY-011) or, in a development build, a plaintext key
+/// file. Only the Bifrost admission algorithm is accepted: a bundle signed with
+/// anything else could never be imported.
+fn signer(
     keystore: Option<&str>,
     keyfile: Option<&str>,
     passphrase_file: Option<&str>,
-) -> Result<SigningKey, String> {
-    let key = match (keystore, keyfile) {
+) -> Result<Signer, String> {
+    let signer = match (keystore, keyfile) {
         (Some(path), None) => {
             let passphrase = attest::keystore::load_passphrase(
                 passphrase_file,
@@ -294,53 +357,52 @@ fn signing_key(
             let keystore =
                 attest::Keystore::read(Path::new(path), &attest::RootWrap::Passphrase(&passphrase))
                     .map_err(|e| format!("cannot open the keystore: {e}"))?;
-            let alg = keystore.alg;
             let root = keystore
                 .into_signing_root()
                 .map_err(|e| format!("cannot unseal the signing key: {e}"))?;
-            SigningKey::new(
-                alg,
-                SecretBytes::new(root.expose_signing_key().expose().to_vec()),
+            Signer::Custodian(KmsSigner::new(root))
+        }
+        #[cfg(feature = "dev-plaintext-keys")]
+        (None, Some(path)) => Signer::Plain(read_signing_key(path)?),
+        #[cfg(not(feature = "dev-plaintext-keys"))]
+        (None, Some(_)) => {
+            return Err(
+                "--key (a plaintext signing key) is not supported by this build; sign from a \
+                 sealed keystore with --keystore (AMN-CRY-037)"
+                    .into(),
             )
         }
-        (None, Some(path)) => read_signing_key(path)?,
         _ => return Err("pack needs exactly one of --keystore or --key".into()),
     };
-    if key.alg() != BIFROST_SIG_ALG {
+    if signer.alg() != BIFROST_SIG_ALG {
         return Err(format!(
             "the key is {}; bundles are signed with {} (the Bifrost admission key), the only \
              algorithm import accepts",
-            key.alg().as_str(),
+            signer.alg().as_str(),
             BIFROST_SIG_ALG.as_str()
         ));
     }
-    Ok(key)
+    Ok(signer)
 }
 
-/// The keys a bundle may verify under: every ML-DSA-65 anchor in a trust-anchor file,
-/// or the one key in a plaintext trust file.
+/// The keys a bundle may verify under: every ML-DSA-65 anchor in a trust-anchor file
+/// that is usable now (not revoked in the file, inside its validity), or the one key in
+/// a plaintext trust file. [AC-B-3] (AMN-CRY-015)
 fn trust_keys(anchors: Option<&str>, trustfile: Option<&str>) -> Result<Vec<VerifyingKey>, String> {
     match (anchors, trustfile) {
         (Some(path), None) => {
             let text =
                 std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-            let mut keys = Vec::new();
-            for (n, line) in text.lines().enumerate() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') {
-                    continue;
-                }
-                let parts: Vec<&str> = line.split_whitespace().collect();
-                if parts.len() != 3 {
-                    return Err(format!("{path}:{}: expected `<alg> <key-id> <hex>`", n + 1));
-                }
-                if parts[0] == BIFROST_SIG_ALG.as_str() {
-                    keys.push(VerifyingKey::new(BIFROST_SIG_ALG, hex_decode(parts[2])?));
-                }
-            }
+            let anchors = attest::TrustAnchors::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+            let keys: Vec<VerifyingKey> = anchors
+                .usable(BIFROST_SIG_ALG, attest::anchors::now())
+                .into_iter()
+                .map(|(_, key)| key.clone())
+                .collect();
             if keys.is_empty() {
                 return Err(format!(
-                    "{path} holds no {} anchor to verify a bundle with",
+                    "{path} holds no {} anchor usable now (none, or every one revoked or \
+                     outside its validity) to verify a bundle with",
                     BIFROST_SIG_ALG.as_str()
                 ));
             }
@@ -380,10 +442,15 @@ fn read_verifying_key(path: &str) -> Result<VerifyingKey, String> {
     Ok(VerifyingKey::new(alg, vk))
 }
 
+/// A plaintext development key. The file's bytes, and the decoded key, are held in
+/// zeroised buffers. Development builds only. (AMN-CRY-037)
+#[cfg(feature = "dev-plaintext-keys")]
 fn read_signing_key(path: &str) -> Result<SigningKey, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-    let alg = alg_of(&text)?;
-    let sk = hex_decode(field(&text, "sk").ok_or("missing sk")?)?;
+    let raw =
+        SecretBytes::new(std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?);
+    let text = std::str::from_utf8(raw.expose()).map_err(|_| format!("{path} is not text"))?;
+    let alg = alg_of(text)?;
+    let sk = hex_decode(field(text, "sk").ok_or("missing sk")?)?;
     Ok(SigningKey::new(alg, SecretBytes::new(sk)))
 }
 

@@ -22,6 +22,11 @@ custody = ["dep:kms"]
 # Dev-dependencies only.
 # [VLD-ANB-MIDGARD-0007]
 test-support = []
+# The plaintext development key file (`DevKeyFile`) and its signer (`FileSigner`), for
+# local development only: compiled with `custody` and this feature together, which no
+# release build enables. mg-sign's tests assert the release scripts never do.
+# (AMN-CRY-037)
+dev-file-signer = []
 
 [dependencies]
 # No external crates: the envelope, the attestation JSON, and the keystore are
@@ -33,7 +38,10 @@ kms = { path = "../../services/kms", optional = true }
 # The integration tests use the keystore fixtures (test passphrase, version 1
 # encoder). No default features, so the verifier-only test run stays verifier-only.
 # [VLD-ANB-MIDGARD-0007]
-attest = { path = ".", default-features = false, features = ["test-support"] }
+attest = { path = ".", default-features = false, features = ["test-support", "dev-file-signer"] }
+# Tests compare unsealed keys byte for byte; production code never takes a key out of
+# its custodian. (AMN-CRY-011)
+kms = { path = "../../services/kms", features = ["key-export"] }
 
 [lib]
 path = "src/lib.rs"
