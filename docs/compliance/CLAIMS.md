@@ -27,9 +27,9 @@ talks to it over its own listener.
 | Status | Rows |
 |---|---|
 | `production` | 0 |
-| `operable` | 24 |
+| `operable` | 25 |
 | `reference` | 19 |
-| `spec` | 5 |
+| `spec` | 4 |
 | `external` | 1 |
 | **Total** | **49** |
 
@@ -1283,20 +1283,33 @@ Alignment with NIST SP 800-53, OWASP ASVS and ISO 27001.
 - Source:
   - [`docs/compliance/COMPLIANCE_MATRIX.md:1`](../../docs/compliance/COMPLIANCE_MATRIX.md)
 
-### `personal-data-erasure` (spec)
+### `personal-data-erasure` (operable)
 
-Personal data can be erased and exported per subject, and each durable store enforces a retention period: the directory, object and dataset journals seal each record under its own data key, erasure destroys the key and leaves a tombstone, and compaction drops shredded records.
+Personal data is erased per subject from the identity directory and the object fabric store, and object retention periods are enforced: each principal, object and link is sealed under its own data key in a vault under the custody root, erasure destroys the key and leaves an authenticated tombstone, so the record is unreadable in every copy of the store, and compaction drops shredded records. A principal is erased under dual control and audited under a pseudonym; a credential change destroys the previous key; retention disposal runs at every gateway boot and is recorded in the ledger before it happens.
 
-**Limit.** The audit ledger is immutable by design and is not subject to erasure.
-
-**Until it is operable, say:** "Every durable store is an append-only sealed journal: access control, encryption at rest and in transit and an immutable audit trail are provided, but no record is deleted, compacted or exported, and a replaced record (such as an earlier password hash) stays in the journal. Retention targets are documented in docs/compliance/RETENTION.md and are not enforced; subject erasure and export are not implemented."
-
-**Milestone.** The follow-on to ANUBIS WP-29: per-record data keys with crypto-shred tombstones for the directory, object and dataset journals, then erasure, export and retention through mg-admin (VLD-ANB-MIDGARD-0070).
+**Limit.** The audit ledger is immutable by design and is not subject to erasure; entries written before an erasure still name the principal. An erasure reaches a backup only once every backup of the store's key vault from before it has expired. The Forge dataset, Heimdall, Bifrost and admin stores have documented operator procedures, not software erasure, and subject export is not implemented.
 
 - Source:
   - [`docs/compliance/RETENTION.md:1`](../../docs/compliance/RETENTION.md)
-  - [`services/iam/src/directory.rs:67`](../../services/iam/src/directory.rs)
+  - [`crypto/audit-writer/src/shred.rs:1`](../../crypto/audit-writer/src/shred.rs)
+  - [`crypto/audit-writer/src/journal.rs:1`](../../crypto/audit-writer/src/journal.rs)
+  - [`services/iam/src/directory.rs:1`](../../services/iam/src/directory.rs)
+  - [`services/fabric/src/durable.rs:1`](../../services/fabric/src/durable.rs)
+  - [`services/http-gateway/src/retention.rs:1`](../../services/http-gateway/src/retention.rs)
+  - [`tools/mg-admin/src/erasure.rs:1`](../../tools/mg-admin/src/erasure.rs)
   - [`docs/compliance/DATA_RESIDENCY.md:73:Act as data controller`](../../docs/compliance/DATA_RESIDENCY.md)
+- Tests:
+  - [`crypto/audit-writer/tests/compaction.rs::compaction_keeps_only_the_records_given`](../../crypto/audit-writer/tests/compaction.rs)
+  - [`crypto/audit-writer/tests/compaction.rs::a_copy_from_before_compaction_is_refused`](../../crypto/audit-writer/tests/compaction.rs)
+  - [`crypto/audit-writer/tests/compaction.rs::a_shredded_record_cannot_be_read_back_from_any_copy`](../../crypto/audit-writer/tests/compaction.rs)
+  - [`services/iam/tests/erasure.rs::an_erased_principal_cannot_be_read_back_from_any_copy`](../../services/iam/tests/erasure.rs)
+  - [`services/iam/tests/erasure.rs::a_replaced_password_hash_is_shredded`](../../services/iam/tests/erasure.rs)
+  - [`services/iam/tests/erasure.rs::a_tombstone_forged_from_public_material_is_refused`](../../services/iam/tests/erasure.rs)
+  - [`services/fabric/tests/erasure.rs::an_erased_object_cannot_be_read_back_from_any_copy`](../../services/fabric/tests/erasure.rs)
+  - [`services/fabric/tests/erasure.rs::objects_past_their_retention_are_disposed_of`](../../services/fabric/tests/erasure.rs)
+  - [`services/http-gateway/src/retention.rs::the_sweep_disposes_and_records`](../../services/http-gateway/src/retention.rs)
+- Service tests:
+  - [`services/http-gateway/tests/admin_enrolment.rs::an_erasure_needs_a_second_administrator_and_is_recorded_under_a_pseudonym`](../../services/http-gateway/tests/admin_enrolment.rs)
 
 ## Outside this repository
 

@@ -309,7 +309,7 @@ impl<R: TrustRoot> DurableDatasetStore<R> {
 }
 
 /// One sealer shared by the blobs' tags and the refs cell: everything delegates,
-/// `authenticate` and `accepts_legacy` included. (AMN-CRY-030)
+/// `authenticate`, `verify_authenticated` and `accepts_legacy` included. (AMN-CRY-030)
 struct Shared(Arc<dyn Sealer>);
 
 impl Sealer for Shared {
@@ -321,6 +321,16 @@ impl Sealer for Shared {
     }
     fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], AuditError> {
         self.0.authenticate(label, msg)
+    }
+    // A tag made under a custody root since rotated out still verifies through the
+    // real sealer. (AMN-CRY-013)
+    fn verify_authenticated(
+        &self,
+        label: &[u8],
+        msg: &[u8],
+        tag: &[u8; 32],
+    ) -> Result<bool, AuditError> {
+        self.0.verify_authenticated(label, msg, tag)
     }
     fn accepts_legacy(&self) -> bool {
         self.0.accepts_legacy()

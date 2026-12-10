@@ -228,14 +228,14 @@ pub fn open_state_dir_mirrored(
     let policy_text = read_approved(&policy_path, &audit_keystore, upgrade)?;
     let policy =
         parse_policy(&policy_text).map_err(|e| format!("{}: {e}", policy_path.display()))?;
-    let governance = Governance::with_audit(DefaultPdp::new(policy), writer);
+    let mut governance = Governance::with_audit(DefaultPdp::new(policy), writer);
 
-    let store = DurableObjectStore::open(state.store(), seal(&audit_keystore), STORE_ID)
+    let mut store = DurableObjectStore::open(state.store(), seal(&audit_keystore), STORE_ID)
         .map_err(|e| format!("the object store does not open: {e}"))?;
     // With a mirror, the directory's and the revocations' heads are kept off the
     // server too, so neither can be put back to an earlier copy; a mirror that has
     // none yet is seeded. (AMN-CRY-010)
-    let directory = match checkpoint_mirror {
+    let mut directory = match checkpoint_mirror {
         None => DurableDirectory::open(state.directory(), seal(&idp_keystore)),
         Some(dir) => DurableDirectory::open_mirrored(
             state.directory(),
@@ -265,6 +265,23 @@ pub fn open_state_dir_mirrored(
         )
     })?;
     let principals = directory.len();
+
+    // Retention: dispose of what the operator's periods have run out for, then compact
+    // the object store and the directory, each step in the ledger before it is taken.
+    // (AMN-SOC-009) [VLD-ANB-MIDGARD-0070]
+    let retention = read_retention(state, &audit_keystore, upgrade)?;
+    crate::retention::sweep(
+        &retention,
+        &mut store,
+        Some(&mut directory),
+        crate::now_secs(),
+        &mut |action, resource| {
+            governance
+                .record_event("system", action, resource, crate::now_secs())
+                .map(|_| ())
+                .map_err(|e| format!("the retention sweep cannot be recorded: {e}"))
+        },
+    )?;
 
     // Administration: passkeys, administrators' TOTP secrets and role bindings sealed
     // under the issuer's root, the dual-control ledger and parked enrolments under the
@@ -823,8 +840,17 @@ pub fn approve_state_files(state: &StateDir, wrap: &RootWrap) -> Result<String, 
     } else {
         "absent".to_string()
     };
+    // The retention periods, where the operator has set any. (AMN-SOC-009)
+    let retention = if state.retention().exists() {
+        format!(
+            ", retention.json sha256:{}",
+            approve_state_file(&state.retention(), &audit_keystore)?
+        )
+    } else {
+        String::new()
+    };
     Ok(format!(
-        "policy.json sha256:{policy}, ontology.json {ontology}"
+        "policy.json sha256:{policy}, ontology.json {ontology}{retention}"
     ))
 }
 
@@ -857,6 +883,21 @@ fn read_approved(file: &Path, audit_keystore: &Keystore, approve: bool) -> Resul
         _ => return Err(refused("its .mac does not match it")),
     }
     String::from_utf8(bytes).map_err(|_| format!("{} is not UTF-8", file.display()))
+}
+
+/// The operator's retention periods from `retention.json`, approved like the policy;
+/// none if there is no such file. (AMN-SOC-009)
+pub fn read_retention(
+    state: &StateDir,
+    audit_keystore: &Keystore,
+    approve: bool,
+) -> Result<crate::retention::RetentionPolicy, String> {
+    let path = state.retention();
+    if !path.exists() {
+        return Ok(Default::default());
+    }
+    let text = read_approved(&path, audit_keystore, approve)?;
+    crate::retention::parse_retention(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// The ontology's digest as a boot records it.

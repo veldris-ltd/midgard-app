@@ -62,6 +62,12 @@ impl Logins {
             (Logins::Durable(d), PrincipalChange::Remove) => {
                 d.remove(subject).map_err(|e| e.to_string())
             }
+            // Removal shreds the principal's data key; erasure is the same change,
+            // recorded under the subject's pseudonym. (AMN-SOC-009)
+            (Logins::Durable(d), PrincipalChange::Erase) => d
+                .erase(subject)
+                .map(|p| p.is_some())
+                .map_err(|e| e.to_string()),
             (Logins::Durable(d), PrincipalChange::RevokeSessions) => d
                 .revoke_sessions(subject)
                 .map(|g| g.is_some())
@@ -70,7 +76,9 @@ impl Logins {
                 .update_credentials(subject, reactivated(credentials, generation))
                 .map_err(|e| e.to_string()),
             (Logins::InMemory(d), PrincipalChange::Disable) => Ok(d.set_disabled(subject, true)),
-            (Logins::InMemory(d), PrincipalChange::Remove) => Ok(d.remove(subject).is_some()),
+            (Logins::InMemory(d), PrincipalChange::Remove | PrincipalChange::Erase) => {
+                Ok(d.remove(subject).is_some())
+            }
             (Logins::InMemory(d), PrincipalChange::RevokeSessions) => {
                 Ok(d.revoke_sessions(subject).is_some())
             }

@@ -19,10 +19,16 @@
 //!   trust/audit.pub        audit verifying key, same format
 //!   policy.json            the discretionary rules the PDP enforces
 //!   ontology.json          object types, link types and actions (registered each boot)
-//!   identity.directory     enrolled principals (sealed, append-only)
+//!   retention.json         retention periods per object type, in days (optional,
+//!                          approved like policy.json; enforced at boot)
+//!   identity.directory     enrolled principals (sealed, append-only, compacted)
+//!   identity.directory.keys  each principal's data key, sealed: shredding one erases
+//!                          the principal from every copy of the directory
 //!   revocations.journal    session tokens signed out before expiry (sealed, append-only)
 //!   governance.ledger      the PQ-signed audit ledger (sealed, append-only)
-//!   objects.store          the object fabric's objects and links (sealed, append-only)
+//!   objects.store          the object fabric's objects and links (sealed, append-only,
+//!                          compacted)
+//!   objects.store.keys     each object's and link's data key, sealed (AMN-SOC-009)
 //!   approvals.journal      human-gate approvals and their state changes (sealed)
 //!   admin/passkeys.journal administrators' public passkeys (sealed, append-only)
 //!   admin/roles.journal    administrators' role bindings (sealed, append-only)
@@ -147,6 +153,12 @@ impl StateDir {
     /// The ontology file.
     pub fn ontology(&self) -> PathBuf {
         self.root.join("ontology.json")
+    }
+
+    /// The operator's retention periods, if any: approved like the policy, and
+    /// enforced at every boot and by `mg-admin retention sweep`. (AMN-SOC-009)
+    pub fn retention(&self) -> PathBuf {
+        self.root.join("retention.json")
     }
 
     /// The durable identity directory.

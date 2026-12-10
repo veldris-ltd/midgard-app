@@ -29,11 +29,24 @@
 //! the same name starts at, so a token issued before the removal is never accepted for
 //! a principal enrolled under that name afterwards. Earlier enrollments read as
 //! enabled, generation 0. (AMN-CRY-004) [AC-RF-IAM-1c]
+//!
+//! Version 6 (AMN-SOC-009) wraps the others. Kind 4 is a data key's id followed by
+//! an enrollment, TOTP step or passkey counter record of the versions above, sealed
+//! under that key ([`audit_writer::DataKeyVault`]); every record of a principal is
+//! written this way now, under the principal's current key. Kind 5 is a tombstone: a
+//! removed subject's pseudonym (an HMAC of the name under the custody root's origin
+//! key) and the generation a later enrolment of the name starts at; it replaces kind
+//! 3, which named the subject. Records an earlier build wrote are read as before, and
+//! [`DurableDirectory::compact`] rewrites them sealed. [VLD-ANB-MIDGARD-0070]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
-use audit_writer::{AuditError, JournalHeadMirror, SealedJournal, Sealer};
+use audit_writer::{
+    vault_domain, vault_path, AuditError, DataKeyVault, JournalHeadMirror, KeyId, Opened,
+    SealedJournal, Sealer, KEY_ID_LEN,
+};
 use policy::{ClassificationLevel, Clearance, Compartment, Purpose, Role};
 use pqc_agility::{SigId, VerifyingKey};
 
@@ -63,6 +76,17 @@ const KIND_TOTP_STEP: u8 = 1;
 const KIND_PASSKEY_COUNT: u8 = 2;
 /// A tagged record removing a principal. (AMN-CRY-004)
 const KIND_REMOVED: u8 = 3;
+/// The tagged record version that seals each principal under their own data key.
+/// (AMN-SOC-009)
+const RECORD_VERSION_6: u8 = 6;
+/// A version 6 record: a key id, then an earlier version's record sealed under it.
+const KIND_SEALED: u8 = 4;
+/// A version 6 tombstone: a removed subject's pseudonym and next generation.
+const KIND_ERASED: u8 = 5;
+/// The label a subject's pseudonym is computed under. (AMN-SOC-009)
+const SUBJECT_LABEL: &[u8] = b"iam-directory-subject/v1";
+/// The AAD a record is sealed under its data key with.
+const RECORD_AAD: &[u8] = b"iam-directory-record/v1";
 
 /// A principal approved under dual control who has not yet activated their account.
 /// The gateway mints the credentials at approval and hands the approver a single-use
@@ -130,17 +154,34 @@ pub struct Enrollment {
 }
 
 /// A durable, encrypted, restart-surviving directory of enrollments.
+///
+/// Each principal's records are sealed under the principal's own data key, kept in a
+/// [`DataKeyVault`] beside the journal (`<journal>.keys`) and wrapped under the same
+/// custody root. A full enrolment record is written under a fresh key and the
+/// principal's earlier key is shredded, so a replaced password hash or TOTP secret is
+/// unreadable from then on, in this file and in every copy of it; removing a principal
+/// shreds their key and leaves a tombstone naming only a keyed pseudonym of them and
+/// the session generation a later enrolment of the name starts at.
+/// [`Self::compact`] then drops every record nothing needs any more. (AMN-SOC-009)
+/// [VLD-ANB-MIDGARD-0070] [NFR-PRV-1]
 pub struct DurableDirectory {
     journal: SealedJournal,
+    vault: DataKeyVault,
     entries: BTreeMap<String, Enrollment>,
-    /// The generation a later enrolment of each removed subject starts at.
-    /// (AMN-CRY-004)
-    removed: BTreeMap<String, u64>,
+    /// The data key each enrolled principal's records are sealed under now.
+    keys: BTreeMap<String, KeyId>,
+    /// The generation a later enrolment of each removed subject starts at, by the
+    /// subject's pseudonym. (AMN-CRY-004) (AMN-SOC-009)
+    removed: BTreeMap<[u8; 32], u64>,
+    /// How many records the journal file holds, compaction's measure of what it
+    /// would drop.
+    records: u64,
 }
 
 impl DurableDirectory {
     /// Open (creating if absent) the directory at `path`, sealed by `sealer`,
-    /// replaying every persisted enrollment into memory. [RC-29]
+    /// replaying every persisted enrollment into memory. Its data keys are in
+    /// `<path>.keys`, sealed by the same sealer. [RC-29] (AMN-SOC-009)
     pub fn open(path: impl AsRef<Path>, sealer: Box<dyn Sealer>) -> Result<Self, AuditError> {
         Self::open_in_domain(path, sealer, DOMAIN)
     }
@@ -155,8 +196,10 @@ impl DurableDirectory {
         sealer: Box<dyn Sealer>,
         domain: &[u8],
     ) -> Result<Self, AuditError> {
-        let (journal, records) = SealedJournal::open(path, sealer, domain)?;
-        Self::replay(journal, records)
+        let sealer: Arc<dyn Sealer> = Arc::from(sealer);
+        let vault = open_vault(path.as_ref(), &sealer, domain)?;
+        let (journal, records) = SealedJournal::open(path, Box::new(sealer), domain)?;
+        Self::replay(journal, vault, records)
     }
 
     /// [`Self::open`], with the journal's authenticated head also checked against,
@@ -169,73 +212,217 @@ impl DurableDirectory {
         sealer: Box<dyn Sealer>,
         mirror: Box<dyn JournalHeadMirror>,
     ) -> Result<Self, AuditError> {
-        let (journal, records) = SealedJournal::open_mirrored(path, sealer, DOMAIN, mirror)?;
-        Self::replay(journal, records)
+        let sealer: Arc<dyn Sealer> = Arc::from(sealer);
+        let vault = open_vault(path.as_ref(), &sealer, DOMAIN)?;
+        let (journal, records) =
+            SealedJournal::open_mirrored(path, Box::new(sealer), DOMAIN, mirror)?;
+        Self::replay(journal, vault, records)
     }
 
-    fn replay(journal: SealedJournal, records: Vec<Vec<u8>>) -> Result<Self, AuditError> {
-        let mut entries = BTreeMap::new();
-        let mut removed = BTreeMap::new();
+    fn replay(
+        journal: SealedJournal,
+        vault: DataKeyVault,
+        records: Vec<Vec<u8>>,
+    ) -> Result<Self, AuditError> {
+        let mut dir = Self {
+            journal,
+            vault,
+            entries: BTreeMap::new(),
+            keys: BTreeMap::new(),
+            removed: BTreeMap::new(),
+            records: records.len() as u64,
+        };
+        let mut pseudonyms: BTreeMap<String, [u8; 32]> = BTreeMap::new();
+        let bad = |e: String| AuditError::Store(format!("directory decode: {e}"));
         for rec in records {
-            match decode_record(&rec)
-                .map_err(|e| AuditError::Store(format!("directory decode: {e}")))?
-            {
+            let (record, key) = match decode_outer(&rec).map_err(bad)? {
+                Outer::Sealed(id, sealed) => {
+                    match dir.vault.open_record(&id, RECORD_AAD, sealed)? {
+                        // Erased, or replaced by a later record. (AMN-SOC-009)
+                        Opened::Shredded => continue,
+                        Opened::Plain(inner) => (decode_record(&inner).map_err(bad)?, Some(id)),
+                    }
+                }
+                Outer::Erased(pseudonym, next) => {
+                    // The entry an earlier, unsealed record left goes with it.
+                    let gone: Vec<String> = pseudonyms
+                        .iter()
+                        .filter(|(_, p)| **p == pseudonym)
+                        .map(|(s, _)| s.clone())
+                        .collect();
+                    for subject in gone {
+                        dir.entries.remove(&subject);
+                        dir.keys.remove(&subject);
+                        pseudonyms.remove(&subject);
+                    }
+                    retire(&mut dir.removed, pseudonym, next);
+                    continue;
+                }
+                Outer::Plain(record) => (record, None),
+            };
+            match record {
                 Record::Enrollment(subject, mut enrollment) => {
-                    resume_generation(&removed, &subject, &mut enrollment);
-                    entries.insert(subject, enrollment);
+                    let pseudonym = dir.pseudonym_bytes(&subject)?;
+                    resume_at(dir.removed.get(&pseudonym).copied(), &mut enrollment);
+                    pseudonyms.insert(subject.clone(), pseudonym);
+                    match key {
+                        Some(id) => {
+                            dir.keys.insert(subject.clone(), id);
+                        }
+                        None => {
+                            dir.keys.remove(&subject);
+                        }
+                    }
+                    dir.entries.insert(subject, enrollment);
                 }
                 Record::Removed(subject, generation) => {
-                    // A removal ends the entry; its generation outlives it.
-                    // (AMN-CRY-004)
-                    entries.remove(&subject);
-                    retire(&mut removed, subject, generation);
+                    // A removal an earlier build wrote, naming the subject. It ends the
+                    // entry; its generation outlives it. (AMN-CRY-004)
+                    let pseudonym = dir.pseudonym_bytes(&subject)?;
+                    dir.entries.remove(&subject);
+                    dir.keys.remove(&subject);
+                    retire(&mut dir.removed, pseudonym, generation);
                 }
                 Record::TotpStep(subject, step) => {
                     // A step for a principal no longer enrolled protects nothing.
-                    if let Some(entry) = entries.get_mut(&subject) {
+                    if let Some(entry) = dir.entries.get_mut(&subject) {
                         advance(&mut entry.credentials, step);
                     }
                 }
                 Record::PasskeyCount(subject, credential_id, count) => {
                     // Nor does a counter for a passkey no longer enrolled.
-                    if let Some(entry) = entries.get_mut(&subject) {
+                    if let Some(entry) = dir.entries.get_mut(&subject) {
                         advance_count(&mut entry.credentials, &credential_id, count);
                     }
                 }
             }
         }
-        Ok(Self {
-            journal,
-            entries,
-            removed,
-        })
+        // Keys no live record is under: a principal's earlier key that a crash between
+        // a new record and the old key's shred left, and a key made for a record that
+        // was never written. (AMN-SOC-009)
+        let current: BTreeSet<KeyId> = dir.keys.values().copied().collect();
+        let stale: Vec<KeyId> = dir
+            .vault
+            .live_ids()
+            .into_iter()
+            .filter(|id| !current.contains(id))
+            .collect();
+        if !stale.is_empty() {
+            dir.vault.shred(&stale)?;
+        }
+        Ok(dir)
     }
 
     /// Enroll (or replace) a principal: append the sealed record and update memory. A
     /// subject removed before starts at the generation its removal left, so no token
     /// from before the removal opens a session for the new principal. (AMN-CRY-004)
+    ///
+    /// The record is sealed under a fresh data key and the principal's previous key is
+    /// then shredded: everything an earlier record held (a replaced password hash, an
+    /// old TOTP secret) is unreadable from then on. (AMN-SOC-009)
     pub fn enroll(&mut self, subject: &str, enrollment: Enrollment) -> Result<(), AuditError> {
         let mut enrollment = enrollment;
-        resume_generation(&self.removed, subject, &mut enrollment);
-        let record = encode_entry(subject, &enrollment);
-        self.journal.append(&record)?;
+        let pseudonym = self.pseudonym_bytes(subject)?;
+        resume_at(self.removed.get(&pseudonym).copied(), &mut enrollment);
+        let key = self.vault.new_key()?;
+        let record = self.sealed(&key, &encode_entry(subject, &enrollment))?;
+        self.append(&record)?;
         self.entries.insert(subject.to_string(), enrollment);
+        if let Some(old) = self.keys.insert(subject.to_string(), key) {
+            self.vault.shred(&[old])?;
+        }
         Ok(())
     }
 
-    /// Remove a principal: append a sealed removal record and forget them. No login
-    /// succeeds and every token already issued to them is refused by a verifier that
-    /// checks the directory. `Ok(false)` if `subject` is not enrolled. (AMN-CRY-004)
-    /// [VLD-ANB-MIDGARD-0021] [AC-RF-IAM-1c]
+    /// Remove a principal: append a tombstone naming only their pseudonym and the
+    /// generation a later enrolment of the name starts at, shred their data key, and
+    /// compact the journal, so nothing they enrolled with can be read again from this
+    /// file, from a copy of it or from a backup. No login succeeds and every token
+    /// already issued to them is refused by a verifier that checks the directory.
+    /// `Ok(false)` if `subject` is not enrolled. (AMN-CRY-004) (AMN-SOC-009)
+    /// [VLD-ANB-MIDGARD-0021] [VLD-ANB-MIDGARD-0070] [AC-RF-IAM-1c]
     pub fn remove(&mut self, subject: &str) -> Result<bool, AuditError> {
         let Some(entry) = self.entries.get(subject) else {
             return Ok(false);
         };
         let next = entry.credentials.generation.saturating_add(1);
-        self.journal.append(&encode_removed(subject, next))?;
+        let pseudonym = self.pseudonym_bytes(subject)?;
+        self.append(&encode_erased(&pseudonym, next))?;
         self.entries.remove(subject);
-        retire(&mut self.removed, subject.to_string(), next);
+        retire(&mut self.removed, pseudonym, next);
+        if let Some(key) = self.keys.remove(subject) {
+            self.vault.shred(&[key])?;
+        }
+        self.compact()?;
         Ok(true)
+    }
+
+    /// Erase a principal at their request: [`Self::remove`], under its own name for
+    /// the callers that record an erasure. Returns the subject's pseudonym, which is
+    /// what an audit record of the erasure names, or `None` if `subject` is not
+    /// enrolled. (AMN-SOC-009) [VLD-ANB-MIDGARD-0070] [NFR-PRV-1]
+    pub fn erase(&mut self, subject: &str) -> Result<Option<String>, AuditError> {
+        let pseudonym = self.pseudonym(subject)?;
+        Ok(self.remove(subject)?.then_some(pseudonym))
+    }
+
+    /// The keyed pseudonym the directory records `subject` under once they are
+    /// removed, hex: an HMAC under the custody root's origin key, so only its holder
+    /// can tell which name it stands for. (AMN-SOC-009)
+    pub fn pseudonym(&self, subject: &str) -> Result<String, AuditError> {
+        let p = self.pseudonym_bytes(subject)?;
+        use std::fmt::Write as _;
+        Ok(p[..16].iter().fold(String::new(), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        }))
+    }
+
+    fn pseudonym_bytes(&self, subject: &str) -> Result<[u8; 32], AuditError> {
+        self.vault.pseudonym(SUBJECT_LABEL, subject.as_bytes())
+    }
+
+    /// Rewrite the journal with only what it needs: each enrolled principal's full
+    /// record under their current data key, and each removed subject's tombstone.
+    /// Records under shredded keys, superseded TOTP step and passkey counter records,
+    /// and every unsealed record an earlier build wrote are dropped; a principal who
+    /// had only unsealed records is sealed under a new key. Returns how many records
+    /// were dropped. (AMN-SOC-009) [VLD-ANB-MIDGARD-0070]
+    pub fn compact(&mut self) -> Result<u64, AuditError> {
+        let mut out: Vec<Vec<u8>> = self
+            .removed
+            .iter()
+            .map(|(pseudonym, next)| encode_erased(pseudonym, *next))
+            .collect();
+        let subjects: Vec<String> = self.entries.keys().cloned().collect();
+        for subject in subjects {
+            let key = match self.keys.get(&subject) {
+                Some(key) => *key,
+                None => {
+                    let key = self.vault.new_key()?;
+                    self.keys.insert(subject.clone(), key);
+                    key
+                }
+            };
+            let entry = &self.entries[&subject];
+            out.push(self.sealed(&key, &encode_entry(&subject, entry))?);
+        }
+        let dropped = self.records.saturating_sub(out.len() as u64);
+        self.journal.compact(&out)?;
+        self.records = out.len() as u64;
+        Ok(dropped)
+    }
+
+    /// How many records [`Self::compact`] would drop or reseal now: those nothing
+    /// needs any more, and each principal's record an earlier build wrote unsealed.
+    pub fn compactable(&self) -> u64 {
+        let live = (self.entries.len() + self.removed.len()) as u64;
+        let unsealed = self
+            .entries
+            .keys()
+            .filter(|subject| !self.keys.contains_key(*subject))
+            .count() as u64;
+        self.records.saturating_sub(live) + unsealed
     }
 
     /// Disable (`true`) or re-enable a principal, keeping everything else. A disabled
@@ -293,7 +480,7 @@ impl DurableDirectory {
     /// Call it under the same lock as the verification, and do not let the login
     /// complete if it fails. [VLD-ANB-MIDGARD-0026]
     pub fn record_totp_step(&mut self, subject: &str, step: u64) -> Result<bool, AuditError> {
-        let Some(entry) = self.entries.get_mut(subject) else {
+        let Some(entry) = self.entries.get(subject) else {
             return Ok(false);
         };
         if entry
@@ -303,8 +490,11 @@ impl DurableDirectory {
         {
             return Ok(true);
         }
-        self.journal.append(&encode_totp_step(subject, step))?;
-        advance(&mut entry.credentials, step);
+        let record = self.sealed_for(subject, &encode_totp_step(subject, step))?;
+        self.append(&record)?;
+        if let Some(entry) = self.entries.get_mut(subject) {
+            advance(&mut entry.credentials, step);
+        }
         Ok(true)
     }
 
@@ -322,11 +512,11 @@ impl DurableDirectory {
         credential_id: &[u8],
         count: u32,
     ) -> Result<bool, AuditError> {
-        let Some(key) = self.entries.get_mut(subject).and_then(|entry| {
+        let Some(key) = self.entries.get(subject).and_then(|entry| {
             entry
                 .credentials
                 .passkeys
-                .iter_mut()
+                .iter()
                 .find(|k| k.credential_id == credential_id)
         }) else {
             return Ok(false);
@@ -334,9 +524,14 @@ impl DurableDirectory {
         if count <= key.sign_count {
             return Ok(true);
         }
-        self.journal
-            .append(&encode_passkey_count(subject, credential_id, count))?;
-        key.sign_count = count;
+        let record = self.sealed_for(
+            subject,
+            &encode_passkey_count(subject, credential_id, count),
+        )?;
+        self.append(&record)?;
+        if let Some(entry) = self.entries.get_mut(subject) {
+            advance_count(&mut entry.credentials, credential_id, count);
+        }
         Ok(true)
     }
 
@@ -359,6 +554,45 @@ impl DurableDirectory {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    /// Append one record to the journal.
+    fn append(&mut self, record: &[u8]) -> Result<(), AuditError> {
+        self.journal.append(record)?;
+        self.records += 1;
+        Ok(())
+    }
+
+    /// `inner` sealed under the data key `key`, as a version 6 sealed record.
+    fn sealed(&self, key: &KeyId, inner: &[u8]) -> Result<Vec<u8>, AuditError> {
+        let mut o = vec![TAGGED, RECORD_VERSION_6, KIND_SEALED];
+        o.extend_from_slice(&key.0);
+        o.extend_from_slice(&self.vault.seal(key, RECORD_AAD, inner)?);
+        Ok(o)
+    }
+
+    /// `inner` sealed under `subject`'s current data key. A principal an earlier build
+    /// enrolled, who has no key yet, is first re-written under one.
+    fn sealed_for(&mut self, subject: &str, inner: &[u8]) -> Result<Vec<u8>, AuditError> {
+        if !self.keys.contains_key(subject) {
+            let entry = self.entries[subject].clone();
+            self.enroll(subject, entry)?;
+        }
+        let key = self.keys[subject];
+        self.sealed(&key, inner)
+    }
+}
+
+/// The data-key vault of the directory journal at `path`. (AMN-SOC-009)
+fn open_vault(
+    path: &Path,
+    sealer: &Arc<dyn Sealer>,
+    domain: &[u8],
+) -> Result<DataKeyVault, AuditError> {
+    DataKeyVault::open(
+        vault_path(path),
+        Box::new(Arc::clone(sealer)),
+        &vault_domain(domain),
+    )
 }
 
 /// Where the authenticator looks a principal up. A deployment authenticates against
@@ -403,14 +637,19 @@ fn advance_count(credentials: &mut Credentials, credential_id: &[u8], count: u32
 
 /// Raise `enrollment`'s generation to the one `subject`'s removal left, if any.
 fn resume_generation(removed: &BTreeMap<String, u64>, subject: &str, enrollment: &mut Enrollment) {
-    if let Some(&next) = removed.get(subject) {
+    resume_at(removed.get(subject).copied(), enrollment);
+}
+
+/// Raise `enrollment`'s generation to `next`, the one a removal left, if any.
+fn resume_at(next: Option<u64>, enrollment: &mut Enrollment) {
+    if let Some(next) = next {
         let generation = &mut enrollment.credentials.generation;
         *generation = (*generation).max(next);
     }
 }
 
-/// Keep the greater of the generation recorded for a removed `subject` and `next`.
-fn retire(removed: &mut BTreeMap<String, u64>, subject: String, next: u64) {
+/// Keep the greater of the generation recorded for a removed subject and `next`.
+fn retire<K: Ord>(removed: &mut BTreeMap<K, u64>, subject: K, next: u64) {
     let at = removed.entry(subject).or_insert(next);
     *at = (*at).max(next);
 }
@@ -647,13 +886,42 @@ fn encode_entry(subject: &str, e: &Enrollment) -> Vec<u8> {
     o
 }
 
-/// A tagged version-5 removal record: the subject and the generation a later
-/// enrolment of it starts at. (AMN-CRY-004)
-fn encode_removed(subject: &str, next_generation: u64) -> Vec<u8> {
-    let mut o = vec![TAGGED, RECORD_VERSION_5, KIND_REMOVED];
-    put_str(&mut o, subject);
+/// A tagged version-6 tombstone: a removed subject's pseudonym and the generation a
+/// later enrolment of it starts at. It names no one. (AMN-SOC-009)
+fn encode_erased(pseudonym: &[u8; 32], next_generation: u64) -> Vec<u8> {
+    let mut o = vec![TAGGED, RECORD_VERSION_6, KIND_ERASED];
+    o.extend_from_slice(pseudonym);
     o.extend_from_slice(&next_generation.to_le_bytes());
     o
+}
+
+/// A journal record, before what a sealed one holds is opened. (AMN-SOC-009)
+enum Outer<'a> {
+    /// A record sealed under a data key: the key's id and the sealed bytes.
+    Sealed(KeyId, &'a [u8]),
+    /// A removed subject's tombstone.
+    Erased([u8; 32], u64),
+    /// A record an earlier build wrote, unsealed.
+    Plain(Record),
+}
+
+/// Decode the outer layer of a record of any version. A version 6 prefix too short to
+/// be one is tried as an earlier record, as [`decode_record`] does for a version 1
+/// record that starts with the tag byte.
+fn decode_outer(b: &[u8]) -> Result<Outer<'_>, String> {
+    match b {
+        [TAGGED, RECORD_VERSION_6, KIND_SEALED, rest @ ..] if rest.len() > KEY_ID_LEN => {
+            let id = KeyId::from_slice(rest).expect("length checked");
+            Ok(Outer::Sealed(id, &rest[KEY_ID_LEN..]))
+        }
+        [TAGGED, RECORD_VERSION_6, KIND_ERASED, rest @ ..] if rest.len() == 32 + 8 => {
+            let mut pseudonym = [0u8; 32];
+            pseudonym.copy_from_slice(&rest[..32]);
+            let next = u64::from_le_bytes(rest[32..].try_into().expect("eight bytes"));
+            Ok(Outer::Erased(pseudonym, next))
+        }
+        _ => decode_record(b).map(Outer::Plain),
+    }
 }
 
 /// A tagged version-3 TOTP step record: the subject and its last accepted step.

@@ -40,6 +40,7 @@ pub mod ledger_policy;
 pub mod login_throttle;
 pub mod mesh_sync;
 mod principal;
+pub mod retention;
 pub mod revocations;
 pub mod state_dir;
 pub mod webauthn_client_data;
@@ -1176,11 +1177,12 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                     let mut change = |subject: &str, change| {
                         directory.borrow_mut().apply_change(subject, change)
                     };
-                    admin
-                        .approve_enrolment(&body, &self.hasher, &mut enrol, &mut change, now)
-                        .map(|(json, actor, subject, action)| {
-                            (json, Some((actor, action, subject)))
-                        })
+                    let approved =
+                        admin.approve_enrolment(&body, &self.hasher, &mut enrol, &mut change, now);
+                    approved.map(|(json, actor, subject, action)| {
+                        let subject = audited_subject(&directory.borrow(), &action, subject);
+                        (json, Some((actor, action, subject)))
+                    })
                 }
                 "/api/v1/admin/enrolments/reject" => admin
                     .reject_enrolment(&body, now)
@@ -1195,7 +1197,10 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                     } else {
                         let enrolled = |subject: &str| directory.enrollment(subject).is_some();
                         admin.request_lifecycle(&body, &enrolled, now).map(
-                            |(json, actor, subject, action)| (json, Some((actor, action, subject))),
+                            |(json, actor, subject, action)| {
+                                let subject = audited_subject(&directory, &action, subject);
+                                (json, Some((actor, action, subject)))
+                            },
                         )
                     }
                 }
@@ -2332,6 +2337,23 @@ fn actor_name(username: &str) -> Option<String> {
         .take(64)
         .collect();
     (!name.trim().is_empty()).then_some(name)
+}
+
+/// The subject an audit record of the administration `action` names: an erasure's
+/// records name only the subject's pseudonym, so the immutable ledger does not keep the
+/// name of someone erased at their request. (AMN-SOC-009) [VLD-ANB-MIDGARD-0070]
+/// [NFR-PRV-1]
+fn audited_subject(logins: &Logins, action: &str, subject: String) -> String {
+    if !action.starts_with("PRINCIPAL erase") {
+        return subject;
+    }
+    match logins {
+        Logins::Durable(d) => match d.pseudonym(&subject) {
+            Ok(pseudonym) => format!("erased:{pseudonym}"),
+            Err(_) => "erased:(no pseudonym)".to_string(),
+        },
+        Logins::InMemory(_) => "erased".to_string(),
+    }
 }
 
 /// A caller-derived ledger resource (a request path, a body's `objectType`): control

@@ -26,6 +26,9 @@
 //! The audit key can be replaced with earlier entries still verifying: the old key
 //! signs a key-roll record naming the new one, and the pin becomes a pin set
 //! ([`roll`], [`PinnedKey`]). (AMN-CRY-013)
+//! A store holding personal data seals its records under per-record data keys kept
+//! in a [`shred::DataKeyVault`]; destroying a key erases its records from every copy
+//! of the journal, and [`SealedJournal::compact`] then drops them (AMN-SOC-009).
 
 pub mod adopt;
 pub mod canonical;
@@ -41,6 +44,8 @@ pub mod pin;
 pub mod pinned;
 pub mod record;
 pub mod roll;
+#[cfg(feature = "backend-fips")]
+pub mod shred;
 pub mod verify;
 
 pub use adopt::{adopt_ledger, Adoption, AdoptionKeys};
@@ -63,4 +68,6 @@ pub use record::{
     Timestamp,
 };
 pub use roll::{roll_record, roll_resource, verify_pinned_chain, AUDIT_KEY_ROLL};
+#[cfg(feature = "backend-fips")]
+pub use shred::{vault_domain, vault_path, DataKeyVault, KeyId, Opened, KEY_ID_LEN};
 pub use verify::{verify_chain, verify_ledger};

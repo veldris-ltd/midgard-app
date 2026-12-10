@@ -324,7 +324,23 @@ The same dual control covers every later change to a user. alice requests, a dif
 - `disable` stops her logins, and every token she holds is refused on its next request.
 - `reactivate` gives her a new activation code and a new TOTP secret, clears her password, ends her sessions and lifts a disablement; she activates again as above. It is also how a user enrolled with a password alone by an earlier release gets a second factor: until then they cannot log in.
 - `revoke-sessions` refuses every token issued to her so far; she can sign in again.
-- `remove` deletes her; a user enrolled later under the same name starts with none of her sessions.
+- `remove` deletes her: her data key is destroyed, so nothing she enrolled with can be read again, from the directory, an earlier copy of it or a backup; a user enrolled later under the same name starts with none of her sessions.
+- `erase` does the same at her request (a data-subject erasure): the request's id, the settled request and the audit records of it name only her pseudonym. Keep her name out of `--justification`, which the dual-control ledger keeps.
+
+#### Erasure and retention
+
+Objects are erased, and retention periods enforced, with the gateway stopped (AMN-SOC-009):
+
+```bash
+./target/release/mg-admin erase object --state-dir ./enclosure --id person-0042 --reference "DSAR 2026-117"
+echo '{"objectTypes": {"person": 365}}' > ./enclosure/retention.json
+./target/release/mg-admin policy approve --state-dir ./enclosure
+./target/release/mg-admin retention sweep --state-dir ./enclosure
+```
+
+- `erase object` destroys the object's data key and those of its links, so no copy of `objects.store` yields them again, and compacts the store. The ledger records the `--reference`, never the id.
+- `retention.json` sets, per object type, how many days after its last write an object is kept. It is approved like `policy.json`; every gateway boot, and `retention sweep`, disposes of what has run out, recording each disposal (type, count, period) in the ledger first, and compacts the object store and the directory.
+- An erasure reaches a backup once the backups of the store's key vault (`*.keys`) from before it have expired: see [BACKUP_RESTORE.md](../ops/BACKUP_RESTORE.md#erasure-and-backups-amn-soc-009) and [RETENTION.md](../compliance/RETENTION.md).
 
 olivia changes her own password with her token, her current password and a code:
 
