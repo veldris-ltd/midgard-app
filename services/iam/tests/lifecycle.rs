@@ -121,8 +121,8 @@ fn a_disabled_principal_cannot_log_in_and_survives_a_restart_disabled() {
         dir.enroll("dana", enrollment(&hasher, Some(secret.clone())))
             .unwrap();
         assert!(dir.get("dana").unwrap().credentials.admits_session(0));
-        assert_eq!(dir.set_disabled("dana", true).unwrap(), true);
-        assert_eq!(dir.set_disabled("nobody", true).unwrap(), false);
+        assert!(dir.set_disabled("dana", true).unwrap());
+        assert!(!dir.set_disabled("nobody", true).unwrap());
     }
     let mut dir = DurableDirectory::open(&path, sealer()).unwrap();
     let entry = dir.get("dana").unwrap();
@@ -141,7 +141,7 @@ fn a_disabled_principal_cannot_log_in_and_survives_a_restart_disabled() {
         Err(AuthError::Disabled)
     );
 
-    assert_eq!(dir.set_disabled("dana", false).unwrap(), true);
+    assert!(dir.set_disabled("dana", false).unwrap());
     let code = MfaProof::Totp(secret.code_at(NOW));
     assert!(Authenticator::new(&idp, &dir, &hasher)
         .authenticate("dana", PASSWORD, code, purpose(), NOW, TTL)
@@ -204,8 +204,8 @@ fn a_removed_principal_stays_removed_and_their_tokens_never_transfer() {
         dir.enroll("rob", enrollment(&hasher, Some(totp())))
             .unwrap();
         assert_eq!(dir.revoke_sessions("rob").unwrap(), Some(1));
-        assert_eq!(dir.remove("rob").unwrap(), true);
-        assert_eq!(dir.remove("rob").unwrap(), false);
+        assert!(dir.remove("rob").unwrap());
+        assert!(!dir.remove("rob").unwrap());
         assert!(dir.get("rob").is_none());
     }
     let mut dir = DurableDirectory::open(&path, sealer()).unwrap();

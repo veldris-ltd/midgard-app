@@ -283,10 +283,13 @@ pub fn sign_token(
 pub fn key_id(vk: &VerifyingKey) -> String {
     let mut m = vec![vk.alg().as_u8()];
     m.extend_from_slice(vk.as_bytes());
+    use std::fmt::Write as _;
     pqc_agility::hash::sha256(&m)[..8]
         .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+        .fold(String::with_capacity(16), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
 }
 
 /// Split token bytes into the claims blob, the algorithm and the signature.
