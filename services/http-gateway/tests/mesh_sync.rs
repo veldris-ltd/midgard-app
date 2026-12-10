@@ -120,10 +120,20 @@ fn workload(name: &str, role: &str) -> WorkloadIdentity {
 }
 
 /// What the channel authorised a workload with a certificate issued before attributes
-/// for: open, binding no purposes.
+/// for: binding no purposes, certified at the top of the lattice with the OPS-N
+/// compartment, so the checks these tests are about are the gateway's own.
 fn legacy() -> Authorization {
+    legacy_at(Posture {
+        level: ClassificationLevel(u8::MAX),
+        compartments: [Compartment("OPS-N".into())].into_iter().collect(),
+    })
+}
+
+/// A certificate issued before attributes, binding no purposes, certified at
+/// `clearance`.
+fn legacy_at(clearance: Posture) -> Authorization {
     Authorization {
-        clearance: Posture::unclassified(),
+        clearance,
         purpose: Purpose(PURPOSE.into()),
         purposes: None,
     }
@@ -307,7 +317,24 @@ fn a_worker_cannot_sync_above_its_certified_clearance() {
         ));
         assert_eq!(code, outcome::ACCEPTED, "{message}");
 
-        // A certificate issued before attributes keeps today's behaviour.
+        // A certificate issued before attributes is held to its certified clearance
+        // too: certified "internal", it cannot sync the restricted record either.
+        // [MG-SEC-04] (AMN-CRY-046)
+        let unattributed = legacy_at(Posture::at(ClassificationLevel::CONFIDENTIAL));
+        let (code, message) = split(&gateway.sync_records(
+            &worker,
+            &unattributed,
+            PURPOSE,
+            restricted_facility.as_bytes(),
+            NOW,
+        ));
+        assert_eq!(code, outcome::DENIED, "{message}");
+        assert!(
+            message.contains("marking-above-sync-clearance"),
+            "{message}"
+        );
+
+        // Certified high enough, it may.
         let (code, message) = split(&gateway.sync_records(
             &worker,
             &legacy(),
