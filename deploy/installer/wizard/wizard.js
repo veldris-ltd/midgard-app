@@ -67,7 +67,7 @@
   const SCREENS = [
     ["welcome", "Welcome"], ["server", "Server"], ["use", "Use"], ["products", "Products"],
     ["model", "AI and console"], ["data", "Data and feeds"], ["people", "People"],
-    ["review", "Review"], ["install", "Install"],
+    ["hardening", "Hardening"], ["review", "Review"], ["install", "Install"],
   ];
   const A = (k) => S.answers[k] ?? "";
   const set = (k, v) => { S.answers[k] = v; };
@@ -86,6 +86,8 @@
       FEEDS: (p.feeds || []).join(" "),
       INSTALL_DOCKER: S.cat.server.docker ? "no" : "yes", INSTALL_PYTHON: "no",
       HOST_CHECKS_REVIEWED: S.answers.HOST_CHECKS_REVIEWED || "no",
+      HARDEN: S.answers.HARDEN ?? (S.cat.hardening || []).filter((m) => m.status === "ready").map((m) => m.id).join(" "),
+      HARDEN_REBOOT_TIME: S.answers.HARDEN_REBOOT_TIME || "",
     };
   }
 
@@ -130,7 +132,7 @@
 
   function render() {
     frame();
-    const view = { welcome, server, use, products, model, data, people, review, install }[S.screen];
+    const view = { welcome, server, use, products, model, data, people, hardening, review, install }[S.screen];
     $("main").replaceChildren(view());
   }
 
@@ -178,6 +180,7 @@
       MODEL: inst.model || "granite", CONSOLE: inst.console || "yes", FEEDS: (inst.feeds || []).join(" "),
       OPERATOR: inst.operator || "", OPERATOR_TOTP: inst.operator_totp || "yes",
       ADMIN_1: inst.admin_1 || "", ADMIN_2: inst.admin_2 || "", SAMPLES_ZIP: inst.samples_zip || "",
+      HARDEN: "",  // a repair hardens nothing unless asked on the Hardening screen
     });
   }
   function startRepair() { S.mode = "repair"; fromInstall(); SCREENS.forEach(([id]) => S.visited.add(id)); go("review"); }
@@ -370,7 +373,7 @@
         h("p", { class: "small muted" }, "Two people who approve administrative changes together. Each gets a passkey file on this server to hand over, then delete with mg-install handed-over."),
         h("div", { class: "fields" }, field("ADMIN_1", "First administrator", null), field("ADMIN_2", "Second administrator", null))));
     }
-    return screen("Step 7", "People", "The first person to sign in, and the administrators.", ...body, actions("data", "review"));
+    return screen("Step 7", "People", "The first person to sign in, and the administrators.", ...body, actions("data", "hardening"));
   }
 
   function pwField(which, label, hint) {
@@ -381,7 +384,42 @@
       hint ? h("span", { class: "hint" }, hint) : null);
   }
 
-  // ---- 8. review --------------------------------------------------------------------------------------
+  // ---- 8. hardening ------------------------------------------------------------------------------------
+  const STATUS = { ready: ["To do", ""], done: ["Already done", "ok"], blocked: ["Cannot apply", "bad"], unsupported: ["Not here", "warn"] };
+  function hardening() {
+    const mods = S.cat.hardening;
+    if (!mods) {
+      return screen("Step 8", "Hardening", null,
+        h("div", { class: "alert warn" }, "The hardening plans need the wizard to run as root with Python. Harden later with sudo mg-install harden."),
+        actions("people", "review"));
+    }
+    const cards = mods.map((m) => {
+      const on = words("HARDEN").includes(m.id);
+      const can = m.status === "ready";
+      const [label, cls] = STATUS[m.status] || [m.status, ""];
+      return h("div", { class: "panel module" },
+        h("div", { class: "module-head" },
+          h("label", { class: "toggle", for: "h-" + m.id },
+            h("input", { type: "checkbox", id: "h-" + m.id, checked: on && can, disabled: !can,
+              onchange: (e) => { const l = words("HARDEN").filter((x) => x !== m.id); if (e.target.checked) l.push(m.id); set("HARDEN", mods.map((x) => x.id).filter((x) => l.includes(x)).join(" ")); render(); } }),
+            h("span", {}, h("strong", {}, m.title))),
+          h("span", { class: "tag " + cls }, label)),
+        h("p", { class: "small" }, m.summary),
+        m.why ? h("p", { class: "small muted" }, m.why) : null,
+        m.risky && can ? h("div", { class: "alert warn small" }, "Reverts by itself five minutes after it is applied, unless you confirm it from a new SSH session: the install shows how.") : null,
+        m.changes.length ? h("details", {}, h("summary", {}, `${m.changes.length} change(s), before and after`),
+          ...m.changes.map((c) => h("div", { class: "change" },
+            h("div", { class: "mono small" }, c.what),
+            h("div", { class: "diff" },
+              h("pre", { class: "log before" }, String(c.before ?? "")),
+              h("pre", { class: "log after" }, String(c.after ?? "")))))) : null,
+        m.id === "auto-updates" && on && can ? field("HARDEN_REBOOT_TIME", "Reboot window (optional)", "A time of day like 03:30. Updates that need a reboot reboot then; leave empty to never reboot by itself.") : null);
+    });
+    return screen("Step 8", "Hardening", "Each module shows exactly what it changes. Every change is recorded: sudo mg-install harden --undo puts it back. Applied last, once Midgard runs.",
+      ...cards, actions("people", "review"));
+  }
+
+  // ---- 9. review --------------------------------------------------------------------------------------
   let problems = null;
   function review() {
     const p = profile() || {};
@@ -395,6 +433,7 @@
       ["First user", `${A("OPERATOR") || "—"}${A("OPERATOR_TOTP") === "yes" ? ", with an authenticator code" : ""}`],
       (p.admins || 0) >= 2 ? ["Administrators", `${A("ADMIN_1") || "—"} and ${A("ADMIN_2") || "—"}`] : null,
       !S.cat.server.docker ? ["Docker", A("INSTALL_DOCKER") === "yes" ? "Installed from Docker's repository" : "Not installed"] : null,
+      ["Hardening", (S.cat.hardening || []).filter((m) => words("HARDEN").includes(m.id)).map((m) => m.title).join(", ") || "None"],
       ["Source", S.cat.release ? `Signed release ${S.cat.release.version}` : "This checkout, built on the server"],
     ].filter(Boolean);
     const body = [
@@ -404,8 +443,8 @@
     if (S.mode === "repair") body.push(h("div", { class: "alert" }, "Check and repair: every step runs again with these choices; finished steps are checked and skipped, anything missing is put right. Data is kept."));
     if (problems && problems.length) body.push(h("div", { class: "alert bad", role: "alert" }, "Fix these first:", h("ul", {}, problems.map((x) => h("li", {}, x)))));
     body.push(h("p", { class: "small muted" }, "Install starts the work: the server's packages, firewall rule and folders change from here on. It takes 10 to 60 minutes."));
-    body.push(actions(S.mode === "repair" ? "welcome" : "people", startInstall, "Install"));
-    return screen("Step 8", "Review", "Everything Midgard will be set up with.", ...body);
+    body.push(actions(S.mode === "repair" ? "welcome" : "hardening", startInstall, "Install"));
+    return screen("Step 9", "Review", "Everything Midgard will be set up with.", ...body);
   }
 
   function answersToSend() {
@@ -433,7 +472,7 @@
     poll();
   }
 
-  // ---- 9. install -------------------------------------------------------------------------------------
+  // ---- 10. install -------------------------------------------------------------------------------------
   function install() {
     const r = S.run || {};
     const done = r.state === "done", failed = r.state === "failed";
@@ -448,10 +487,17 @@
     if (done) {
       body.unshift(h("div", { class: "alert ok", role: "status" }, "Midgard is installed and every check passed."));
     }
+    if (S.pending) {
+      body.unshift(h("div", { class: "alert warn", role: "alert" },
+        h("strong", {}, `The ${S.pending.modules} change reverts by itself at ${S.pending.until} unless you confirm it.`),
+        h("p", {}, "Open a NEW SSH session to this server now (keep this one open), and run there:"),
+        h("pre", { class: "log" }, "sudo mg-install harden --confirm"),
+        h("p", { class: "small" }, "If the new session cannot get in, do nothing: the change undoes itself.")));
+    }
     body.push(h("details", { open: done || failed }, h("summary", {}, "The installer's output"),
       h("pre", { class: "log" }, (r.transcript || []).join("\n"))));
     if (done || failed) body.push(h("div", { class: "actions" }, h("span", { class: "spacer" }), h("button", { class: "btn", type: "button", onclick: closeWizard }, "Close the wizard")));
-    return screen("Step 9", done ? "Installed" : failed ? "The install stopped" : "Installing", done ? "What to do next is in the output below: how to open the console, hand over the passkeys and back up." : `Each step shows as it runs. ${r.elapsed ? Math.floor(r.elapsed / 60) + " min " + (r.elapsed % 60) + " s so far." : ""}`, ...body);
+    return screen("Step 10", done ? "Installed" : failed ? "The install stopped" : "Installing", done ? "What to do next is in the output below: how to open the console, hand over the passkeys and back up." : `Each step shows as it runs. ${r.elapsed ? Math.floor(r.elapsed / 60) + " min " + (r.elapsed % 60) + " s so far." : ""}`, ...body);
   }
 
   async function poll() {
@@ -461,6 +507,7 @@
       S.next = r.next ?? S.next;
       for (const e of r.events || []) {
         if (e.event === "step-start") S.steps.push({ id: e.id, title: e.title, state: "running" });
+        if (e.event === "harden-pending") S.pending = { modules: e.modules, until: e.until };
         if (e.event === "step-done" || e.event === "step-failed") {
           const s = [...S.steps].reverse().find((x) => x.id === e.id && x.state === "running");
           if (s) { s.state = e.event === "step-done" ? "done" : "failed"; s.seconds = e.seconds; }

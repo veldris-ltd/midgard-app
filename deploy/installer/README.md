@@ -43,11 +43,12 @@ sudo bash get.sh                     # or: sudo bash get.sh --answers FILE
 7. [After the install](#after-the-install)
 8. [Unattended installs](#unattended-installs)
 9. [The host checks](#the-host-checks)
-10. [Servers running Plesk](#servers-running-plesk)
-11. [Air-gapped sites and Kubernetes](#air-gapped-sites-and-kubernetes)
-12. [What the installer changes on the server](#what-the-installer-changes-on-the-server)
-13. [Security model](#security-model)
-14. [Troubleshooting](#troubleshooting)
+10. [Hardening the host](#hardening-the-host)
+11. [Servers running Plesk](#servers-running-plesk)
+12. [Air-gapped sites and Kubernetes](#air-gapped-sites-and-kubernetes)
+13. [What the installer changes on the server](#what-the-installer-changes-on-the-server)
+14. [Security model](#security-model)
+15. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -367,6 +368,39 @@ in `/opt/midgard/reports/` (readable by root only: it names accounts and ports).
 With `MG_EVENTS` set to a file, the installer also writes each screen and each install
 step to it as one JSON object per line (`screen`, `step-start`, `step-done`,
 `step-failed`), for a program that follows the install. No event holds a secret.
+
+## Hardening the host
+
+Eight modules tighten the server around Midgard. The browser wizard and the full-screen terminal show them on their Hardening screen, every module with something to do switched on, and each change shown before and after. They are applied last, once Midgard runs and every check has passed. On their own:
+
+```bash
+sudo mg-install harden                    # what each module would change; changes nothing
+sudo mg-install harden --apply kernel audit time
+sudo mg-install harden --undo             # put back everything hardening changed, newest first
+sudo mg-install harden --undo ssh         # or one module
+sudo mg-install harden --status
+```
+
+| Module | What it does | Debian, Ubuntu | Red Hat, Rocky, Alma |
+|---|---|---|---|
+| `updates` | Installs the updates waiting now. A reboot is offered, never forced. Not undone: an older package is not put back | `apt-get upgrade` | `dnf upgrade` |
+| `ssh` | Keys only: no root and no password sign-in, modern key exchange, ciphers and MACs. Refused unless the person running it has a key in `~/.ssh/authorized_keys` and is not root | `/etc/ssh/sshd_config.d/10-midgard-hardening.conf`, checked by `sshd -t` | the same |
+| `firewall` | nftables, default-deny inbound, SSH allowed on every port sshd listens on. Its own table only: Docker's rules and any other are kept. Left alone where ufw or firewalld is on | `/etc/midgard/firewall.nft`, checked by `nft -c`, loaded at boot by `midgard-firewall.service` | the same |
+| `auto-updates` | Security updates installed daily, with an optional reboot window (`HARDEN_REBOOT_TIME=03:30`) | `unattended-upgrades` | `dnf-automatic` |
+| `intrusion` | Blocks addresses that keep guessing SSH passwords | `sshguard` | `fail2ban` (from EPEL: the module says so when EPEL is off) |
+| `kernel` | The sysctl baseline the host checks look for: no source routing or redirects, SYN cookies, strict reverse-path filtering, restricted kernel pointers and `dmesg`, protected links, full address-space randomisation. IP forwarding is not touched: Docker needs it | `/etc/sysctl.d/60-midgard-hardening.conf` | the same |
+| `audit` | `auditd`, recording changes to Midgard's folders, Docker, sudo and SSH | `auditd` | `audit` |
+| `time` | `chrony`, unless another time service already keeps the clock in sync | `chrony` | `chrony` |
+
+**Undo.** Each change is recorded as it is made, in `/var/lib/midgard/harden/` (root only): a file's earlier content, the packages a module added (purged again on undo), each service's earlier state, and each kernel setting's earlier value. A module that fails part-way is put back at once.
+
+**SSH and the firewall can lock you out**, so they carry a net. Before either is applied, a revert is scheduled for five minutes later. To keep the change, open a **new** SSH session to the server, which proves you can still sign in, and run there:
+
+```bash
+sudo mg-install harden --confirm
+```
+
+Run from the session the change was made in, `--confirm` refuses: that session is already in, so it proves nothing. If the new session cannot get in, do nothing, and the change undoes itself. A session the installer cannot tell apart from a new one (no audit session id, and no sshd above it) gets no SSH or firewall change at all. In an answers file, `HARDEN=` lists the modules to apply (for example `HARDEN=kernel audit time auto-updates`), and SSH and the firewall wait for the same confirmation.
 
 ## Servers running Plesk
 

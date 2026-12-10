@@ -56,6 +56,15 @@ INSTALL_PYTHON=no
 # and looked into each failed check.
 # HOST_CHECKS_REVIEWED=yes
 
+# Hardening modules to apply once Midgard runs, space separated: any of updates ssh
+# firewall auto-updates intrusion kernel audit time. Leave the line out for none. Every
+# change is recorded, and sudo mg-install harden --undo puts it back. ssh and firewall
+# revert by themselves after five minutes unless confirmed from a NEW SSH session with
+# sudo mg-install harden --confirm. See "Hardening the host" in the README.
+# HARDEN=kernel audit time auto-updates intrusion
+# A time of day when automatic updates may reboot the server, if one needs it.
+# HARDEN_REBOOT_TIME=03:30
+
 # Must be yes for an unattended install to change anything.
 CONFIRM=yes
 

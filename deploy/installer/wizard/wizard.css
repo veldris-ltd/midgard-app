@@ -202,3 +202,19 @@ details[open] > summary { margin-bottom: var(--space-3); }
   .main { padding: var(--space-5) var(--space-4) var(--space-7); }
   .banner-safe { display: none; }
 }
+
+/* ---- hardening modules ------------------------------------------------------------- */
+.module-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.module details { margin-top: var(--space-3); }
+.change + .change { margin-top: var(--space-4); }
+.diff { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); margin-top: var(--space-2); }
+.diff .log { max-height: 220px; }
+.diff .before { border-left: var(--bw-2) solid var(--danger); }
+.diff .after { border-left: var(--bw-2) solid var(--secure); }
+@media (max-width: 820px) { .diff { grid-template-columns: 1fr; } }
+.diff .log::before {
+  display: block; margin-bottom: var(--space-2);
+  font-family: var(--font-mono); font-size: var(--fs-micro); letter-spacing: var(--ls-label); text-transform: uppercase;
+}
+.diff .before::before { content: "Before"; color: var(--midgard-300); }
+.diff .after::before { content: "After"; color: var(--secure); }

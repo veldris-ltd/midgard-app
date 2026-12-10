@@ -103,6 +103,9 @@ def defaults(catalogue: dict, pid: str) -> Dict[str, str]:
         "INSTALL_DOCKER": "no" if catalogue.get("server", {}).get("docker") else "yes",
         "INSTALL_PYTHON": "no",
         "HOST_CHECKS_REVIEWED": "no",
+        # Every hardening module that has something to do, on; the owner switches off any.
+        "HARDEN": " ".join(h["id"] for h in (catalogue.get("hardening") or []) if h.get("status") == "ready"),
+        "HARDEN_REBOOT_TIME": "",
     }
 
 
@@ -148,6 +151,14 @@ def validate(catalogue: dict, answers: Dict[str, str], password: Optional[str]) 
             problems.append(f"{key} must be yes or no.")
     if answers.get("MODEL", "granite") not in ("granite", "reference"):
         problems.append("The model is granite or reference.")
+    modules = {h["id"]: h for h in (catalogue.get("hardening") or [])}
+    for m in answers.get("HARDEN", "").split():
+        if m not in modules:
+            problems.append(f"{m} is not a hardening module.")
+        elif modules[m].get("status") == "blocked":
+            problems.append(f"{modules[m]['title']} cannot be applied: {modules[m]['why']}")
+    if answers.get("HARDEN_REBOOT_TIME") and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", answers["HARDEN_REBOOT_TIME"]):
+        problems.append("The reboot window is a time of day like 03:30.")
     if answers.get("FRESH", "") not in ("", "DELETE"):
         problems.append("FRESH is DELETE or nothing.")
     for key in ("INSTALL_DIR", "SAMPLES_ZIP", "MODEL_FILE"):

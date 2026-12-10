@@ -24,9 +24,9 @@ from typing import Callable, Dict, List, Optional
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine  # noqa: E402
 
-SCREENS = ["welcome", "server", "use", "products", "model", "data", "people", "review", "install"]
+SCREENS = ["welcome", "server", "use", "products", "model", "data", "people", "hardening", "review", "install"]
 TITLES = {"welcome": "Welcome", "server": "The server", "use": "Use", "products": "Products",
-          "model": "AI and console", "data": "Data and feeds", "people": "People",
+          "model": "AI and console", "data": "Data and feeds", "people": "People", "hardening": "Hardening",
           "review": "Review", "install": "Install"}
 MARK = {"ok": "✓", "warn": "!", "bad": "✗", "pass": "✓", "fail": "✗", "skip": "–"}
 
@@ -217,7 +217,7 @@ class App:
             "MODEL": inst.get("model") or "granite", "CONSOLE": inst.get("console") or "yes",
             "FEEDS": " ".join(inst.get("feeds") or []), "OPERATOR": inst.get("operator") or "",
             "OPERATOR_TOTP": inst.get("operator_totp") or "yes", "ADMIN_1": inst.get("admin_1") or "",
-            "ADMIN_2": inst.get("admin_2") or "", "SAMPLES_ZIP": inst.get("samples_zip") or ""})
+            "ADMIN_2": inst.get("admin_2") or "", "SAMPLES_ZIP": inst.get("samples_zip") or "", "HARDEN": ""})
 
     def repair(self) -> None:
         self.mode = "repair"
@@ -360,7 +360,34 @@ class App:
         if int(p.get("admins") or 0) >= 2:
             out += [Item("gap"), Item("text", "ADMINISTRATORS, FOR DUAL CONTROL", "accent"),
                     Item("field", "First administrator", "ADMIN_1"), Item("field", "Second administrator", "ADMIN_2")]
-        return out + self.nav("data", "review")
+        return out + self.nav("data", "hardening")
+
+    def s_hardening(self) -> List[Item]:
+        mods = self.cat.get("hardening")
+        out = [Item("title", "Hardening"),
+               Item("text", "Each module's changes are recorded: sudo mg-install harden --undo puts them back. "
+                            "Applied last, once Midgard runs.", "muted"), Item("gap")]
+        if not mods:
+            return out + [Item("text", "The plans need root and Python. Harden later with sudo mg-install harden.", "warn")] \
+                + self.nav("people", "review")
+        order = [m["id"] for m in mods]
+        for m in mods:
+            can = m["status"] == "ready"
+            on = "yes" if can and m["id"] in self.words("HARDEN") else "no"
+            label = {"ready": "", "done": " (already done)", "blocked": " (cannot apply)", "unsupported": " (not here)"}[m["status"]]
+            out.append(Item("check", f"{m['title']}{label} — {m['summary']}", value=on, disabled=not can,
+                            style="body" if can else "muted",
+                            action=lambda m=m: self.toggle_word("HARDEN", m["id"], order)))
+            if m.get("why"):
+                out.append(Item("text", "    " + m["why"], "bad" if m["status"] == "blocked" else "muted"))
+            for c in m.get("changes", [])[:6]:
+                first = (str(c.get("after") or "").splitlines() or [""])[0]
+                out.append(Item("text", f"      {c['what']}: {first[:70]}", "muted"))
+            if m.get("risky") and can:
+                out.append(Item("text", "    Reverts in 5 minutes unless confirmed from a NEW SSH session.", "warn"))
+        if "auto-updates" in self.words("HARDEN"):
+            out += [Item("gap"), Item("field", "Reboot window for updates, HH:MM (optional)", "HARDEN_REBOOT_TIME")]
+        return out + self.nav("people", "review")
 
     def s_review(self) -> List[Item]:
         p = self.profile()
@@ -376,6 +403,8 @@ class App:
             rows.append(("Feeds", ", ".join(self.words("FEEDS")) or "none"))
         if int(p.get("admins") or 0) >= 2:
             rows.append(("Administrators", f"{self.A('ADMIN_1')} and {self.A('ADMIN_2')}"))
+        titles = {m["id"]: m["title"] for m in (self.cat.get("hardening") or [])}
+        rows.append(("Hardening", ", ".join(titles.get(m, m) for m in self.words("HARDEN")) or "none"))
         out = [Item("title", "Review"), Item("gap")]
         out += [Item("text", f"{k:<16}{v}") for k, v in rows]
         out += [Item("gap"), Item("field", "Install folder", "INSTALL_DIR")]
@@ -383,7 +412,7 @@ class App:
             out += [Item("gap"), Item("text", "Fix these first:", "bad")] + [Item("text", "· " + x, "bad") for x in self.problems]
         out += [Item("gap"), Item("text", "Install starts the work: packages, the firewall rule and folders change "
                                           "from here on. It takes 10 to 60 minutes.", "muted")]
-        return out + self.nav("welcome" if self.mode == "repair" else "people", None, "Install", action=self.start_install)
+        return out + self.nav("welcome" if self.mode == "repair" else "hardening", None, "Install", action=self.start_install)
 
     def start_install(self) -> None:
         answers = {k: v for k, v in self.answers.items() if k in self.cat["answer_keys"]}
@@ -406,6 +435,8 @@ class App:
         assert r is not None
         for e in r.events(self.next_event):
             self.next_event += 1
+            if e.get("event") == "harden-pending":
+                self.pending = e
             if e.get("event") == "step-start":
                 self.steps.append({"id": e["id"], "title": e["title"], "state": "running"})
             elif e.get("event") in ("step-done", "step-failed"):
@@ -421,6 +452,10 @@ class App:
         head = {"running": f"Installing… {int(time.time() - r.started)} s", "done": "Installed. Every check passed.",
                 "failed": "The install stopped. Fix the cause, then run mg-install again: it resumes."}[r.state]
         out = [Item("title", head), Item("gap")]
+        if getattr(self, "pending", None):
+            out += [Item("text", f"The {self.pending.get('modules')} change reverts by itself at {self.pending.get('until')} "
+                                 "unless you confirm it. Open a NEW SSH session now and run there:", "warn"),
+                    Item("text", "    sudo mg-install harden --confirm", "accent"), Item("gap")]
         spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[int(time.time() * 8) % 10]
         for s in self.steps:
             mark = {"running": spin, "done": "✓", "failed": "✗"}[s["state"]]

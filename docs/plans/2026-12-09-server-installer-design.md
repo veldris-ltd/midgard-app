@@ -277,6 +277,40 @@ The wizard was walked screen by screen in a browser against the real `describe`,
 the server refusing an invalid Install. A real install from either face waits for the
 VM matrix (section 8): neither was run on the signing runner.
 
+*I4 as built.* `deploy/installer/harden.py` (standard library) holds the eight modules
+of section 3, each with a plan that only reads and an apply that records every change
+in a root-only journal (`/var/lib/midgard/harden/`): a file's earlier content, the
+folders it made, the packages added (purged again on Debian), each service's state and
+each kernel setting's value. Every read, write and command goes through one `Host`. The
+sysctl baseline is `hostcheck.py`'s own, so the check and the module cannot drift.
+
+- **The net.** The revert is scheduled first (a `systemd-run` timer, else a detached
+  sleep), then SSH or the firewall changes. `harden --confirm` cancels it, but only from
+  a different login session: the audit session id, which `sudo` keeps, else the sshd
+  above the process. A session that cannot be told apart gets no SSH or firewall change
+  at all, rather than one that cannot be confirmed.
+- **The faces.** `describe` carries each module's plan; the wizard and the terminal UI
+  have a Hardening screen with every ready module on and each change shown before and
+  after. `HARDEN` and `HARDEN_REBOOT_TIME` are answer keys; the install applies them
+  last, once every check has passed, and a module that cannot be applied only warns. A
+  pending SSH or firewall change is a `harden-pending` event, which both faces show with
+  the confirm command. `mg-install harden` plans, applies, undoes, confirms and reports
+  on its own.
+- **Tested.**
+  - `test_harden.py` (27 tests): every module against a fake server, for both families,
+    including that no plan runs anything that changes the system.
+  - In throwaway containers of Ubuntu 24.04, Debian 12 and Rocky Linux 9: every module
+    but updates applied and undone. The real `sshd -t` and `nft -c` accepted the
+    settings, and `sshd -T` showed them in force. Confirming from the same session was
+    refused, and from another was kept. The package set came back exactly.
+  - What stays after undo is the distributions' own: system accounts a package created,
+    and on Rocky audit's default rules and an empty folder that `dnf remove` leaves.
+  - The containers found two faults, both fixed: Debian 12's `nft` could not name the
+    ICMP protocols without `/etc/protocols` (the rules now use their numbers), and
+    `apt-get remove` left the packages' configuration behind (undo now purges).
+  - Not yet run on a booted VM, with systemd running the services and the timer, and a
+    real second SSH sign-in: that is section 8's matrix.
+
 ## 8. Testing
 
 Each phase runs on clean virtual machines of every supported distribution (Ubuntu 22.04
