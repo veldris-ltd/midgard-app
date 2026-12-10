@@ -55,10 +55,17 @@ fn a_credential_is_sealed_for_one_worker_and_its_name() {
     assert!(mg_admin(&["init", "--state-dir", &state], b"")
         .status
         .success());
+    // A service's keystores take a passphrase of their own (AMN-CRY-035); the tests
+    // use the shared test passphrase for both.
+    let identity_passphrase = attest::keystore::test_support::shared_test_passphrase_file()
+        .display()
+        .to_string();
     let issued = mg_admin(
         &[
             "mesh",
             "issue",
+            "--identity-passphrase-file",
+            &identity_passphrase,
             "--state-dir",
             &state,
             "--service",
