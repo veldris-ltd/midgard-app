@@ -110,8 +110,18 @@ fi
 # the state directory, with each checkpoint also written to the checkpoint mirror the
 # gateway checks at boot (core-checkpoints): this seeds the mirror on a first start or
 # an upgrade, and never moves one back. (AMN-CRY-039) [MG-SEC-05]
-mg-admin audit checkpoint --state-dir "$CORE" --audit-pin "$CORE/trust/audit.pub" \
-    --checkpoint-mirror /vol/core-checkpoints
+#
+# Only while the mirror holds no checkpoint yet. Compose runs init again whenever a
+# service that depends on it starts, and by then the gateway is serving: it keeps the
+# mirror current itself, and a second writer on its ledger would cut off the frame it
+# is appending. A gateway under --profile production does not boot until the mirror is
+# seeded, so a seeded mirror is the sign that one may be running.
+if [ -f /vol/core-checkpoints/midgard-governance.checkpoint ]; then
+    echo "init: the checkpoint mirror is seeded; the gateway keeps it current"
+else
+    mg-admin audit checkpoint --state-dir "$CORE" --audit-pin "$CORE/trust/audit.pub" \
+        --checkpoint-mirror /vol/core-checkpoints
+fi
 
 # The gateway runs under --profile production, which refuses a pin inside the state
 # directory: it reads its pin from core-anchors, a volume of its own that it mounts
