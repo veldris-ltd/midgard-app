@@ -91,6 +91,35 @@ finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
 - The edge refuses a repeated or malformed Content-Length, whitespace in a header name, a header line without a colon, a body that is not UTF-8, and a JSON body with a repeated key, all with 400, and every response says `X-Content-Type-Options: nosniff`. (AMN-CRY-025)
 - The plaintext hop from mimir-server to its engine on the shared loopback is recorded as an accepted residual with its reasoning. (AMN-CRY-032)
 
+- **The mesh protocol is version 3, specified for independent review.** The transcript
+  is injective (every list counted, canonical sets) and binds both signatures and their
+  algorithms before key confirmation; finished MACs have their own keys; version 2 is
+  refused. `docs/security/PQ_MTLS_SPEC.md` specifies the protocol; property tests and
+  golden vectors back it. Upgrade every mesh service together (AMN-CRY-008).
+- **No public pq-mtls function returns a traffic or resumption key**; sessions compare
+  by `channel_binding` (AMN-CRY-018).
+- **Shamir sharing left the crypto provider** for its own unreviewed `shamir` crate,
+  which nothing may depend on (AMN-CRY-019).
+- **Edge decisions without a route marking are recorded as role-only**, and a test
+  fails if a route serves objects without the fabric's per-object check (AMN-CRY-022).
+- **Client sync refuses a remote operation whose clock is more than 2^32 ahead**, or at
+  `u64::MAX`, changing nothing; `merge` and `merge_remote` now return an error
+  (AMN-CRY-033).
+- **Mesh sync holds every workload to its certified clearance**, whether or not its
+  certificate binds purposes (AMN-CRY-046).
+- **The gateway's demo logins and test hooks are not in release builds.** They need the
+  `dev-demo` and `test-hooks` features; `just gateway-http` enables the first, and CI
+  refuses either in the release graph (AMN-CRY-044).
+- **`docs/ops/PKI.md` no longer calls custody single-HSM**, and the hash-strength,
+  tag-signing and envelope-context decisions are in the residual risk register
+  (AMN-CRY-042).
+- **Golden test vectors for the PQ-mTLS wire encodings, key schedule and record layer**
+  (AMN-CRY-047).
+- **Every generated ML-KEM, ML-DSA and SLH-DSA key pair passes a pair-wise consistency
+  test** before it is returned; a failure enters an error state (AMN-FMV-005).
+- **Secret arrays handed to the FIPS crates by value are wrapped and their stack
+  scrubbed** (AMN-FMV-010).
+
 ## [0.1.0-rc.4] — release candidate
 
 The fourth release candidate. `v0.1.0-rc.3` was published as a pre-release on

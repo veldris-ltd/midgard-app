@@ -32,6 +32,12 @@ pub enum CryptoError {
     RngFailure,
     /// A byte buffer had an unexpected length.
     LengthMismatch { expected: usize, got: usize },
+    /// A newly generated key pair failed its pair-wise consistency test; the pair was
+    /// wiped and not returned. [AMN-FMV-005]
+    PairwiseConsistencyFailed,
+    /// The backend is in its error state (a pair-wise consistency test failed) and
+    /// refuses every operation. [AMN-FMV-005]
+    ModuleErrorState,
 }
 
 impl fmt::Display for CryptoError {
@@ -51,6 +57,15 @@ impl fmt::Display for CryptoError {
             CryptoError::RngFailure => write!(f, "randomness source failed"),
             CryptoError::LengthMismatch { expected, got } => {
                 write!(f, "length mismatch: expected {expected}, got {got}")
+            }
+            CryptoError::PairwiseConsistencyFailed => {
+                write!(
+                    f,
+                    "generated key pair failed its pair-wise consistency test"
+                )
+            }
+            CryptoError::ModuleErrorState => {
+                write!(f, "crypto backend is in its error state")
             }
         }
     }

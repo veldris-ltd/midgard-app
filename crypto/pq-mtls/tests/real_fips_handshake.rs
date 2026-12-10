@@ -56,8 +56,8 @@ fn real_handshake_negotiates_hybrid_and_agrees() {
 
     // Both sides derived the same traffic secret (real KEM agreement).
     assert_eq!(
-        client_session.traffic_secret(),
-        server_session.traffic_secret(),
+        client_session.channel_binding(),
+        server_session.channel_binding(),
         "client and server must agree on the traffic secret"
     );
 

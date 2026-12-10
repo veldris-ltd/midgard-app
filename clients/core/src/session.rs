@@ -939,7 +939,7 @@ impl<K: Keystore + TrustRoot, S: DataSource> Session<K, S> {
             .map(|b| SyncOp::decode(b))
             .collect::<Result<_, _>>()
             .map_err(CoreError::from)?;
-        self.core.merge_remote(&answer);
+        self.core.merge_remote(&answer)?;
         self.core.drain_pending();
         self.conflict = answer
             .iter()

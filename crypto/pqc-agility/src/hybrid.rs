@@ -60,7 +60,7 @@ pub fn combine_hybrid(
     h.update(pk_x);
     h.update(combiner_label(suite));
     let out = Zeroizing::new(<[u8; 32]>::from(h.finalize()));
-    SharedSecret::from_bytes(*out)
+    SharedSecret::from_zeroizing(&out)
 }
 
 /// Refuse an all-zero X25519 output. RFC 7748 §6.1: a peer that sends a low-order

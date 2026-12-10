@@ -31,6 +31,14 @@ pqc-agility feature "backend-fips"
 pqc-agility feature "default"
 pqc-agility v0.1.0-rc.1 (/work/crypto/pqc-agility)' 0
 
+run "the gateway's demo logins in the graph fail" 'pqc-agility feature "backend-fips"
+http-gateway feature "dev-demo"
+http-gateway v0.1.0-rc.1 (/work/services/http-gateway)' 1
+
+run "the gateway's test hooks in the graph fail" 'pqc-agility feature "backend-fips"
+http-gateway feature "test-hooks"
+http-gateway v0.1.0-rc.1 (/work/services/http-gateway)' 1
+
 run "the test backend anywhere in the graph fails" 'pqc-agility feature "backend-fips"
 pqc-agility feature "test-backend"
 pqc-agility v0.1.0-rc.1 (/work/crypto/pqc-agility)' 1

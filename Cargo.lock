@@ -810,6 +810,7 @@ dependencies = [
  "fabric",
  "gateway",
  "governance",
+ "http-gateway",
  "iam",
  "kms",
  "ontology-import",
@@ -1411,6 +1412,14 @@ checksum = "77fd7028345d415a4034cf8777cd4f8ab1851274233b45f84e3d955502d93874"
 dependencies = [
  "digest",
  "keccak",
+]
+
+[[package]]
+name = "shamir"
+version = "0.1.0-rc.4"
+dependencies = [
+ "pqc-agility",
+ "zeroize",
 ]
 
 [[package]]

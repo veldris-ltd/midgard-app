@@ -168,13 +168,33 @@ fn enc_identity(o: &mut Vec<u8>, id: &WorkloadIdentity) {
     o.push(id.sig_alg.as_u8());
     enc_vk(o, &id.verifying_key);
 }
+/// Decode a counted set of strings, refusing a non-canonical encoding: the members
+/// must arrive in strictly increasing order, as [`BTreeSet`] iteration writes them, so
+/// a duplicate or reordered list is refused and every set has exactly one encoding.
+/// [AMN-CRY-008]
+fn dec_string_set<T: Ord>(
+    r: &mut Reader,
+    wrap: impl Fn(String) -> T,
+) -> Result<BTreeSet<T>, TransportError> {
+    let n = r.count(4)?;
+    let mut out = BTreeSet::new();
+    let mut prev: Option<String> = None;
+    for _ in 0..n {
+        let s = r.string()?;
+        if prev.as_ref().is_some_and(|p| *p >= s) {
+            return Err(TransportError::Malformed(
+                "set members not in canonical order".into(),
+            ));
+        }
+        prev = Some(s.clone());
+        out.insert(wrap(s));
+    }
+    Ok(out)
+}
+
 fn dec_identity(r: &mut Reader) -> Result<WorkloadIdentity, TransportError> {
     let id = ServiceId(r.string()?);
-    let n = r.count(4)?;
-    let mut roles = BTreeSet::new();
-    for _ in 0..n {
-        roles.insert(Role(r.string()?));
-    }
+    let roles = dec_string_set(r, Role)?;
     let sig_alg = dec_sig_id(r)?;
     let verifying_key = dec_vk(r)?;
     Ok(WorkloadIdentity {
@@ -225,12 +245,7 @@ fn enc_purposes(o: &mut Vec<u8>, purposes: &BTreeSet<Purpose>) {
     }
 }
 fn dec_purposes(r: &mut Reader) -> Result<BTreeSet<Purpose>, TransportError> {
-    let n = r.count(4)?;
-    let mut purposes = BTreeSet::new();
-    for _ in 0..n {
-        purposes.insert(Purpose(r.string()?));
-    }
-    Ok(purposes)
+    dec_string_set(r, Purpose)
 }
 
 /// A certificate of either version: the version 2 encoding, then the purposes if it
@@ -384,11 +399,7 @@ fn enc_posture(o: &mut Vec<u8>, p: &Posture) {
 }
 fn dec_posture(r: &mut Reader) -> Result<Posture, TransportError> {
     let level = ClassificationLevel(r.u8()?);
-    let n = r.count(4)?;
-    let mut compartments = BTreeSet::new();
-    for _ in 0..n {
-        compartments.insert(Compartment(r.string()?));
-    }
+    let compartments = dec_string_set(r, Compartment)?;
     Ok(Posture {
         level,
         compartments,
@@ -410,55 +421,95 @@ const CKE_NO_CERT: u8 = 0;
 const CKE_CERT2: u8 = 1;
 const CKE_CERT3: u8 = 2;
 
-/// Encode a handshake message to its canonical byte body (no length prefix).
-pub fn encode_message(m: &HandshakeMessage) -> Vec<u8> {
-    let mut o = Vec::new();
-    match m {
-        HandshakeMessage::ClientHello(m) => {
-            o.push(TAG_CLIENT_HELLO);
-            o.push(m.version);
-            o.extend_from_slice(&m.nonce_c);
-            enc_caps(&mut o, &m.capabilities);
-            put_str(&mut o, &m.purpose.0);
-            enc_posture(&mut o, &m.posture);
-        }
-        HandshakeMessage::ServerHello(m) => {
-            o.push(if m.cert.terms.purposes.is_some() {
-                TAG_SERVER_HELLO_CERT3
+/// The `ClientHello` encoding: tag, version, nonce, capabilities, purpose, posture.
+/// Folded into the transcript whole. [AMN-CRY-008]
+pub(crate) fn encode_client_hello(m: &ClientHello) -> Vec<u8> {
+    let mut o = vec![TAG_CLIENT_HELLO, m.version];
+    o.extend_from_slice(&m.nonce_c);
+    enc_caps(&mut o, &m.capabilities);
+    put_str(&mut o, &m.purpose.0);
+    enc_posture(&mut o, &m.posture);
+    o
+}
+
+/// The part of a `ServerHello` its signature covers, as the transcript folds it: the
+/// message's encoding up to the signature, the signature algorithm included.
+/// [AMN-CRY-008]
+pub(crate) fn encode_server_hello_signed(
+    nonce_s: &[u8; 32],
+    suite: KemSuiteId,
+    kem_pk: &KemPublicKey,
+    cert: &IdentityCert,
+    sig_alg: SigId,
+) -> Vec<u8> {
+    let mut o = vec![if cert.terms.purposes.is_some() {
+        TAG_SERVER_HELLO_CERT3
+    } else {
+        TAG_SERVER_HELLO
+    }];
+    o.extend_from_slice(nonce_s);
+    o.push(suite.as_u8());
+    enc_kem_pk(&mut o, kem_pk);
+    enc_cert_any(&mut o, cert);
+    o.push(sig_alg.as_u8());
+    o
+}
+
+/// The part of a `ClientKeyExchange` its signature covers: the message's encoding up
+/// to the signature, the signature algorithm included. [AMN-CRY-008]
+pub(crate) fn encode_cke_signed(
+    ct: &Ciphertext,
+    cert: Option<&IdentityCert>,
+    sig_alg: SigId,
+) -> Vec<u8> {
+    let mut o = vec![TAG_CKE];
+    enc_ct(&mut o, ct);
+    match cert {
+        Some(c) => {
+            o.push(if c.terms.purposes.is_some() {
+                CKE_CERT3
             } else {
-                TAG_SERVER_HELLO
+                CKE_CERT2
             });
-            o.extend_from_slice(&m.nonce_s);
-            o.push(m.suite.as_u8());
-            enc_kem_pk(&mut o, &m.kem_pk);
-            enc_cert_any(&mut o, &m.cert);
-            o.push(m.sig_alg.as_u8());
+            enc_cert_any(&mut o, c);
+        }
+        None => o.push(CKE_NO_CERT),
+    }
+    o.push(sig_alg.as_u8());
+    o
+}
+
+/// A signature as it travels: its algorithm byte, then the length-prefixed bytes.
+pub(crate) fn encode_signature(sig: &Signature) -> Vec<u8> {
+    let mut o = Vec::new();
+    enc_sig(&mut o, sig);
+    o
+}
+
+/// Encode a handshake message to its canonical byte body (no length prefix). Each
+/// message is the concatenation of the parts the transcript folds, so what is signed
+/// and confirmed is exactly what travels. [AMN-CRY-008]
+pub fn encode_message(m: &HandshakeMessage) -> Vec<u8> {
+    match m {
+        HandshakeMessage::ClientHello(m) => encode_client_hello(m),
+        HandshakeMessage::ServerHello(m) => {
+            let mut o =
+                encode_server_hello_signed(&m.nonce_s, m.suite, &m.kem_pk, &m.cert, m.sig_alg);
             enc_sig(&mut o, &m.sig_r);
+            o
         }
         HandshakeMessage::ClientKeyExchange(m) => {
-            o.push(TAG_CKE);
-            enc_ct(&mut o, &m.ct);
-            match &m.cert {
-                Some(c) => {
-                    o.push(if c.terms.purposes.is_some() {
-                        CKE_CERT3
-                    } else {
-                        CKE_CERT2
-                    });
-                    enc_cert_any(&mut o, c);
-                }
-                None => o.push(CKE_NO_CERT),
-            }
-            o.push(m.sig_alg.as_u8());
+            let mut o = encode_cke_signed(&m.ct, m.cert.as_ref(), m.sig_alg);
             enc_sig(&mut o, &m.sig_i);
             o.extend_from_slice(&m.finished_i);
+            o
         }
         HandshakeMessage::Finished(m) => {
-            o.push(TAG_FINISHED);
+            let mut o = vec![TAG_FINISHED];
             o.extend_from_slice(&m.finished_r);
+            o
         }
     }
-    o
 }
 
 /// Decode a handshake message from a frame body. Fails closed on any defect.

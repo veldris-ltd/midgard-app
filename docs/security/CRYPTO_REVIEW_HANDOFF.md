@@ -5,6 +5,14 @@ primitive and construction the platform relies on, where it is implemented, whic
 test files hold its known-answer vectors, and the questions left open for the
 reviewer. Raised by ANUBIS WP-53 (VLD-ANB-MIDGARD-0024, VLD-ANB-MIDGARD-0059).
 
+**The PQ-mTLS protocol** (handshake, record layer, resumption, certificates and
+revocation) is specified in [`PQ_MTLS_SPEC.md`](PQ_MTLS_SPEC.md): messages, encodings,
+transcript, key schedule, state machines, version negotiation and the security goals a
+symbolic model (Tamarin or ProVerif) should prove. It is the one bespoke protocol in the
+platform and the review's main subject (AMN-CRY-008). The review and its signed report
+are outside the repository; Veldris commissions them, and each finding is closed or
+accepted in `docs/compliance/RESIDUAL_RISK_REGISTER.md`.
+
 Nothing here is hand-written cryptography. Since MG-SEC-10 the hash, MAC and KDF
 functions are thin wrappers over the vendored RustCrypto crates, and the
 post-quantum algorithms come from the vendored `fips203`, `fips204` and `fips205`
@@ -25,6 +33,7 @@ round-trip test cannot, because both ends would share any bug.
 | ML-KEM-768/1024, ML-DSA (FIPS 203, 204) | `fips203`, `fips204` behind `crypto/pqc-agility/src/backend/fips.rs` | `crypto/pqc-agility/tests/nist_acvp.rs`: the NIST ACVP vectors vendored with the crates |
 | SLH-DSA (FIPS 205) | `fips205` behind `crypto/pqc-agility/src/backend/fips.rs` | `crypto/pqc-agility/tests/fips_backend.rs` round trips and tamper tests only |
 | AES-256-GCM | `aes-gcm` behind `crypto/pqc-agility/src/aead.rs` | `crypto/pqc-agility/tests/aead_kat.rs`: McGrew and Viega test cases 13 and 14 |
+| PQ-mTLS version 3 (handshake, transcript, key schedule, record layer) | `crypto/pq-mtls`, specified in `PQ_MTLS_SPEC.md` | Golden vectors `crypto/pq-mtls/tests/vectors/` (wire, schedule, records; the schedule and records recomputed independently from the specification); transcript injectivity property tests in `crypto/pq-mtls/src/transcript.rs`; downgrade and algorithm-binding tests in `crypto/pq-mtls/tests/protocol_v3.rs` |
 | Argon2id (RFC 9106) password storage | `services/iam/src/password.rs` over `argon2` | `services/iam/tests/password_storage.rs::the_vendored_argon2id_matches_rfc_9106` and the cost-bound tests in the same file |
 
 ## The hybrid combiner
@@ -41,7 +50,9 @@ for ML-KEM-1024 + X25519. An all-zero X25519 result (a low-order or identity poi
 RFC 7748 section 6.1) is refused on both sides before the combiner runs
 (`reject_noncontributory_x25519`). The hybrid artefacts append the 32-byte X25519
 half to the ML-KEM public key, secret key and ciphertext. Delivered by MG-SEC-09;
-the pq-mtls handshake is protocol version 2 because of it.
+the pq-mtls handshake became protocol version 2 because of it, and is version 3 since
+AMN-CRY-008 (injective transcript, signatures and algorithms bound before key
+confirmation).
 
 The construction differs from the one the ANUBIS book proposed for WP-53
 (HKDF-SHA256 with the ciphertexts hashed into `info`): the repository adopted
@@ -70,6 +81,10 @@ then available.
    ANUBIS WP-52; review the schedule as WP-52 delivers it.
 6. **SLH-DSA vectors.** SLH-DSA has round-trip and tamper tests but no ACVP vectors
    in the repository; should they be added alongside the ML-KEM and ML-DSA sets?
-7. **FIPS 140-3.** None of this replaces module certification, which remains an
+7. **PQ-mTLS version 3.** Does the specification's informal injectivity argument
+   (section 5) and key schedule (section 6) hold? Is the absence of identity hiding
+   (section 14, item 1) acceptable for the deployment, or should version 4 add a client
+   key share and encrypt certificates and posture?
+8. **FIPS 140-3.** None of this replaces module certification, which remains an
    external laboratory activity and a GA blocker
    (`docs/compliance/RESIDUAL_RISK_REGISTER.md`, "FIPS KAT certification before GA").

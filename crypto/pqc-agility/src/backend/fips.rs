@@ -24,6 +24,21 @@
 //! bytes, the X25519 DH output — sits in a [`Zeroizing`] wrapper, and a hybrid secret
 //! key is allocated at its final size before it is filled, so it is never reallocated
 //! (which would leave a copy in freed memory and defeat the `mlock`).
+//!
+//! The vendored FIPS crates take secret keys as arrays **by value**. Every such array
+//! is held in a [`Zeroizing`] wrapper on our side, and the frames the by-value copies
+//! passed through are overwritten by [`scrub_stack`] once the call returns, so no copy
+//! outlives the operation on the stack. [AMN-FMV-010]
+//!
+//! ## Pair-wise consistency test [AMN-FMV-005]
+//! Every key pair [`FipsKem::keypair`] or [`FipsSig::keypair`] generates is checked
+//! before it is returned, as FIPS 140-3 IG 10.3.A prescribes for the key type: an
+//! ML-KEM (or hybrid) pair encapsulates to the new public key, decapsulates with the
+//! new private key and compares the two shared secrets in constant time; an ML-DSA or
+//! SLH-DSA pair signs a fixed message and verifies it. A failure wipes the pair,
+//! returns [`CryptoError::PairwiseConsistencyFailed`] and puts this backend in its
+//! error state, after which every FIPS key generation, encapsulation, decapsulation
+//! and signing operation returns [`CryptoError::ModuleErrorState`].
 
 use fips203::{ml_kem_1024, ml_kem_768};
 use rand_core::{CryptoRng, RngCore};
@@ -39,6 +54,7 @@ use fips205::traits::{KeyGen as _, SerDes as _, Signer as _, Verifier as _};
 
 use crate::algorithm::{KemId, KemSuiteId, SigId};
 use crate::error::CryptoError;
+use crate::hash::ct_eq;
 use crate::hybrid::{combine_hybrid, reject_noncontributory_x25519};
 use crate::kem::{Ciphertext, Kem, KemPublicKey, KemSecretKey, KemSizes, SharedSecret};
 use crate::registry::CryptoProvider;
@@ -48,6 +64,80 @@ use crate::sign::{Signature, SignatureScheme, SigningKey, VerifyingKey};
 
 /// Length of the X25519 public key / secret scalar / DH output.
 const X25519_LEN: usize = 32;
+
+// ---------------------------------------------------------------------------
+// Error state [AMN-FMV-005]. Entered when a pair-wise consistency test fails and
+// never left for the life of the process. The full module state machine (power-on
+// self-tests, on-demand self-test) is AMN-FMV-004's; it adopts this flag.
+// ---------------------------------------------------------------------------
+
+#[cfg(not(test))]
+static ERROR_STATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+// Under `cargo test` the flag is per thread, so the fault-injection test does not
+// stop the unit tests running beside it on other threads.
+#[cfg(test)]
+thread_local! {
+    static ERROR_STATE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// Whether this backend is in its error state: a generated key pair failed its
+/// pair-wise consistency test, and every operation now refuses. [AMN-FMV-005]
+pub fn in_error_state() -> bool {
+    #[cfg(not(test))]
+    {
+        ERROR_STATE.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    #[cfg(test)]
+    {
+        ERROR_STATE.with(|s| s.get())
+    }
+}
+
+fn enter_error_state() {
+    #[cfg(not(test))]
+    ERROR_STATE.store(true, std::sync::atomic::Ordering::SeqCst);
+    #[cfg(test)]
+    ERROR_STATE.with(|s| s.set(true));
+}
+
+/// Fail closed once the error state is entered.
+fn operational() -> Result<(), CryptoError> {
+    if in_error_state() {
+        Err(CryptoError::ModuleErrorState)
+    } else {
+        Ok(())
+    }
+}
+
+/// Overwrite the stack below the caller with zeros. The vendored FIPS crates take
+/// secret keys as arrays by value; the copies those calls make live in frames that
+/// are gone when the call returns, beyond any wrapper's reach. Called right after
+/// such a call, this frame lies over theirs and wipes what they left. [AMN-FMV-010]
+#[inline(never)]
+fn scrub_stack() {
+    use zeroize::Zeroize as _;
+    let mut buf = [0u8; 32 * 1024];
+    buf.zeroize();
+    core::hint::black_box(&buf);
+}
+
+// Fault injection for the pair-wise consistency test: compiled only under `cargo
+// test`, never into any other build. [AMN-FMV-005]
+#[cfg(test)]
+thread_local! {
+    static CORRUPT_NEXT_PRIVATE_KEY: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// Under `cargo test`, flip one bit of a freshly generated private key when the test
+/// asked for it. A no-op in every other build.
+#[cfg_attr(not(test), inline(always))]
+fn inject_key_fault(_sk: &mut [u8]) {
+    #[cfg(test)]
+    if CORRUPT_NEXT_PRIVATE_KEY.with(|c| c.replace(false)) {
+        _sk[0] ^= 0x01;
+    }
+}
 
 // ---------------------------------------------------------------------------
 // RNG bridge: adapt the crate's object-safe `Rng` to `rand_core` (0.6), which is
@@ -122,13 +212,18 @@ macro_rules! mlkem_ops {
             let ct_arr: [u8; fips203::$module::CT_LEN] = ct_bytes
                 .try_into()
                 .map_err(|_| CryptoError::InvalidCiphertext)?;
+            // The vendored API takes the key by value: the copy it makes is wiped by
+            // `scrub_stack` below, and `DecapsKey` zeroizes itself on drop. [AMN-FMV-010]
             let dk = fips203::$module::DecapsKey::try_from_bytes(*dk_arr)
-                .map_err(|_| CryptoError::InvalidKey)?;
+                .map_err(|_| CryptoError::InvalidKey);
+            scrub_stack();
+            let dk = dk?;
             let ct = fips203::$module::CipherText::try_from_bytes(ct_arr)
                 .map_err(|_| CryptoError::InvalidCiphertext)?;
-            let ssk = dk
-                .try_decaps(&ct)
-                .map_err(|_| CryptoError::DecapsulationFailed)?;
+            let ssk = dk.try_decaps(&ct);
+            drop(dk);
+            scrub_stack();
+            let ssk = ssk.map_err(|_| CryptoError::DecapsulationFailed)?;
             Ok(Zeroizing::new(ssk.into_bytes()))
         }
     };
@@ -237,6 +332,7 @@ impl Kem for FipsKem {
     }
 
     fn keypair(&self, rng: &mut dyn Rng) -> Result<(KemPublicKey, KemSecretKey), CryptoError> {
+        operational()?;
         let mut a = RngAdapter { inner: rng };
         // Allocated at its final size: the X25519 half is written in place, never
         // appended, so no reallocation leaves key bytes in freed memory. [MG-SEC-08]
@@ -251,13 +347,52 @@ impl Kem for FipsKem {
             sk[pq_dk_len..].copy_from_slice(Zeroizing::new(x_sk.to_bytes()).as_slice());
         }
         debug_assert_eq!(sk.len(), self.sizes.secret_key);
-        Ok((
-            KemPublicKey::new(self.suite, pk),
-            KemSecretKey::new(self.suite, SecretBytes::new(sk)),
-        ))
+        inject_key_fault(&mut sk);
+        let pk = KemPublicKey::new(self.suite, pk);
+        let sk = KemSecretKey::new(self.suite, SecretBytes::new(sk));
+        // Pair-wise consistency test before the pair leaves: on failure both are
+        // dropped here (the secret key zeroizes) and the error state is entered.
+        // [AMN-FMV-005]
+        if !self.pairwise_consistent(&pk, &sk) {
+            drop(sk);
+            enter_error_state();
+            return Err(CryptoError::PairwiseConsistencyFailed);
+        }
+        Ok((pk, sk))
     }
 
     fn encapsulate(
+        &self,
+        pk: &KemPublicKey,
+        rng: &mut dyn Rng,
+    ) -> Result<(Ciphertext, SharedSecret), CryptoError> {
+        operational()?;
+        self.encaps(pk, rng)
+    }
+
+    fn decapsulate(&self, sk: &KemSecretKey, ct: &Ciphertext) -> Result<SharedSecret, CryptoError> {
+        operational()?;
+        self.decaps(sk, ct)
+    }
+}
+
+impl FipsKem {
+    /// The ML-KEM pair-wise consistency test: encapsulate to `pk` with fresh OS
+    /// randomness (the caller's generator is not drawn from, so seeded key generation
+    /// stays reproducible), decapsulate with `sk`, and compare the shared secrets in
+    /// constant time. [AMN-FMV-005]
+    fn pairwise_consistent(&self, pk: &KemPublicKey, sk: &KemSecretKey) -> bool {
+        let mut os = crate::rng::OsRng;
+        let Ok((ct, sent)) = self.encaps(pk, &mut os) else {
+            return false;
+        };
+        let Ok(received) = self.decaps(sk, &ct) else {
+            return false;
+        };
+        ct_eq(sent.expose(), received.expose())
+    }
+
+    fn encaps(
         &self,
         pk: &KemPublicKey,
         rng: &mut dyn Rng,
@@ -297,12 +432,12 @@ impl Kem for FipsKem {
         } else {
             Ok((
                 Ciphertext::new(self.suite, ct),
-                SharedSecret::from_bytes(*ss_pq),
+                SharedSecret::from_zeroizing(&ss_pq),
             ))
         }
     }
 
-    fn decapsulate(&self, sk: &KemSecretKey, ct: &Ciphertext) -> Result<SharedSecret, CryptoError> {
+    fn decaps(&self, sk: &KemSecretKey, ct: &Ciphertext) -> Result<SharedSecret, CryptoError> {
         if sk.suite() != self.suite {
             return Err(CryptoError::AlgorithmMismatch {
                 expected: self.suite.as_str(),
@@ -330,7 +465,13 @@ impl Kem for FipsKem {
         let ss_pq = mlkem_decaps(self.suite.pq_component(), pq_dk, pq_ct)?;
 
         if self.suite.is_hybrid() {
-            let x_sk = XStaticSecret::from(*Zeroizing::new(to_x25519_arr(x_sk_bytes)?));
+            // `StaticSecret` takes its scalar by value and zeroizes itself on drop; the
+            // array we hand it is a wrapper's, and the call's copy is scrubbed below.
+            // [AMN-FMV-010]
+            let x_raw = Zeroizing::new(to_x25519_arr(x_sk_bytes)?);
+            let x_sk = XStaticSecret::from(*x_raw);
+            drop(x_raw);
+            scrub_stack();
             // X-Wing binds the recipient's own X25519 public key, recomputed here.
             let pk_x = XPublicKey::from(&x_sk);
             let ct_x = to_x25519_arr(x_eph_bytes)?;
@@ -344,7 +485,7 @@ impl Kem for FipsKem {
                 pk_x.as_bytes(),
             ))
         } else {
-            Ok(SharedSecret::from_bytes(*ss_pq))
+            Ok(SharedSecret::from_zeroizing(&ss_pq))
         }
     }
 }
@@ -367,12 +508,16 @@ macro_rules! mldsa_ops {
         fn $sign(sk_bytes: &[u8], msg: &[u8], a: &mut RngAdapter) -> Result<Vec<u8>, CryptoError> {
             let sk_arr: Zeroizing<[u8; fips204::$module::SK_LEN]> =
                 Zeroizing::new(sk_bytes.try_into().map_err(|_| CryptoError::InvalidKey)?);
+            // By value, as the vendored API requires: wiped by `scrub_stack`, and
+            // `PrivateKey` zeroizes itself on drop. [AMN-FMV-010]
             let sk = fips204::$module::PrivateKey::try_from_bytes(*sk_arr)
-                .map_err(|_| CryptoError::InvalidKey)?;
-            let sig = sk
-                .try_sign_with_rng(a, msg, &[])
-                .map_err(|_| CryptoError::RngFailure)?;
-            Ok(sig.to_vec())
+                .map_err(|_| CryptoError::InvalidKey);
+            scrub_stack();
+            let sk = sk?;
+            let sig = sk.try_sign_with_rng(a, msg, &[]);
+            drop(sk);
+            scrub_stack();
+            Ok(sig.map_err(|_| CryptoError::RngFailure)?.to_vec())
         }
 
         fn $verify(vk_bytes: &[u8], msg: &[u8], sig_bytes: &[u8]) -> Result<(), CryptoError> {
@@ -413,10 +558,10 @@ fn slh128s_sign(sk_bytes: &[u8], msg: &[u8], a: &mut RngAdapter) -> Result<Vec<u
     // fips205's SerDes takes the byte array by reference (unlike fips203/204).
     let sk = PrivateKey::try_from_bytes(&sk_arr).map_err(|_| CryptoError::InvalidKey)?;
     // hedged = true: mix fresh randomness into signing (the recommended mode).
-    let sig = sk
-        .try_sign_with_rng(a, msg, &[], true)
-        .map_err(|_| CryptoError::RngFailure)?;
-    Ok(sig.to_vec())
+    let sig = sk.try_sign_with_rng(a, msg, &[], true);
+    drop(sk);
+    scrub_stack();
+    Ok(sig.map_err(|_| CryptoError::RngFailure)?.to_vec())
 }
 
 fn slh128s_verify(vk_bytes: &[u8], msg: &[u8], sig_bytes: &[u8]) -> Result<(), CryptoError> {
@@ -451,20 +596,48 @@ impl SignatureScheme for FipsSig {
     }
 
     fn keypair(&self, rng: &mut dyn Rng) -> Result<(VerifyingKey, SigningKey), CryptoError> {
+        operational()?;
         let mut a = RngAdapter { inner: rng };
-        let (vk, sk) = match self.alg {
+        let (vk, mut sk) = match self.alg {
             SigId::MlDsa44 => mldsa44_keypair(&mut a)?,
             SigId::MlDsa65 => mldsa65_keypair(&mut a)?,
             SigId::MlDsa87 => mldsa87_keypair(&mut a)?,
             SigId::SlhDsaSha2_128s => slh128s_keypair(&mut a)?,
         };
-        Ok((
-            VerifyingKey::new(self.alg, vk),
-            SigningKey::new(self.alg, SecretBytes::new(sk)),
-        ))
+        inject_key_fault(&mut sk);
+        let vk = VerifyingKey::new(self.alg, vk);
+        let sk = SigningKey::new(self.alg, SecretBytes::new(sk));
+        // Pair-wise consistency test: sign a fixed message with the new private key
+        // and verify it under the new public key. On failure the pair is dropped (the
+        // signing key zeroizes) and the error state is entered. [AMN-FMV-005]
+        let consistent = self
+            .sign_unchecked(&sk, PCT_MESSAGE)
+            .and_then(|sig| self.verify_unchecked(&vk, PCT_MESSAGE, &sig))
+            .is_ok();
+        if !consistent {
+            drop(sk);
+            enter_error_state();
+            return Err(CryptoError::PairwiseConsistencyFailed);
+        }
+        Ok((vk, sk))
     }
 
     fn sign(&self, sk: &SigningKey, msg: &[u8]) -> Result<Signature, CryptoError> {
+        operational()?;
+        self.sign_unchecked(sk, msg)
+    }
+
+    fn verify(&self, vk: &VerifyingKey, msg: &[u8], sig: &Signature) -> Result<(), CryptoError> {
+        operational()?;
+        self.verify_unchecked(vk, msg, sig)
+    }
+}
+
+/// The message a new signing key signs in its pair-wise consistency test.
+const PCT_MESSAGE: &[u8] = b"midgard-pqc-agility-pairwise-consistency-test";
+
+impl FipsSig {
+    fn sign_unchecked(&self, sk: &SigningKey, msg: &[u8]) -> Result<Signature, CryptoError> {
         if sk.alg() != self.alg {
             return Err(CryptoError::AlgorithmMismatch {
                 expected: self.alg.as_str(),
@@ -484,7 +657,12 @@ impl SignatureScheme for FipsSig {
         Ok(Signature::new(self.alg, bytes))
     }
 
-    fn verify(&self, vk: &VerifyingKey, msg: &[u8], sig: &Signature) -> Result<(), CryptoError> {
+    fn verify_unchecked(
+        &self,
+        vk: &VerifyingKey,
+        msg: &[u8],
+        sig: &Signature,
+    ) -> Result<(), CryptoError> {
         if vk.alg() != self.alg {
             return Err(CryptoError::AlgorithmMismatch {
                 expected: self.alg.as_str(),
@@ -526,4 +704,104 @@ pub fn provider() -> CryptoProvider {
         p.register_sig(Box::new(FipsSig::new(alg)));
     }
     p
+}
+
+#[cfg(test)]
+mod tests {
+    //! The pair-wise consistency test, proved by fault injection: the seam that
+    //! corrupts a freshly generated private key exists only in this build.
+    //! [AMN-FMV-005] [STD:FIPS-140-3-IG-10.3.A]
+    use super::*;
+    use crate::rng::SeedRng;
+
+    /// Run `f` on a fresh thread, so the per-thread error state starts clear.
+    fn isolated<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+        std::thread::scope(|s| s.spawn(f).join().unwrap())
+    }
+
+    fn corrupt_next_key() {
+        CORRUPT_NEXT_PRIVATE_KEY.with(|c| c.set(true));
+    }
+
+    #[test]
+    fn generated_pairs_pass_their_consistency_test() {
+        isolated(|| {
+            for suite in [
+                KemSuiteId::MlKem768,
+                KemSuiteId::MlKem1024,
+                KemSuiteId::HybridX25519MlKem768,
+                KemSuiteId::HybridX25519MlKem1024,
+            ] {
+                FipsKem::new(suite).keypair(&mut SeedRng::new(1)).unwrap();
+            }
+            for alg in [
+                SigId::MlDsa44,
+                SigId::MlDsa65,
+                SigId::MlDsa87,
+                SigId::SlhDsaSha2_128s,
+            ] {
+                FipsSig::new(alg).keypair(&mut SeedRng::new(2)).unwrap();
+            }
+            assert!(!in_error_state());
+        });
+    }
+
+    #[test]
+    fn a_corrupted_kem_key_is_refused_and_enters_the_error_state() {
+        for suite in [KemSuiteId::MlKem768, KemSuiteId::HybridX25519MlKem1024] {
+            isolated(|| {
+                let kem = FipsKem::new(suite);
+                corrupt_next_key();
+                let out = kem.keypair(&mut SeedRng::new(3));
+                assert!(
+                    matches!(out, Err(CryptoError::PairwiseConsistencyFailed)),
+                    "{suite:?}: no key pair is returned"
+                );
+                assert!(in_error_state());
+                // Every service now refuses, a fresh key generation included.
+                assert!(matches!(
+                    kem.keypair(&mut SeedRng::new(4)),
+                    Err(CryptoError::ModuleErrorState)
+                ));
+                assert!(matches!(
+                    FipsSig::new(SigId::MlDsa65).keypair(&mut SeedRng::new(4)),
+                    Err(CryptoError::ModuleErrorState)
+                ));
+            });
+        }
+    }
+
+    #[test]
+    fn a_corrupted_signing_key_is_refused_and_enters_the_error_state() {
+        for alg in [SigId::MlDsa44, SigId::MlDsa87, SigId::SlhDsaSha2_128s] {
+            isolated(|| {
+                // A good pair from before the fault, to show signing stops too.
+                let sig = FipsSig::new(alg);
+                let (vk, sk) = sig.keypair(&mut SeedRng::new(5)).unwrap();
+                corrupt_next_key();
+                assert!(
+                    matches!(
+                        sig.keypair(&mut SeedRng::new(6)),
+                        Err(CryptoError::PairwiseConsistencyFailed)
+                    ),
+                    "{alg:?}: no key pair is returned"
+                );
+                assert!(in_error_state());
+                assert!(matches!(
+                    sig.sign(&sk, b"m"),
+                    Err(CryptoError::ModuleErrorState)
+                ));
+                let forged = Signature::new(alg, vec![0; 16]);
+                assert!(matches!(
+                    sig.verify(&vk, b"m", &forged),
+                    Err(CryptoError::ModuleErrorState)
+                ));
+                let pk = KemPublicKey::new(KemSuiteId::MlKem768, vec![0; ml_kem_768::EK_LEN]);
+                assert!(matches!(
+                    FipsKem::new(KemSuiteId::MlKem768).encapsulate(&pk, &mut SeedRng::new(7)),
+                    Err(CryptoError::ModuleErrorState)
+                ));
+            });
+        }
+    }
 }

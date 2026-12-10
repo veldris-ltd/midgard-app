@@ -33,7 +33,7 @@ docker run --rm -v "$PWD":/work -w /work midgard-acceptance:1.82.0 \
 ### 3. Start the gateway edge
 
 ```bash
-just gateway-http                 # equivalent to: cargo run -p http-gateway -- --dev 127.0.0.1:7710
+just gateway-http                 # equivalent to: cargo run -p http-gateway --features dev-demo -- --dev 127.0.0.1:7710
 ```
 
 Development mode needs the explicit `--dev` flag. Started with no arguments, or with only an address, the gateway refuses to start: it serves a state directory (`--state-dir`, see [Run a real enclosure](#run-a-real-enclosure-no-demo-data)) or nothing. `--dev` listens on a loopback address only and refuses any other, such as `0.0.0.0`, with no override. [MG-SEC-06]

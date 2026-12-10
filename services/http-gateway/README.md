@@ -62,8 +62,8 @@ There are two startup modes:
 ## Run
 
 ```bash
-cargo run -p http-gateway -- --dev                # development mode on 127.0.0.1:7710
-cargo run -p http-gateway -- --dev 127.0.0.1:8080 # development mode, another loopback port
+cargo run -p http-gateway --features dev-demo -- --dev                # development mode on 127.0.0.1:7710
+cargo run -p http-gateway --features dev-demo -- --dev 127.0.0.1:8080 # another loopback port
 
 # a real enclosure (see the repository README, "Run a real enclosure")
 cargo run -p http-gateway -- --state-dir ./enclosure \

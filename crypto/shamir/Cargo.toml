@@ -1,0 +1,18 @@
+[package]
+name = "shamir"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "UNREVIEWED Shamir secret sharing over GF(2^8), kept out of the crypto provider until quorum custody needs it and it is reviewed. [RT-35] [AMN-CRY-019]"
+
+[dependencies]
+pqc-agility = { path = "../pqc-agility" }
+zeroize = { version = "1.8", default-features = false, features = ["alloc"] }
+
+# The unit tests draw from the seeded test RNG.
+[dev-dependencies]
+pqc-agility = { path = "../pqc-agility", features = ["test-backend"] }
+
+[lib]
+path = "src/lib.rs"

@@ -17,10 +17,15 @@
 //! implementation of a textbook construction, tested here but not yet
 //! independently reviewed. It must be reviewed with the rest of the crypto core
 //! before keys protected by it are relied on in production.
+//!
+//! **Not part of the crypto provider.** It lived in `pqc_agility::shamir` until
+//! AMN-CRY-019; it is its own crate now, so the provider's boundary holds only
+//! primitives and no release build links quorum sharing until a feature that needs it
+//! is built, reviewed and adds the dependency on purpose. No crate depends on it
+//! today, and `tools/ci/no-test-backend.sh` fails CI if one starts to.
 
+use pqc_agility::Rng;
 use zeroize::{Zeroize, Zeroizing};
-
-use crate::rng::Rng;
 
 /// One share: its evaluation point and the polynomial values at that point, one
 /// byte per byte of the secret.
@@ -181,7 +186,7 @@ fn gf_inv(a: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rng::SeedRng;
+    use pqc_agility::SeedRng;
 
     #[test]
     fn field_arithmetic_matches_the_aes_field() {

@@ -614,7 +614,7 @@ impl DataSource for Wrapped {
             back.retain(|b| SyncOp::decode(b).unwrap().field != action::AUDIT);
         }
         let mut evil = Replica::new("evil");
-        evil.observe(1 << 40);
+        evil.observe(1 << 20); // far ahead, but inside the clock bound (AMN-CRY-033) [FR-C-4]
         match self.mode.get() {
             Mode::Inject => {
                 let made_up = "action:dev-1-0000000000000000-999";

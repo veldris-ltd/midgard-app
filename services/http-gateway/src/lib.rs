@@ -12,6 +12,13 @@
 //! static platform read models in `data.rs` remain fixed data. CORS is locked to an
 //! origin allowlist. `[DD-6] [NFR-SEC-1]`
 
+// The test-only hooks never reach a release build. (AMN-CRY-044)
+#[cfg(all(feature = "test-hooks", midgard_release))]
+compile_error!(
+    "the http-gateway `test-hooks` feature (lock poisoning, password reset, race hooks) \
+     is for this crate's tests only and must never be in a release build"
+);
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
@@ -46,17 +53,23 @@ use fabric::{InMemoryLedger, InMemoryStore, LedgerStore, ObjectStore};
 use gateway::RateLimiter;
 use governance::{GovContext, Governance};
 use http::{read_request_within, refuse_at_once, Incoming, Request, Response};
+#[cfg(any(test, feature = "test-hooks"))]
+use iam::Activation;
 use iam::{
-    verify_token, Activation, AuthError, Credentials, Directory, DurableDirectory, Enrollment, Idp,
+    verify_token, AuthError, Credentials, Directory, DurableDirectory, Enrollment, Idp,
     InMemoryDirectory, IssueError, MfaProof, PasswordHasher, PasswordUpgrade, Pbkdf2Hasher,
     TokenClaims, UpgradingAuthenticator, UserRecord,
 };
 use json::{parse, Json};
 use login_throttle::{Outcome, Refusal};
 use policy::{
-    Action, ClassificationLevel, Clearance, Compartment, DefaultPdp, Effect, Marking, PolicySet,
-    Purpose, Resource, ResourceId, Role, Rule, RuleId, Selector,
+    Action, ClassificationLevel, Clearance, Effect, Marking, PolicySet, Purpose, Resource,
+    ResourceId, Role, Rule, RuleId, Selector,
 };
+// The development gateway's own needs. (AMN-CRY-044)
+#[cfg(any(test, feature = "dev-demo"))]
+use policy::{Compartment, DefaultPdp};
+#[cfg(any(test, feature = "dev-demo"))]
 use pqc_agility::backend::fips::provider as fips_provider;
 use pqc_agility::hash::hmac_sha256;
 use pqc_agility::{CryptoProvider, OsRng, Rng, VerifyingKey};
@@ -84,14 +97,20 @@ const AUTH_AUDIT_SOURCES: usize = 10_000;
 /// The dev gateway's demo operator credentials (dev/offline only — production wires a
 /// real IdP directory over the enclosure connection). [RC-37]
 ///
-/// They stay compiled into every build but are reachable only through
-/// [`SecuredGateway::dev`], which only `http-gateway --dev` starts, on a loopback
-/// address and with no override. A gateway served from a state directory has no
-/// built-in login. [MG-SEC-06] [VLD-ANB-MIDGARD-0032]
+/// They are compiled only with the `dev-demo` feature, which no release build enables
+/// (`tools/ci/no-test-backend.sh` fails a release graph that does, and
+/// `tools/ci/no-demo-credentials.sh` checks the release binary), and are reachable
+/// only through [`SecuredGateway::dev`], which only `http-gateway --dev` starts, on a
+/// loopback address and with no override. A gateway served from a state directory has
+/// no built-in login. [MG-SEC-06] [VLD-ANB-MIDGARD-0032] (AMN-CRY-044)
+#[cfg(any(test, feature = "dev-demo"))]
 pub const DEMO_USERNAME: &str = "operator";
+#[cfg(any(test, feature = "dev-demo"))]
 pub const DEMO_PASSWORD: &str = "midgard-demo";
 /// The dev gateway's demo approver, the second person a human-gated action needs.
+#[cfg(any(test, feature = "dev-demo"))]
 pub const DEMO_APPROVER_USERNAME: &str = "approver";
+#[cfg(any(test, feature = "dev-demo"))]
 pub const DEMO_APPROVER_PASSWORD: &str = "midgard-approve";
 
 /// The action that admits `GET /api/v1/audit`: reading the ledger is its own
@@ -490,12 +509,14 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
 
     /// Revoked tokens not yet purged: what a request is checked against. For tests.
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn revoked_count(&self) -> usize {
         self.revocations().len()
     }
 
     /// Records in the revocation journal, purged or not; `None` without one. For tests.
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn revocation_journal_len(&self) -> Option<u64> {
         self.revocations().journal_len()
     }
@@ -504,6 +525,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// the directory lock, as a password reset would. For tests: nothing serves a reset
     /// yet. [NFR-SEC-1]
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn reset_login_password(&self, username: &str, password: &str) -> bool {
         let hash = self.hasher.hash(password.as_bytes());
         match &mut *self.recover(&self.directory, "directory") {
@@ -526,6 +548,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// For tests: a deployment parks and approves enrolments through administration.
     /// [VLD-ANB-MIDGARD-0002]
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn provision_activation(
         &mut self,
         username: &str,
@@ -559,6 +582,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// directory lock released. For tests: it stands for another request arriving in
     /// that gap. [NFR-SEC-1]
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn with_check_commit_hook(
         mut self,
         hook: impl Fn(&SecuredGateway<S, L>) + Send + Sync + 'static,
@@ -577,6 +601,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// Remove a login principal from an in-memory directory, as de-enrolment would.
     /// For tests: the durable directory has no removal yet. [VLD-ANB-MIDGARD-0021]
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn remove_login(&self, username: &str) -> bool {
         match &mut *self
             .directory
@@ -1210,7 +1235,9 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         self.metrics.render()
     }
 
-    /// Classify an object type (its resource marking) for read-up enforcement.
+    /// Classify an object type or route key (its resource marking) for read-up
+    /// enforcement at the edge as well as per object. A route with no marking set is
+    /// decided on role alone at the edge and recorded as such. (AMN-CRY-022)
     pub fn with_marking(mut self, object_type: &str, level: ClassificationLevel) -> Self {
         self.markings.insert(object_type.to_string(), level);
         self
@@ -1260,12 +1287,14 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
 
     /// Poison the availability lock the way a panicking handler would. Tests only.
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn poison_availability_for_tests(&self) {
         poison(&self.availability);
     }
 
     /// Poison the enclosure lock the way a panicking handler would. Tests only.
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub fn poison_enclosure_for_tests(&self) {
         poison(&self.enclosure);
     }
@@ -1294,6 +1323,7 @@ fn record_recovery<S: ObjectStore, L: LedgerStore>(enclosure: &mut Enclosure<S, 
 }
 
 /// Panic while holding `mutex`, and catch it, leaving the lock poisoned.
+#[cfg(any(test, feature = "test-hooks"))]
 fn poison<T>(mutex: &Mutex<T>) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _guard = mutex.lock();
@@ -1305,7 +1335,9 @@ impl SecuredGateway {
     /// A fail-closed dev gateway for the runnable binary: a fresh dev IdP, a
     /// deny-by-default PDP, and a real object fabric seeded with a small, illustrative
     /// schema and data set (`Enclosure::seed_dev`). Production injects the real IdP
-    /// verifying key and policy over the enclosure connection.
+    /// verifying key and policy over the enclosure connection. Only with the
+    /// `dev-demo` feature. (AMN-CRY-044)
+    #[cfg(any(test, feature = "dev-demo"))]
     pub fn dev() -> Self {
         let mut rng = OsRng;
         let idp = iam::Idp::generate("dev-idp", &mut rng).expect("dev IdP keygen");
@@ -1702,7 +1734,10 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// The (resource id, marking level, action) a request targets. A resource id built
     /// from the caller's body or path passes through [`audit_resource`], as it becomes
     /// the ledger row's resource. [AC-27.3] [VLD-ANB-MIDGARD-0037]
-    fn resource_action(&self, req: &Request) -> (String, ClassificationLevel, &'static str) {
+    fn resource_action(
+        &self,
+        req: &Request,
+    ) -> (String, Option<ClassificationLevel>, &'static str) {
         match (req.method.as_str(), req.path.as_str()) {
             // Both name the object type they read under the fabric's resource-id
             // scheme, so a type-scoped rule holds on either: a query names it, and a
@@ -1757,11 +1792,13 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         }
     }
 
-    fn marking_for(&self, key: &str) -> ClassificationLevel {
-        self.markings
-            .get(key)
-            .copied()
-            .unwrap_or(ClassificationLevel::UNCLASSIFIED)
+    /// The edge marking configured for a route key (an object type, `__actions__`,
+    /// `__audit__`, a path) with [`SecuredGateway::with_marking`], if any. With none,
+    /// the edge decision is role-only and is recorded as such; markings are then
+    /// enforced per object where the data is read (the fabric's `can_read_object`).
+    /// (AMN-CRY-022)
+    fn marking_for(&self, key: &str) -> Option<ClassificationLevel> {
+        self.markings.get(key).copied()
     }
 
     // The refusal is the response itself, built once per request: with both the route
@@ -1772,26 +1809,34 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         &self,
         claims: &TokenClaims,
         id: &str,
-        level: ClassificationLevel,
+        level: Option<ClassificationLevel>,
         action: &str,
         rc: &RequestContext,
         now: u64,
     ) -> Result<u64, Response> {
         let ctx = gov_context(claims);
-        let resource = Resource {
-            id: ResourceId(id.to_string()),
-            marking: Marking {
-                level,
-                compartments: BTreeSet::new(),
+        let mut audit = rc.audit();
+        let resource = match level {
+            // A configured edge marking: a read-up check at the edge as well.
+            Some(level) => Resource {
+                id: ResourceId(id.to_string()),
+                marking: Marking {
+                    level,
+                    compartments: BTreeSet::new(),
+                },
+                allowed_purposes: [claims.purpose.clone()].into_iter().collect(),
             },
-            // Purpose passes if the caller declared an allowed one; denial then
-            // comes from role/clearance (Bell-LaPadula read-up).
-            allowed_purposes: [claims.purpose.clone()].into_iter().collect(),
+            // None: the decision is the rules' alone, and its ledger row says so, so it
+            // is never read as a clearance check. (AMN-CRY-022) [NFR-SEC-2]
+            None => {
+                audit.reason = Some(policy::ROLE_ONLY_REASON.to_string());
+                Resource::role_only(ResourceId(id.to_string()), claims.purpose.clone())
+            }
         };
         let mut enclosure = self.lock();
         match enclosure
             .governance_mut()
-            .authorize_with(&ctx, &resource, action, now, rc.audit())
+            .authorize_with(&ctx, &resource, action, now, audit)
         {
             Ok(d) if d.permitted => Ok(d.audit_seq),
             Ok(d) => Err(Response::json(
@@ -1816,7 +1861,8 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
 /// `addr` until the process is killed. Development mode listens on loopback only: an
 /// address that is not loopback, or a name that resolves to one that is not, is
 /// refused with [`std::io::ErrorKind::InvalidInput`] before anything is generated or
-/// bound. [RC-24] [MG-SEC-06]
+/// bound. Only with the `dev-demo` feature. [RC-24] [MG-SEC-06] (AMN-CRY-044)
+#[cfg(any(test, feature = "dev-demo"))]
 pub fn serve(addr: &str) -> std::io::Result<()> {
     let addr = cli::loopback_addr(addr)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
@@ -1825,6 +1871,7 @@ pub fn serve(addr: &str) -> std::io::Result<()> {
 
 /// [`serve`] on an address already resolved. It is checked again here, so no caller
 /// can put the demo logins on another interface. [MG-SEC-06]
+#[cfg(any(test, feature = "dev-demo"))]
 pub fn serve_dev(addr: SocketAddr) -> std::io::Result<()> {
     if !addr.ip().is_loopback() {
         return Err(std::io::Error::new(
@@ -2304,6 +2351,13 @@ fn search_of(body: &Json) -> Result<fabric::Search, EdgeError> {
     })
 }
 
+/// Every (method, path) the edge serves, as its metrics name them: the list
+/// `tests/route_marking.rs` checks each route against, so a route that returns marked
+/// data cannot be added without saying where its marking is enforced. (AMN-CRY-022)
+pub fn edge_routes() -> &'static [(&'static str, &'static str)] {
+    ROUTES
+}
+
 /// Every (method, path) the edge serves, as the route template its metrics carry.
 /// [VLD-ANB-MIDGARD-0003]
 const ROUTES: &[(&str, &str)] = &[
@@ -2452,7 +2506,9 @@ pub fn dev_login_policy() -> PolicySet {
 ///
 /// Cleared to the highest marking band and holding the OPS-N compartment but not SIG —
 /// so the seeded SIG-compartmented sensor feed is filtered out of every read.
-/// Mandatory access control, working and visible in the console.
+/// Mandatory access control, working and visible in the console. Only with the
+/// `dev-demo` feature. (AMN-CRY-044)
+#[cfg(any(test, feature = "dev-demo"))]
 pub fn demo_operator() -> UserRecord {
     UserRecord {
         roles: [Role("operator".into())].into_iter().collect(),
@@ -2467,6 +2523,7 @@ pub fn demo_operator() -> UserRecord {
 /// The demo approver's token attributes (dev only): the operator's clearance, so they
 /// can see what they are asked to approve, but the approver role alone — they decide
 /// human gates and cannot run actions themselves. [NFR-AI-1]
+#[cfg(any(test, feature = "dev-demo"))]
 pub fn demo_approver() -> UserRecord {
     UserRecord {
         roles: [Role("approver".into())].into_iter().collect(),

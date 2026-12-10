@@ -27,6 +27,16 @@ backend-fips = [
     "ontology-import/backend-fips",
 ]
 
+# The development gateway (`--dev`) and its published demo logins. Never in a release
+# build: tools/ci/no-test-backend.sh fails a release build graph that enables it, and
+# tools/ci/no-demo-credentials.sh checks the release binary for the passwords.
+# `just gateway-http` and the compose development image turn it on. (AMN-CRY-044)
+dev-demo = []
+# Test-only hooks (poisoning a lock, resetting a password, a check/commit race hook).
+# Only this crate's tests enable it; a release build with it fails to compile.
+# (AMN-CRY-044)
+test-hooks = []
+
 [dependencies]
 # Verify the PQ-signed IdP bearer token on every request.
 iam = { path = "../iam" }
@@ -64,6 +74,8 @@ gateway = { path = "../gateway" }
 pq-mtls = { path = "../../crypto/pq-mtls" }
 
 [dev-dependencies]
+# The tests drive the development gateway and the test hooks. [AC-C-13]
+http-gateway = { path = ".", features = ["dev-demo", "test-hooks"] }
 # Keystore fixtures: the inert test passphrase. [VLD-ANB-MIDGARD-0007]
 attest = { path = "../../crypto/attest", features = ["test-support"] }
 
@@ -73,3 +85,6 @@ path = "src/main.rs"
 
 [lib]
 path = "src/lib.rs"
+# The crate has no doctests, and rustdoc cannot build the library against the
+# dev-dependency on itself above (it loses the dependency graph). (AMN-CRY-044)
+doctest = false

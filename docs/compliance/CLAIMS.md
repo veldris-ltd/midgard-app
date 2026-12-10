@@ -91,6 +91,8 @@ Services talk to each other over PQ-mTLS: a mutually authenticated handshake wit
   - [`crypto/pq-mtls/tests/security_attributes.rs::certificate_attributes_are_signed`](../../crypto/pq-mtls/tests/security_attributes.rs)
   - [`crypto/pq-mtls/tests/security_attributes.rs::a_v1_certificate_still_verifies_and_is_unconstrained`](../../crypto/pq-mtls/tests/security_attributes.rs)
   - [`tools/mg-admin/tests/mesh.rs::mesh_issue_binds_clearance_and_purposes_into_the_certificate`](../../tools/mg-admin/tests/mesh.rs)
+  - [`crypto/pq-mtls/tests/protocol_v3.rs::a_version_3_pair_never_settles_on_version_2`](../../crypto/pq-mtls/tests/protocol_v3.rs)
+  - [`crypto/pq-mtls/src/transcript.rs::the_transcript_determines_the_handshake`](../../crypto/pq-mtls/src/transcript.rs)
 - Service tests:
   - [`deploy/compose/smoke.sh:42`](../../deploy/compose/smoke.sh)
   - [`deploy/kind/smoke.sh:115`](../../deploy/kind/smoke.sh)
@@ -351,7 +353,7 @@ A principal logs in at the edge with a password, and a time-based one-time code 
 
 ### `plaintext-edge-guard` (operable)
 
-The gateway edge speaks plaintext HTTP and is kept off the network by default. It binds loopback only unless --allow-non-loopback is given with a state directory and --trusted-proxy naming the terminator in front of it; it then answers only that peer and records the override in its ledger at start. Development mode with its demo logins needs --dev and is loopback only with no override. The shipped compose, Helm and installer profiles keep the edge on loopback behind a TLS 1.3 terminator with HSTS in the gateway's network namespace. The console refuses a plaintext gateway URL off loopback when it is built and when it starts, and its static server sends the same security headers on every location.
+The gateway edge speaks plaintext HTTP and is kept off the network by default. It binds loopback only unless --allow-non-loopback is given with a state directory and --trusted-proxy naming the terminator in front of it; it then answers only that peer and records the override in its ledger at start. Development mode with its demo logins needs --dev, is loopback only with no override, and exists only in builds with the dev-demo feature, which no release build has. The shipped compose, Helm and installer profiles keep the edge on loopback behind a TLS 1.3 terminator with HSTS in the gateway's network namespace. The console refuses a plaintext gateway URL off loopback when it is built and when it starts, and its static server sends the same security headers on every location.
 
 **Limit.** TLS is terminated by nginx beside the gateway, not in the gateway process, and its certificate comes from a local CA or the operator's custody. style-src keeps unsafe-inline for the design system.
 
@@ -1026,7 +1028,7 @@ One shared client core in Rust: sealed local edits, clearance checks, and confli
   - [`clients/core/src/lib.rs:53`](../../clients/core/src/lib.rs)
   - [`clients/core/src/session.rs:1152:pub fn export_state`](../../clients/core/src/session.rs)
   - [`clients/core/src/device_audit.rs:135:pub struct DeviceAuditKey`](../../clients/core/src/device_audit.rs)
-  - [`tools/ci/no-test-backend.sh:51:demo-unpinned`](../../tools/ci/no-test-backend.sh)
+  - [`tools/ci/no-test-backend.sh:59:demo-unpinned`](../../tools/ci/no-test-backend.sh)
 - Tests:
   - [`clients/core/tests/one_core.rs::two_cores_converge_on_reconnect`](../../clients/core/tests/one_core.rs)
   - [`clients/core/tests/one_core.rs::the_core_is_generic_over_the_keystore`](../../clients/core/tests/one_core.rs)
@@ -1164,10 +1166,10 @@ Each service image re-verifies the ML-DSA signature, SBOM and provenance of its 
   - [`docs/releases/v0.1.0-rc.3.md:40`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:40`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/compliance/GA_READINESS.md:114`](../../docs/compliance/GA_READINESS.md)
-  - [`CHANGELOG.md:347`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:362`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:366`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:453`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:337`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:352`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:356`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:443`](../../CHANGELOG.md)
   - [`docs/guides/VERIFYING.md:80`](../../docs/guides/VERIFYING.md)
   - [`docs/guides/VERIFYING.md:72`](../../docs/guides/VERIFYING.md)
   - [`README.md:208`](../../README.md)

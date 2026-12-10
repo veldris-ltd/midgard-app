@@ -221,9 +221,11 @@ impl<K: Keystore + TrustRoot> ClientCore<K> {
         self.replica.drain_pending()
     }
 
-    /// Merge remote ops received from the enclosure relay (conflict-free).
-    pub fn merge_remote(&mut self, ops: &[SyncOp]) {
-        self.replica.merge_all(ops.iter());
+    /// Merge remote ops received from the enclosure relay (conflict-free), all or
+    /// none: an op whose clock is too far ahead is refused and nothing is applied.
+    /// [FR-C-4] (AMN-CRY-033)
+    pub fn merge_remote(&mut self, ops: &[SyncOp]) -> Result<(), CoreError> {
+        Ok(self.replica.merge_all(ops.iter())?)
     }
 
     /// Seal `bytes` for the whole device under its root (the user's own data), with
@@ -284,7 +286,7 @@ impl<K: Keystore + TrustRoot> ClientCore<K> {
             .iter()
             .map(|b| SyncOp::decode(b))
             .collect::<Result<_, _>>()?;
-        self.replica.merge_all(decoded.iter());
+        self.replica.merge_all(decoded.iter())?;
         Ok(())
     }
 }

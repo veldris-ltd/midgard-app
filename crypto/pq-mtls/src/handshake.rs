@@ -20,6 +20,19 @@
 //!   [VLD-ANB-MIDGARD-0063];
 //! - both sides require a hybrid (ML-KEM + X25519, X-Wing combined) suite unless a
 //!   caller explicitly opts out [MG-SEC-12].
+//!
+//! Protocol version 3 [AMN-CRY-008] changes the transcript and the key schedule, not
+//! the messages:
+//! - the transcript ([`crate::transcript`]) is a sequence of framed items, each the
+//!   exact wire encoding of a message or of its signed prefix, in which every list
+//!   carries a count and every variable field a length, so it is injective;
+//! - each signature covers its message's algorithm field, and both signatures and
+//!   their algorithms are in the transcript before key confirmation;
+//! - the finished MACs are keyed by their own HKDF outputs (not the traffic secret)
+//!   and cover the transcript hash; the server's covers the client's.
+//!
+//! The specification, with the state machines and the encodings, is
+//! `docs/security/PQ_MTLS_SPEC.md`.
 
 use std::collections::BTreeSet;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -27,7 +40,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use policy::{
     AccessRequest, Action, Clearance, PolicyDecisionPoint, Purpose, Resource, Subject, SubjectId,
 };
-use pqc_agility::hash::{ct_eq, hkdf_sha256_32, hmac_sha256, Digest, Sha256};
+use pqc_agility::hash::{ct_eq, hkdf_sha256_32, hmac_sha256};
 use pqc_agility::{
     negotiate_kem, Capabilities, Ciphertext, CryptoProvider, KemPublicKey, KemSecretKey,
     KemSuiteId, Rng, SecretArray, SigId, Signature, SigningKey,
@@ -35,16 +48,26 @@ use pqc_agility::{
 
 use crate::error::{AuthzError, MtlsError};
 use crate::identity::{
-    canonical_cert_body, effective_clearance, verify_cert, IdentityCert, ServiceId,
-    WorkloadIdentity,
+    effective_clearance, verify_cert, IdentityCert, ServiceId, WorkloadIdentity,
 };
 use crate::posture::Posture;
 use crate::session::{Authorization, PeerCert, Session};
+use crate::transcript::{
+    Transcript, L_CLIENT_FINISHED, L_CLIENT_HELLO, L_CLIENT_KEY_EXCHANGE, L_CLIENT_SIGNATURE,
+    L_SERVER_HELLO, L_SERVER_SIGNATURE,
+};
+use crate::wire::{
+    encode_cke_signed, encode_client_hello, encode_server_hello_signed, encode_signature,
+};
 
-/// The handshake protocol version this crate speaks. Version 2 carries certificate
-/// terms, the X-Wing hybrid combiner and the hybrid requirement; a peer offering any
-/// other version is refused. [MG-SEC-09] [MG-SEC-12]
-pub const PROTOCOL_VERSION: u8 = 2;
+/// The handshake protocol version this crate speaks. Version 2 carried certificate
+/// terms, the X-Wing hybrid combiner and the hybrid requirement; version 3 keeps them
+/// and adds the injective transcript and the key schedule above. A peer offering any
+/// other version, version 2 included, is refused: an enclosure upgrades every service
+/// together (docs/ops/UPGRADING.md), so there is no mixed-version window to serve and
+/// no older version a pair of version 3 peers could be pushed down to. [MG-SEC-09]
+/// [MG-SEC-12] [AMN-CRY-008]
+pub const PROTOCOL_VERSION: u8 = 3;
 
 /// Seconds since the Unix epoch by the system clock: the time certificates are
 /// checked at unless a caller fixes it with `at_time`.
@@ -68,7 +91,7 @@ fn offered_suites(provider: &CryptoProvider, require_hybrid: bool) -> Vec<KemSui
 
 /// First flight: protocol version, client capabilities, declared purpose, and
 /// requested posture.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientHello {
     /// Handshake protocol version ([`PROTOCOL_VERSION`]).
     pub version: u8,
@@ -84,7 +107,7 @@ pub struct ClientHello {
 }
 
 /// Server response: chosen suite, ephemeral KEM key, cert, transcript signature.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerHello {
     /// Server nonce.
     pub nonce_s: [u8; 32],
@@ -101,7 +124,7 @@ pub struct ServerHello {
 }
 
 /// Client key exchange: encapsulation, cert, transcript signature, key confirm.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientKeyExchange {
     /// KEM ciphertext.
     pub ct: Ciphertext,
@@ -116,14 +139,14 @@ pub struct ClientKeyExchange {
 }
 
 /// Final flight: server key-confirmation MAC.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finished {
     /// Server key-confirmation MAC.
     pub finished_r: [u8; 32],
 }
 
 /// A tagged handshake message, for transport over a [`crate::channel::Channel`].
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandshakeMessage {
     /// `ClientHello`.
     ClientHello(ClientHello),
@@ -135,49 +158,17 @@ pub enum HandshakeMessage {
     Finished(Finished),
 }
 
-// ---- Transcript folding ---------------------------------------------------
+// ---- Transcript and key schedule (version 3) ------------------------------
 
-fn fold_client_hello(t: &mut Sha256, m: &ClientHello) {
-    t.update(b"midgard-pqmtls-transcript");
-    t.update(&[m.version]);
-    t.update(&m.nonce_c);
-    for s in &m.capabilities.kem_suites {
-        t.update(&[s.as_u8()]);
-    }
-    t.update(&[0xff]);
-    for a in &m.capabilities.sig_algs {
-        t.update(&[a.as_u8()]);
-    }
-    t.update(&[0xff]);
-    let pb = m.purpose.0.as_bytes();
-    t.update(&(pb.len() as u32).to_le_bytes());
-    t.update(pb);
-    t.update(&[m.posture.level.0]);
-    for c in &m.posture.compartments {
-        let cb = c.0.as_bytes();
-        t.update(&(cb.len() as u32).to_le_bytes());
-        t.update(cb);
-    }
-    t.update(&[0xff]);
-}
+/// Signature contexts: what each side signs is its label followed by the transcript
+/// hash through its own message's signed prefix.
+const SERVER_AUTH: &[u8] = b"midgard-pqmtls-v3 server-auth";
+const CLIENT_AUTH: &[u8] = b"midgard-pqmtls-v3 client-auth";
 
-fn fold_server_hello_pre(
-    t: &mut Sha256,
-    nonce_s: &[u8; 32],
-    suite: KemSuiteId,
-    kem_pk: &KemPublicKey,
-    cert: &IdentityCert,
-) {
-    t.update(nonce_s);
-    t.update(&[suite.as_u8()]);
-    t.update(kem_pk.as_bytes());
-    t.update(&canonical_cert_body(&cert.identity, &cert.terms));
-}
-
-fn fold_cke_pre(t: &mut Sha256, ct: &Ciphertext, cert: &IdentityCert) {
-    t.update(ct.as_bytes());
-    t.update(&canonical_cert_body(&cert.identity, &cert.terms));
-}
+/// HKDF info labels of the three secrets drawn from the KEM shared secret.
+const TRAFFIC_INFO: &[u8] = b"midgard-pqmtls-traffic-v3";
+const CLIENT_FINISHED_INFO: &[u8] = b"midgard-pqmtls-client-finished-v3";
+const SERVER_FINISHED_INFO: &[u8] = b"midgard-pqmtls-server-finished-v3";
 
 fn sign_context(label: &[u8], td: &[u8; 32]) -> Vec<u8> {
     let mut v = Vec::with_capacity(label.len() + 32);
@@ -186,12 +177,36 @@ fn sign_context(label: &[u8], td: &[u8; 32]) -> Vec<u8> {
     v
 }
 
-fn derive_traffic(ss: &[u8], td: &[u8; 32]) -> SecretArray<32> {
-    SecretArray::new(hkdf_sha256_32(td, ss, b"midgard-pqmtls-traffic-v2"))
+/// The secrets of a completed key exchange: the traffic secret and the two finished
+/// keys, each HKDF-SHA256 with the transcript hash through the client's signature as
+/// the salt and the KEM shared secret as the input keying material, under its own
+/// label. The finished keys are never the traffic secret. [AMN-CRY-008]
+struct KeySchedule {
+    traffic: SecretArray<32>,
+    client_finished: SecretArray<32>,
+    server_finished: SecretArray<32>,
 }
 
-fn mac(key: &[u8; 32], label: &[u8]) -> [u8; 32] {
-    hmac_sha256(key, label)
+impl KeySchedule {
+    fn derive(ss: &[u8], td_auth: &[u8; 32]) -> Self {
+        let k = |info: &[u8]| SecretArray::new(hkdf_sha256_32(td_auth, ss, info));
+        Self {
+            traffic: k(TRAFFIC_INFO),
+            client_finished: k(CLIENT_FINISHED_INFO),
+            server_finished: k(SERVER_FINISHED_INFO),
+        }
+    }
+
+    /// The client's finished MAC: over the transcript hash through its signature.
+    fn client_mac(&self, td_auth: &[u8; 32]) -> [u8; 32] {
+        hmac_sha256(self.client_finished.expose(), td_auth)
+    }
+
+    /// The server's finished MAC: over the transcript hash through the client's
+    /// finished MAC.
+    fn server_mac(&self, td_fin: &[u8; 32]) -> [u8; 32] {
+        hmac_sha256(self.server_finished.expose(), td_fin)
+    }
 }
 
 /// Authorise `peer` to open a channel to `resource` for `purpose`, at `posture` (the
@@ -250,8 +265,8 @@ pub struct Initiator<'a> {
     rng: &'a mut dyn Rng,
     require_hybrid: bool,
     now: Option<u64>,
-    transcript: Sha256,
-    traffic: Option<SecretArray<32>>,
+    transcript: Transcript,
+    keys: Option<KeySchedule>,
     peer: Option<(WorkloadIdentity, PeerCert)>,
     suite: Option<KemSuiteId>,
 }
@@ -282,8 +297,8 @@ impl<'a> Initiator<'a> {
             rng,
             require_hybrid: true,
             now: None,
-            transcript: Sha256::new(),
-            traffic: None,
+            transcript: Transcript::new(),
+            keys: None,
             peer: None,
             suite: None,
         }
@@ -316,7 +331,8 @@ impl<'a> Initiator<'a> {
             purpose: self.purpose.clone(),
             posture: self.posture.clone(),
         };
-        fold_client_hello(&mut self.transcript, &m);
+        self.transcript
+            .absorb(L_CLIENT_HELLO, &encode_client_hello(&m));
         m
     }
 
@@ -332,14 +348,16 @@ impl<'a> Initiator<'a> {
                 got: sh.cert.identity.id.0.clone(),
             });
         }
-        fold_server_hello_pre(
-            &mut self.transcript,
-            &sh.nonce_s,
-            sh.suite,
-            &sh.kem_pk,
-            &sh.cert,
+        // The signature algorithm is the certificate's, and is covered by the
+        // signature it names. [AMN-CRY-008]
+        if sh.sig_alg != sh.cert.identity.sig_alg || sh.sig_r.alg() != sh.sig_alg {
+            return Err(MtlsError::PeerSignatureInvalid);
+        }
+        self.transcript.absorb(
+            L_SERVER_HELLO,
+            &encode_server_hello_signed(&sh.nonce_s, sh.suite, &sh.kem_pk, &sh.cert, sh.sig_alg),
         );
-        let td = self.transcript.clone().finalize();
+        let td = self.transcript.hash();
         let scheme = self
             .provider
             .sig_for(sh.sig_alg)
@@ -347,10 +365,12 @@ impl<'a> Initiator<'a> {
         scheme
             .verify(
                 &sh.cert.identity.verifying_key,
-                &sign_context(b"server-auth", &td),
+                &sign_context(SERVER_AUTH, &td),
                 &sh.sig_r,
             )
             .map_err(|_| MtlsError::PeerSignatureInvalid)?;
+        self.transcript
+            .absorb(L_SERVER_SIGNATURE, &encode_signature(&sh.sig_r));
 
         if !offered_suites(self.provider, self.require_hybrid).contains(&sh.suite)
             || !sh.suite.is_post_quantum()
@@ -370,21 +390,29 @@ impl<'a> Initiator<'a> {
             .encapsulate(&sh.kem_pk, &mut *self.rng)
             .map_err(MtlsError::Crypto)?;
 
-        fold_cke_pre(&mut self.transcript, &ct, &self.cert);
-        let td2 = self.transcript.clone().finalize();
+        let sig_alg = self.cert.identity.sig_alg;
+        self.transcript.absorb(
+            L_CLIENT_KEY_EXCHANGE,
+            &encode_cke_signed(&ct, Some(&self.cert), sig_alg),
+        );
+        let td2 = self.transcript.hash();
 
         let my_scheme = self
             .provider
-            .sig_for(self.cert.identity.sig_alg)
+            .sig_for(sig_alg)
             .map_err(|_| MtlsError::BackendUnavailable)?;
         let sig_i = my_scheme
-            .sign(self.signing_key, &sign_context(b"client-auth", &td2))
+            .sign(self.signing_key, &sign_context(CLIENT_AUTH, &td2))
             .map_err(MtlsError::Crypto)?;
+        self.transcript
+            .absorb(L_CLIENT_SIGNATURE, &encode_signature(&sig_i));
+        let td_auth = self.transcript.hash();
 
-        let traffic = derive_traffic(ss.expose(), &td2);
-        let finished_i = mac(traffic.expose(), b"client-finished");
+        let keys = KeySchedule::derive(ss.expose(), &td_auth);
+        let finished_i = keys.client_mac(&td_auth);
+        self.transcript.absorb(L_CLIENT_FINISHED, &finished_i);
 
-        self.traffic = Some(traffic);
+        self.keys = Some(keys);
         self.peer = Some((
             sh.cert.identity.clone(),
             PeerCert {
@@ -397,7 +425,7 @@ impl<'a> Initiator<'a> {
         Ok(ClientKeyExchange {
             ct,
             cert: Some(self.cert.clone()),
-            sig_alg: self.cert.identity.sig_alg,
+            sig_alg,
             sig_i,
             finished_i,
         })
@@ -405,11 +433,11 @@ impl<'a> Initiator<'a> {
 
     /// Process the final flight and produce the session.
     pub fn on_finished(&mut self, fin: Finished) -> Result<Session, MtlsError> {
-        let traffic = self
-            .traffic
+        let keys = self
+            .keys
             .take()
             .ok_or_else(|| MtlsError::Protocol("no traffic secret".into()))?;
-        let expected = mac(traffic.expose(), b"server-finished");
+        let expected = keys.server_mac(&self.transcript.hash());
         if !ct_eq(&expected, &fin.finished_r) {
             return Err(MtlsError::KeyConfirmationFailed);
         }
@@ -420,7 +448,7 @@ impl<'a> Initiator<'a> {
         let suite = self
             .suite
             .ok_or_else(|| MtlsError::Protocol("no suite".into()))?;
-        Ok(Session::new(peer, peer_cert, None, suite, traffic))
+        Ok(Session::new(peer, peer_cert, None, suite, keys.traffic))
     }
 }
 
@@ -437,7 +465,7 @@ pub struct Responder<'a> {
     rng: &'a mut dyn Rng,
     require_hybrid: bool,
     now: Option<u64>,
-    transcript: Sha256,
+    transcript: Transcript,
     kem_sk: Option<KemSecretKey>,
     suite: Option<KemSuiteId>,
     client_purpose: Option<Purpose>,
@@ -466,7 +494,7 @@ impl<'a> Responder<'a> {
             rng,
             require_hybrid: true,
             now: None,
-            transcript: Sha256::new(),
+            transcript: Transcript::new(),
             kem_sk: None,
             suite: None,
             client_purpose: None,
@@ -492,7 +520,8 @@ impl<'a> Responder<'a> {
         if ch.version != PROTOCOL_VERSION {
             return Err(MtlsError::UnsupportedVersion(ch.version));
         }
-        fold_client_hello(&mut self.transcript, &ch);
+        self.transcript
+            .absorb(L_CLIENT_HELLO, &encode_client_hello(&ch));
         let local = offered_suites(self.provider, self.require_hybrid);
         let suite = negotiate_kem(&local, &ch.capabilities.kem_suites).map_err(|e| {
             let offered = &ch.capabilities.kem_suites;
@@ -511,15 +540,21 @@ impl<'a> Responder<'a> {
         let mut nonce_s = [0u8; 32];
         self.rng.fill(&mut nonce_s);
 
-        fold_server_hello_pre(&mut self.transcript, &nonce_s, suite, &kem_pk, &self.cert);
-        let td = self.transcript.clone().finalize();
+        let sig_alg = self.cert.identity.sig_alg;
+        self.transcript.absorb(
+            L_SERVER_HELLO,
+            &encode_server_hello_signed(&nonce_s, suite, &kem_pk, &self.cert, sig_alg),
+        );
+        let td = self.transcript.hash();
         let my_scheme = self
             .provider
-            .sig_for(self.cert.identity.sig_alg)
+            .sig_for(sig_alg)
             .map_err(|_| MtlsError::BackendUnavailable)?;
         let sig_r = my_scheme
-            .sign(self.signing_key, &sign_context(b"server-auth", &td))
+            .sign(self.signing_key, &sign_context(SERVER_AUTH, &td))
             .map_err(MtlsError::Crypto)?;
+        self.transcript
+            .absorb(L_SERVER_SIGNATURE, &encode_signature(&sig_r));
 
         self.kem_sk = Some(kem_sk);
         self.suite = Some(suite);
@@ -531,7 +566,7 @@ impl<'a> Responder<'a> {
             suite,
             kem_pk,
             cert: self.cert.clone(),
-            sig_alg: self.cert.identity.sig_alg,
+            sig_alg,
             sig_r,
         })
     }
@@ -546,8 +581,14 @@ impl<'a> Responder<'a> {
         let now = self.now.unwrap_or_else(unix_now);
         verify_cert(&cert, &self.trust_anchor, self.provider, now)?;
 
-        fold_cke_pre(&mut self.transcript, &cke.ct, &cert);
-        let td2 = self.transcript.clone().finalize();
+        if cke.sig_alg != cert.identity.sig_alg || cke.sig_i.alg() != cke.sig_alg {
+            return Err(MtlsError::PeerSignatureInvalid);
+        }
+        self.transcript.absorb(
+            L_CLIENT_KEY_EXCHANGE,
+            &encode_cke_signed(&cke.ct, Some(&cert), cke.sig_alg),
+        );
+        let td2 = self.transcript.hash();
         let scheme = self
             .provider
             .sig_for(cke.sig_alg)
@@ -555,10 +596,13 @@ impl<'a> Responder<'a> {
         scheme
             .verify(
                 &cert.identity.verifying_key,
-                &sign_context(b"client-auth", &td2),
+                &sign_context(CLIENT_AUTH, &td2),
                 &cke.sig_i,
             )
             .map_err(|_| MtlsError::PeerSignatureInvalid)?;
+        self.transcript
+            .absorb(L_CLIENT_SIGNATURE, &encode_signature(&cke.sig_i));
+        let td_auth = self.transcript.hash();
 
         let suite = self
             .suite
@@ -574,12 +618,12 @@ impl<'a> Responder<'a> {
         let ss = kem
             .decapsulate(&kem_sk, &cke.ct)
             .map_err(MtlsError::Crypto)?;
-        let traffic = derive_traffic(ss.expose(), &td2);
+        let keys = KeySchedule::derive(ss.expose(), &td_auth);
 
-        let expect_fin_i = mac(traffic.expose(), b"client-finished");
-        if !ct_eq(&expect_fin_i, &cke.finished_i) {
+        if !ct_eq(&keys.client_mac(&td_auth), &cke.finished_i) {
             return Err(MtlsError::KeyConfirmationFailed);
         }
+        self.transcript.absorb(L_CLIENT_FINISHED, &cke.finished_i);
 
         let purpose = self
             .client_purpose
@@ -603,7 +647,7 @@ impl<'a> Responder<'a> {
             &self.channel_resource,
         )?;
 
-        let finished_r = mac(traffic.expose(), b"server-finished");
+        let finished_r = keys.server_mac(&self.transcript.hash());
         let peer_cert = PeerCert {
             fingerprint: cert.fingerprint(),
             not_after: cert.terms.not_after,
@@ -617,7 +661,7 @@ impl<'a> Responder<'a> {
                 purposes: cert.terms.purposes.clone(),
             }),
             suite,
-            traffic,
+            keys.traffic,
         )
         .with_peer_certificate(cert);
         Ok((Finished { finished_r }, session))
@@ -636,4 +680,56 @@ pub fn mutual_handshake(
     let (fin, resp_session) = resp.on_client_key_exchange(cke)?;
     let init_session = init.on_finished(fin)?;
     Ok((init_session, resp_session))
+}
+
+/// The version 3 schedule over fixed inputs, for the golden vectors in
+/// `src/vectors.rs`. [AMN-CRY-047]
+#[cfg(test)]
+pub(crate) mod vectors {
+    use super::*;
+
+    pub(crate) fn schedule(
+        ch: &ClientHello,
+        sh: &ServerHello,
+        cke: &ClientKeyExchange,
+        ss: &[u8; 32],
+    ) -> Vec<(&'static str, Vec<u8>)> {
+        let mut t = Transcript::new();
+        t.absorb(L_CLIENT_HELLO, &encode_client_hello(ch));
+        t.absorb(
+            L_SERVER_HELLO,
+            &encode_server_hello_signed(&sh.nonce_s, sh.suite, &sh.kem_pk, &sh.cert, sh.sig_alg),
+        );
+        let td_sh = t.hash();
+        t.absorb(L_SERVER_SIGNATURE, &encode_signature(&sh.sig_r));
+        t.absorb(
+            L_CLIENT_KEY_EXCHANGE,
+            &encode_cke_signed(&cke.ct, cke.cert.as_ref(), cke.sig_alg),
+        );
+        let td_cke = t.hash();
+        t.absorb(L_CLIENT_SIGNATURE, &encode_signature(&cke.sig_i));
+        let td_auth = t.hash();
+        let keys = KeySchedule::derive(ss, &td_auth);
+        let finished_i = keys.client_mac(&td_auth);
+        t.absorb(L_CLIENT_FINISHED, &finished_i);
+        let td_fin = t.hash();
+        let finished_r = keys.server_mac(&td_fin);
+        vec![
+            ("server_signs", sign_context(SERVER_AUTH, &td_sh)),
+            ("client_signs", sign_context(CLIENT_AUTH, &td_cke)),
+            ("transcript_hash_auth", td_auth.to_vec()),
+            ("traffic_secret", keys.traffic.expose().to_vec()),
+            (
+                "client_finished_key",
+                keys.client_finished.expose().to_vec(),
+            ),
+            (
+                "server_finished_key",
+                keys.server_finished.expose().to_vec(),
+            ),
+            ("finished_i", finished_i.to_vec()),
+            ("transcript_hash_fin", td_fin.to_vec()),
+            ("finished_r", finished_r.to_vec()),
+        ]
+    }
 }

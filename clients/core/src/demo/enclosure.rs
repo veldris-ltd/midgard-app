@@ -779,7 +779,8 @@ impl DataSource for DemoEnclosure {
         self.replicas
             .entry(persona.clone())
             .or_insert_with(|| Replica::new("enclosure"))
-            .merge_all(taken.iter().copied());
+            .merge_all(taken.iter().copied())
+            .map_err(|e| SourceError::Malformed(e.to_string()))?;
         let mut ids: Vec<String> = taken.iter().map(|o| o.object.clone()).collect();
         ids.sort_unstable();
         ids.dedup();

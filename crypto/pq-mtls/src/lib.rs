@@ -28,6 +28,9 @@ pub mod record;
 pub mod resumption;
 pub mod revocation;
 pub mod session;
+mod transcript;
+#[cfg(test)]
+mod vectors;
 pub mod wire;
 
 pub use channel::{loopback_pair, Channel, LoopbackChannel};

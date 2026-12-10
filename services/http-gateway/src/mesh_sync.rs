@@ -146,9 +146,11 @@ impl<L: LedgerStore> SecuredGateway<DurableObjectStore, L> {
         if import.objects.is_empty() && import.links.is_empty() {
             return reply(outcome::MALFORMED, "the sync holds no objects or links");
         }
-        // A workload whose certificate carries attributes syncs nothing above the
-        // clearance it was certified at. [VLD-ANB-MIDGARD-0063]
-        if authorization.purposes.is_some() {
+        // A workload syncs nothing above the clearance it was certified at, whether or
+        // not its certificate binds purposes: every certificate since version 2 signs
+        // a clearance, and the channel authorised the peer at no more than it.
+        // [VLD-ANB-MIDGARD-0063] [MG-SEC-04] (AMN-CRY-046)
+        {
             if let Some(above) = import
                 .objects
                 .iter()
