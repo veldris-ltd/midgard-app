@@ -291,6 +291,27 @@ done
     awk -v v="$version" '$2 == v && $3 != "attestation"' <<<"$listing"
 } > "$out/release-manifest.txt"
 
+# --- 5. get.sh: the single-server install's first download ----------------------------
+# Written from deploy/installer/get.sh.in with what it checks everything else against:
+# this release's tag, the SHA-256 of each architecture's mg-verify from the manifest
+# just written, and the release's public key. Published beside the artefacts; it is
+# not itself an artefact (it is what the rest is verified with), and reaches a server
+# over HTTPS. Only when the kit and mg-verify were gated: a narrowed dry run may not.
+manifest_sha() { awk -v id="$1" '$1 == id { print $4 }' "$out/release-manifest.txt"; }
+if [ -n "$(manifest_sha midgard-installer-kit)" ] && [ -n "$(manifest_sha mg-verify-linux-${targets%%-*})" ]; then
+    anchor="$(tr -d '\r\n' < "$MIDGARD_TRUST_ANCHORS")"
+    [[ "$anchor" =~ ^ML-DSA-87\ [A-Za-z0-9._-]+\ [0-9a-f]+$ ]] || fail "$MIDGARD_TRUST_ANCHORS is not one ML-DSA-87 key line"
+    sed -e "s|@VERSION@|$version|g" -e "s|@TAG@|v$version|g" \
+        -e "s|@REPO@|${GITHUB_REPOSITORY:-veldris-ltd/midgard-app}|g" \
+        -e "s|@SHA256_X86_64@|$(manifest_sha mg-verify-linux-x86_64 | grep . || echo none)|g" \
+        -e "s|@SHA256_AARCH64@|$(manifest_sha mg-verify-linux-aarch64 | grep . || echo none)|g" \
+        -e "s|@TRUST_ANCHOR@|$anchor|g" \
+        deploy/installer/get.sh.in > "$out/get.sh"
+    ! grep -q '@[A-Z0-9_]*@' "$out/get.sh" || fail "get.sh still holds a placeholder"
+    bash -n "$out/get.sh" || fail "get.sh is not valid bash"
+    echo "release: get.sh written for $version"
+fi
+
 ci_output release_version "$version" >/dev/null
 ci_output release_out "$out" >/dev/null
 echo "release: $count $(plural "$count" artefact artefacts) gated, admitted, and accounted for"

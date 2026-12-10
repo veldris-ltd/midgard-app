@@ -13,9 +13,21 @@
 # on, pinned by digest.
 #
 # Build context: the repository root (see /.dockerignore).
+#
+# From a release instead (mg-install --release): BINARIES=release takes the binaries
+# from bin/ in the build context, the release's own, each verified by mg-verify before
+# the build, and compiles nothing; the build stage is then never run, and the context
+# is the installer kit, which holds no source. Everything after the binaries is the
+# same image. [RC-33]
 
 ARG TOOLCHAIN=midgard-acceptance:1.82.0
 ARG RUNTIME=debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171
+# Where the binaries come from: `build` (compiled here) or `release` (bin/, verified).
+ARG BINARIES=build
+
+# The release's verified binaries, as they are.
+FROM scratch AS release
+COPY bin/ /out/
 
 FROM ${TOOLCHAIN} AS build
 WORKDIR /src
@@ -34,6 +46,9 @@ RUN --mount=type=cache,target=/src/target,id=midgard-compose-target \
           target/release/heimdall-feed target/release/heimdall-source \
           target/release/forge-worker target/release/forge-egress \
           target/release/mg-model /out/
+
+# The chosen source of the binaries; BuildKit builds only the stage this names.
+FROM ${BINARIES} AS binaries
 
 FROM ${RUNTIME}
 
@@ -67,7 +82,7 @@ RUN useradd --system -K SYS_UID_MAX=10001 --uid 10001 --no-create-home --shell /
                   /vol/forge-passphrase /keystore-passphrase \
     && chmod 0755 /serve
 
-COPY --from=build /out/ /usr/local/bin/
+COPY --from=binaries /out/ /usr/local/bin/
 COPY deploy/compose/init.sh /usr/local/bin/midgard-init
 COPY deploy/compose/ready.sh /usr/local/bin/midgard-ready
 COPY deploy/compose/mimir-policy.json deploy/compose/fleet-policy.json \

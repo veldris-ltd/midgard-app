@@ -9,6 +9,15 @@ sudo deploy/installer/mg-install
 
 That is the whole install. The rest of this page explains each screen, the choices behind it and what to do afterwards.
 
+**From a signed release instead.** Each release from 0.1.0-rc.5 publishes `get.sh` with its assets. Download it from the release page and run it:
+
+```bash
+curl -fsSLO https://github.com/veldris-ltd/midgard-app/releases/download/v<version>/get.sh
+sudo bash get.sh                     # or: sudo bash get.sh --answers FILE
+```
+
+`get.sh` downloads this release's `mg-verify` for the server's architecture and refuses it unless its SHA-256 is the one the release wrote into `get.sh`. With that `mg-verify` and the release's public key (also inside `get.sh`), it verifies the installer kit's signature, provenance and bill of materials, unpacks it, and runs `mg-install --release`. The screens are the same as below. The difference is the install step: nothing is compiled. Each of the services' binaries and the web console is downloaded, verified with `mg-verify` the same way, and only then put into the images. The release's files are kept in `/var/lib/midgard-release/<version>`. For a server with no route to GitHub, fill that folder with the release's assets first (or name another one with `MIDGARD_RELEASE_DIR`). `get.sh` then uses the files already there and checks them just the same. [RC-33]
+
 > **Status.** Midgard has no tagged release yet. The installer builds the services from the source checkout you run it from, on the server itself. The images are not signed release images. That is suitable for evaluation, pilots and training; production use waits on the release and on the items in [GA_READINESS.md](../../docs/compliance/GA_READINESS.md). What each product does today, and how far, is in the [claims ledger](../../docs/compliance/CLAIMS.md).
 
 ---
@@ -144,9 +153,9 @@ A summary of every choice. Confirm, and the install starts.
 Each step shows one line and a tick. The detail goes to `/opt/midgard/install.log`.
 
 1. Copy the source to `/opt/midgard/src`, and unpack the sample datasets zip if you gave one.
-2. Build the pinned Rust toolchain image (first time only), then the Midgard services, offline against the vendored dependencies.
+2. Build the pinned Rust toolchain image (first time only), then the Midgard services, offline against the vendored dependencies. From a signed release, verify each service binary with `mg-verify` and build the services' image from those binaries instead; nothing is compiled.
 3. Write this server's configuration: the profile's schema, policy and Forge jobs, joined with the sample configuration's where the profile loads recorded datasets. Then close the gateway's network off from outside the server: a firewall rule in Docker's `DOCKER-USER` chain, and a system service that restores it at boot.
-4. Build the web console.
+4. Build the web console. From a signed release, verify the release's console bundle and serve it as signed; the security headers are written for its inline scripts.
 5. Fetch, verify and sign the model.
 6. Create the enclosure: its issuer and audit keys, and a mesh identity and certificate for each service.
 7. Enrol the first user. **If they have a second factor, the screen shows a QR code (when `qrencode` is installed) and the key, once. Scan it then: it is not saved anywhere.**

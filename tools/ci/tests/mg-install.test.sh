@@ -203,6 +203,66 @@ fi
 expect "without MG_EVENTS, no event is written" "" \
     bash -c '. "$1"; unset MG_EVENTS; cd "$2" && event screen number=1 title=x && ls' mg-install-test "$installer" "$(mktemp -d)"
 
+# --- installing a signed release: get.sh, then mg-install --release ------------------- [RC-33]
+# A release folder as get.sh leaves it, with a stand-in mg-verify whose verdict the case
+# sets (MGV_OK=1 accepts). Nothing is downloaded: there is no release URL.
+rel="$work/release"
+mkdir -p "$rel"
+arch="$(call release_arch 2>/dev/null || echo x86_64)"
+printf '#!/bin/sh\n[ "${MGV_OK:-0}" = 1 ] || { echo "mg-verify: refused $1" >&2; exit 1; }\n' > "$rel/mg-verify-linux-$arch"
+chmod 0755 "$rel/mg-verify-linux-$arch"
+echo "ML-DSA-87 test 00" > "$rel/release-trust.pub"
+for f in http-gateway-linux-$arch http-gateway-linux-$arch.sig http-gateway-linux-$arch.att \
+         http-gateway-linux-$arch.sbom.cdx.json; do echo x > "$rel/$f"; done
+in_release() { bash -c '. "$1"; RELEASE_DIR="$2"; RELEASE_URL=""; shift 2; "$@"' mg-install-test "$installer" "$rel" "$@"; }
+
+refuses "a release artefact mg-verify refuses is not used" in_release release_verify "http-gateway-linux-$arch"
+accepts "a release artefact mg-verify accepts is" env MGV_OK=1 bash -c \
+    '. "$1"; RELEASE_DIR="$2"; RELEASE_URL=""; release_verify "http-gateway-linux-$3"' mg-install-test "$installer" "$rel" "$arch"
+refuses "a file not in the folder, with no release URL, is not fetched" in_release release_fetch mimir-server-linux-$arch
+refuses "a folder get.sh did not fill is refused" \
+    bash -c '. "$1"; RELEASE_DIR="$2"; RELEASE_VERSION=1.0.0; check_release >&2' mg-install-test "$installer" "$work"
+refuses "a release with no version is refused" \
+    bash -c '. "$1"; RELEASE_DIR="$2"; RELEASE_VERSION=""; check_release >&2' mg-install-test "$installer" "$rel"
+accepts "a folder get.sh filled, with its version, is accepted" \
+    bash -c '. "$1"; RELEASE_DIR="$2"; RELEASE_VERSION=0.1.0-rc.5; check_release' mg-install-test "$installer" "$rel"
+
+# A console bundle with anything outside dist/ is not unpacked, even once it verifies.
+mkdir -p "$work/bundle/dist" "$work/src/deploy/installer"
+echo '<script>abc</script>' > "$work/bundle/dist/index.html"
+echo x > "$work/bundle/extra"
+tar -cf "$rel/midgard-console-midgard.ui.tar" -C "$work/bundle" dist extra
+for s in sig att sbom.cdx.json; do echo x > "$rel/midgard-console-midgard.ui.tar.$s"; done
+refuses "a console bundle with more than dist/ is refused" env MGV_OK=1 bash -c \
+    '. "$1"; RELEASE_DIR="$2"; RELEASE_URL=""; INSTALL_DIR="$3"; SRC="$3/src"; build_release_console' \
+    mg-install-test "$installer" "$rel" "$work"
+
+# The console's headers without Node: console-csp.py hashes what console.Dockerfile's
+# node step hashes, and refuses what it refuses.
+csp="$repo/deploy/installer/console-csp.py"
+if command -v python3 >/dev/null 2>&1; then
+    printf '<script>abc</script><script type="module" src="/a.js"></script>' > "$work/index.html"
+    printf 'script-src __INLINE_SCRIPTS__; connect-src __GATEWAY_ORIGIN__' > "$work/headers.conf"
+    # sha256("abc"), base64: the inline script's hash; the script with src= is not hashed.
+    expect "the console's inline script is admitted by its hash, and the gateway by origin" \
+        "script-src 'sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0='; connect-src http://127.0.0.1:7710" \
+        bash -c 'python3 -I "$@" 2>/dev/null' csp "$csp" "$work/index.html" "$work/headers.conf" http://127.0.0.1:7710/api/v1
+    refuses "a plaintext gateway off loopback is refused" \
+        python3 -I "$csp" "$work/index.html" "$work/headers.conf" http://gateway.example/api/v1
+    accepts "an HTTPS gateway is accepted" \
+        python3 -I "$csp" "$work/index.html" "$work/headers.conf" https://gateway.example/api/v1
+else
+    echo "skip  the console-header cases: python3 is not installed"
+fi
+expect "the release console serves from the image console.Dockerfile pins" \
+    "$(grep '^ARG RUNTIME=' "$repo/deploy/installer/console.Dockerfile")" \
+    grep '^ARG RUNTIME=' "$repo/deploy/installer/console.release.Dockerfile"
+
+# get.sh: every placeholder in the template is one release.sh fills.
+expect "release.sh fills every placeholder get.sh.in holds" \
+    "$(grep -o '@[A-Z0-9_]*@' "$repo/deploy/installer/get.sh.in" | sort -u)" \
+    bash -c 'grep -o "s|@[A-Z0-9_]*@|" "$0" | tr -d "s|" | sort -u' "$repo/tools/ci/release.sh"
+
 echo
 if [ "$failures" -ne 0 ]; then
     echo "$failures test(s) failed."
