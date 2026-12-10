@@ -191,6 +191,18 @@ pub fn sign_in_domain(
         .map_err(|_| AcceptError::BadSignature)
 }
 
+/// Sign `body` in `domain` through a custodian: the preimage is built here and signed
+/// by `signer`, so the key never leaves the custodian (`attest::KmsSigner` over a
+/// `kms::SigningRoot`). The counterpart to [`sign_in_domain`] for every signer that
+/// does not hold its own key. [NFR-PQ-3] (AMN-CRY-011)
+pub fn sign_with(
+    domain: &Domain,
+    body: &[u8],
+    signer: &dyn crate::SigningBackend,
+) -> Result<Signature, crate::SignError> {
+    signer.sign(&preimage(domain, body))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

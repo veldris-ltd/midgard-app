@@ -9,6 +9,7 @@
 //! this same signed-bundle workflow and are rejected offline if their signature
 //! fails.
 
+use attest::ReleaseFloor;
 use bifrost_artefact::{ArtefactRef, SignedArtefact};
 
 use crate::error::BundleError;
@@ -35,11 +36,25 @@ pub fn build_bundle(
     artefacts: Vec<SignedArtefact>,
     signing_key: &pqc_agility::SigningKey,
 ) -> OfflineBundle {
+    build_sequenced_bundle(bundle_id, label, 0, artefacts, signing_key)
+}
+
+/// [`build_bundle`] with a signed, monotonic `sequence` (0 builds an unsequenced
+/// bundle), which [`import_with_floor`] orders bundles by. [FR-B-5] (AMN-CRY-007)
+#[cfg(feature = "backend-fips")]
+pub fn build_sequenced_bundle(
+    bundle_id: impl Into<String>,
+    label: impl Into<String>,
+    sequence: u64,
+    artefacts: Vec<SignedArtefact>,
+    signing_key: &pqc_agility::SigningKey,
+) -> OfflineBundle {
     let entries = artefacts.iter().map(BundleEntry::of).collect();
     let manifest = BundleManifest {
         bundle_id: bundle_id.into(),
         label: label.into(),
         entries,
+        sequence,
     };
     // A bundle manifest is its own signing context: signed under the bundle
     // domain, so a bundle signature can never be replayed as an artefact
@@ -98,5 +113,68 @@ pub fn import(
             artefact.manifest.version.clone(),
         ));
     }
+    Ok(refs)
+}
+
+/// The id a [`ReleaseFloor`] keeps the highest imported bundle sequence under.
+/// (AMN-CRY-007)
+pub const BUNDLE_FLOOR_ID: &str = "bifrost-bundle";
+
+/// Whether a verified bundle manifest may be imported over `floor`: its sequence is
+/// above the floor's, or the very manifest the floor holds again. An unsequenced bundle
+/// (sequence 0, signed before the sequence existed) is accepted only while the floor
+/// holds no sequenced bundle, and never moves it. Call only once the bundle signature
+/// has verified. [AC-B-3] (AMN-CRY-007)
+pub fn check_bundle_floor(
+    floor: &ReleaseFloor,
+    manifest: &BundleManifest,
+) -> Result<(), BundleError> {
+    match (manifest.sequence, floor.get(BUNDLE_FLOOR_ID)) {
+        (0, None) => Ok(()),
+        (0, Some((held, _))) => Err(BundleError::Rollback(format!(
+            "an unsequenced bundle is older than bundle {held}, already imported"
+        ))),
+        (sequence, _) => floor
+            .check(
+                BUNDLE_FLOOR_ID,
+                &sequence.to_string(),
+                &pqc_agility::hash::sha256(&manifest.encode()),
+            )
+            .map(|_| ())
+            .map_err(|e| BundleError::Rollback(e.to_string())),
+    }
+}
+
+/// [`check_bundle_floor`], then raise the floor to the bundle (persisted before this
+/// returns, for a floor opened over a file). [AC-B-3] (AMN-CRY-007)
+pub fn admit_bundle(
+    floor: &mut ReleaseFloor,
+    manifest: &BundleManifest,
+) -> Result<(), BundleError> {
+    check_bundle_floor(floor, manifest)?;
+    if manifest.sequence == 0 {
+        return Ok(());
+    }
+    floor
+        .admit(
+            BUNDLE_FLOOR_ID,
+            &manifest.sequence.to_string(),
+            &pqc_agility::hash::sha256(&manifest.encode()),
+        )
+        .map(|_| ())
+        .map_err(|e| BundleError::Rollback(e.to_string()))
+}
+
+/// [`import`], then refuse the bundle if it is older than one `floor` has admitted, and
+/// otherwise raise the floor to it. Nothing is admitted unless every check passes.
+/// [FR-B-5] [AC-B-3] (AMN-CRY-007)
+#[cfg(feature = "backend-fips")]
+pub fn import_with_floor(
+    trust_key: &pqc_agility::VerifyingKey,
+    bundle: &OfflineBundle,
+    floor: &mut ReleaseFloor,
+) -> Result<Vec<ArtefactRef>, BundleError> {
+    let refs = import(trust_key, bundle)?;
+    admit_bundle(floor, &bundle.manifest)?;
     Ok(refs)
 }

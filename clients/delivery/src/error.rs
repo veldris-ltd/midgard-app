@@ -1,4 +1,4 @@
-//! Client-delivery error type.
+//! Client-delivery error type. Every variant fails closed. [AC-C-7]
 
 use std::fmt;
 
@@ -27,6 +27,12 @@ pub enum DeliveryError {
         /// The update's artefact id.
         actual: String,
     },
+    /// The artefact is older than one already installed, or claims an installed
+    /// version with different signed content, or the floor could not be kept.
+    /// (AMN-CRY-007)
+    Rollback(attest::RollbackError),
+    /// The sealed release floor could not be sealed or opened. (AMN-CRY-007)
+    FloorStore(String),
 }
 
 impl fmt::Display for DeliveryError {
@@ -40,6 +46,8 @@ impl fmt::Display for DeliveryError {
             DeliveryError::WrongArtefact { expected, actual } => {
                 write!(f, "wrong artefact: expected {expected}, got {actual}")
             }
+            DeliveryError::Rollback(e) => write!(f, "refused: {e}"),
+            DeliveryError::FloorStore(m) => write!(f, "release floor store: {m}"),
         }
     }
 }

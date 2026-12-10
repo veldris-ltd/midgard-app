@@ -2,6 +2,21 @@
 //! It lists, for every contained artefact, the identity and the payload/SBOM
 //! digests — so the bundle signature commits to *exactly* which artefacts (and
 //! which bytes) travel across the air gap. [FR-B-5]
+//!
+//! ## Sequence (anti-rollback)
+//! A manifest carries a signed, monotonic **sequence** (by default the issue time in
+//! seconds, `mg-bundle pack --sequence`), so an importer keeping a floor refuses a
+//! bundle older than one it already imported (AMN-CRY-007). A sequenced manifest
+//! encodes as
+//!
+//! ```text
+//! u32 0xFFFFFFFF ‖ u8 2 ‖ u64 LE sequence ‖ <the unsequenced encoding>
+//! ```
+//!
+//! The marker can never begin an unsequenced manifest — a bundle id 4 GiB long is far
+//! past [`MAX_MANIFEST`] — so the two encodings never collide under the one bundle
+//! signing domain, and every bundle signed before the sequence existed (sequence 0)
+//! keeps its exact bytes and still verifies.
 
 use bifrost_artefact::SignedArtefact;
 
@@ -10,6 +25,11 @@ use crate::error::BundleError;
 /// The largest bundle manifest a reader takes in before its signature has been checked.
 /// [MG-SEC-14]
 pub const MAX_MANIFEST: usize = 16 * 1024 * 1024;
+
+/// The first four bytes of a sequenced manifest. (AMN-CRY-007)
+const SEQUENCED: [u8; 4] = [0xff; 4];
+/// The encoding version a sequenced manifest names after [`SEQUENCED`].
+const SEQUENCED_VERSION: u8 = 2;
 
 /// One entry in a bundle: the identity + digests of a contained artefact.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,12 +69,20 @@ pub struct BundleManifest {
     pub label: String,
     /// The contained artefacts, in order.
     pub entries: Vec<BundleEntry>,
+    /// The signed, monotonic sequence an importer's floor orders bundles by; 0 for a
+    /// bundle signed before the sequence existed. (AMN-CRY-007) [AC-B-3]
+    pub sequence: u64,
 }
 
 impl BundleManifest {
     /// Canonical byte encoding signed by the release key (hand-rolled, no serde).
     pub fn encode(&self) -> Vec<u8> {
         let mut o = Vec::new();
+        if self.sequence != 0 {
+            o.extend_from_slice(&SEQUENCED);
+            o.push(SEQUENCED_VERSION);
+            o.extend_from_slice(&self.sequence.to_le_bytes());
+        }
         let put_str = |o: &mut Vec<u8>, s: &str| {
             o.extend_from_slice(&(s.len() as u32).to_le_bytes());
             o.extend_from_slice(s.as_bytes());
@@ -80,6 +108,7 @@ impl BundleManifest {
     /// field, and the result re-encodes to the same bytes. [MG-SEC-14]
     pub fn decode(raw: &[u8]) -> Result<Self, BundleError> {
         let mut r = Frame { b: raw, p: 0 };
+        let sequence = r.sequence()?;
         let bundle_id = r.string()?;
         let label = r.string()?;
         let count = r.u32()?;
@@ -97,6 +126,7 @@ impl BundleManifest {
             bundle_id,
             label,
             entries,
+            sequence,
         };
         if manifest.encode() != raw {
             return Err(BundleError::Io("malformed bundle manifest".into()));
@@ -113,6 +143,11 @@ pub(crate) fn manifest_extent(b: &[u8]) -> Result<usize, BundleError> {
         b: &b[..b.len().min(MAX_MANIFEST)],
         p: 0,
     };
+    // A sequence header is framed, not read: its version and value are the decoder's to
+    // judge, after the signature over them has held. (AMN-CRY-007)
+    if r.b.get(..4) == Some(&SEQUENCED[..]) {
+        r.take(4 + 1 + 8)?;
+    }
     r.field()?; // bundle id
     r.field()?; // label
     for _ in 0..r.u32()? {
@@ -136,7 +171,9 @@ impl<'a> Frame<'a> {
             .p
             .checked_add(n)
             .filter(|&e| e <= self.b.len())
-            .ok_or_else(|| BundleError::Io("truncated or oversized bundle manifest".into()))?;
+            .ok_or_else(|| {
+                BundleError::Io("truncated bundle (the manifest is truncated or oversized)".into())
+            })?;
         let s = &self.b[self.p..end];
         self.p = end;
         Ok(s)
@@ -150,6 +187,26 @@ impl<'a> Frame<'a> {
     fn field(&mut self) -> Result<&'a [u8], BundleError> {
         let n = self.u32()?;
         self.take(n)
+    }
+
+    /// The sequence header, if the manifest starts with one, else 0 (and nothing is
+    /// consumed). A marker followed by another version, or by sequence 0, is malformed:
+    /// sequence 0 has exactly one encoding. (AMN-CRY-007)
+    fn sequence(&mut self) -> Result<u64, BundleError> {
+        if self.b.get(self.p..self.p + 4) != Some(&SEQUENCED[..]) {
+            return Ok(0);
+        }
+        self.take(4)?;
+        if self.take(1)?[0] != SEQUENCED_VERSION {
+            return Err(BundleError::Io(
+                "unsupported bundle manifest version".into(),
+            ));
+        }
+        let sequence = u64::from_le_bytes(self.take(8)?.try_into().expect("8 bytes"));
+        if sequence == 0 {
+            return Err(BundleError::Io("malformed bundle manifest".into()));
+        }
+        Ok(sequence)
     }
 
     fn string(&mut self) -> Result<String, BundleError> {
