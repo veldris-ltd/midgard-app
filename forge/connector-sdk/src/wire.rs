@@ -5,6 +5,7 @@
 //! require. [FR-F-2] [NFR-SEC-1] [MG-SEC-10]
 
 use pqc_agility::hash::{self, ct_eq, hmac_sha256, sha256};
+use pqc_agility::Zeroizing;
 
 /// Lowercase hex.
 pub fn hex(bytes: &[u8]) -> String {
@@ -144,19 +145,29 @@ impl ScramSha256 {
             ));
         }
 
-        let salted = pbkdf2_hmac_sha256(password.as_bytes(), &salt, iterations, 32);
-        let client_key = hmac_sha256(&salted, b"Client Key");
-        let stored_key = sha256(&client_key);
+        // Every intermediate that would let a reader of memory authenticate — the salted
+        // password, the client and server keys, the signature and the proof before it is
+        // encoded — is wiped when this returns. (AMN-CRY-029) [NFR-SEC-1]
+        let salted = Zeroizing::new(pbkdf2_hmac_sha256(
+            password.as_bytes(),
+            &salt,
+            iterations,
+            32,
+        ));
+        let client_key = Zeroizing::new(hmac_sha256(&salted, b"Client Key"));
+        let stored_key = Zeroizing::new(sha256(&*client_key));
         let without_proof = format!("c=biws,r={nonce}");
         let auth_message = format!("{},{server_first},{without_proof}", self.client_first_bare);
-        let client_signature = hmac_sha256(&stored_key, auth_message.as_bytes());
-        let proof: Vec<u8> = client_key
-            .iter()
-            .zip(client_signature.iter())
-            .map(|(k, s)| k ^ s)
-            .collect();
-        let server_key = hmac_sha256(&salted, b"Server Key");
-        self.expected_server_signature = Some(hmac_sha256(&server_key, auth_message.as_bytes()));
+        let client_signature = Zeroizing::new(hmac_sha256(&*stored_key, auth_message.as_bytes()));
+        let proof: Zeroizing<Vec<u8>> = Zeroizing::new(
+            client_key
+                .iter()
+                .zip(client_signature.iter())
+                .map(|(k, s)| k ^ s)
+                .collect(),
+        );
+        let server_key = Zeroizing::new(hmac_sha256(&salted, b"Server Key"));
+        self.expected_server_signature = Some(hmac_sha256(&*server_key, auth_message.as_bytes()));
         Ok(format!("{without_proof},p={}", base64_encode(&proof)))
     }
 

@@ -9,6 +9,9 @@ CONTRIBUTING.md for the version policy.
 
 ## [Unreleased]
 
+### Security
+- Connector secrets are zeroised when dropped and cannot be cloned; the SigV4 key input and SCRAM intermediates are wiped after use, and SigV4 credentials print redacted. (AMN-CRY-029)
+
 ## [0.1.0-rc.4] — release candidate
 
 The fourth release candidate. `v0.1.0-rc.3` was published as a pre-release on
