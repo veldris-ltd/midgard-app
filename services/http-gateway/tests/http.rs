@@ -6,7 +6,8 @@
 //! `SecuredGateway`; they are exercised end to end in `fabric_edge.rs`. [RC-37]
 //! A request must arrive whole within the head deadline. [VLD-ANB-MIDGARD-0004]
 //! [AC-31.2] `X-Forwarded-For` is read, bounded, and believed only from a trusted
-//! proxy. [VLD-ANB-MIDGARD-0005]
+//! proxy. [VLD-ANB-MIDGARD-0005] A head or body a proxy could frame differently is
+//! refused with 400, and every response says nosniff. (AMN-CRY-025) [NFR-SEC-1]
 
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
@@ -220,4 +221,45 @@ fn read_request_within_returns_none_when_the_head_deadline_passes() {
         waited >= Duration::from_millis(400) && waited < Duration::from_secs(2),
         "gave up after {waited:?}"
     );
+}
+
+/// Framing a proxy in front of the edge could read differently is refused with 400:
+/// two Content-Lengths, whitespace before a field's colon or a folded line, a line
+/// with no colon, and a body that is not UTF-8. (AMN-CRY-025) [NFR-SEC-1]
+#[test]
+fn ambiguous_framing_is_refused() {
+    for head in [
+        &b"POST /api/v1/login HTTP/1.1\r\nContent-Length: 2\r\nContent-Length: 5\r\n\r\n{}"[..],
+        b"POST /api/v1/login HTTP/1.1\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
+        b"POST /api/v1/login HTTP/1.1\r\nContent-Length : 2\r\n\r\n{}",
+        b"POST /api/v1/login HTTP/1.1\r\nContent-Length\t: 2\r\n\r\n{}",
+        b"GET /api/v1/health HTTP/1.1\r\nX-Forwarded-For: 1.2.3.4\r\n 5.6.7.8\r\n\r\n",
+        b"GET /api/v1/health HTTP/1.1\r\nno colon here\r\n\r\n",
+        b"POST /api/v1/login HTTP/1.1\r\nContent-Length: +2\r\n\r\n{}",
+        b"POST /api/v1/login HTTP/1.1\r\nContent-Length: 2\r\n\r\n\xff\xfe",
+    ] {
+        let Incoming::Refused { response, .. } = read_head(head) else {
+            panic!("refused: {}", String::from_utf8_lossy(head));
+        };
+        assert_eq!(response.status, 400, "{}", String::from_utf8_lossy(head));
+    }
+    // One Content-Length and a UTF-8 body are read as sent.
+    let Incoming::Request(req) =
+        read_head(b"POST /api/v1/login HTTP/1.1\r\nContent-Length: 4\r\n\r\n\"\xc3\xa9\"")
+    else {
+        panic!("served");
+    };
+    assert_eq!(req.body, "\"\u{e9}\"");
+}
+
+/// Every response tells the browser not to sniff its type. (AMN-CRY-025)
+#[test]
+fn responses_say_nosniff() {
+    let mut out = Vec::new();
+    http_gateway::http::Response::json(200, "{}".into())
+        .write(&mut out)
+        .unwrap();
+    assert!(String::from_utf8(out)
+        .unwrap()
+        .contains("X-Content-Type-Options: nosniff\r\n"));
 }

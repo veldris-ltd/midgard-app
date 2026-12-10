@@ -208,6 +208,10 @@ impl<'a> Parser<'a> {
     fn object(&mut self, depth: usize) -> Result<Json, String> {
         self.i += 1; // {
         let mut pairs = Vec::new();
+        // A repeated member name is refused, not resolved to its first or last value:
+        // a proxy or filter that reads the other one would see a different request.
+        // RFC 8259 §4. (AMN-CRY-025) [NFR-SEC-1]
+        let mut seen = std::collections::BTreeSet::new();
         self.ws();
         if self.peek() == Some(b'}') {
             self.i += 1;
@@ -219,6 +223,9 @@ impl<'a> Parser<'a> {
                 return Err("expected object key".into());
             }
             let key = self.string()?;
+            if !seen.insert(key.clone()) {
+                return Err(format!("duplicate object key \"{key}\""));
+            }
             self.ws();
             if self.peek() != Some(b':') {
                 return Err("expected ':' after key".into());
@@ -399,6 +406,15 @@ mod tests {
         assert_eq!(enc, r#"{"a":1,"b":"x\"y","c":[true,null]}"#);
         let back = parse(&enc).unwrap();
         assert_eq!(back, j);
+    }
+
+    // (AMN-CRY-025) [NFR-SEC-1]
+    #[test]
+    fn a_repeated_key_is_refused_at_any_depth() {
+        assert!(parse(r#"{"a":1,"a":2}"#).unwrap_err().contains("duplicate"));
+        assert!(parse(r#"{"x":{"role":"a","role":"b"}}"#).is_err());
+        assert!(parse(r#"[{"k":1},{"k":2}]"#).is_ok());
+        assert!(parse(r#"{"a":{"a":1}}"#).is_ok());
     }
 
     #[test]
