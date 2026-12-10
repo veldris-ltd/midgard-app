@@ -20,7 +20,9 @@ use kms::{Kms, KmsSealer};
 use pqc_agility::backend::fips::provider as fips_provider;
 use pqc_agility::{SigId, VerifyingKey};
 
-const PASSWORD: &str = "correct horse battery staple";
+// Not on the deny list of known-compromised passwords, as "correct horse battery
+// staple" is. (AMN-CRY-026)
+const PASSWORD: &str = "plum tractor anvil sky 7";
 
 const ONTOLOGY: &str = r#"{
   "version": 1,

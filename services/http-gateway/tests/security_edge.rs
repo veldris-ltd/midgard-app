@@ -717,6 +717,23 @@ fn source_throttling_applies_to_admin_routes() {
 }
 
 /// An activation for `username` with `code`, under a password long enough to keep.
+/// The TOTP factor a provisioned activation confirms. (AMN-CRY-045)
+fn activation_totp() -> iam::TotpSecret {
+    iam::TotpSecret::new(b"activation-test-totp-secret".to_vec())
+}
+
+/// The confirming activation request: the code, the password and a first code from
+/// the factor. (AMN-CRY-045)
+fn confirm_request(username: &str, code: &str) -> Request {
+    Request {
+        body: format!(
+            r#"{{"username":"{username}","activationCode":"{code}","password":"long enough to keep","totp":"{}"}}"#,
+            activation_totp().code_at(NOW)
+        ),
+        ..activate_request(username, code)
+    }
+}
+
 fn activate_request(username: &str, code: &str) -> Request {
     Request {
         method: "POST".into(),
@@ -780,22 +797,28 @@ fn a_principal_removed_while_their_activation_is_checked_is_not_activated() {
     // [NFR-SEC-1] [VLD-ANB-MIDGARD-0002] [VLD-ANB-MIDGARD-0019]
     let pending = || {
         let mut gw = SecuredGateway::dev();
-        gw.provision_activation("olivia", ACTIVATION_CODE, NOW + 3_600, demo_operator())
-            .expect("provisions in memory");
+        gw.provision_activation(
+            "olivia",
+            ACTIVATION_CODE,
+            NOW + 3_600,
+            demo_operator(),
+            activation_totp(),
+        )
+        .expect("provisions in memory");
         gw
     };
     let gw = gateway_with_hook(pending(), |gw| assert!(gw.remove_login("olivia")));
-    let reply = gw.handle(&activate_request("olivia", ACTIVATION_CODE), NOW);
+    let reply = gw.handle(&confirm_request("olivia", ACTIVATION_CODE), NOW);
     assert_eq!(reply.status, 401, "{}", reply.body);
     let reply = gw.handle(&login_request("olivia", "long enough to keep"), NOW);
     assert_eq!(reply.status, 401, "{}", reply.body);
 
     // Spent in the gap by another activation: the second commit is refused.
     let gw = gateway_with_hook(pending(), |gw| {
-        let reply = gw.handle(&activate_request("olivia", ACTIVATION_CODE), NOW);
+        let reply = gw.handle(&confirm_request("olivia", ACTIVATION_CODE), NOW);
         assert_eq!(reply.status, 200, "{}", reply.body);
     });
-    let reply = gw.handle(&activate_request("olivia", ACTIVATION_CODE), NOW);
+    let reply = gw.handle(&confirm_request("olivia", ACTIVATION_CODE), NOW);
     assert_eq!(
         reply.status, 401,
         "the code was spent meanwhile: {}",
@@ -804,9 +827,15 @@ fn a_principal_removed_while_their_activation_is_checked_is_not_activated() {
 
     // Left alone, the same activation succeeds and the password logs in.
     let gw = gateway_with_hook(pending(), |_| {});
-    let reply = gw.handle(&activate_request("olivia", ACTIVATION_CODE), NOW);
+    let reply = gw.handle(&confirm_request("olivia", ACTIVATION_CODE), NOW);
     assert_eq!(reply.status, 200, "{}", reply.body);
-    let reply = gw.handle(&login_request("olivia", "long enough to keep"), NOW);
+    // The confirming code is spent; the first login uses the next. (AMN-CRY-045)
+    let mut login = login_request("olivia", "long enough to keep");
+    login.body = format!(
+        r#"{{"username":"olivia","password":"long enough to keep","totp":"{}"}}"#,
+        activation_totp().code_at(NOW + 30)
+    );
+    let reply = gw.handle(&login, NOW);
     assert_eq!(reply.status, 200, "{}", reply.body);
 }
 

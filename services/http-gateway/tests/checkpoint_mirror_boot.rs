@@ -153,6 +153,9 @@ fn serve_once(d: &Dirs) -> usize {
 }
 
 fn login(gw: &DurableGateway) {
+    // A password-only principal: this test is about the state directory, not the
+    // second factor (AMN-CRY-005).
+    gw.allow_password_only_logins_for_tests();
     let r = gw.handle(
         &Request {
             method: "POST".into(),

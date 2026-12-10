@@ -9,13 +9,17 @@
 //! Usage:
 //!   mg-admin init --state-dir <dir> [--checkpoint-mirror <dir>]
 //!   mg-admin user add --state-dir <dir> --subject <name> --roles <r,..>
-//!                     --clearance <band> --purposes <p,..> [--compartments <c,..>] [--totp]
+//!                     --clearance <band> --purposes <p,..> [--compartments <c,..>]
 //!   mg-admin user list --state-dir <dir>
 //!   mg-admin import --state-dir <dir> --file <objects.jsonl>
 //!   mg-admin admin add --state-dir <dir> --admin <name> --role <role> --keystore <path>
 //!   mg-admin admin totp-reset --state-dir <dir> --admin <name>
 //!   mg-admin enrol request|approve|reject|list --gateway <url> --admin <name> --keystore <path>
 //!                [--totp <code>] ..
+//!   mg-admin principal disable|reactivate|remove|revoke-sessions --gateway <url>
+//!                --admin <name> --keystore <path> [--totp <code>] --subject <name>
+//!                --justification <text>
+//!   mg-admin token rotate --state-dir <dir>
 //!   mg-admin mesh issue --state-dir <dir> --service <name> --roles <r,..> --out <dir>
 //!                       [--days <n>] [--clearance <band>] [--compartments <c,..>]
 //!                       [--purposes <p,..>]
@@ -76,9 +80,10 @@ use http_gateway::import_file::parse_import;
 use http_gateway::ontology_file::parse_ontology;
 use http_gateway::policy_file::render_policy;
 use http_gateway::state_dir::{StateDir, StateLock, AUDIT_KEY_ID, IDP_KEY_ID, LEDGER_ID, STORE_ID};
-use iam::{
-    Credentials, DurableDirectory, Enrollment, PasswordHasher, Pbkdf2Hasher, TotpSecret, UserRecord,
-};
+
+/// Key id of the token key, apart from the issuer key. (AMN-CRY-020)
+const TOKEN_KEY_ID: &str = "midgard-token";
+use iam::{Credentials, DurableDirectory, Enrollment, PasswordHasher, TotpSecret, UserRecord};
 use kms::{Kms, KmsSealer};
 use policy::{
     Action, Clearance, Compartment, Effect, PolicyError, PolicySet, Purpose, ResourceId, Role,
@@ -94,7 +99,7 @@ mg-admin — create an enclosure's state directory and enrol its principals
 USAGE:
   mg-admin init --state-dir <dir> [--checkpoint-mirror <dir>]
   mg-admin user add --state-dir <dir> --subject <name> --roles <r,..> \\
-                    --clearance <band> --purposes <p,..> [--compartments <c,..>] [--totp]
+                    --clearance <band> --purposes <p,..> [--compartments <c,..>]
   mg-admin user list --state-dir <dir>
   mg-admin import --state-dir <dir> --file <objects.jsonl>
   mg-admin admin add --state-dir <dir> --admin <name> --role <role> --keystore <path> \\
@@ -139,10 +144,13 @@ COMMANDS:
              checkpoint to that directory, which must exist on another mount; serve
              the gateway with the same --checkpoint-mirror.
   user add   enrol a principal. The password is read from standard input and must come
-             from a pipe or a file, never a terminal. --clearance is one of open,
-             internal, restricted, confidential. --totp also enrols a TOTP second
-             factor and prints its otpauth:// URI once. An enrolled principal is never
-             replaced.
+             from a pipe or a file, never a terminal; it must be at least 12
+             characters and not on the deny list of known-compromised passwords.
+             --subject is 1 to 64 letters, digits, '.', '_', '-' or '@'. --clearance
+             is one of open, internal, restricted, confidential. Every principal gets
+             a TOTP second factor, whose otpauth:// URI is printed once: a principal
+             without one cannot log in. (--totp is accepted and changes nothing.) An
+             enrolled principal is never replaced.
   user list  list enrolled principals with their roles, clearance and purposes.
   import     add objects and links from a JSON Lines file to the object store. Every
              record is checked against ontology.json first; the first bad line, an
@@ -171,7 +179,25 @@ COMMANDS:
              full. Each command signs a fresh challenge, issued to that
              administrator alone, with the administrator's passkey and sends a
              one-time code from their authenticator app, from --totp or typed when
-             asked; each code is accepted once.
+             asked; each code is accepted once. The signature names the gateway's
+             identity, the `verifier` its challenge carries (the first 16 hex
+             characters of SHA-256 over its issuer key), so it is refused by any other
+             gateway; --gateway-id <id> refuses to sign for a gateway naming another.
+  principal  change an enrolled principal while the gateway runs, under the same dual
+             control as enrol: `disable` stops their logins and refuses their tokens;
+             `reactivate` gives them a new activation code and TOTP secret, clears
+             their password, ends their sessions and lifts a disablement (it also
+             moves a principal enrolled with a password alone onto a second factor);
+             `remove` deletes them; `revoke-sessions` refuses every token issued to
+             them so far. Each waits for a *different* IAM administrator to run
+             `enrol approve` with its id and --subject; `enrol list` and `enrol reject`
+             cover these requests too.
+  token rotate
+             move keys/token.keystore to keys/token.previous.keystore and create a new
+             token key. Restart the gateway: it signs with the new key and accepts
+             tokens of the previous one until they expire; delete the previous
+             keystore an hour later. A directory made before the token key had its own
+             keystore gets one. Recorded in the audit ledger.
   mesh issue give a service its mesh identity in --out: its own identity and audit-signing
              keystores (secrets, for that service alone), a certificate for --roles signed
              by the enclosure's issuer, mesh.anchor, the trust anchor every service
@@ -239,7 +265,6 @@ instead.
 ";
 
 /// The shortest password `user add` accepts.
-const MIN_PASSWORD_LEN: usize = 12;
 /// TOTP shared-secret length in bytes (RFC 4226: at least 160 bits).
 const TOTP_SECRET_LEN: usize = 20;
 /// The issuer an authenticator app shows beside the enrolment.
@@ -290,6 +315,25 @@ fn run(argv: &[String]) -> Result<String, Failure> {
             &["totp"],
         )?),
         ["user", "list", rest @ ..] => user_list(&options(rest, &["state-dir"], &[])?),
+        ["token", "rotate", rest @ ..] => token_rotate(&options(rest, &["state-dir"], &[])?),
+        ["principal", op @ ("disable" | "reactivate" | "remove" | "revoke-sessions"), rest @ ..] => {
+            admin::principal_request(
+                op,
+                &options(
+                    rest,
+                    &[
+                        "gateway",
+                        "gateway-id",
+                        "admin",
+                        "keystore",
+                        "totp",
+                        "subject",
+                        "justification",
+                    ],
+                    &[],
+                )?,
+            )
+        }
         ["import", rest @ ..] => import_data(&options(rest, &["state-dir", "file"], &[])?),
         ["admin", "add", rest @ ..] => admin::admin_add(&options(
             rest,
@@ -303,6 +347,7 @@ fn run(argv: &[String]) -> Result<String, Failure> {
             rest,
             &[
                 "gateway",
+                "gateway-id",
                 "admin",
                 "keystore",
                 "totp",
@@ -317,17 +362,33 @@ fn run(argv: &[String]) -> Result<String, Failure> {
         )?),
         ["enrol", "approve", rest @ ..] => admin::enrol_approve(&options(
             rest,
-            &["gateway", "admin", "keystore", "totp", "id", "subject"],
+            &[
+                "gateway",
+                "gateway-id",
+                "admin",
+                "keystore",
+                "totp",
+                "id",
+                "subject",
+            ],
             &[],
         )?),
         ["enrol", "reject", rest @ ..] => admin::enrol_reject(&options(
             rest,
-            &["gateway", "admin", "keystore", "totp", "id", "reason"],
+            &[
+                "gateway",
+                "gateway-id",
+                "admin",
+                "keystore",
+                "totp",
+                "id",
+                "reason",
+            ],
             &[],
         )?),
         ["enrol", "list", rest @ ..] => admin::enrol_list(&options(
             rest,
-            &["gateway", "admin", "keystore", "totp"],
+            &["gateway", "gateway-id", "admin", "keystore", "totp"],
             &[],
         )?),
         ["mesh", "issue", rest @ ..] => mesh::mesh_issue(&options(
@@ -447,14 +508,26 @@ fn init(o: &Options) -> Result<String, Failure> {
         .map_err(|e| Failure::Run(format!("cannot generate the issuer key: {e}")))?;
     let audit = Keystore::generate(AUDIT_KEY_ID, governance::GOV_SIG_ALG, &mut rng)
         .map_err(|e| Failure::Run(format!("cannot generate the audit key: {e}")))?;
+    // Tokens get a key of their own, apart from the issuer (mesh CA) key.
+    // (AMN-CRY-020)
+    let token = Keystore::generate(TOKEN_KEY_ID, iam::IDP_SIG_ALG, &mut rng)
+        .map_err(|e| Failure::Run(format!("cannot generate the token key: {e}")))?;
     for (keystore, path) in [
         (&idp, state.idp_keystore()),
         (&audit, state.audit_keystore()),
+        (&token, state.token_keystore()),
     ] {
         keystore
             .write(&path, &wrap, &mut rng)
             .map_err(|e| Failure::Run(format!("cannot write {}: {e}", path.display())))?;
     }
+    // The pepper Argon2id keys every password hash with, kept out of the directory.
+    // (AMN-CRY-026)
+    let mut pepper = vec![0u8; 32];
+    rng.fill(&mut pepper);
+    let pepper = SecretBytes::new(pepper);
+    write_restricted(&state.password_pepper(), pepper.expose())
+        .map_err(|e| Failure::Run(format!("cannot write the password pepper: {e}")))?;
     write_file(&state.idp_trust_anchor(), &idp.export_verifying_key())?;
     write_file(&state.audit_trust_anchor(), &audit.export_verifying_key())?;
     // The governance ledger exists from the start, vouched for by a signed empty
@@ -472,8 +545,9 @@ fn init(o: &Options) -> Result<String, Failure> {
 
     Ok(format!(
         "initialised {root}\n\
-         \x20 keys/        issuer and audit keystores, roots wrapped under the keystore\n\
-         \x20              passphrase; keep the passphrase apart from this directory\n\
+         \x20 keys/        issuer, token and audit keystores, roots wrapped under the\n\
+         \x20              keystore passphrase, and the password pepper; keep the\n\
+         \x20              passphrase apart from this directory\n\
          \x20              and its backups: it is the recovery secret\n\
          \x20 trust/       their verifying keys, safe to distribute; keep a copy of\n\
          \x20              trust/audit.pub outside {root} for http-gateway --audit-pin\n\
@@ -834,9 +908,11 @@ fn adoption_line(name: &str, adoption: &Adoption) -> String {
 fn user_add(o: &Options) -> Result<String, Failure> {
     let state = StateDir::new(o.require("state-dir")?);
     let subject = o.require("subject")?;
-    if subject.trim() != subject || subject.chars().any(char::is_whitespace) {
+    // One alphabet for every subject, so it reads the same in a token, an audit row
+    // and a provisioning URI. (AMN-CRY-045)
+    if !iam::valid_subject(subject) {
         return Err(Failure::Usage(format!(
-            "--subject must not contain whitespace, not '{subject}'"
+            "--subject must be 1 to 64 letters, digits, '.', '_', '-' or '@', not '{subject}'"
         )));
     }
     let roles: BTreeSet<Role> = list(o.require("roles")?).into_iter().map(Role).collect();
@@ -863,6 +939,11 @@ fn user_add(o: &Options) -> Result<String, Failure> {
         .map(Compartment)
         .collect();
     let password = read_password()?;
+    // Not a known-compromised password, from the built-in list or the state
+    // directory's. (AMN-CRY-026)
+    let deny = http_gateway::credentials::password_denylist(&state).map_err(Failure::Run)?;
+    iam::check_new_password(&password, subject, &deny).map_err(Failure::Usage)?;
+    let hasher = http_gateway::credentials::password_hasher(&state).map_err(Failure::Run)?;
     let passphrase = passphrase(o)?;
     let wrap = RootWrap::Passphrase(&passphrase);
 
@@ -874,14 +955,14 @@ fn user_add(o: &Options) -> Result<String, Failure> {
         )));
     }
 
-    let totp = o.flag("totp").then(|| {
+    // Every principal gets a second factor: one without cannot log in. `--totp` is
+    // accepted for older scripts and changes nothing. (AMN-CRY-005) [AC-RF-IAM-1a]
+    let totp = {
         let mut secret = vec![0u8; TOTP_SECRET_LEN];
         OsRng.fill(&mut secret);
         TotpSecret::new(secret)
-    });
-    let enrolment_uri = totp
-        .as_ref()
-        .map(|secret| secret.provisioning_uri(TOTP_ISSUER, subject));
+    };
+    let enrolment_uri = totp.provisioning_uri(TOTP_ISSUER, subject);
 
     // Audit first: an enrolment the ledger cannot record does not happen.
     record_admin_event(
@@ -903,8 +984,8 @@ fn user_add(o: &Options) -> Result<String, Failure> {
                     purposes,
                 },
                 credentials: Credentials {
-                    password_hash: Pbkdf2Hasher::production().hash(password.as_bytes()),
-                    totp,
+                    password_hash: hasher.hash(password.as_bytes()),
+                    totp: Some(totp),
                     ..Credentials::default()
                 },
             },
@@ -912,14 +993,50 @@ fn user_add(o: &Options) -> Result<String, Failure> {
         .map_err(|e| Failure::Run(format!("cannot record the enrolment: {e}")))?;
 
     let mut message = format!("enrolled '{subject}' (clearance {clearance_band})");
-    if let Some(uri) = enrolment_uri {
-        message.push_str(
-            "\nTOTP second factor — add this to the principal's authenticator app, then \
-             discard it; it is not shown again:\n  ",
-        );
-        message.push_str(&uri);
-    }
+    message.push_str(
+        "\nTOTP second factor (HMAC-SHA256, 6 digits, 30 s; the authenticator app must \
+         honour algorithm=SHA256) — add this to the principal's authenticator app, then \
+         discard it; it is not shown again:\n  ",
+    );
+    message.push_str(&enrolment_uri);
     Ok(message)
+}
+
+/// `token rotate`: the current token key becomes the previous one, still trusted
+/// until its tokens expire, and a new token key is written. (AMN-CRY-020) [NFR-SEC-2]
+fn token_rotate(o: &Options) -> Result<String, Failure> {
+    let state = StateDir::new(o.require("state-dir")?);
+    let passphrase = passphrase(o)?;
+    let wrap = RootWrap::Passphrase(&passphrase);
+    let _lock = StateLock::acquire(&state, "mg-admin token rotate").map_err(Failure::Run)?;
+    let mut rng = OsRng;
+    let token = Keystore::generate(TOKEN_KEY_ID, iam::IDP_SIG_ALG, &mut rng)
+        .map_err(|e| Failure::Run(format!("cannot generate the token key: {e}")))?;
+    // Audit first: a rotation the ledger cannot record does not happen.
+    let had = state.token_keystore().exists();
+    record_admin_event(&state, &wrap, "ROTATE token key", "keys/token.keystore")?;
+    if had {
+        std::fs::rename(state.token_keystore(), state.previous_token_keystore()).map_err(|e| {
+            Failure::Run(format!(
+                "cannot move {} aside: {e}",
+                state.token_keystore().display()
+            ))
+        })?;
+    }
+    token
+        .write(&state.token_keystore(), &wrap, &mut rng)
+        .map_err(|e| Failure::Run(format!("cannot write the token keystore: {e}")))?;
+    Ok(if had {
+        format!(
+            "rotated the token key; restart the gateway. Tokens signed with the previous key \
+             stay valid until they expire: delete {} an hour after the restart",
+            state.previous_token_keystore().display()
+        )
+    } else {
+        "created a token key of its own; until now the issuer key signed tokens. Restart \
+         the gateway: every session signs in again"
+            .to_string()
+    })
 }
 
 fn user_list(o: &Options) -> Result<String, Failure> {
@@ -947,8 +1064,20 @@ fn user_list(o: &Options) -> Result<String, Failure> {
         } else {
             format!("{}/{}", band(user.clearance.level), compartments.join("+"))
         };
+        // A principal with no second factor cannot log in; re-activation moves them
+        // onto one. (AMN-CRY-005) Disabled and pending ones are named. (AMN-CRY-004)
+        let state = if entry.credentials.disabled {
+            "disabled"
+        } else if entry.credentials.activation.is_some() {
+            "waiting to activate"
+        } else if !entry.credentials.has_mfa() {
+            "cannot log in: no second factor, re-activate"
+        } else {
+            "active"
+        };
         message.push_str(&format!(
-            "\n  {subject}  roles={}  clearance={clearance}  purposes={}  second-factor={}",
+            "\n  {subject}  roles={}  clearance={clearance}  purposes={}  second-factor={}  \
+             state={state}",
             roles.join(","),
             purposes.join(","),
             if entry.credentials.has_mfa() {
@@ -1156,13 +1285,7 @@ fn read_password() -> Result<String, Failure> {
         .lock()
         .read_line(&mut line)
         .map_err(|e| Failure::Run(format!("cannot read the password: {e}")))?;
-    let password = line.trim_end_matches(['\r', '\n']).to_string();
-    if password.chars().count() < MIN_PASSWORD_LEN {
-        return Err(Failure::Usage(format!(
-            "the password must be at least {MIN_PASSWORD_LEN} characters"
-        )));
-    }
-    Ok(password)
+    Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
 fn write_file(path: &Path, contents: &str) -> Result<(), Failure> {

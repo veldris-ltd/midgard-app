@@ -24,7 +24,9 @@ use attest::RootWrap;
 use http_gateway::boot::open_state_dir;
 use http_gateway::state_dir::StateDir;
 
-const PASSWORD: &str = "correct horse battery staple";
+// Not on the deny list of known-compromised passwords, as "correct horse battery
+// staple" is. (AMN-CRY-026)
+const PASSWORD: &str = "plum tractor anvil sky 7";
 
 fn scratch(tag: &str) -> PathBuf {
     let uniq = Box::into_raw(Box::new(0u8)) as usize;
@@ -596,7 +598,7 @@ fn administration_needs_the_passphrase_and_a_one_time_code() {
     let trail = audit_trail(&gateway, token);
     for shown in [
         // The passkey opened under its passphrase, so the flag is signed true.
-        "principal:olivia factors=totp+webauthn uv-claimed=true",
+        "principal:olivia factors=totp+key-signature uv-claimed=true",
         r#""actor":"alice","action":"ADMIN refused (401)""#,
         r#""action":"ROTATE administrator totp""#,
     ] {

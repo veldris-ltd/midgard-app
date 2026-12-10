@@ -22,6 +22,13 @@
 //! 3 (and version 1 no pending activation). Later fields extend the tagged form
 //! rather than breaking it again. [VLD-ANB-MIDGARD-0002] [VLD-ANB-MIDGARD-0026]
 //! [VLD-ANB-MIDGARD-0084]
+//!
+//! Version 5, kind 0 is a version 4 enrollment followed by the principal's lifecycle
+//! state: whether it is disabled (one byte) and its session generation (eight bytes).
+//! Version 5, kind 3 is a removal: a subject and the generation a later enrolment of
+//! the same name starts at, so a token issued before the removal is never accepted for
+//! a principal enrolled under that name afterwards. Earlier enrollments read as
+//! enabled, generation 0. (AMN-CRY-004) [AC-RF-IAM-1c]
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -37,7 +44,11 @@ const DOMAIN: &[u8] = b"iam-directory-v1";
 /// The first byte of a tagged record. An untagged (version 1) record starts with
 /// the little-endian length of its subject instead.
 const TAGGED: u8 = 0xFF;
-/// The tagged record version written now for enrollments and passkey counters.
+/// The tagged record version written now for enrollments and removals.
+/// (AMN-CRY-004)
+const RECORD_VERSION_5: u8 = 5;
+/// The version that added passkey counters, and at which the passkey counter record is
+/// still written.
 const RECORD_VERSION: u8 = 4;
 /// The version that added the last accepted TOTP step: an enrollment with no passkey
 /// counters, and the TOTP step record, which is still written at this version.
@@ -50,6 +61,8 @@ const KIND_ENROLLMENT: u8 = 0;
 const KIND_TOTP_STEP: u8 = 1;
 /// A tagged record holding the signature counter last accepted for one passkey.
 const KIND_PASSKEY_COUNT: u8 = 2;
+/// A tagged record removing a principal. (AMN-CRY-004)
+const KIND_REMOVED: u8 = 3;
 
 /// A principal approved under dual control who has not yet activated their account.
 /// The gateway mints the credentials at approval and hands the approver a single-use
@@ -81,12 +94,29 @@ pub struct Credentials {
     /// The TOTP time step this principal last logged in with. A code for this step or
     /// an earlier one is refused, so each code is accepted once. [VLD-ANB-MIDGARD-0026]
     pub totp_last_step: Option<u64>,
+    /// Disabled by administrators under dual control: no login succeeds and every
+    /// token already issued is refused, until the principal is re-activated.
+    /// (AMN-CRY-004) [AC-RF-IAM-1c]
+    pub disabled: bool,
+    /// The session generation: tokens carry the generation they were minted at, and a
+    /// verifier holding the directory refuses one below this. A password change, a
+    /// revoke-all and a re-activation raise it, ending every earlier session. It never
+    /// goes down. (AMN-CRY-004)
+    pub generation: u64,
 }
 
 impl Credentials {
     /// Whether the principal has enrolled any second factor.
     pub fn has_mfa(&self) -> bool {
         self.totp.is_some() || !self.passkeys.is_empty()
+    }
+
+    /// Whether a token minted at `generation` still opens a session for this
+    /// principal: they are not disabled, not waiting to (re-)activate, and the token is
+    /// not older than their last password change, revoke-all or re-activation.
+    /// (AMN-CRY-004) [AC-RF-IAM-1c]
+    pub fn admits_session(&self, generation: u64) -> bool {
+        !self.disabled && self.activation.is_none() && generation >= self.generation
     }
 }
 
@@ -103,6 +133,9 @@ pub struct Enrollment {
 pub struct DurableDirectory {
     journal: SealedJournal,
     entries: BTreeMap<String, Enrollment>,
+    /// The generation a later enrolment of each removed subject starts at.
+    /// (AMN-CRY-004)
+    removed: BTreeMap<String, u64>,
 }
 
 impl DurableDirectory {
@@ -124,12 +157,20 @@ impl DurableDirectory {
     ) -> Result<Self, AuditError> {
         let (journal, records) = SealedJournal::open(path, sealer, domain)?;
         let mut entries = BTreeMap::new();
+        let mut removed = BTreeMap::new();
         for rec in records {
             match decode_record(&rec)
                 .map_err(|e| AuditError::Store(format!("directory decode: {e}")))?
             {
-                Record::Enrollment(subject, enrollment) => {
+                Record::Enrollment(subject, mut enrollment) => {
+                    resume_generation(&removed, &subject, &mut enrollment);
                     entries.insert(subject, enrollment);
+                }
+                Record::Removed(subject, generation) => {
+                    // A removal ends the entry; its generation outlives it.
+                    // (AMN-CRY-004)
+                    entries.remove(&subject);
+                    retire(&mut removed, subject, generation);
                 }
                 Record::TotpStep(subject, step) => {
                     // A step for a principal no longer enrolled protects nothing.
@@ -145,15 +186,64 @@ impl DurableDirectory {
                 }
             }
         }
-        Ok(Self { journal, entries })
+        Ok(Self {
+            journal,
+            entries,
+            removed,
+        })
     }
 
-    /// Enroll (or replace) a principal: append the sealed record and update memory.
+    /// Enroll (or replace) a principal: append the sealed record and update memory. A
+    /// subject removed before starts at the generation its removal left, so no token
+    /// from before the removal opens a session for the new principal. (AMN-CRY-004)
     pub fn enroll(&mut self, subject: &str, enrollment: Enrollment) -> Result<(), AuditError> {
+        let mut enrollment = enrollment;
+        resume_generation(&self.removed, subject, &mut enrollment);
         let record = encode_entry(subject, &enrollment);
         self.journal.append(&record)?;
         self.entries.insert(subject.to_string(), enrollment);
         Ok(())
+    }
+
+    /// Remove a principal: append a sealed removal record and forget them. No login
+    /// succeeds and every token already issued to them is refused by a verifier that
+    /// checks the directory. `Ok(false)` if `subject` is not enrolled. (AMN-CRY-004)
+    /// [VLD-ANB-MIDGARD-0021] [AC-RF-IAM-1c]
+    pub fn remove(&mut self, subject: &str) -> Result<bool, AuditError> {
+        let Some(entry) = self.entries.get(subject) else {
+            return Ok(false);
+        };
+        let next = entry.credentials.generation.saturating_add(1);
+        self.journal.append(&encode_removed(subject, next))?;
+        self.entries.remove(subject);
+        retire(&mut self.removed, subject.to_string(), next);
+        Ok(true)
+    }
+
+    /// Disable (`true`) or re-enable a principal, keeping everything else. A disabled
+    /// principal cannot log in and their tokens are refused. `Ok(false)` if `subject`
+    /// is not enrolled. (AMN-CRY-004) [AC-RF-IAM-1c]
+    pub fn set_disabled(&mut self, subject: &str, disabled: bool) -> Result<bool, AuditError> {
+        let Some(entry) = self.entries.get(subject) else {
+            return Ok(false);
+        };
+        let mut credentials = entry.credentials.clone();
+        credentials.disabled = disabled;
+        self.update_credentials(subject, credentials)
+    }
+
+    /// End every session of `subject`: raise their generation, so each token minted
+    /// before is refused. Returns the new generation, or `None` if `subject` is not
+    /// enrolled. (AMN-CRY-004) [AC-RF-IAM-1c]
+    pub fn revoke_sessions(&mut self, subject: &str) -> Result<Option<u64>, AuditError> {
+        let Some(entry) = self.entries.get(subject) else {
+            return Ok(None);
+        };
+        let mut credentials = entry.credentials.clone();
+        credentials.generation = credentials.generation.saturating_add(1);
+        let generation = credentials.generation;
+        self.update_credentials(subject, credentials)
+            .map(|done| done.then_some(generation))
     }
 
     /// Replace the credentials of an enrolled principal, keeping its attributes:
@@ -293,9 +383,25 @@ fn advance_count(credentials: &mut Credentials, credential_id: &[u8], count: u32
     }
 }
 
-/// Carry `old`'s last accepted TOTP step and passkey counters into `new`, so replacing
-/// credentials never makes a spent code or counter usable again.
+/// Raise `enrollment`'s generation to the one `subject`'s removal left, if any.
+fn resume_generation(removed: &BTreeMap<String, u64>, subject: &str, enrollment: &mut Enrollment) {
+    if let Some(&next) = removed.get(subject) {
+        let generation = &mut enrollment.credentials.generation;
+        *generation = (*generation).max(next);
+    }
+}
+
+/// Keep the greater of the generation recorded for a removed `subject` and `next`.
+fn retire(removed: &mut BTreeMap<String, u64>, subject: String, next: u64) {
+    let at = removed.entry(subject).or_insert(next);
+    *at = (*at).max(next);
+}
+
+/// Carry `old`'s last accepted TOTP step, passkey counters and session generation into
+/// `new`, so replacing credentials never makes a spent code or counter, or a token of
+/// an ended session, usable again. (AMN-CRY-004)
 fn keep_progress(old: &Credentials, new: &mut Credentials) {
+    new.generation = new.generation.max(old.generation);
     if let Some(step) = old.totp_last_step {
         advance(new, step);
     }
@@ -343,6 +449,7 @@ impl Directory for DurableDirectory {
 #[derive(Default)]
 pub struct InMemoryDirectory {
     entries: BTreeMap<String, Enrollment>,
+    removed: BTreeMap<String, u64>,
 }
 
 impl InMemoryDirectory {
@@ -351,16 +458,49 @@ impl InMemoryDirectory {
         Self::default()
     }
 
-    /// Enroll (or replace) a principal.
+    /// Enroll (or replace) a principal. A subject removed before starts at the
+    /// generation its removal left. (AMN-CRY-004)
     pub fn enroll(&mut self, subject: &str, enrollment: Enrollment) {
+        let mut enrollment = enrollment;
+        resume_generation(&self.removed, subject, &mut enrollment);
         self.entries.insert(subject.to_string(), enrollment);
     }
 
     /// Remove a principal, returning their enrollment if they were enrolled. A token
     /// already issued to them is then refused by a verifier that checks the directory.
-    /// [VLD-ANB-MIDGARD-0021]
+    /// [VLD-ANB-MIDGARD-0021] (AMN-CRY-004)
     pub fn remove(&mut self, subject: &str) -> Option<Enrollment> {
-        self.entries.remove(subject)
+        let entry = self.entries.remove(subject)?;
+        retire(
+            &mut self.removed,
+            subject.to_string(),
+            entry.credentials.generation.saturating_add(1),
+        );
+        Some(entry)
+    }
+
+    /// The enrolled subjects, in order. (AMN-CRY-040)
+    pub fn subjects(&self) -> impl Iterator<Item = &str> + '_ {
+        self.entries.keys().map(String::as_str)
+    }
+
+    /// Disable or re-enable a principal; `false` if not enrolled. (AMN-CRY-004)
+    pub fn set_disabled(&mut self, subject: &str, disabled: bool) -> bool {
+        match self.entries.get_mut(subject) {
+            Some(entry) => {
+                entry.credentials.disabled = disabled;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// End every session of `subject`; the new generation, or `None` if not enrolled.
+    /// (AMN-CRY-004)
+    pub fn revoke_sessions(&mut self, subject: &str) -> Option<u64> {
+        let entry = self.entries.get_mut(subject)?;
+        entry.credentials.generation = entry.credentials.generation.saturating_add(1);
+        Some(entry.credentials.generation)
     }
 
     /// Replace the credentials of an enrolled principal, keeping its attributes.
@@ -459,10 +599,11 @@ fn put_str(o: &mut Vec<u8>, s: &str) {
     put_bytes(o, s.as_bytes());
 }
 
-/// A tagged version-4 record: the enrollment, its pending activation, its last
-/// accepted TOTP step, then each passkey's signature counter.
+/// A tagged version-5 record: the enrollment, its pending activation, its last
+/// accepted TOTP step, each passkey's signature counter, then whether it is disabled
+/// and its session generation. (AMN-CRY-004)
 fn encode_entry(subject: &str, e: &Enrollment) -> Vec<u8> {
-    let mut o = vec![TAGGED, RECORD_VERSION, KIND_ENROLLMENT];
+    let mut o = vec![TAGGED, RECORD_VERSION_5, KIND_ENROLLMENT];
     o.extend_from_slice(&encode_body(subject, e));
     match &e.credentials.activation {
         None => o.push(0),
@@ -483,6 +624,17 @@ fn encode_entry(subject: &str, e: &Enrollment) -> Vec<u8> {
     for k in &e.credentials.passkeys {
         put_u32(&mut o, k.sign_count);
     }
+    o.push(u8::from(e.credentials.disabled));
+    o.extend_from_slice(&e.credentials.generation.to_le_bytes());
+    o
+}
+
+/// A tagged version-5 removal record: the subject and the generation a later
+/// enrolment of it starts at. (AMN-CRY-004)
+fn encode_removed(subject: &str, next_generation: u64) -> Vec<u8> {
+    let mut o = vec![TAGGED, RECORD_VERSION_5, KIND_REMOVED];
+    put_str(&mut o, subject);
+    o.extend_from_slice(&next_generation.to_le_bytes());
     o
 }
 
@@ -585,6 +737,8 @@ enum Record {
     TotpStep(String, u64),
     /// The signature counter last accepted for one of the subject's passkeys.
     PasskeyCount(String, Vec<u8>, u32),
+    /// The subject removed, and the generation a later enrolment of it starts at.
+    Removed(String, u64),
 }
 
 /// Decode a record of any version. A tagged record that does not decode is tried as
@@ -618,9 +772,18 @@ fn decode_tagged(b: &[u8]) -> Result<Record, String> {
             }
             return Ok(Record::PasskeyCount(subject, credential_id, count));
         }
-        (version @ (RECORD_VERSION | RECORD_VERSION_3 | RECORD_VERSION_2), KIND_ENROLLMENT) => {
-            version
+        (RECORD_VERSION_5, KIND_REMOVED) => {
+            let subject = r.string()?;
+            let next = r.u64()?;
+            if r.pos != b.len() {
+                return Err("trailing bytes".into());
+            }
+            return Ok(Record::Removed(subject, next));
         }
+        (
+            version @ (RECORD_VERSION_5 | RECORD_VERSION | RECORD_VERSION_3 | RECORD_VERSION_2),
+            KIND_ENROLLMENT,
+        ) => version,
         (version, kind) => return Err(format!("unknown record version {version} kind {kind}")),
     };
     let (subject, mut enrollment) = decode_body(&mut r)?;
@@ -648,6 +811,14 @@ fn decode_tagged(b: &[u8]) -> Result<Record, String> {
         for key in &mut enrollment.credentials.passkeys {
             key.sign_count = r.u32()? as u32;
         }
+    }
+    if version >= RECORD_VERSION_5 {
+        enrollment.credentials.disabled = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err("bad disabled flag".into()),
+        };
+        enrollment.credentials.generation = r.u64()?;
     }
     if r.pos != b.len() {
         return Err("trailing bytes".into());
@@ -716,6 +887,8 @@ fn decode_body(r: &mut Reader<'_>) -> Result<(String, Enrollment), String> {
                 passkeys,
                 activation: None,
                 totp_last_step: None,
+                disabled: false,
+                generation: 0,
             },
         },
     ))

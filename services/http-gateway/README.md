@@ -17,9 +17,10 @@ a browser cannot speak. This edge is the browser-friendly termination point.
 Object types, query, human-gated actions, search-around, audit and policy
 dry-runs are served by the real `fabric` + `governance` crates (`enclosure.rs`).
 `Fabric` owns the single governance spine, so edge admission and every fabric
-call land in one PQ-signed ledger. The platform read views in `data.rs`
-(identities, keys, compute, observability, resilience, SDK surface) are still
-fixed data.
+call land in one PQ-signed ledger. The keys view lists the key files a state directory holds and the
+identities view the principals the directory enrols (AMN-CRY-040); the other platform
+read views in `data.rs` (compute, observability, resilience, SDK surface) are still
+fixed data, and the development gateway's keys view is labelled sample data.
 
 There are two startup modes:
 
@@ -46,7 +47,13 @@ There are two startup modes:
   second, distinct administrator. The approval creates the principal's credentials
   and returns a single-use activation code; the principal presents it to
   `POST /api/v1/activate` (`activation`) to set their password and receive their TOTP
-  secret. A challenge request names its
+  secret (`202`), then again with a first code from it, which completes the
+  activation (AMN-CRY-045). `POST /api/v1/admin/principals` (`principal`) parks a
+  disable, re-activate, remove or revoke-sessions request the same way, and
+  `POST /api/v1/password` changes a password with the bearer, the current password and
+  a code; either ends the principal's earlier sessions (AMN-CRY-004). The
+  administrator's credential is a key-signature assertion bound to this gateway's
+  identity, the `verifier` each challenge carries: not WebAuthn (AMN-CRY-027). A challenge request names its
   administrator and the one operation it is for (`{"admin": ..., "purpose": ...}`,
   the purpose `request`, `approve`, `reject` or `list`); the challenge is theirs alone
   and answers that operation only, since the passkey signs the purpose with the nonce.
@@ -76,6 +83,8 @@ Options of the state-directory mode:
 |---|---|
 | `--state-dir DIR` | the state directory `mg-admin init` created (required) |
 | `--audit-pin FILE` | the audit verifying key the ledger is checked under, kept outside `DIR`; default `DIR/trust/audit.pub`, with a warning [MG-SEC-05] |
+| `--no-checkpoint-mirror` | no checkpoint mirror, as an explicit choice; printed and recorded in the ledger as `CONFIG ...` (AMN-CRY-039) |
+| `--profile standard\|production` | `production` refuses to start without an `--audit-pin` outside `DIR`, and without `--checkpoint-mirror` or `--no-checkpoint-mirror`; `standard` (the default) starts, printing and recording each weaker choice (AMN-CRY-039) |
 | `--checkpoint-mirror DIR` | a directory on another mount (NFS, an object-store FUSE mount, a separate volume) that every audit ledger checkpoint is also written to. The ledger must not be behind it at boot; an append whose checkpoint it does not take fails. It must exist and lie outside the state directory; give each enclosure its own. Default: none, the checkpoint is kept beside the ledger only. See `docs/ops/BACKUP_RESTORE.md` [MG-SEC-05] |
 | `--bind ADDR` | the HTTP bind address (default `127.0.0.1:7710`); loopback only unless `--allow-non-loopback` is given |
 | `--allow-non-loopback` | let `--bind` name an address that is not loopback, for a container behind PQ-mTLS or TLS 1.3 termination. The edge speaks plaintext HTTP; without the flag such an address is a usage error. Development mode has no such override [RC-24] [VLD-ANB-MIDGARD-0032] |
@@ -114,7 +123,10 @@ VITE_GATEWAY=http pnpm --filter @midgard/console-midgard dev
 | GET | `/audit?limit=` | `getAudit` (polled for `auditStream`) |
 | GET | `/policies` | `listPolicies` |
 | POST | `/policy/simulate` | `simulatePolicy` (deny-by-default PDP) |
-| GET | `/identities` `/keys` `/compute` `/observability` `/resilience` `/sdk-surface` | the platform reads |
+| GET | `/identities` | the enrolled principals: roles, clearance, purposes, state (AMN-CRY-040) |
+| GET | `/keys` | the state directory's key files: id, algorithm, custody, wrapped, last written; **404** where none is served, labelled sample data on the development gateway (AMN-CRY-040) |
+| POST | `/password` | change the caller's password: `{currentPassword, newPassword, totp}`; every earlier token is then refused (AMN-CRY-004) |
+| GET | `/compute` `/observability` `/resilience` `/sdk-surface` | the platform reads (fixed data) |
 
 Every route except `/health`, `/ready`, `/metrics` and `/login` needs a bearer
 token from `POST /login`. A missing, wrong, forged or signed-out token returns `401`,

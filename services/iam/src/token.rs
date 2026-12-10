@@ -7,6 +7,15 @@
 //! touching any other: a consumer that keeps a deny list (see
 //! [`crate::revocation::RevocationList`]) refuses a revoked id after the signature
 //! and window checks pass. [VLD-ANB-MIDGARD-0021]
+//!
+//! Every token also names its **audience** (the service it is for) and the **key id**
+//! of the key that signed it, and carries the subject's **session generation**.
+//! [`verify_token_for`] is what a service uses: it picks the verifying key by key id
+//! from the set it trusts (so a rotated-out key keeps verifying until its tokens
+//! expire), and refuses a token whose issuer or audience is not the one it expects
+//! (AMN-CRY-020). A verifier that holds the directory refuses a token whose generation
+//! is below the subject's current one, so a password change or an administrator's
+//! revoke-all ends every earlier session (AMN-CRY-004). [NFR-SEC-2] [RC-29]
 
 use std::collections::BTreeSet;
 
@@ -16,8 +25,13 @@ use pqc_agility::{CryptoProvider, SigId, Signature, SigningKey, VerifyingKey};
 /// Domain separator so a token signature can never be confused with any other
 /// ML-DSA signature the platform produces (certs, artefacts, audit entries). It is
 /// in the signed preimage, so a token minted under an earlier format (v1 carried no
-/// token id) can never verify under this one. [VLD-ANB-MIDGARD-0021]
-const TOKEN_DOMAIN: &[u8] = b"midgard-token-v2";
+/// token id) can never verify under this one. [VLD-ANB-MIDGARD-0021] Version 3 adds
+/// the audience, key id and session generation (AMN-CRY-020, AMN-CRY-004).
+const TOKEN_DOMAIN: &[u8] = b"midgard-token-v3";
+
+/// The audience a login token is minted for: the enclosure's HTTP edge. A token minted
+/// for any other audience is refused there. (AMN-CRY-020) [NFR-SEC-2]
+pub const GATEWAY_AUDIENCE: &str = "midgard-gateway";
 
 /// The asserted claims. Times are Unix seconds; the clock is injected so signing
 /// and verification are deterministic and testable.
@@ -25,6 +39,11 @@ const TOKEN_DOMAIN: &[u8] = b"midgard-token-v2";
 pub struct TokenClaims {
     /// Issuing IdP id.
     pub issuer: String,
+    /// The service this token is for; a verifier refuses any other. (AMN-CRY-020)
+    pub audience: String,
+    /// The id of the key that signed this token ([`key_id`]), so a verifier holding
+    /// an old and a new key during a rotation picks the right one. (AMN-CRY-020)
+    pub key_id: String,
     /// The authenticated principal (user or workload).
     pub subject: String,
     /// Roles granted to the subject.
@@ -42,6 +61,10 @@ pub struct TokenClaims {
     /// A random id naming this one token, the key a revocation is recorded under.
     /// [VLD-ANB-MIDGARD-0021]
     pub token_id: [u8; 16],
+    /// The subject's session generation when the token was minted. A verifier that
+    /// holds the directory refuses a token below the subject's current generation,
+    /// which a password change or a revoke-all raises. (AMN-CRY-004)
+    pub generation: u64,
 }
 
 impl TokenClaims {
@@ -86,6 +109,12 @@ pub enum TokenError {
     NotYetValid,
     /// `now` is at or after `expires_at`.
     Expired,
+    /// The token's key id names no key this verifier trusts. (AMN-CRY-020)
+    UnknownKey,
+    /// The token was issued by another issuer than the one expected. (AMN-CRY-020)
+    WrongIssuer,
+    /// The token was minted for another audience. (AMN-CRY-020)
+    WrongAudience,
 }
 
 impl std::fmt::Display for TokenError {
@@ -96,6 +125,9 @@ impl std::fmt::Display for TokenError {
             TokenError::BadSignature => write!(f, "token signature invalid"),
             TokenError::NotYetValid => write!(f, "token not yet valid"),
             TokenError::Expired => write!(f, "token expired"),
+            TokenError::UnknownKey => write!(f, "token signed by an unknown key"),
+            TokenError::WrongIssuer => write!(f, "token from another issuer"),
+            TokenError::WrongAudience => write!(f, "token for another audience"),
         }
     }
 }
@@ -155,6 +187,8 @@ impl<'a> Reader<'a> {
 fn encode_claims(c: &TokenClaims) -> Vec<u8> {
     let mut o = Vec::new();
     put_str(&mut o, &c.issuer);
+    put_str(&mut o, &c.audience);
+    put_str(&mut o, &c.key_id);
     put_str(&mut o, &c.subject);
     put_u32(&mut o, c.roles.len() as u32);
     for r in &c.roles {
@@ -169,12 +203,15 @@ fn encode_claims(c: &TokenClaims) -> Vec<u8> {
     put_u64(&mut o, c.issued_at);
     put_u64(&mut o, c.expires_at);
     o.extend_from_slice(&c.token_id);
+    put_u64(&mut o, c.generation);
     o
 }
 
 fn decode_claims(b: &[u8]) -> Result<TokenClaims, TokenError> {
     let mut r = Reader { b, pos: 0 };
     let issuer = r.string()?;
+    let audience = r.string()?;
+    let key_id = r.string()?;
     let subject = r.string()?;
     let nr = r.u32()? as usize;
     let mut roles = BTreeSet::new();
@@ -192,11 +229,14 @@ fn decode_claims(b: &[u8]) -> Result<TokenClaims, TokenError> {
     let expires_at = r.u64()?;
     let mut token_id = [0u8; 16];
     token_id.copy_from_slice(r.take(16)?);
+    let generation = r.u64()?;
     if r.pos != r.b.len() {
         return Err(TokenError::Malformed);
     }
     Ok(TokenClaims {
         issuer,
+        audience,
+        key_id,
         subject,
         roles,
         level,
@@ -205,6 +245,7 @@ fn decode_claims(b: &[u8]) -> Result<TokenClaims, TokenError> {
         issued_at,
         expires_at,
         token_id,
+        generation,
     })
 }
 
@@ -236,14 +277,20 @@ pub fn sign_token(
     Ok(o)
 }
 
-/// Verify token bytes against the issuer's verifying key at time `now`. Checks
-/// signature first, then the validity window. Fails closed on any defect.
-pub fn verify_token(
-    provider: &CryptoProvider,
-    issuer_vk: &VerifyingKey,
-    bytes: &[u8],
-    now: u64,
-) -> Result<TokenClaims, TokenError> {
+/// The id of a token verifying key: the first 8 bytes of SHA-256 over its algorithm
+/// and key bytes, in hex. A token names the key that signed it by this id.
+/// (AMN-CRY-020)
+pub fn key_id(vk: &VerifyingKey) -> String {
+    let mut m = vec![vk.alg().as_u8()];
+    m.extend_from_slice(vk.as_bytes());
+    pqc_agility::hash::sha256(&m)[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Split token bytes into the claims blob, the algorithm and the signature.
+fn split(bytes: &[u8]) -> Result<(Vec<u8>, SigId, Vec<u8>), TokenError> {
     let mut r = Reader { b: bytes, pos: 0 };
     let blob = r.bytes()?;
     let alg = SigId::from_u8(r.u8()?).ok_or(TokenError::UnknownAlg)?;
@@ -251,20 +298,92 @@ pub fn verify_token(
     if r.pos != r.b.len() {
         return Err(TokenError::Malformed);
     }
-    if alg != issuer_vk.alg() {
+    Ok((blob, alg, sig_bytes))
+}
+
+/// Check the signature over `blob` under `vk`.
+fn check_signature(
+    provider: &CryptoProvider,
+    vk: &VerifyingKey,
+    blob: &[u8],
+    alg: SigId,
+    sig_bytes: Vec<u8>,
+) -> Result<(), TokenError> {
+    if alg != vk.alg() {
         return Err(TokenError::BadSignature);
     }
     let scheme = provider.sig_for(alg).map_err(|_| TokenError::UnknownAlg)?;
     let sig = Signature::new(alg, sig_bytes);
     scheme
-        .verify(issuer_vk, &preimage(&blob), &sig)
-        .map_err(|_| TokenError::BadSignature)?;
-    let claims = decode_claims(&blob)?;
+        .verify(vk, &preimage(blob), &sig)
+        .map_err(|_| TokenError::BadSignature)
+}
+
+/// The validity window: `[issued_at, expires_at)`.
+fn check_window(claims: &TokenClaims, now: u64) -> Result<(), TokenError> {
     if now < claims.issued_at {
         return Err(TokenError::NotYetValid);
     }
     if now >= claims.expires_at {
         return Err(TokenError::Expired);
     }
+    Ok(())
+}
+
+/// Verify token bytes against the issuer's verifying key at time `now`. Checks
+/// signature first, then the validity window. Fails closed on any defect. It checks
+/// neither issuer nor audience: a service verifies with [`verify_token_for`].
+pub fn verify_token(
+    provider: &CryptoProvider,
+    issuer_vk: &VerifyingKey,
+    bytes: &[u8],
+    now: u64,
+) -> Result<TokenClaims, TokenError> {
+    let (blob, alg, sig_bytes) = split(bytes)?;
+    check_signature(provider, issuer_vk, &blob, alg, sig_bytes)?;
+    let claims = decode_claims(&blob)?;
+    check_window(&claims, now)?;
+    Ok(claims)
+}
+
+/// What a service expects of the tokens it accepts. (AMN-CRY-020) [NFR-SEC-2]
+#[derive(Debug, Clone, Copy)]
+pub struct TokenExpectations<'a> {
+    /// The verifying keys trusted, current and, during a rotation, the previous one.
+    pub keys: &'a [VerifyingKey],
+    /// The issuer id the token must name.
+    pub issuer: &'a str,
+    /// The audience the token must name: this service.
+    pub audience: &'a str,
+}
+
+/// Verify token bytes as the service described by `expect` at time `now`: the key is
+/// the trusted one whose [`key_id`] the token names, the signature must verify under
+/// it, and then the issuer, the audience and the validity window are checked. Each
+/// failure is its own fail-closed [`TokenError`]. (AMN-CRY-020) [NFR-SEC-2]
+pub fn verify_token_for(
+    provider: &CryptoProvider,
+    expect: &TokenExpectations<'_>,
+    bytes: &[u8],
+    now: u64,
+) -> Result<TokenClaims, TokenError> {
+    let (blob, alg, sig_bytes) = split(bytes)?;
+    // The key id is read before the signature is checked only to choose the key; the
+    // signature then covers it, so a token cannot name another key than its signer.
+    let named = decode_claims(&blob)?.key_id;
+    let vk = expect
+        .keys
+        .iter()
+        .find(|vk| key_id(vk) == named)
+        .ok_or(TokenError::UnknownKey)?;
+    check_signature(provider, vk, &blob, alg, sig_bytes)?;
+    let claims = decode_claims(&blob)?;
+    if claims.issuer != expect.issuer {
+        return Err(TokenError::WrongIssuer);
+    }
+    if claims.audience != expect.audience {
+        return Err(TokenError::WrongAudience);
+    }
+    check_window(&claims, now)?;
     Ok(claims)
 }

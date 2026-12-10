@@ -670,6 +670,9 @@ fn a_sync_never_touches_a_human_gated_target() {
     )
     .unwrap()
     .into_parts();
+    // A password-only principal: this test is about syncs, not the second factor
+    // (AMN-CRY-005).
+    gateway.allow_password_only_logins_for_tests();
     gateway
         .provision_login(
             "olivia",

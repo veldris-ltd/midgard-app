@@ -42,7 +42,8 @@ pub const DEFAULT_BIND: &str = "127.0.0.1:7710";
 pub const USAGE: &str = "\
 usage:
   http-gateway --state-dir DIR [--keystore-passphrase-file FILE] [--audit-pin FILE]
-               [--checkpoint-mirror DIR] [--bind ADDR]
+               [--checkpoint-mirror DIR | --no-checkpoint-mirror]
+               [--profile standard|production] [--bind ADDR]
                [--allow-non-loopback] [--allow-origin URL]...
                [--mesh-bind ADDR --mesh-identity-dir DIR [--mesh-service NAME] [--mesh-purpose P]
                 [--mesh-sync-clearance BAND[:COMPARTMENT,...]]]
@@ -96,6 +97,11 @@ pub struct ServeArgs {
     /// to, and that the ledger must not be behind at boot. `None` keeps the checkpoint
     /// beside the ledger only. [MG-SEC-05]
     pub checkpoint_mirror: Option<String>,
+    /// `--no-checkpoint-mirror`: no mirror, as an explicit, recorded choice.
+    /// (AMN-CRY-039)
+    pub mirror_waived: bool,
+    /// `--profile production` refuses weak ledger anchors. (AMN-CRY-039)
+    pub profile: crate::ledger_policy::LedgerProfile,
     /// The HTTP bind address.
     pub bind: String,
     /// Whether `bind` may be an address that is not loopback (`--allow-non-loopback`).
@@ -183,6 +189,8 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
         keystore_passphrase_file: None,
         audit_pin: None,
         checkpoint_mirror: None,
+        mirror_waived: false,
+        profile: crate::ledger_policy::LedgerProfile::Standard,
         bind: DEFAULT_BIND.to_string(),
         bind_policy: BindPolicy::LoopbackOnly,
         origins: Vec::new(),
@@ -204,6 +212,11 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
             serve.bind_policy = BindPolicy::AllowNonLoopback;
             continue;
         }
+        // No checkpoint mirror, said explicitly. (AMN-CRY-039)
+        if flag == "--no-checkpoint-mirror" {
+            serve.mirror_waived = true;
+            continue;
+        }
         let Some(value) = args.next().filter(|v| !v.starts_with("--")) else {
             return Err(format!("{flag} requires a value"));
         };
@@ -222,6 +235,12 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
                 serve.checkpoint_mirror = Some(value.clone())
             }
             "--checkpoint-mirror" => return Err("--checkpoint-mirror given twice".into()),
+            "--profile" => {
+                serve.profile =
+                    crate::ledger_policy::LedgerProfile::from_name(value).ok_or_else(|| {
+                        format!("--profile is standard or production, not \"{value}\"")
+                    })?
+            }
             "--bind" => serve.bind = value.clone(),
             "--allow-origin" => serve.origins.push(value.clone()),
             "--mesh-bind" => serve.mesh_bind = Some(value.clone()),

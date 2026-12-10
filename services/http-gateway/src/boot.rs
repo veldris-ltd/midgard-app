@@ -39,7 +39,7 @@ use audit_writer::{
 };
 use fabric::DurableObjectStore;
 use governance::Governance;
-use iam::{DurableDirectory, Idp, Pbkdf2Hasher};
+use iam::DurableDirectory;
 use kms::{Kms, KmsSealer};
 use policy::DefaultPdp;
 use pqc_agility::backend::fips::{provider as fips_provider, FipsSig};
@@ -116,12 +116,14 @@ pub fn open_state_dir_mirrored(
     let idp_keystore = read_keystore(&state.idp_keystore(), "issuer", wrap)?;
     let directory_sealer = sealer(&idp_keystore);
     let revocations_sealer = sealer(&idp_keystore);
+    let login_locks_sealer = sealer(&idp_keystore);
     let passkeys_sealer = sealer(&idp_keystore);
     let totp_sealer = sealer(&idp_keystore);
     let roles_sealer = sealer(&idp_keystore);
-    let (idp_vk, idp_sk) = unseal(&idp_keystore, "issuer")?;
-    let idp = Idp::from_key(IDP_KEY_ID, idp_vk, idp_sk)
-        .map_err(|e| format!("the issuer keystore does not hold a usable IdP key: {e}"))?;
+    // The token key apart from the issuer (CA) key, where the state directory has
+    // one, and the key rotated out before it. (AMN-CRY-020)
+    let (idp, previous_token_keys) =
+        crate::credentials::idp(state, IDP_KEY_ID, unseal(&idp_keystore, "issuer")?, wrap)?;
 
     // The audit key: one ledger across restarts. Its custody root seals the ledger and
     // the object store.
@@ -230,7 +232,7 @@ pub fn open_state_dir_mirrored(
         LedgerId(PRIVILEGE_LEDGER_ID.into()),
     )
     .map_err(|e| format!("the dual-control service does not open: {e:?}"))?;
-    let admin = AdminControl::open(
+    let mut admin = AdminControl::open(
         passkeys,
         totp,
         roles,
@@ -238,6 +240,9 @@ pub fn open_state_dir_mirrored(
         state.admin_pending(),
         pending_sealer,
     )?;
+    // Administrators' assertions name this gateway by its issuer key id; one made
+    // for another gateway is refused. (AMN-CRY-027)
+    admin.set_verifier(&iam::key_id(idp.ca_verifying_key()));
     let administrators = admin.administrators();
     let administrators_with_totp = admin.administrators_with_totp();
 
@@ -273,10 +278,18 @@ pub fn open_state_dir_mirrored(
     let issuer_vk = idp.verifying_key().clone();
     let gateway =
         SecuredGateway::with_enclosure(fips_provider(), issuer_vk, enclosure, allowed_origins)
-            .with_idp(idp, Pbkdf2Hasher::production())
+            // Peppered where the operator provisioned one; the deny list from the
+            // state directory. (AMN-CRY-026)
+            .with_idp(idp, crate::credentials::password_hasher(state)?)
+            .with_previous_token_keys(previous_token_keys)
+            .with_password_denylist(crate::credentials::password_denylist(state)?)
+            // The keys the state directory really holds. (AMN-CRY-040)
+            .with_key_inventory(crate::credentials::key_inventory(state, wrap)?)
             .with_directory(directory)
             .with_admin(admin)
             .with_revocation_journal(state.revocations(), revocations_sealer)?
+            // A restart does not clear an active login lock. (AMN-CRY-024)
+            .with_login_lock_journal(&state.login_locks(), login_locks_sealer)?
             .with_actor_hash_key(actor_hash_key(state)?);
     // Records synced over the mesh are checked against the same ontology.
     let gateway = match ontology {

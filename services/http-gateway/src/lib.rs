@@ -24,11 +24,14 @@ pub mod admin_totp;
 pub mod approval_journal;
 pub mod boot;
 pub mod cli;
+pub mod credentials;
 pub mod data;
 pub mod enclosure;
 pub mod http;
+pub mod ledger_policy;
 pub mod login_throttle;
 pub mod mesh_sync;
+mod principal;
 pub mod revocations;
 pub mod state_dir;
 pub mod webauthn_client_data;
@@ -47,9 +50,9 @@ use gateway::RateLimiter;
 use governance::{GovContext, Governance};
 use http::{read_request_within, refuse_at_once, Incoming, Request, Response};
 use iam::{
-    verify_token, Activation, AuthError, Credentials, Directory, DurableDirectory, Enrollment, Idp,
-    InMemoryDirectory, IssueError, MfaProof, PasswordHasher, PasswordUpgrade, Pbkdf2Hasher,
-    TokenClaims, UpgradingAuthenticator, UserRecord,
+    verify_token_for, Activation, AuthError, Credentials, DenyList, Directory, DurableDirectory,
+    Enrollment, Idp, InMemoryDirectory, IssueError, MfaProof, PasswordHasher, PasswordUpgrade,
+    Pbkdf2Hasher, TokenClaims, TokenExpectations, UpgradingAuthenticator, UserRecord,
 };
 use json::{parse, Json};
 use login_throttle::{Outcome, Refusal};
@@ -202,6 +205,24 @@ pub struct SecuredGateway<S: ObjectStore = InMemoryStore, L: LedgerStore = InMem
     state: State,
     provider: CryptoProvider,
     issuer_vk: VerifyingKey,
+    /// Token keys rotated out but still trusted until their last token expires.
+    /// (AMN-CRY-020)
+    previous_token_keys: Vec<VerifyingKey>,
+    /// The issuer a token must name: the IdP's when this gateway mints, else as
+    /// configured; `None` checks no issuer. (AMN-CRY-020)
+    token_issuer: Option<String>,
+    /// Known-compromised passwords refused at activation and password change.
+    /// (AMN-CRY-026)
+    deny_list: DenyList,
+    /// The keys the state directory holds, for `GET /api/v1/keys`; `None` where none
+    /// is served. (AMN-CRY-040)
+    key_inventory: Option<Json>,
+    /// Serve the fixed read models, labelled as samples, where nothing real is wired:
+    /// the development gateway only. (AMN-CRY-040)
+    sample_read_models: bool,
+    /// Let password-only principals of a durable directory log in. For tests whose
+    /// subject is not authentication; nothing in a deployment sets it. (AMN-CRY-005)
+    password_only_for_tests: std::sync::atomic::AtomicBool,
     /// The real object fabric, which owns the single governance spine: every edge
     /// admission decision and every fabric decision lands in one PQ-signed ledger.
     enclosure: Mutex<Enclosure<S, L>>,
@@ -335,6 +356,12 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             state: State::new(),
             provider,
             issuer_vk,
+            previous_token_keys: Vec::new(),
+            token_issuer: None,
+            deny_list: DenyList::builtin(),
+            key_inventory: None,
+            sample_read_models: false,
+            password_only_for_tests: std::sync::atomic::AtomicBool::new(false),
             enclosure: Mutex::new(enclosure),
             allowed_origins,
             markings: BTreeMap::new(),
@@ -395,6 +422,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// (its key must be the one `issuer_vk` verifies) and the password hasher used to
     /// check credentials. Returns self for chaining. [RC-37]
     pub fn with_idp(mut self, idp: Idp, hasher: Pbkdf2Hasher) -> Self {
+        self.token_issuer = Some(idp.issuer_id().to_string());
         self.idp = Some(idp);
         self.hasher = hasher;
         self
@@ -427,9 +455,11 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     }
 
     /// Provision a login principal (username + password + token attributes) with no
-    /// second factor. The password is hashed with this gateway's hasher; only a login
-    /// that passes the authenticator mints a token. Fails if a durable directory
-    /// cannot record the enrollment. [RC-37] [RC-29]
+    /// second factor, into the in-memory development directory only: a password-only
+    /// principal logs in there alone, and a durable directory refuses one, since every
+    /// principal it serves needs a second factor (AMN-CRY-005). The password is hashed
+    /// with this gateway's hasher; only a login that passes the authenticator mints a
+    /// token. [RC-37] [RC-29] [AC-RF-IAM-1a]
     pub fn provision_login(
         &mut self,
         username: &str,
@@ -448,9 +478,13 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 directory.enroll(username, enrollment);
                 Ok(())
             }
-            Logins::Durable(directory) => directory
+            Logins::Durable(directory) if self.password_only_allowed(false) => directory
                 .enroll(username, enrollment)
                 .map_err(|e| e.to_string()),
+            Logins::Durable(_) => Err(format!(
+                "{username} has no second factor; a durable directory enrols only \
+                 principals who hold one"
+            )),
         }
     }
 
@@ -510,10 +544,11 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         }
     }
 
-    /// Provision a principal approved but not yet activated: no password, and
-    /// `code`, hashed with this gateway's hasher, activating them until `expires_at`.
-    /// For tests: a deployment parks and approves enrolments through administration.
-    /// [VLD-ANB-MIDGARD-0002]
+    /// Provision a principal approved but not yet activated: no password, `totp` as
+    /// the factor they confirm at activation, and `code`, hashed with this gateway's
+    /// hasher, activating them until `expires_at`. For tests: a deployment parks and
+    /// approves enrolments through administration. [VLD-ANB-MIDGARD-0002]
+    /// (AMN-CRY-045)
     #[doc(hidden)]
     pub fn provision_activation(
         &mut self,
@@ -521,10 +556,12 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         code: &str,
         expires_at: u64,
         user: UserRecord,
+        totp: iam::TotpSecret,
     ) -> Result<(), String> {
         let enrollment = Enrollment {
             user,
             credentials: Credentials {
+                totp: Some(totp),
                 activation: Some(Activation {
                     code_hash: self.hasher.hash(code.as_bytes()),
                     expires_at,
@@ -726,14 +763,20 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         if let Some(entry) = &checked {
             snapshot.enroll(username, entry.clone());
         }
-        let outcome = UpgradingAuthenticator::new(idp, &mut snapshot, &self.hasher).authenticate(
-            username,
-            password.as_bytes(),
-            mfa,
-            Purpose(LOGIN_PURPOSE.into()),
-            now,
-            TOKEN_TTL,
-        );
+        // Password-only principals exist only in the in-memory development directory;
+        // against a durable one the second factor is always required. (AMN-CRY-005)
+        let development =
+            self.password_only_allowed(self.recover(&self.directory, "directory").is_development());
+        let outcome = UpgradingAuthenticator::new(idp, &mut snapshot, &self.hasher)
+            .allow_password_only_for_development(development)
+            .authenticate(
+                username,
+                password.as_bytes(),
+                mfa,
+                Purpose(LOGIN_PURPOSE.into()),
+                now,
+                TOKEN_TTL,
+            );
         self.between_check_and_commit();
         let (outcome, factor_not_recorded) = {
             let mut directory = self.recover(&self.directory, "directory");
@@ -880,7 +923,8 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         let (Some(sources), Some(peer)) = (&self.login_sources, peer) else {
             return None;
         };
-        let source = self.client_source(req, peer).to_string();
+        // An IPv6 client by its /64. (AMN-CRY-024)
+        let source = login_throttle::source_bucket(self.client_source(req, peer));
         (!sources.allow(&source)).then_some(source)
     }
 
@@ -1067,13 +1111,16 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                             .map(|(json, actor)| {
                                 let subject =
                                     json.str_field("subject").unwrap_or_default().to_string();
-                                (json, Some((actor, "ENROLL requested", subject)))
+                                (json, Some((actor, "ENROLL requested".to_string(), subject)))
                             })
                     }
                 }
                 "/api/v1/admin/enrolments/approve" => {
-                    let mut directory = self.recover(&self.directory, "directory");
-                    let mut enrol = |subject: &str, enrollment: Enrollment| match &mut *directory {
+                    let directory =
+                        std::cell::RefCell::new(self.recover(&self.directory, "directory"));
+                    let mut enrol = |subject: &str, enrollment: Enrollment| match &mut **directory
+                        .borrow_mut()
+                    {
                         Logins::Durable(d) => {
                             d.enroll(subject, enrollment).map_err(|e| e.to_string())
                         }
@@ -1081,18 +1128,32 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                             Err("this gateway serves no durable identity directory".to_string())
                         }
                     };
+                    // A lifecycle change approved (AMN-CRY-004). [AC-RF-IAM-1c]
+                    let mut change = |subject: &str, change| {
+                        directory.borrow_mut().apply_change(subject, change)
+                    };
                     admin
-                        .approve_enrolment(&body, &self.hasher, &mut enrol, now)
-                        .map(|(json, actor, subject)| {
-                            (json, Some((actor, "ENROLL approved", subject)))
+                        .approve_enrolment(&body, &self.hasher, &mut enrol, &mut change, now)
+                        .map(|(json, actor, subject, action)| {
+                            (json, Some((actor, action, subject)))
                         })
                 }
-                "/api/v1/admin/enrolments/reject" => {
-                    admin
-                        .reject_enrolment(&body, now)
-                        .map(|(json, actor, subject)| {
-                            (json, Some((actor, "ENROLL rejected", subject)))
+                "/api/v1/admin/enrolments/reject" => admin
+                    .reject_enrolment(&body, now)
+                    .map(|(json, actor, subject, action)| (json, Some((actor, action, subject)))),
+                "/api/v1/admin/principals" => {
+                    let directory = self.recover(&self.directory, "directory");
+                    if let Logins::InMemory(_) = &*directory {
+                        Err(admin_api::AdminError {
+                            status: 501,
+                            message: "this gateway serves no durable identity directory".into(),
                         })
+                    } else {
+                        let enrolled = |subject: &str| directory.enrollment(subject).is_some();
+                        admin.request_lifecycle(&body, &enrolled, now).map(
+                            |(json, actor, subject, action)| (json, Some((actor, action, subject))),
+                        )
+                    }
                 }
                 "/api/v1/admin/enrolments/list" => {
                     admin.list_enrolments(&body, now).map(|json| (json, None))
@@ -1106,11 +1167,13 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         let (response, event) = match outcome {
             Ok((json, event)) => (
                 Response::ok(json.encode()),
-                event.map(|(actor, action, subject): (admin_api::AdminActor, _, _)| {
-                    let resource =
-                        audit_resource(&format!("principal:{subject} {}", actor.evidence()));
-                    (actor.admin, action.to_string(), resource)
-                }),
+                event.map(
+                    |(actor, action, subject): (admin_api::AdminActor, String, String)| {
+                        let resource =
+                            audit_resource(&format!("principal:{subject} {}", actor.evidence()));
+                        (actor.admin, action, resource)
+                    },
+                ),
             ),
             Err(e) => (
                 admin_refusal(e.status, &e.message),
@@ -1309,7 +1372,8 @@ impl SecuredGateway {
             governance,
             vec!["http://localhost:5173".to_string()],
         )
-        .with_idp(idp, Pbkdf2Hasher::new(4096)); // dev only: deliberately cheap, never production
+        .with_idp(idp, Pbkdf2Hasher::new(4096)) // dev only: deliberately cheap, never production
+        .with_sample_read_models();
         gw.provision_login(DEMO_USERNAME, DEMO_PASSWORD, demo_operator())
             .expect("the dev login provisions in memory");
         gw.provision_login(
@@ -1478,6 +1542,11 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         if req.method == "POST" && req.path == "/api/v1/activate" {
             return self.handle_activate(req, peer, now);
         }
+        // Self-service password change: the bearer, the current password and the
+        // second factor. (AMN-CRY-004)
+        if req.method == "POST" && req.path == "/api/v1/password" {
+            return self.handle_password_change(req, peer, rc, now);
+        }
 
         // 1. Authenticate: verify the PQ-signed IdP token or reject.
         let claims = match self.authenticate(req, rc, now) {
@@ -1485,8 +1554,8 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             Err(resp) => return resp, // 401
         };
         rc.subject = Some(claims.subject.clone());
-        // The token carries no id of its own; its subject and issue time name it.
-        rc.session = Some(format!("{}:{}", claims.subject, claims.issued_at));
+        // The session is named by the token's own id. (AMN-CRY-020)
+        rc.session = Some(format!("{}:{}", claims.subject, claims.token_id_hex()));
 
         // 2. Authorise + audit the request against the resource it targets.
         let (id, level, action) = self.resource_action(req);
@@ -1517,6 +1586,10 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                         .apply_action(&ctx, &action, params, token.as_deref(), now)
                 }),
             ("GET", "/api/v1/whoami") => Ok(whoami_json(claims)),
+            // Real data or nothing: the keys the state directory holds and the
+            // principals the directory enrols. (AMN-CRY-040)
+            ("GET", "/api/v1/keys") => return self.keys_view(),
+            ("GET", "/api/v1/identities") => return self.identities_view(),
             ("GET", "/api/v1/approvals") => Ok(self.lock().approvals(&ctx, now)),
             ("POST", "/api/v1/approvals") => parse(&req.body)
                 .map_err(|e| EdgeError::bad_request(&e))
@@ -1597,21 +1670,44 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             .bearer()
             .ok_or_else(|| self.reject_token(req, rc, "missing", now))?;
         let bytes = hex_decode(token).map_err(|_| self.reject_token(req, rc, "malformed", now))?;
-        let claims = verify_token(&self.provider, &self.issuer_vk, &bytes, now)
-            .map_err(|e| self.reject_token(req, rc, token_rejection_class(&e), now))?;
+        // The key the token names, among the current and any rotated-out key; then
+        // the issuer and the audience this edge expects. (AMN-CRY-020)
+        let mut keys = vec![self.issuer_vk.clone()];
+        keys.extend(self.previous_token_keys.iter().cloned());
+        let claims = match &self.token_issuer {
+            Some(issuer) => verify_token_for(
+                &self.provider,
+                &TokenExpectations {
+                    keys: &keys,
+                    issuer,
+                    audience: iam::GATEWAY_AUDIENCE,
+                },
+                &bytes,
+                now,
+            ),
+            None => principal::verify_any_issuer(&self.provider, &keys, &bytes, now),
+        }
+        .map_err(|e| self.reject_token(req, rc, token_rejection_class(&e), now))?;
         let revoked = self.revocations().is_revoked(&claims.token_id, now);
         if revoked {
             return Err(self.refuse_session("token revoked"));
         }
-        let enrolled = self.idp.is_none()
-            || self
+        // A gateway that issues its own tokens holds the directory they come from: the
+        // subject must still be enrolled, not disabled or waiting to re-activate, and
+        // the token not older than their last password change or revoke-all.
+        // (AMN-CRY-004) [AC-RF-IAM-1c]
+        if self.idp.is_some() {
+            let directory = self
                 .directory
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .enrollment(&claims.subject)
-                .is_some();
-        if !enrolled {
-            return Err(self.refuse_session("subject not enrolled"));
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match directory.enrollment(&claims.subject) {
+                None => return Err(self.refuse_session("subject not enrolled")),
+                Some(entry) if !entry.credentials.admits_session(claims.generation) => {
+                    return Err(self.refuse_session("session ended"))
+                }
+                Some(_) => {}
+            }
         }
         Ok(claims)
     }
@@ -2169,6 +2265,9 @@ fn token_rejection_class(e: &iam::TokenError) -> &'static str {
         iam::TokenError::Malformed => "malformed",
         iam::TokenError::Expired => "expired",
         iam::TokenError::BadSignature => "signature",
+        iam::TokenError::UnknownKey => "key",
+        iam::TokenError::WrongIssuer => "issuer",
+        iam::TokenError::WrongAudience => "audience",
         _ => "other",
     }
 }
@@ -2271,6 +2370,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/admin/enrolments"),
     ("POST", "/api/v1/admin/enrolments/approve"),
     ("POST", "/api/v1/admin/enrolments/list"),
+    ("POST", "/api/v1/admin/principals"),
+    ("POST", "/api/v1/password"),
     ("GET", "/api/v1/object-types"),
     ("POST", "/api/v1/query"),
     ("POST", "/api/v1/actions"),
