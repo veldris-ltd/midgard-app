@@ -67,13 +67,14 @@ use attest::keystore::{
 };
 use attest::{Keystore, RootWrap};
 use audit_writer::{
-    Action as AuditAction, Actor, AuditRecord, AuditWriter, CheckpointMirror, FileCheckpointMirror,
-    FileLedger, LedgerId, RecordId, Resource as AuditResource, Timestamp,
+    verify_ledger, Action as AuditAction, Actor, AuditError, AuditRecord, AuditWriter,
+    CheckpointMirror, FileCheckpointMirror, FileLedger, LedgerId, LedgerStore, PinnedKey, RecordId,
+    Resource as AuditResource, Timestamp,
 };
 use fabric::{DurableObjectStore, ObjectStore};
 use http_gateway::boot::{
-    checkpoint_legacy_ledger, init_audit_ledger_mirrored, mirror_audit_ledger, read_audit_pin,
-    Adoption,
+    approve_state_files, checkpoint_legacy_ledger, init_audit_ledger_mirrored, mirror_audit_ledger,
+    read_audit_pin, upgrade_state_dir, Adoption, STATE_FILES_APPROVED,
 };
 use http_gateway::enclosure::{band, level_of};
 use http_gateway::import_file::parse_import;
@@ -89,8 +90,8 @@ use policy::{
     Rule, RuleId, Selector,
 };
 use pqc_agility::backend::fips::{provider as fips_provider, FipsSig};
-use pqc_agility::{OsRng, Rng, SecretBytes};
-use service_runtime::checkpoint_service_ledger;
+use pqc_agility::{OsRng, Rng, SecretBytes, SigningKey};
+use service_runtime::{checkpoint_service_ledger, first_start_marker};
 
 const USAGE: &str = "\
 mg-admin — create an enclosure's state directory and enrol its principals
@@ -127,6 +128,8 @@ USAGE:
                             --ledger-id <id> [--audit-pin <file>]
   mg-admin forge seal-credential --identity-dir <dir> [--service <name>] --name <secret> \\
                                  --out <dir>   (the credential's value on standard input)
+  mg-admin state upgrade --state-dir <dir> --audit-pin <file> [--checkpoint-mirror <dir>]
+  mg-admin policy approve --state-dir <dir>
   mg-admin keystore migrate --keystore <file> [--state-dir <dir>]
   mg-admin keystore verify --keystore <file> [--state-dir <dir>]
   mg-admin keystore rotate-root --keystore <file> [--state-dir <dir>]
@@ -419,6 +422,12 @@ fn run(argv: &[String]) -> Result<String, Failure> {
             &["identity-dir", "service", "name", "out"],
             &[],
         )?),
+        ["policy", "approve", rest @ ..] => policy_approve(&options(rest, &["state-dir"], &[])?),
+        ["state", "upgrade", rest @ ..] => state_upgrade(&options(
+            rest,
+            &["state-dir", "audit-pin", "checkpoint-mirror"],
+            &[],
+        )?),
         ["keystore", "migrate", rest @ ..] => {
             keystore_migrate(&options(rest, &["keystore", "state-dir"], &[])?)
         }
@@ -505,6 +514,9 @@ fn init(o: &Options) -> Result<String, Failure> {
         .map_err(|e| Failure::Run(format!("cannot render the starter policy: {e}")))?;
     write_file(&state.policy(), &format!("{text}\n"))?;
     write_file(&state.ontology(), STARTER_ONTOLOGY)?;
+    // The gateway boots only on a policy and ontology the audit root vouches for.
+    // (AMN-CRY-021)
+    approve_state_files(&state, &wrap).map_err(Failure::Run)?;
 
     Ok(format!(
         "initialised {root}\n\
@@ -552,6 +564,49 @@ fn audit_checkpoint(o: &Options) -> Result<String, Failure> {
         ))
 }
 
+/// `policy approve --state-dir DIR`: vouch for `policy.json` and `ontology.json` as
+/// they now stand, under a MAC only the audit keystore's root can make, and record
+/// their digests in the audit ledger. The gateway refuses to boot on a file that was
+/// changed after it was approved. Review the files first. (AMN-CRY-021)
+fn policy_approve(o: &Options) -> Result<String, Failure> {
+    let state = StateDir::new(o.require("state-dir")?);
+    let passphrase = passphrase(o)?;
+    let wrap = RootWrap::Passphrase(&passphrase);
+    let _lock = StateLock::acquire(&state, "mg-admin policy approve").map_err(Failure::Run)?;
+    let approved = approve_state_files(&state, &wrap).map_err(Failure::Run)?;
+    record_admin_event(&state, &wrap, STATE_FILES_APPROVED, &approved)?;
+    Ok(format!("approved {approved}"))
+}
+
+/// `state upgrade --state-dir DIR --audit-pin FILE`: reseal, once, every record a
+/// state directory written by an earlier build sealed without an origin tag, and record
+/// in the governance ledger that it was done; the gateway's first boot on this build
+/// does the same. Safe to repeat: an upgraded directory is left alone. (AMN-CRY-001)
+/// [AC-M-4]
+fn state_upgrade(o: &Options) -> Result<String, Failure> {
+    let state = StateDir::new(o.require("state-dir")?);
+    let pin = read_audit_pin(Path::new(o.require("audit-pin")?)).map_err(Failure::Run)?;
+    let passphrase = passphrase(o)?;
+    let upgraded = upgrade_state_dir(
+        &state,
+        &pin,
+        o.get("checkpoint-mirror").map(Path::new),
+        &RootWrap::Passphrase(&passphrase),
+    )
+    .map_err(Failure::Run)?;
+    Ok(if upgraded {
+        format!(
+            "resealed the sealed state in {} with origin tags; recorded in the audit ledger",
+            state.root().display()
+        )
+    } else {
+        format!(
+            "{} is already upgraded; nothing changed",
+            state.root().display()
+        )
+    })
+}
+
 /// `audit checkpoint --identity-dir DIR --service NAME --ledger FILE --ledger-id ID`:
 /// adopt a mesh service's own ledger, written before ledgers had checkpoints, under
 /// its audit keystore (and `--audit-pin`, when given). Run it with the service
@@ -582,6 +637,15 @@ fn service_ledger_checkpoint(o: &Options) -> Result<String, Failure> {
         &RootWrap::Passphrase(&passphrase),
     )
     .map_err(Failure::Run)?;
+    // A service whose ledger exists has started: it may never create one again.
+    // (AMN-CRY-009)
+    if ledger.exists() {
+        let marker = first_start_marker(identity_dir, service);
+        if marker.exists() {
+            std::fs::remove_file(&marker)
+                .map_err(|e| Failure::Run(format!("cannot remove {}: {e}", marker.display())))?;
+        }
+    }
     Ok(adoption_line(&format!("{service} ledger"), &adoption))
 }
 
@@ -1141,6 +1205,10 @@ fn starter_policy() -> Result<PolicySet, PolicyError> {
     ])
 }
 
+/// The environment variable naming the pinned audit key mg-admin verifies the
+/// governance ledger under before it appends. (AMN-CRY-009)
+const AUDIT_PIN_ENV: &str = "MIDGARD_AUDIT_PIN";
+
 /// The identity directory, sealed under the issuer keystore's custody root.
 fn open_directory(state: &StateDir, wrap: &RootWrap) -> Result<DurableDirectory, Failure> {
     let keystore = Keystore::read(&state.idp_keystore(), wrap).map_err(|e| {
@@ -1149,8 +1217,16 @@ fn open_directory(state: &StateDir, wrap: &RootWrap) -> Result<DurableDirectory,
         ))
     })?;
     let sealer = KmsSealer::new(Kms::new(fips_provider(), keystore.trust_root()));
-    DurableDirectory::open(state.directory(), Box::new(sealer))
-        .map_err(|e| Failure::Run(format!("cannot open the identity directory: {e}")))
+    DurableDirectory::open(state.directory(), Box::new(sealer)).map_err(|e| {
+        let hint = match e {
+            AuditError::Unauthenticated(_) => {
+                "; a state directory an earlier build wrote is upgraded by `mg-admin state \
+                 upgrade` (or the gateway's first boot)"
+            }
+            _ => "",
+        };
+        Failure::Run(format!("cannot open the identity directory: {e}{hint}"))
+    })
 }
 
 /// Append an administrative event — an enrolment, an import — to the governance audit
@@ -1175,7 +1251,46 @@ fn record_admin_event(
     let signing_key = root.into_signing_key();
 
     let ledger = FileLedger::open(state.ledger(), Box::new(sealer), LedgerId(LEDGER_ID.into()))
-        .map_err(|e| Failure::Run(format!("cannot open the audit ledger: {e}")))?;
+        .map_err(|e| {
+            let hint = match e {
+                AuditError::Unauthenticated(_) => {
+                    "; a state directory an earlier build wrote is upgraded by `mg-admin state \
+                     upgrade` (or the gateway's first boot)"
+                }
+                _ => "",
+            };
+            Failure::Run(format!("cannot open the audit ledger: {e}{hint}"))
+        })?;
+    // Nothing is appended to a ledger that does not verify under the pinned audit key:
+    // the copy MIDGARD_AUDIT_PIN names (keep it off the state volume), else
+    // trust/audit.pub. (AMN-CRY-009) [MG-SEC-05]
+    let pin_path = std::env::var_os(AUDIT_PIN_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.audit_trust_anchor());
+    let pin = PinnedKey::read(&pin_path).map_err(|e| {
+        Failure::Run(format!(
+            "cannot read the pinned audit key {}: {e}",
+            pin_path.display()
+        ))
+    })?;
+    pin.check(&verifying_key).map_err(|_| {
+        Failure::Run(format!(
+            "the audit keystore does not hold the pinned audit key {}",
+            pin_path.display()
+        ))
+    })?;
+    verify_ledger(
+        ledger.entries(),
+        ledger.checkpoint(),
+        &fips_provider(),
+        &LedgerId(LEDGER_ID.into()),
+        &pin,
+    )
+    .map_err(|e| {
+        Failure::Run(format!(
+            "the audit ledger does not verify under the pinned key; nothing appended: {e}"
+        ))
+    })?;
     let mut writer = AuditWriter::new(
         ledger,
         Box::new(FipsSig::new(alg)),

@@ -1000,6 +1000,17 @@ impl Sealer for SharedSealer {
     fn unseal(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, AuditError> {
         self.0.unseal(aad, sealed)
     }
+
+    // The journal's head is tagged under the origin key, and the operator's upgrade
+    // reads untagged records: both must reach the real sealer. (AMN-CRY-001)
+    // [AC-M-4]
+    fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], AuditError> {
+        self.0.authenticate(label, msg)
+    }
+
+    fn accepts_legacy(&self) -> bool {
+        self.0.accepts_legacy()
+    }
 }
 
 type Decoder = fn(&[u8]) -> Result<(String, Option<ParkedEnrolment>), String>;
@@ -1048,6 +1059,7 @@ fn open_pending(
 
     let staging = path.with_extension("v2-staging");
     let _ = std::fs::remove_file(&staging);
+    let _ = std::fs::remove_file(audit_writer::head_path(&staging));
     {
         let (mut journal, _) =
             SealedJournal::open(&staging, shared(), PENDING_DOMAIN).map_err(refused)?;
@@ -1057,8 +1069,15 @@ fn open_pending(
                 .map_err(|e| format!("cannot rewrite the pending enrolments: {e}"))?;
         }
     }
+    // The journal's head moves with it. The old head goes first: a crash part-way
+    // leaves a journal with no head, which the operator's upgrade reseals again.
+    // (AMN-CRY-010)
+    let head = audit_writer::head_path(path);
+    let _ = std::fs::remove_file(&head);
     std::fs::rename(&staging, path)
         .map_err(|e| format!("cannot replace {}: {e}", path.display()))?;
+    std::fs::rename(audit_writer::head_path(&staging), &head)
+        .map_err(|e| format!("cannot replace {}: {e}", head.display()))?;
     let (journal, records) =
         SealedJournal::open(path, shared(), PENDING_DOMAIN).map_err(refused)?;
     Ok((journal, replay(&records, decode)?))

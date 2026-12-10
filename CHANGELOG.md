@@ -120,6 +120,27 @@ finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
 - **Secret arrays handed to the FIPS crates by value are wrapped and their stack
   scrubbed** (AMN-FMV-010).
 
+### Security
+- **Sealed state has an origin.** Every record a `KmsSealer` seals (journals, ledgers,
+  the object store, sealed snapshots) carries an HMAC under a key only the custody root
+  holder can derive, so a record made from the public root in a keystore header is
+  refused; the first boot on this build (or `mg-admin state upgrade`) reseals state an
+  earlier build wrote, once, and records that in the ledger (AMN-CRY-001).
+- **A sealed journal cannot be cut short or put back.** Each journal commits its
+  record count and running hash in an authenticated `<journal>.head`; with
+  `--checkpoint-mirror` the identity directory's and revocations' heads are mirrored off
+  the server too (AMN-CRY-010).
+- **Every ledger opens under a pinned key.** Service, dual-control and workflow ledgers
+  are verified with their signed checkpoint under a pinned audit key before the first
+  append, a deleted ledger is created again only on a first start (`mesh issue` writes
+  the pin and the marker), and `mg-admin` verifies the governance ledger before it
+  appends (AMN-CRY-009).
+- **Sealed sequence, fleet and picture state is origin-authenticated** and resealed by
+  the upgrade (AMN-CRY-030, part).
+- **The gateway boots only on an approved policy and ontology.** `mg-admin policy
+  approve` MACs them under the audit root; every boot records their digests in the
+  ledger (AMN-CRY-021).
+
 ## [0.1.0-rc.4] — release candidate
 
 The fourth release candidate. `v0.1.0-rc.3` was published as a pre-release on

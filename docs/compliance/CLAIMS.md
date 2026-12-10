@@ -128,7 +128,7 @@ A mesh certificate authority that issues, renews and revokes workload certificat
 
 ### `sealed-durable-state` (operable)
 
-The five running services keep their state in sealed, append-only journals: AES-256-GCM under ML-KEM-1024-wrapped keys, replayed at start. A journal or ledger that has been altered stops the service from starting.
+The five running services keep their state in sealed, append-only journals: AES-256-GCM under ML-KEM-1024-wrapped keys, each record tagged under a key only the custody root holder can derive, replayed at start. A journal or ledger that has been altered, a record made from the public root alone, or a journal cut short of its authenticated head stops the service from starting.
 
 - Criteria: RC-40.1
 - Source:
@@ -137,6 +137,10 @@ The five running services keep their state in sealed, append-only journals: AES-
   - [`services/kms/tests/envelope.rs::seal_is_ml_kem_1024_and_carries_no_plaintext`](../../services/kms/tests/envelope.rs)
   - [`services/kms/tests/file_ledger_restart.rs::tampered_on_disk_entry_is_detected_on_load`](../../services/kms/tests/file_ledger_restart.rs)
   - [`services/http-gateway/tests/state_dir_boot.rs::a_tampered_ledger_refuses_to_boot`](../../services/http-gateway/tests/state_dir_boot.rs)
+  - [`services/kms/tests/sealed_origin.rs::a_record_sealed_from_the_public_root_alone_is_refused`](../../services/kms/tests/sealed_origin.rs)
+  - [`services/kms/tests/sealed_origin.rs::a_journal_refuses_a_forged_record`](../../services/kms/tests/sealed_origin.rs)
+  - [`services/kms/tests/sealed_origin.rs::a_journal_cut_at_a_frame_boundary_fails`](../../services/kms/tests/sealed_origin.rs)
+  - [`services/kms/tests/sealed_origin.rs::an_older_copy_of_a_journal_fails_against_a_newer_head`](../../services/kms/tests/sealed_origin.rs)
 - Service tests:
   - [`deploy/compose/smoke.sh:47`](../../deploy/compose/smoke.sh)
   - [`deploy/kind/smoke.sh:80`](../../deploy/kind/smoke.sh)

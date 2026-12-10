@@ -156,6 +156,14 @@ impl audit_writer::Sealer for TestSealer {
             .map(<[u8]>::to_vec)
             .ok_or_else(|| audit_writer::AuditError::Store("wrong aad".into()))
     }
+    // A journal head needs an origin MAC; a fixed test key stands in for the
+    // custody root's (AMN-CRY-010). [AC-M-4]
+    fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], audit_writer::AuditError> {
+        Ok(pqc_agility::hmac_sha256(
+            b"test-origin-key",
+            &[label, msg].concat(),
+        ))
+    }
 }
 
 fn submit(

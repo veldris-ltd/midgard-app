@@ -507,6 +507,13 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         Ok(self)
     }
 
+    /// Use `revocations`, already opened (a journal checked against its head mirror,
+    /// say: [`Revocations::open_mirrored`]). (AMN-CRY-010) [VLD-ANB-MIDGARD-0021]
+    pub fn with_revocations(mut self, revocations: Revocations) -> Self {
+        self.revocations = Mutex::new(revocations);
+        self
+    }
+
     /// Revoked tokens not yet purged: what a request is checked against. For tests.
     #[doc(hidden)]
     #[cfg(any(test, feature = "test-hooks"))]

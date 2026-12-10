@@ -58,14 +58,21 @@ fn sealer(seed: u64) -> Box<KmsSealer<SoftwareTrustRoot>> {
 
 fn open(dir: &PathBuf) -> DurablePrivilege {
     let (vk, sk) = FipsSig::new(ALG).keypair(&mut SeedRng(7)).unwrap();
+    let pin = audit_writer::PinnedKey::new(vk.clone());
+    // The ledger under the pinned audit key. (AMN-CRY-009) [FR-AD-5]
     DurablePrivilege::open(
         dir,
-        sealer(9),
+        &|_| -> Box<dyn audit_writer::Sealer> { sealer(9) },
         sealer(10),
-        Box::new(FipsSig::new(ALG)),
-        sk,
-        vk,
+        audit_writer::LedgerKeys {
+            scheme: Box::new(FipsSig::new(ALG)),
+            signing_key: sk,
+            verifying_key: vk,
+        },
         LedgerId("admin-privilege".into()),
+        &pin,
+        &fips_provider(),
+        true,
     )
     .unwrap()
 }

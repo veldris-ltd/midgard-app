@@ -63,6 +63,13 @@ fn issue(idp: &Idp, dir: &Path, service: &str, roles: &[&str]) {
     std::fs::write(dir.join("mesh.anchor"), encode_anchor(&idp.trust_anchor())).unwrap();
     let crl = idp.sign_crl(1, 0, Default::default()).unwrap();
     std::fs::write(dir.join("mesh.crl"), pq_mtls::encode_crl(&crl)).unwrap();
+    // The pinned audit key and the first-start marker. (AMN-CRY-009)
+    std::fs::write(
+        service_runtime::audit_pin_file(dir, service),
+        audit.export_verifying_key(),
+    )
+    .unwrap();
+    std::fs::write(service_runtime::first_start_marker(dir, service), b"").unwrap();
 }
 
 fn refused(dir: &Path, service: &str) -> String {
@@ -90,14 +97,16 @@ fn an_issued_identity_loads_and_its_ledger_survives_a_reopen_but_not_tampering()
     let pdp = || DefaultPdp::new(PolicySet::new(vec![]).unwrap());
     {
         let writer = identity.audit_writer(&ledger, "mimir-inference").unwrap();
+        // A new ledger starts with the sealed-state record. (AMN-CRY-001)
+        assert_eq!(writer.entries().len(), 1);
         let mut gov = Governance::with_audit(pdp(), writer);
-        assert_eq!(gov.record_event("test", "BOOT", "mimir", 1).unwrap(), 0);
+        assert_eq!(gov.record_event("test", "BOOT", "mimir", 1).unwrap(), 1);
     }
     {
         let writer = identity.audit_writer(&ledger, "mimir-inference").unwrap();
-        assert_eq!(writer.entries().len(), 1, "the entry was recovered");
+        assert_eq!(writer.entries().len(), 2, "the entries were recovered");
         let mut gov = Governance::with_audit(pdp(), writer);
-        assert_eq!(gov.record_event("test", "BOOT", "mimir", 2).unwrap(), 1);
+        assert_eq!(gov.record_event("test", "BOOT", "mimir", 2).unwrap(), 2);
     }
 
     let mut bytes = std::fs::read(&ledger).unwrap();
@@ -168,4 +177,82 @@ fn an_identity_that_does_not_verify_is_refused() {
     for dir in [missing, other_cert, other_key, other_anchor] {
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+// AMN-CRY-009 acceptance for a service ledger: once the service has started (its
+// first-start marker gone), deleting the ledger and its checkpoint refuses the start;
+// a ledger cut short with a re-made checkpoint not signed by the pinned key is refused;
+// and a ledger signed by a key other than the pinned one is refused. [NFR-SEC-1]
+// [MG-SEC-05]
+#[test]
+fn a_service_ledger_opens_only_under_its_pin_and_never_quietly_anew() {
+    let idp = Idp::generate("midgard-idp", &mut OsRng).unwrap();
+    let dir = scratch("pinned");
+    issue(&idp, &dir, "mimir-server", &["inference-server"]);
+    let identity = ServiceIdentity::load(
+        &dir,
+        "mimir-server",
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .unwrap();
+    let ledger = dir.join("mimir.ledger");
+    let checkpoint = audit_writer::checkpoint_path(&ledger);
+    {
+        let writer = identity.audit_writer(&ledger, "mimir-inference").unwrap();
+        let mut gov =
+            Governance::with_audit(DefaultPdp::new(PolicySet::new(vec![]).unwrap()), writer);
+        gov.record_event("test", "BOOT", "mimir", 1).unwrap();
+        gov.record_event("test", "BOOT", "mimir", 2).unwrap();
+    }
+    // `mg-admin audit checkpoint --identity-dir` removes the marker once the ledger
+    // exists.
+    std::fs::remove_file(service_runtime::first_start_marker(&dir, "mimir-server")).unwrap();
+    let whole = std::fs::read(&ledger).unwrap();
+    let whole_cp = std::fs::read(&checkpoint).unwrap();
+
+    // Cut to its first frame, under a checkpoint re-made for that length and signed by
+    // a key that is not the pinned one.
+    let first = 4 + u32::from_le_bytes(whole[..4].try_into().unwrap()) as usize;
+    std::fs::write(&ledger, &whole[..first]).unwrap();
+    let mut forged = audit_writer::LedgerCheckpoint::decode(&whole_cp).unwrap();
+    forged.count = 1;
+    let (_, attacker) = pqc_agility::SignatureScheme::keypair(
+        &pqc_agility::backend::fips::FipsSig::new(IDP_SIG_ALG),
+        &mut OsRng,
+    )
+    .unwrap();
+    forged.signature = pqc_agility::SignatureScheme::sign(
+        &pqc_agility::backend::fips::FipsSig::new(IDP_SIG_ALG),
+        &attacker,
+        b"x",
+    )
+    .unwrap();
+    std::fs::write(&checkpoint, forged.encode()).unwrap();
+    let e = identity
+        .audit_writer(&ledger, "mimir-inference")
+        .err()
+        .expect("a re-made checkpoint is refused");
+    assert!(e.contains("does not open or re-verify"), "{e}");
+
+    // Deleted with its checkpoint: not a first start.
+    std::fs::remove_file(&ledger).unwrap();
+    std::fs::remove_file(&checkpoint).unwrap();
+    let e = identity
+        .audit_writer(&ledger, "mimir-inference")
+        .err()
+        .expect("a deleted ledger is refused");
+    assert!(e.contains("not a first start"), "{e}");
+
+    // Restored, it opens again; under another pin it does not.
+    std::fs::write(&ledger, &whole).unwrap();
+    std::fs::write(&checkpoint, &whole_cp).unwrap();
+    assert!(identity.audit_writer(&ledger, "mimir-inference").is_ok());
+    let other = Keystore::generate("other-audit", IDP_SIG_ALG, &mut OsRng).unwrap();
+    std::fs::write(
+        service_runtime::audit_pin_file(&dir, "mimir-server"),
+        other.export_verifying_key(),
+    )
+    .unwrap();
+    assert!(identity.audit_writer(&ledger, "mimir-inference").is_err());
+    let _ = std::fs::remove_dir_all(&dir);
 }

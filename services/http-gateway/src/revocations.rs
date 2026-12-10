@@ -11,7 +11,7 @@
 
 use std::path::Path;
 
-use audit_writer::{AuditError, SealedJournal, Sealer};
+use audit_writer::{AuditError, JournalHeadMirror, SealedJournal, Sealer};
 use iam::RevocationList;
 
 /// Namespaces the journal's records, so they can never be replayed into another store.
@@ -49,6 +49,26 @@ impl Revocations {
         now: u64,
     ) -> Result<Self, AuditError> {
         let (journal, records) = SealedJournal::open(path, sealer, DOMAIN)?;
+        Self::replay(journal, records, now)
+    }
+
+    /// [`Self::open`], with the journal's authenticated head also checked against,
+    /// and published to, `mirror` off the server: a revocation list put back to an
+    /// earlier copy together with its head (a signed-out token accepted again) refuses
+    /// to open. A mirror that holds no head for it yet is seeded
+    /// ([`SealedJournal::open_mirrored`]). (AMN-CRY-010) [VLD-ANB-MIDGARD-0021]
+    /// [MG-SEC-05]
+    pub fn open_mirrored(
+        path: impl AsRef<Path>,
+        sealer: Box<dyn Sealer>,
+        mirror: Box<dyn JournalHeadMirror>,
+        now: u64,
+    ) -> Result<Self, AuditError> {
+        let (journal, records) = SealedJournal::open_mirrored(path, sealer, DOMAIN, mirror)?;
+        Self::replay(journal, records, now)
+    }
+
+    fn replay(journal: SealedJournal, records: Vec<Vec<u8>>, now: u64) -> Result<Self, AuditError> {
         let mut list = RevocationList::new();
         for record in records {
             let (token_id, expires_at) = decode(&record)?;
@@ -142,6 +162,14 @@ mod tests {
                 .strip_prefix(aad)
                 .map(<[u8]>::to_vec)
                 .ok_or_else(|| AuditError::Store("aad mismatch".into()))
+        }
+        // The journal head is tagged under an origin key; a fixed test key stands in
+        // for the custody root's. (AMN-CRY-010) [AC-M-4]
+        fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], AuditError> {
+            Ok(pqc_agility::hmac_sha256(
+                b"test-origin-key",
+                &[label, msg].concat(),
+            ))
         }
     }
 

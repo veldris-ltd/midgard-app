@@ -93,6 +93,14 @@ fn issue(idp: &Idp, dir: &Path, service: &str, roles: &[&str]) {
     std::fs::write(dir.join("mesh.anchor"), encode_anchor(&idp.trust_anchor())).unwrap();
     let crl = idp.sign_crl(1, 0, Default::default()).unwrap();
     std::fs::write(dir.join("mesh.crl"), pq_mtls::encode_crl(&crl)).unwrap();
+    // What `mesh issue` also writes: the pinned audit key and the first-start marker.
+    // (AMN-CRY-009) [MG-SEC-05]
+    std::fs::write(
+        dir.join(format!("{service}.audit.pub")),
+        audit.export_verifying_key(),
+    )
+    .unwrap();
+    std::fs::write(dir.join(format!("{service}.ledger.first-start")), b"").unwrap();
 }
 
 /// A field of a JSON log line (the sink writes every field as a string).
@@ -242,7 +250,8 @@ fn sources_feed_the_picture_analysts_read_it_and_it_survives_a_restart() {
     std::fs::write(state.join("policy.json"), POLICY).unwrap();
 
     let server = start(&server_identity, &state);
-    assert_eq!(server.recovered, "0");
+    // A new ledger holds only its sealed-state record. (AMN-CRY-001) [FR-H-3]
+    assert_eq!(server.recovered, "1");
     assert_eq!(get(&server.health, "/readyz"), 200);
 
     let observe = |service: &str, at: &str, attrs: &str, extra: &[&str]| {
@@ -263,7 +272,7 @@ fn sources_feed_the_picture_analysts_read_it_and_it_survives_a_restart() {
     let first = observe("radar-1", "100", "speed=420,callsign=ALPHA1", &[]);
     assert!(first.status.success(), "{}", text(&first.stderr));
     assert!(
-        text(&first.stdout).contains("fused into entity AC-1 at audit sequence 0"),
+        text(&first.stdout).contains("fused into entity AC-1 at audit sequence 1"),
         "{}",
         text(&first.stdout)
     );
@@ -343,7 +352,7 @@ fn sources_feed_the_picture_analysts_read_it_and_it_survives_a_restart() {
     // the analyst's read.
     drop(server);
     let server = start(&server_identity, &state);
-    assert_eq!(server.recovered, "9");
+    assert_eq!(server.recovered, "10");
     assert_eq!(server.entities, "1");
 
     let third = source(
@@ -360,7 +369,7 @@ fn sources_feed_the_picture_analysts_read_it_and_it_survives_a_restart() {
         ],
     );
     assert!(third.status.success(), "{}", text(&third.stderr));
-    assert!(text(&third.stdout).contains("audit sequence 9"));
+    assert!(text(&third.stdout).contains("audit sequence 10"));
     let fused = picture(&clients, &server.mesh);
     assert_eq!(
         entity(&fused, "AC-1").get("observations"),

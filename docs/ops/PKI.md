@@ -112,6 +112,52 @@ service's ledger and seals its state, so a new one would lock the service out of
 (which is why `mesh issue` is not the way to upgrade). On a current service it changes
 nothing. The whole procedure is in [UPGRADING.md](UPGRADING.md).
 
+## Data at rest: which key authenticates it
+
+Every service seals its state to the **custody root** of one of its keystores: the
+gateway's identity directory, revocations, passkeys, administrators' TOTP secrets and
+role bindings under the issuer keystore (`keys/idp.keystore`); its object store,
+governance and dual-control ledgers, pending enrolments and approvals under the audit
+keystore (`keys/audit.keystore`); a mesh service's journals and ledger under its own
+`<service>.audit.keystore`.
+
+Sealing is an envelope: AES-256-GCM under a key wrapped by ML-KEM-1024 to the root's
+**public** key. That public key is in the keystore header in the clear, so the envelope
+gives confidentiality and shows a record was not changed after it was sealed, but not
+**who** sealed it. Origin comes from a second, secret key (AMN-CRY-001):
+
+| What | Authenticated by | Who can make it |
+|------|------------------|-----------------|
+| Each sealed record (journal frame, ledger frame, object-store op, sealed snapshot) | HMAC-SHA256 under the root's **origin key**, in the record (format `MGS2`, `kms::KmsSealer`) | only the holder of the root secret: the keystore passphrase, or the HSM for a hardware root |
+| A sealed journal's length and running hash (`<journal>.head`) | HMAC under the same origin key (AMN-CRY-010) | the same |
+| `policy.json`, `ontology.json` (`<file>.mac`) | HMAC under the audit root's origin key (AMN-CRY-021) | `mg-admin policy approve` |
+| Ledger entries and checkpoints | ML-DSA signature under the audit key, verified under a **pinned** copy of it (`--audit-pin`, `<service>.audit.pub`) | the holder of the audit signing key |
+
+The origin key is derived through the trust-root seam, so it works unchanged for a
+hardware root: the root decapsulates a fixed, public ML-KEM-1024 ciphertext that no one
+encapsulated, and HKDF-SHA256 with its own label turns the result (ML-KEM's
+implicit-rejection output, a pseudorandom function of the root's secret) into a 256-bit
+key (`kms::origin_key`). It never leaves the process and is never written down.
+
+A record without a valid origin tag is refused wherever it is read, so whoever can write
+the state volume and read the keystore file, but does not hold the passphrase, can no
+longer add an administrator, drop a revocation or forge an approval. A journal cut at a
+frame boundary, or put back to an earlier copy while its head is newer, is refused; with
+`--checkpoint-mirror` the identity directory's and the revocation journal's heads are
+also kept off the server (`journal-<domain>.head` beside the ledger checkpoints), so the
+journal and its head cannot be put back together either. Back the `.head` and `.mac`
+files up with the files they vouch for.
+
+**Upgrading.** State written by a build before this one has no origin tags. The
+gateway's first boot on this build reseals it: as long as the governance ledger does not
+record `STATE sealed records authenticated`, it opens every store through a sealer that
+also reads untagged records, reseals what it reads, approves the policy and ontology as
+they stand, and then records that entry; `mg-admin state upgrade` does the same without
+serving. A mesh service does the same on its first start, recorded in its own ledger.
+From then on an untagged record anywhere refuses to start, and because the entry sits in
+a signed, checkpointed ledger verified under the pin, it cannot be removed to reopen the
+upgrade. `mg-admin init` records it in a new enclosure's first entry.
+
 ## Signing roots (two, deliberately)
 
 Release signing and Bifrost registry admission use **separate roots at different

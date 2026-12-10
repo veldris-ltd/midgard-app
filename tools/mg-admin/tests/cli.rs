@@ -219,6 +219,12 @@ fn user_add_enrols_and_refuses_what_it_should() {
     assert_eq!(
         rows,
         [
+            // A new ledger's first entry. (AMN-CRY-001) [RC-29]
+            (
+                "system",
+                "STATE sealed records authenticated",
+                "ledger:midgard-governance"
+            ),
             ("mg-admin", "ENROLL principal", "principal:alice"),
             ("mg-admin", "ENROLL principal", "principal:bob"),
         ]
@@ -347,8 +353,9 @@ fn audit_checkpoint_adopts_a_ledger_written_before_checkpoints_and_is_safe_to_re
     // Under the pinned key, it is, once.
     let o = adopt(&pin);
     assert!(o.status.success(), "audit checkpoint: {}", stderr(&o));
+    // The sealed-state record and alice's enrolment. (AMN-CRY-001) [MG-SEC-05]
     assert!(
-        stdout(&o).contains("vouches for 1 entries"),
+        stdout(&o).contains("vouches for 2 entries"),
         "{}",
         stdout(&o)
     );
@@ -415,7 +422,9 @@ fn init_and_audit_checkpoint_keep_a_checkpoint_mirror() {
         "",
     );
     assert!(o.status.success(), "init: {}", stderr(&o));
-    assert_eq!(mirrored(), Some(0));
+    // The ledger's first entry is the sealed-state record. (AMN-CRY-001)
+    // [MG-SEC-05]
+    assert_eq!(mirrored(), Some(1));
     // A second enclosure does not share the mirror.
     let other = root.join("other").display().to_string();
     let o = mg_admin(
@@ -435,7 +444,7 @@ fn init_and_audit_checkpoint_keep_a_checkpoint_mirror() {
     // which is not an error, and `audit checkpoint --checkpoint-mirror` catches it up.
     let o = add_user(&dir, "alice", &[], PASSWORD);
     assert!(o.status.success(), "user add: {}", stderr(&o));
-    assert_eq!(mirrored(), Some(0));
+    assert_eq!(mirrored(), Some(1));
     let pin = StateDir::new(&dir)
         .audit_trust_anchor()
         .display()
@@ -458,18 +467,18 @@ fn init_and_audit_checkpoint_keep_a_checkpoint_mirror() {
     let o = reseed();
     assert!(o.status.success(), "audit checkpoint: {}", stderr(&o));
     assert!(
-        stdout(&o).contains("vouches for 1 entries"),
+        stdout(&o).contains("vouches for 2 entries"),
         "{}",
         stdout(&o)
     );
-    assert_eq!(mirrored(), Some(1));
+    assert_eq!(mirrored(), Some(2));
 
     // A lost mirror is re-seeded the same way.
     std::fs::remove_dir_all(&mirror).unwrap();
     std::fs::create_dir_all(&mirror).unwrap();
     let o = reseed();
     assert!(o.status.success(), "re-seed: {}", stderr(&o));
-    assert_eq!(mirrored(), Some(1));
+    assert_eq!(mirrored(), Some(2));
 
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -25,6 +25,20 @@
 //! Every function here opens the keystores under the [`RootWrap`] it is given; the
 //! binary reads the operator's passphrase file, this library never reads the
 //! environment. [VLD-ANB-MIDGARD-0007]
+//!
+//! Every sealed record carries its custody root's origin tag, and every sealed journal
+//! an authenticated head (AMN-CRY-001, AMN-CRY-010); with a checkpoint mirror the
+//! identity directory's and the revocation journal's heads are kept there as well, so
+//! neither can be put back to an earlier copy. A state directory an earlier build
+//! wrote is upgraded on its first boot by this build: the governance ledger is read
+//! (its frames through the upgrading sealer, its entries verified under the pin), and
+//! as long as it does not record [`SEALED_STATE_AUTHENTICATED`] every store is opened
+//! through upgrading sealers, which reseal what they read; then the ledger records
+//! it, and from then on an untagged record anywhere refuses to boot. `mg-admin init`
+//! records it in a new enclosure's first entry. (AMN-CRY-001)
+//!
+//! The dual-control ledger opens under the same pin and is verified before any append;
+//! `mg-admin init` creates it, so a missing one refuses to boot. (AMN-CRY-009)
 
 use std::path::Path;
 
@@ -33,9 +47,10 @@ use admin_privilege::DurablePrivilege;
 use attest::{Keystore, RootWrap};
 pub use audit_writer::Adoption;
 use audit_writer::{
-    adopt_ledger, checkpoint_path, verify_chain, verify_ledger, AdoptionKeys, AuditError,
-    AuditWriter, CheckpointMirror, FileCheckpointMirror, FileLedger, LedgerId, LedgerStore,
-    PinnedKey, SealedJournal, Sealer, LEDGER_REPAIRED_TORN_TAIL,
+    adopt_ledger, checkpoint_path, record_sealed_state_upgrade, sealed_state_authenticated,
+    verify_chain, verify_ledger, AdoptionKeys, AuditError, AuditWriter, CheckpointMirror,
+    FileCheckpointMirror, FileLedger, LedgerId, LedgerKeys, LedgerStore, PinnedKey, SealedJournal,
+    Sealer, LEDGER_REPAIRED_TORN_TAIL, SEALED_STATE_AUTHENTICATED,
 };
 use fabric::DurableObjectStore;
 use governance::Governance;
@@ -51,6 +66,7 @@ use crate::approval_journal::APPROVALS_DOMAIN;
 use crate::enclosure::Enclosure;
 use crate::ontology_file::parse_ontology;
 use crate::policy_file::parse_policy;
+use crate::revocations::Revocations;
 use crate::state_dir::{StateDir, StateLock, IDP_KEY_ID, LEDGER_ID, PRIVILEGE_LEDGER_ID, STORE_ID};
 use crate::SecuredGateway;
 
@@ -110,28 +126,9 @@ pub fn open_state_dir_mirrored(
 ) -> Result<ServedEnclosure, String> {
     let lock = StateLock::acquire(state, "http-gateway")?;
 
-    // The issuer key: tokens minted before a restart verify after it. Its custody
-    // root seals the identity directory, and the revocations that keep a signed-out
-    // token refused after a restart too. [VLD-ANB-MIDGARD-0021]
-    let idp_keystore = read_keystore(&state.idp_keystore(), "issuer", wrap)?;
-    let directory_sealer = sealer(&idp_keystore);
-    let revocations_sealer = sealer(&idp_keystore);
-    let passkeys_sealer = sealer(&idp_keystore);
-    let totp_sealer = sealer(&idp_keystore);
-    let roles_sealer = sealer(&idp_keystore);
-    let (idp_vk, idp_sk) = unseal(&idp_keystore, "issuer")?;
-    let idp = Idp::from_key(IDP_KEY_ID, idp_vk, idp_sk)
-        .map_err(|e| format!("the issuer keystore does not hold a usable IdP key: {e}"))?;
-
     // The audit key: one ledger across restarts. Its custody root seals the ledger and
     // the object store.
     let audit_keystore = read_keystore(&state.audit_keystore(), "audit", wrap)?;
-    let ledger_sealer = sealer(&audit_keystore);
-    let store_sealer = sealer(&audit_keystore);
-    let privilege_ledger_sealer = sealer(&audit_keystore);
-    let privilege_state_sealer = sealer(&audit_keystore);
-    let pending_sealer = sealer(&audit_keystore);
-    let approvals_sealer = sealer(&audit_keystore);
     let audit_alg = audit_keystore.alg;
     let (audit_vk, audit_sk) = unseal(&audit_keystore, "audit")?;
     // The keystore that signs the ledger does not get to say which key checks it.
@@ -146,18 +143,31 @@ pub fn open_state_dir_mirrored(
 
     // The ledger must already exist (`mg-admin init` makes it) and reach its signed
     // checkpoint: a deleted or shortened ledger is tampering, not a fresh start. With
-    // a mirror, it must not be behind the checkpoint kept off the server either.
-    let ledger_id = LedgerId(LEDGER_ID.into());
-    let ledger = match checkpoint_mirror {
-        None => FileLedger::open(state.ledger(), ledger_sealer, ledger_id),
-        Some(dir) => FileLedger::open_mirrored(
-            state.ledger(),
-            ledger_sealer,
-            ledger_id,
-            mirror_in(state, dir)?,
+    // a mirror, it must not be behind the checkpoint kept off the server either. Its
+    // frames are read strictly; only a ledger an earlier build sealed, without origin
+    // tags, is read through the upgrading sealer, and its entries are then proven by
+    // their signatures under the pin. (AMN-CRY-001)
+    let open_ledger = |upgrading: bool| -> Result<FileLedger, AuditError> {
+        let ledger_id = LedgerId(LEDGER_ID.into());
+        let sealer = sealer_mode(&audit_keystore, upgrading);
+        match checkpoint_mirror {
+            None => FileLedger::open(state.ledger(), sealer, ledger_id),
+            Some(dir) => FileLedger::open_mirrored(
+                state.ledger(),
+                sealer,
+                ledger_id,
+                mirror_in(state, dir).map_err(AuditError::Mirror)?,
+            ),
+        }
+    };
+    let (ledger, legacy_frames) = match open_ledger(false) {
+        Ok(ledger) => (ledger, false),
+        Err(AuditError::Unauthenticated(_)) => (
+            open_ledger(true).map_err(|e| ledger_refused(state, checkpoint_mirror, e))?,
+            true,
         ),
-    }
-    .map_err(|e| ledger_refused(state, checkpoint_mirror, e))?;
+        Err(e) => return Err(ledger_refused(state, checkpoint_mirror, e)),
+    };
     let mut writer = AuditWriter::new(
         ledger,
         Box::new(FipsSig::new(audit_alg)),
@@ -175,6 +185,25 @@ pub fn open_state_dir_mirrored(
         audit_pin,
     )
     .map_err(|e| format!("the audit ledger does not re-verify: {e}"))?;
+    // The one boot that reseals state an earlier build wrote (AMN-CRY-001).
+    let upgrade = !sealed_state_authenticated(&writer);
+    if legacy_frames && !upgrade {
+        return Err(format!(
+            "the audit ledger {} holds frames without an origin tag after its state was \
+             upgraded: refusing to boot",
+            state.ledger().display()
+        ));
+    }
+    let seal = |keystore: &Keystore| sealer_mode(keystore, upgrade);
+
+    // The issuer key: tokens minted before a restart verify after it. Its custody
+    // root seals the identity directory, and the revocations that keep a signed-out
+    // token refused after a restart too. [VLD-ANB-MIDGARD-0021]
+    let idp_keystore = read_keystore(&state.idp_keystore(), "issuer", wrap)?;
+    let (idp_vk, idp_sk) = unseal(&idp_keystore, "issuer")?;
+    let idp = Idp::from_key(IDP_KEY_ID, idp_vk, idp_sk)
+        .map_err(|e| format!("the issuer keystore does not hold a usable IdP key: {e}"))?;
+
     // A partial final frame a crash left was cut off when the ledger opened; the
     // repair is recorded before anything else is. [VLD-ANB-MIDGARD-0040]
     if writer
@@ -190,17 +219,50 @@ pub fn open_state_dir_mirrored(
     }
     let audit_entries = writer.entries().len();
 
+    // The policy and the ontology are what the operator approved, under a MAC only the
+    // audit root can make: an edited file refuses to boot until `mg-admin policy
+    // approve` vouches for it. The upgrading boot approves the files an earlier build
+    // left. (AMN-CRY-021)
     let policy_path = state.policy();
-    let policy_text = std::fs::read_to_string(&policy_path)
-        .map_err(|e| format!("cannot read {}: {e}", policy_path.display()))?;
+    let policy_text = read_approved(&policy_path, &audit_keystore, upgrade)?;
     let policy =
         parse_policy(&policy_text).map_err(|e| format!("{}: {e}", policy_path.display()))?;
     let governance = Governance::with_audit(DefaultPdp::new(policy), writer);
 
-    let store = DurableObjectStore::open(state.store(), store_sealer, STORE_ID)
+    let store = DurableObjectStore::open(state.store(), seal(&audit_keystore), STORE_ID)
         .map_err(|e| format!("the object store does not open: {e}"))?;
-    let directory = DurableDirectory::open(state.directory(), directory_sealer)
-        .map_err(|e| format!("the identity directory does not open: {e}"))?;
+    // With a mirror, the directory's and the revocations' heads are kept off the
+    // server too, so neither can be put back to an earlier copy; a mirror that has
+    // none yet is seeded. (AMN-CRY-010)
+    let directory = match checkpoint_mirror {
+        None => DurableDirectory::open(state.directory(), seal(&idp_keystore)),
+        Some(dir) => DurableDirectory::open_mirrored(
+            state.directory(),
+            seal(&idp_keystore),
+            Box::new(mirror_dir_in(state, dir)?),
+        ),
+    }
+    .map_err(|e| {
+        format!(
+            "the identity directory does not open: {e}{}",
+            upgrade_hint(&e)
+        )
+    })?;
+    let revocations = match checkpoint_mirror {
+        None => Revocations::open(state.revocations(), seal(&idp_keystore), crate::now_secs()),
+        Some(dir) => Revocations::open_mirrored(
+            state.revocations(),
+            seal(&idp_keystore),
+            Box::new(mirror_dir_in(state, dir)?),
+            crate::now_secs(),
+        ),
+    }
+    .map_err(|e| {
+        format!(
+            "the revocation journal does not open: {e}{}",
+            upgrade_hint(&e)
+        )
+    })?;
     let principals = directory.len();
 
     // Administration: passkeys, administrators' TOTP secrets and role bindings sealed
@@ -210,33 +272,29 @@ pub fn open_state_dir_mirrored(
     std::fs::create_dir_all(state.admin())
         .map_err(|e| format!("cannot create {}: {e}", state.admin().display()))?;
     let passkeys =
-        DurableAdminPasskeys::open(state.admin_passkeys(), passkeys_sealer, fips_provider())
+        DurableAdminPasskeys::open(state.admin_passkeys(), seal(&idp_keystore), fips_provider())
             .map_err(|e| format!("administrator passkeys do not open: {e}"))?;
     // Created on first use; one that does not authenticate refuses to boot.
     // [VLD-ANB-MIDGARD-0008]
-    let totp = DurableAdminTotp::open(state.admin_totp(), totp_sealer)
+    let totp = DurableAdminTotp::open(state.admin_totp(), seal(&idp_keystore))
         .map_err(|e| format!("administrator one-time-code secrets do not open: {e}"))?;
-    let roles =
-        DurableIdentityDirectory::open(state.admin_roles(), roles_sealer, RoleCatalog::standard())
-            .map_err(|e| format!("administrator roles do not open: {e}"))?;
-    let (privilege_vk, privilege_sk) = unseal(&audit_keystore, "audit")?;
-    let privilege = DurablePrivilege::open(
-        state.admin_privilege(),
-        privilege_ledger_sealer,
-        privilege_state_sealer,
-        Box::new(FipsSig::new(audit_alg)),
-        privilege_sk,
-        privilege_vk,
-        LedgerId(PRIVILEGE_LEDGER_ID.into()),
+    let roles = DurableIdentityDirectory::open(
+        state.admin_roles(),
+        seal(&idp_keystore),
+        RoleCatalog::standard(),
     )
-    .map_err(|e| format!("the dual-control service does not open: {e:?}"))?;
+    .map_err(|e| format!("administrator roles do not open: {e}"))?;
+    // The dual-control ledger, under the same pin, verified before any append. `mg-admin
+    // init` creates it; only the upgrading boot of an enclosure an earlier build made
+    // may create one that is missing. (AMN-CRY-009)
+    let privilege = open_privilege(state, &audit_keystore, audit_pin, upgrade)?;
     let admin = AdminControl::open(
         passkeys,
         totp,
         roles,
         privilege,
         state.admin_pending(),
-        pending_sealer,
+        seal(&audit_keystore),
     )?;
     let administrators = admin.administrators();
     let administrators_with_totp = admin.administrators_with_totp();
@@ -245,7 +303,7 @@ pub fn open_state_dir_mirrored(
     // replayed, so a pending or approved gate survives a restart and a used one stays
     // used. [VLD-ANB-MIDGARD-0039]
     let (approvals, recovered) =
-        SealedJournal::open(state.approvals(), approvals_sealer, APPROVALS_DOMAIN)
+        SealedJournal::open(state.approvals(), seal(&audit_keystore), APPROVALS_DOMAIN)
             .map_err(|e| format!("the approvals journal does not open: {e}"))?;
     let mut enclosure = Enclosure::with_store(store, governance)
         .with_approval_journal(approvals, recovered)
@@ -255,8 +313,7 @@ pub fn open_state_dir_mirrored(
     // ontology file serves no object types.
     let ontology_path = state.ontology();
     let ontology = if ontology_path.exists() {
-        let text = std::fs::read_to_string(&ontology_path)
-            .map_err(|e| format!("cannot read {}: {e}", ontology_path.display()))?;
+        let text = read_approved(&ontology_path, &audit_keystore, upgrade)?;
         let ontology =
             parse_ontology(&text).map_err(|e| format!("{}: {e}", ontology_path.display()))?;
         enclosure
@@ -270,13 +327,44 @@ pub fn open_state_dir_mirrored(
         .as_ref()
         .map_or((0, 0), |o| (o.object_types.len(), o.actions.len()));
 
+    // Every boot records which policy and ontology it accepted. (AMN-CRY-021)
+    let accepted = format!(
+        "policy.json sha256:{}, ontology.json {}",
+        attest::hex::hex(&pqc_agility::sha256(policy_text.as_bytes())),
+        ontology_digest(&ontology_path)?
+    );
+    enclosure
+        .governance_mut()
+        .record_event("system", STATE_FILES_ACCEPTED, &accepted, crate::now_secs())
+        .map_err(|e| format!("the accepted policy cannot be recorded: {e}"))?;
+
+    // Everything an earlier build sealed has now been read and resealed: the ledger
+    // records it, and from the next boot on nothing untagged is accepted.
+    // (AMN-CRY-001)
+    if upgrade {
+        enclosure
+            .governance_mut()
+            .record_event(
+                "system",
+                SEALED_STATE_AUTHENTICATED,
+                &format!("ledger:{LEDGER_ID}"),
+                crate::now_secs(),
+            )
+            .map_err(|e| format!("the sealed-state upgrade cannot be recorded: {e}"))?;
+        eprintln!(
+            "http-gateway: {}: sealed state written by an earlier build was resealed with \
+             origin tags; recorded as {SEALED_STATE_AUTHENTICATED:?}",
+            state.root().display()
+        );
+    }
+
     let issuer_vk = idp.verifying_key().clone();
     let gateway =
         SecuredGateway::with_enclosure(fips_provider(), issuer_vk, enclosure, allowed_origins)
             .with_idp(idp, Pbkdf2Hasher::production())
             .with_directory(directory)
             .with_admin(admin)
-            .with_revocation_journal(state.revocations(), revocations_sealer)?
+            .with_revocations(revocations)
             .with_actor_hash_key(actor_hash_key(state)?);
     // Records synced over the mesh are checked against the same ontology.
     let gateway = match ontology {
@@ -365,15 +453,62 @@ pub fn init_audit_ledger_mirrored(
         ),
     }
     .map_err(|e| format!("cannot create the audit ledger: {e}"))?;
-    AuditWriter::new(
+    let mut writer = AuditWriter::new(
         ledger,
         Box::new(FipsSig::new(audit_alg)),
         audit_sk,
         audit_vk,
         LedgerId(LEDGER_ID.into()),
+    );
+    // Its first entry, and first checkpoint: everything this enclosure seals carries
+    // an origin tag from the start, so there is nothing for a later boot to upgrade.
+    // (AMN-CRY-001)
+    record_sealed_state_upgrade(&mut writer, &crate::now_secs().to_string())
+        .map_err(|e| format!("cannot checkpoint the new audit ledger: {e}"))?;
+    // The dual-control ledger is made here too, so that the gateway can refuse one
+    // that later goes missing. (AMN-CRY-009)
+    let pin = PinnedKey::new(writer.verifying_key().clone());
+    drop(writer);
+    open_privilege(state, &audit_keystore, &pin, true).map(drop)
+}
+
+/// The dual-control service, its ledger opened under `pin` through
+/// [`audit_writer::open_pinned`]. `first_start` lets a missing ledger be created;
+/// `upgrade` is also the boot that reseals state an earlier build wrote.
+/// (AMN-CRY-009) [FR-AD-5]
+fn open_privilege(
+    state: &StateDir,
+    audit_keystore: &Keystore,
+    pin: &PinnedKey,
+    first_start: bool,
+) -> Result<DurablePrivilege, String> {
+    let (vk, sk) = unseal(audit_keystore, "audit")?;
+    let upgrade = first_start;
+    DurablePrivilege::open(
+        state.admin_privilege(),
+        &|upgrading| sealer_mode(audit_keystore, upgrading),
+        sealer_mode(audit_keystore, upgrade),
+        LedgerKeys {
+            scheme: Box::new(FipsSig::new(audit_keystore.alg)),
+            signing_key: sk,
+            verifying_key: vk,
+        },
+        LedgerId(PRIVILEGE_LEDGER_ID.into()),
+        pin,
+        &fips_provider(),
+        first_start,
     )
-    .seal_checkpoint()
-    .map_err(|e| format!("cannot checkpoint the new audit ledger: {e}"))
+    .map_err(|e| {
+        format!(
+            "the dual-control service does not open: {e:?}{}",
+            if first_start {
+                ""
+            } else {
+                " (its ledger is created by `mg-admin init`; a missing one is not a first \
+                 start)"
+            }
+        )
+    })
 }
 
 /// Adopt the state directory's ledgers written before checkpoints existed — the
@@ -400,7 +535,10 @@ pub fn checkpoint_legacy_ledger(
     let mut done = Vec::new();
     for (name, path, ledger_id) in ledgers {
         // A fresh unseal per ledger: an unsealed signing key is consumed by its writer.
-        let ledger_sealer = sealer(&audit_keystore);
+        // A ledger an earlier build wrote has frames without an origin tag; every entry
+        // is verified under the pin here, so it is read, and resealed, through the
+        // upgrading sealer. (AMN-CRY-001)
+        let ledger_sealer = sealer_mode(&audit_keystore, true);
         let audit_alg = audit_keystore.alg;
         let (audit_vk, audit_sk) = unseal(&audit_keystore, "audit")?;
         audit_pin
@@ -444,13 +582,19 @@ pub fn mirror_audit_ledger(
     wrap: &RootWrap,
 ) -> Result<usize, String> {
     let audit_keystore = read_keystore(&state.audit_keystore(), "audit", wrap)?;
-    let ledger_sealer = sealer(&audit_keystore);
+    // The entries are verified under the pin below, so frames an earlier build sealed
+    // without an origin tag are read (and resealed) through the upgrading sealer.
+    // (AMN-CRY-001)
+    let ledger_sealer = sealer_mode(&audit_keystore, true);
     let audit_alg = audit_keystore.alg;
     let (audit_vk, audit_sk) = unseal(&audit_keystore, "audit")?;
     audit_pin
         .check(&audit_vk)
         .map_err(|_| "the audit keystore does not hold the pinned audit key".to_string())?;
     let mirror = mirror_in(state, checkpoint_mirror)?;
+    // The identity directory's and the revocations' heads go to the same mirror.
+    // (AMN-CRY-010)
+    seed_journal_mirrors(state, checkpoint_mirror, wrap)?;
     let ledger_id = LedgerId(LEDGER_ID.into());
     let legacy = !checkpoint_path(&state.ledger()).exists();
     let mut ledger = if legacy {
@@ -502,9 +646,216 @@ pub fn mirror_audit_ledger(
     Ok(ledger.checkpoint().map_or(0, |c| c.count as usize))
 }
 
+/// Publish the identity directory's and the revocation journal's heads to the mirror
+/// in `checkpoint_mirror`, accepting a mirror that holds none yet. Journals that do not
+/// exist yet are left alone. (AMN-CRY-010)
+fn seed_journal_mirrors(
+    state: &StateDir,
+    checkpoint_mirror: &Path,
+    wrap: &RootWrap,
+) -> Result<(), String> {
+    let idp_keystore = read_keystore(&state.idp_keystore(), "issuer", wrap)?;
+    if state.directory().exists() {
+        DurableDirectory::open_mirrored(
+            state.directory(),
+            sealer(&idp_keystore),
+            Box::new(mirror_dir_in(state, checkpoint_mirror)?),
+        )
+        .map_err(|e| {
+            format!(
+                "cannot mirror the identity directory's head: {e}{}",
+                upgrade_hint(&e)
+            )
+        })?;
+    }
+    if state.revocations().exists() {
+        Revocations::open_mirrored(
+            state.revocations(),
+            sealer(&idp_keystore),
+            Box::new(mirror_dir_in(state, checkpoint_mirror)?),
+            crate::now_secs(),
+        )
+        .map_err(|e| {
+            format!(
+                "cannot mirror the revocation journal's head: {e}{}",
+                upgrade_hint(&e)
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Open the enclosure once and close it: on a state directory an earlier build wrote,
+/// this is the boot that reseals every sealed record with its origin tag and records
+/// that it did (see the module documentation). Returns whether anything was upgraded.
+/// `mg-admin state upgrade` calls this; the gateway's first boot does the same.
+/// (AMN-CRY-001)
+pub fn upgrade_state_dir(
+    state: &StateDir,
+    audit_pin: &PinnedKey,
+    checkpoint_mirror: Option<&Path>,
+    wrap: &RootWrap,
+) -> Result<bool, String> {
+    let before = {
+        let audit_keystore = read_keystore(&state.audit_keystore(), "audit", wrap)?;
+        let open = |upgrading| {
+            FileLedger::open(
+                state.ledger(),
+                sealer_mode(&audit_keystore, upgrading),
+                LedgerId(LEDGER_ID.into()),
+            )
+        };
+        let ledger = match open(false) {
+            Err(AuditError::Unauthenticated(_)) => open(true),
+            other => other,
+        }
+        .map_err(|e| ledger_refused(state, checkpoint_mirror, e))?;
+        ledger
+            .entries()
+            .iter()
+            .any(|e| e.record.action.0 == SEALED_STATE_AUTHENTICATED)
+    };
+    if before {
+        return Ok(false);
+    }
+    drop(open_state_dir_mirrored(
+        state,
+        Vec::new(),
+        audit_pin,
+        checkpoint_mirror,
+        wrap,
+    )?);
+    Ok(true)
+}
+
+/// The audit action every boot records the accepted policy and ontology digests
+/// under. (AMN-CRY-021)
+pub const STATE_FILES_ACCEPTED: &str = "BOOT policy and ontology accepted";
+/// The audit action `mg-admin policy approve` records. (AMN-CRY-021)
+pub const STATE_FILES_APPROVED: &str = "APPROVE policy and ontology";
+/// The MAC label of an approved state file.
+const STATE_FILE_LABEL: &[u8] = b"midgard-state-file/approved/v1";
+/// The first word of a `.mac` file.
+const STATE_FILE_MAC_ALG: &str = "hmac-sha256-origin";
+
+/// Where the approval of `file` is kept: `<file>.mac`.
+pub fn approval_path(file: &Path) -> std::path::PathBuf {
+    let mut name = file.as_os_str().to_os_string();
+    name.push(".mac");
+    std::path::PathBuf::from(name)
+}
+
+/// The MAC of `bytes` as the file called `name`, under the audit root's origin key.
+fn state_file_tag(keystore: &Keystore, name: &str, bytes: &[u8]) -> Result<[u8; 32], String> {
+    let mut msg = (name.len() as u32).to_le_bytes().to_vec();
+    msg.extend_from_slice(name.as_bytes());
+    msg.extend_from_slice(bytes);
+    sealer(keystore)
+        .authenticate(STATE_FILE_LABEL, &msg)
+        .map_err(|e| format!("cannot authenticate {name}: {e}"))
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Approve `file` as it now stands: write `<file>.mac`, the MAC of its bytes under the
+/// audit keystore's origin key, which the gateway checks at every boot. Returns the
+/// file's SHA-256, hex. (AMN-CRY-021)
+pub fn approve_state_file(file: &Path, audit_keystore: &Keystore) -> Result<String, String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+    let tag = state_file_tag(audit_keystore, &file_name(file), &bytes)?;
+    let mac = approval_path(file);
+    let tmp = mac.with_extension("mac.tmp");
+    std::fs::write(
+        &tmp,
+        format!("{STATE_FILE_MAC_ALG} {}\n", attest::hex::hex(&tag)),
+    )
+    .and_then(|()| std::fs::rename(&tmp, &mac))
+    .map_err(|e| format!("cannot write {}: {e}", mac.display()))?;
+    Ok(attest::hex::hex(&pqc_agility::sha256(&bytes)))
+}
+
+/// Approve the state directory's policy and ontology (the ontology only if there is
+/// one) under its audit keystore, unlocked with `wrap`. Returns what to record.
+/// (AMN-CRY-021)
+pub fn approve_state_files(state: &StateDir, wrap: &RootWrap) -> Result<String, String> {
+    let audit_keystore = read_keystore(&state.audit_keystore(), "audit", wrap)?;
+    let policy = approve_state_file(&state.policy(), &audit_keystore)?;
+    let ontology = if state.ontology().exists() {
+        format!(
+            "sha256:{}",
+            approve_state_file(&state.ontology(), &audit_keystore)?
+        )
+    } else {
+        "absent".to_string()
+    };
+    Ok(format!(
+        "policy.json sha256:{policy}, ontology.json {ontology}"
+    ))
+}
+
+/// Read `file`, refusing it unless `<file>.mac` vouches for exactly its bytes under the
+/// audit keystore's origin key. With `approve`, the upgrading boot of a state directory
+/// an earlier build wrote, a file without a `.mac` is approved as it stands.
+/// (AMN-CRY-021)
+fn read_approved(file: &Path, audit_keystore: &Keystore, approve: bool) -> Result<String, String> {
+    let mac = approval_path(file);
+    if approve && !mac.exists() {
+        approve_state_file(file, audit_keystore)?;
+    }
+    let bytes = std::fs::read(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+    let refused = |why: &str| {
+        format!(
+            "{} is not the approved file ({why}); review it and run `mg-admin policy approve \
+             --state-dir <dir>` to approve it",
+            file.display()
+        )
+    };
+    let text = std::fs::read_to_string(&mac).map_err(|_| refused("it has no .mac"))?;
+    let want = attest::hex::hex(&state_file_tag(audit_keystore, &file_name(file), &bytes)?);
+    match text.trim().split_once(' ') {
+        Some((STATE_FILE_MAC_ALG, got))
+            if pqc_agility::ct_eq(got.trim().as_bytes(), want.as_bytes()) => {}
+        _ => return Err(refused("its .mac does not match it")),
+    }
+    String::from_utf8(bytes).map_err(|_| format!("{} is not UTF-8", file.display()))
+}
+
+/// The ontology's digest as a boot records it.
+fn ontology_digest(path: &Path) -> Result<String, String> {
+    if !path.exists() {
+        return Ok("absent".into());
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    Ok(format!(
+        "sha256:{}",
+        attest::hex::hex(&pqc_agility::sha256(&bytes))
+    ))
+}
+
+/// The hint for a store an earlier build sealed.
+fn upgrade_hint(e: &AuditError) -> &'static str {
+    match e {
+        AuditError::Unauthenticated(_) => {
+            "; if the state directory was written by an earlier build, run `mg-admin state \
+             upgrade` (or boot the gateway) once"
+        }
+        _ => "",
+    }
+}
+
 /// The checkpoint mirror in `dir`. It must be an existing directory outside the state
 /// directory: a mirror inside it rolls back with it. [MG-SEC-05]
 fn mirror_in(state: &StateDir, dir: &Path) -> Result<Box<dyn CheckpointMirror>, String> {
+    Ok(Box::new(mirror_dir_in(state, dir)?))
+}
+
+/// [`mirror_in`], as the directory mirror itself, which also keeps journal heads.
+/// (AMN-CRY-010)
+fn mirror_dir_in(state: &StateDir, dir: &Path) -> Result<FileCheckpointMirror, String> {
     let mirror = FileCheckpointMirror::new(dir).map_err(|e| e.to_string())?;
     let inside = match (
         std::fs::canonicalize(dir),
@@ -520,7 +871,7 @@ fn mirror_in(state: &StateDir, dir: &Path) -> Result<Box<dyn CheckpointMirror>, 
             dir.display()
         ));
     }
-    Ok(Box::new(mirror))
+    Ok(mirror)
 }
 
 /// Why the governance ledger did not open, with the way forward for the mirror cases.
@@ -556,10 +907,19 @@ fn read_keystore(path: &Path, what: &str, wrap: &RootWrap) -> Result<Keystore, S
 
 /// A sealer under a keystore's custody root.
 fn sealer(keystore: &Keystore) -> Box<dyn Sealer> {
-    Box::new(KmsSealer::new(Kms::new(
-        fips_provider(),
-        keystore.trust_root(),
-    )))
+    sealer_mode(keystore, false)
+}
+
+/// A sealer under a keystore's custody root; `upgrading` also reads records an
+/// earlier build sealed without an origin tag, for the one boot that reseals them.
+/// (AMN-CRY-001)
+fn sealer_mode(keystore: &Keystore, upgrading: bool) -> Box<dyn Sealer> {
+    let kms = Kms::new(fips_provider(), keystore.trust_root());
+    if upgrading {
+        Box::new(KmsSealer::upgrading(kms))
+    } else {
+        Box::new(KmsSealer::new(kms))
+    }
 }
 
 /// A keystore's verifying key and its unsealed signing key. The key is moved out of

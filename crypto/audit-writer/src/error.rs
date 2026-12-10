@@ -68,6 +68,14 @@ pub enum AuditError {
     /// The checkpoint mirror cannot be read or written, or refused a checkpoint that
     /// would move it back. [MG-SEC-05]
     Mirror(String),
+    /// A sealed record or journal head does not carry a valid tag under the custody
+    /// root's origin key: it was forged from public material, or written by a build
+    /// that did not authenticate records. (AMN-CRY-001)
+    Unauthenticated(String),
+    /// A sealed journal holds fewer records than its authenticated head commits to,
+    /// or not the committed ones: it was cut short or replaced by an earlier copy.
+    /// (AMN-CRY-010)
+    JournalRolledBack(String),
 }
 
 impl fmt::Display for AuditError {
@@ -130,6 +138,10 @@ impl fmt::Display for AuditError {
                  ({at})"
             ),
             AuditError::Mirror(why) => write!(f, "checkpoint mirror: {why}"),
+            AuditError::Unauthenticated(why) => write!(f, "unauthenticated record: {why}"),
+            AuditError::JournalRolledBack(why) => {
+                write!(f, "the sealed journal was rolled back: {why}")
+            }
         }
     }
 }
