@@ -160,7 +160,7 @@ pub fn open_sealed_floor(
                     path.display()
                 ));
             }
-            let text = match legacy_text {
+            match legacy_text {
                 Some((p, text)) if upgrading => {
                     // Read before it is trusted: it must parse.
                     ReleaseFloor::from_text(&text).map_err(|e| e.to_string())?;
@@ -183,8 +183,7 @@ pub fn open_sealed_floor(
                     cell.write(text.as_bytes()).map_err(|e| e.to_string())?;
                     text
                 }
-            };
-            text
+            }
         }
     };
     let cell = Arc::new(Mutex::new(cell));

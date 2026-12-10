@@ -318,7 +318,7 @@ fn an_earlier_builds_store_is_resealed_only_on_the_upgrading_start() {
     std::fs::remove_file(dir.join("refs.sealed")).unwrap();
     std::fs::remove_file(head_path(&dir.join("refs.sealed"))).unwrap();
     std::fs::create_dir_all(dir.join("refs")).unwrap();
-    let branch_hex: String = b"main".iter().map(|b| format!("{b:02x}")).collect();
+    let branch_hex = "6d61696e"; // "main"
     std::fs::write(dir.join("refs").join(branch_hex), cid.to_hex()).unwrap();
 
     assert!(try_open(&dir).is_err(), "not on an ordinary start");
