@@ -1,5 +1,14 @@
 # Upgrading to the security release
 
+| Document control | |
+|---|---|
+| Owner (role) | Engineering lead |
+| Approver (role) | Accountable executive |
+| Version | 0.1 |
+| Status | **Draft — awaiting approval** |
+| Approval date | — |
+| Next review | With each release that changes a stored format or the command line |
+
 How to move an enclosure created by an earlier build (`0.1.0-rc.1`, or `main` before the
 `security-patch_oct` fixes MG-SEC-01 to MG-SEC-15) onto this one without losing its keys,
 its audit history or its sealed state. Every step is safe to run again: on something

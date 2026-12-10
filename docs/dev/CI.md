@@ -525,8 +525,10 @@ section against: what `--export` read from GitHub, each ruleset in full, sorted,
 the fields that change on every read dropped, so two exports diff cleanly. A reviewer
 confirms the branch rules are live with
 `jq -e '.[] | select(.name == "signed history") | .enforcement == "active"' docs/compliance/evidence/rulesets-*.json`.
-Until a maintainer commits an export, nothing in the repository shows that the rulesets
-are live.
+The committed export of 2026-11-03 shows the rulesets active on that date. An export
+is one reading on one date: a maintainer takes one each quarter, with the pull request
+review export ([CHANGE_APPROVAL.md](CHANGE_APPROVAL.md)), and after any change to the
+rules.
 
 The forge refuses a push; the `commits` job
 ([`tools/ci/verify-commits.sh`](../../tools/ci/verify-commits.sh)) checks the same
@@ -673,11 +675,15 @@ administrator:
 
 ## What has and has not been exercised
 
-The scripts are tested and were run locally: the `selftest`, `provenance` and
-`js-build` jobs, and a release dry run covering Rust binaries, the SDK package and the
-UI bundles. The pipeline files themselves parse as YAML and pass the parity check, but
-**they have not run on GitHub or GitLab** — the first run on each forge is their real
-test. Three things to expect on that first run:
+The scripts are tested and run locally as well as in the pipelines. **On GitHub** the
+workflows run on pull requests and on pushes to `main` and `dev`, and a pull request
+into `main` must pass the required status checks of the `ci gates main` ruleset (the
+export of 2026-11-03); the release workflow ran on the signing runner for
+`v0.1.0-rc.3` and `v0.1.0-rc.4` ([GA_READINESS.md](../compliance/GA_READINESS.md)).
+**On GitLab** the
+pipeline parses and passes the parity check, but no run is recorded in this repository:
+its merge-request jobs fail closed until the toolchain image is published (see
+"Publishing the toolchain image"). Three things to expect on GitLab's first run:
 
 - The hosted runners' disk. Two release builds of the workspace plus the debug build
   are large; if a job runs out of space, split it or use a larger runner.

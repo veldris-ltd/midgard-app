@@ -1,5 +1,14 @@
 # Key ceremony, 6 November 2026
 
+| Document control | |
+|---|---|
+| Owner (role) | Security officer |
+| Kind | Record of an event: the key ceremony held on 6 November 2026 |
+| Version | As signed off |
+| Status | **Record** — signed off by the Security Officer and the Witness on 2026-11-09 (sign-off table below); not re-approved as a controlled document |
+| Approval date | 2026-11-09 (ceremony sign-off) |
+| Next review | Not reviewed as a policy; corrections are made by signed, reviewed commits and noted in the record |
+
 Release signing and Bifrost admission keys, and the release tag signers, per
 `docs/ops/KEY_CEREMONY.md`. Held with Dvalin 0.1.0, built on the ceremony machine from
 dvalin-app `main` at `3d8725640c27911f7e2c2e49428cbaf0f9c5cbf0`, against midgard-app

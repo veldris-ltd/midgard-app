@@ -16,7 +16,8 @@
 # answers. Nothing it starts listens on anything but the server's loopback address.
 #
 # The images are built on the server from this checkout. They are not signed release
-# images: no release has been tagged yet (docs/compliance/GA_READINESS.md).
+# images: this path does not use the signed images that tagged releases publish
+# (docs/compliance/GA_READINESS.md).
 set -Eeuo pipefail
 
 MG_INSTALL_VERSION=0.1.0

@@ -362,7 +362,7 @@ Not yet, and why it matters:
 - **The images are built from source and unsigned.** Signed, verify-before-run release images arrive with the first tagged release.
 - **Key custody is in software.** The enclosure's keys are sealed files in a Docker volume, not in an HSM. Protect the server, and its backups, accordingly.
 - **The model-signing key is a development key** kept on the same server, until the key ceremony commits `deploy/trust/model-signing.pub`. Its public half is kept in a volume of its own (`midgard-model-trust`), never beside the weights. In production the key stays in a separate staging enclave, and Mimir trusts only the committed anchor.
-- **Certificates do not expire.** To rotate a service's identity, remove its identity files from its volume and re-run the installer.
+- **Certificates expire, and nothing renews them yet.** Each service's certificate is valid for 30 days by default ([PKI.md](../../docs/ops/PKI.md)); the installer does not set up renewal. Renew each service's certificate before it expires with `mg-admin mesh renew --within 10` and restart that service, as [UPGRADING.md](../../docs/ops/UPGRADING.md) describes; to replace a service's identity, remove its identity files from its volume and re-run the installer.
 - **The tunnel is the transport security for the console.** The gateway speaks plain HTTP on loopback; the SSH tunnel encrypts it between your computer and the server.
 
 ## Troubleshooting

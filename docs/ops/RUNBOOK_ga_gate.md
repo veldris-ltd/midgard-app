@@ -1,5 +1,14 @@
 # Runbook — execute the GA gate (readiness §4 A–C) on release infra
 
+| Document control | |
+|---|---|
+| Owner (role) | Release manager |
+| Approver (role) | Accountable executive |
+| Version | 0.1 |
+| Status | **Draft — awaiting approval** |
+| Approval date | — |
+| Next review | Before each release candidate, and 12 months after approval |
+
 The release-engineering procedure for the three in-repo GA gates that
 [`GA_READINESS.md`](../compliance/GA_READINESS.md) §4 lists as *runnable now on
 release infrastructure*: **A** acceptance suites, **B** shell audits +

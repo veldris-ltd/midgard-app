@@ -1,5 +1,14 @@
 # Data Residency & Sovereignty
 
+| Document control | |
+|---|---|
+| Owner (role) | Data protection lead |
+| Approver (role) | Accountable executive |
+| Version | 0.1 |
+| Status | **Draft — awaiting approval** |
+| Approval date | — |
+| Next review | 12 months after approval |
+
 Midgard is **sovereign by construction**: it runs entirely inside the customer's
 enclosure and makes **no outbound network connection** (NFR-PRV-1). Data residency is
 therefore not a policy overlay bolted on afterwards — it is a structural property of
