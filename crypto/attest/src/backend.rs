@@ -24,7 +24,9 @@
 #[cfg(feature = "custody")]
 use kms::SigningRoot;
 #[cfg(feature = "custody")]
-use pqc_agility::{CryptoProvider, SigId, SigningKey};
+use pqc_agility::SigId;
+#[cfg(all(feature = "custody", feature = "dev-file-signer"))]
+use pqc_agility::{CryptoProvider, SigningKey};
 use pqc_agility::{Signature, VerifyingKey};
 
 use crate::error::SignError;
@@ -92,14 +94,15 @@ impl<R: SigningRoot> SigningBackend for KmsSigner<R> {
 
 /// A plaintext signing key held in this process, for local development.
 ///
-/// Construction is gated on [`FILE_SIGNING_ENV`]; there is no way to build one
-/// without the operator having explicitly opted in.
-#[cfg(feature = "custody")]
+/// Compiled only with the `dev-file-signer` feature, which no release build enables
+/// (AMN-CRY-037), and construction is gated on [`FILE_SIGNING_ENV`] besides; there is
+/// no way to build one without the operator having explicitly opted in.
+#[cfg(all(feature = "custody", feature = "dev-file-signer"))]
 pub struct FileSigner {
     inner: kms::SoftwareSigningRoot,
 }
 
-#[cfg(feature = "custody")]
+#[cfg(all(feature = "custody", feature = "dev-file-signer"))]
 impl FileSigner {
     /// Build a dev signer from raw key material.
     ///
@@ -124,7 +127,7 @@ impl FileSigner {
 
 /// Identity and algorithm only — never key material. Matches
 /// `kms::SoftwareSigningRoot`'s redacting `Debug`.
-#[cfg(feature = "custody")]
+#[cfg(all(feature = "custody", feature = "dev-file-signer"))]
 impl core::fmt::Debug for FileSigner {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("FileSigner")
@@ -134,7 +137,7 @@ impl core::fmt::Debug for FileSigner {
     }
 }
 
-#[cfg(feature = "custody")]
+#[cfg(all(feature = "custody", feature = "dev-file-signer"))]
 impl SigningBackend for FileSigner {
     fn key_id(&self) -> &str {
         self.inner.key_id()

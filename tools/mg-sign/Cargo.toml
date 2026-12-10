@@ -19,6 +19,9 @@ backend-fips = [
     "pqc-agility/backend-fips",
     "kms/backend-fips",
 ]
+# The plaintext `--key-file` mode, for local development only. No release build
+# enables it; a test asserts the release scripts never do. (AMN-CRY-037)
+dev-file-signer = ["attest/dev-file-signer"]
 
 [dependencies]
 # The format, the custody seam, and verification all live in attest so that

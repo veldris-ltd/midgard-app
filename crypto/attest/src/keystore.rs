@@ -39,7 +39,7 @@
 //! wrap_kind       1  u8: 1 = passphrase, 2 = external trust root
 //!  -- kind 1 --
 //! kdf_salt       32
-//! kdf_iterations  4  u32 LE, from KDF_ITERATIONS to KDF_ITERATIONS_MAX
+//! kdf_iterations  4  u32 LE, from KDF_ITERATIONS_MIN to KDF_ITERATIONS_MAX
 //! root_nonce     12
 //! root_cipher     4+n  AES-256-GCM(root secret), AAD = HEADER_AAD || header
 //!  -- kind 2 --
@@ -96,11 +96,17 @@ const UNBOUND_HEADER_VERSION: u8 = 2;
 /// Plaintext dev-key file magic.
 pub const KEY_MAGIC: &[u8; 6] = b"MGKEY1";
 /// Plaintext dev-key file version (unchanged; not a keystore).
+#[cfg(feature = "dev-file-signer")]
 const KEY_VERSION: u8 = 1;
 
-/// PBKDF2-HMAC-SHA256 iterations for the passphrase wrap, and the least a reader
-/// accepts (OWASP's 2023 figure for PBKDF2-HMAC-SHA256).
+/// PBKDF2-HMAC-SHA256 iterations a passphrase wrap is **written** with (OWASP's 2023
+/// figure for PBKDF2-HMAC-SHA256). Raising it changes only new writes: a keystore
+/// written at an earlier count still opens (down to [`KDF_ITERATIONS_MIN`]), and
+/// `crate::rewrap` re-wraps it at this count. (AMN-CRY-036)
 pub const KDF_ITERATIONS: u32 = 600_000;
+/// The fewest PBKDF2 iterations a reader accepts, kept apart from the count written
+/// so the written count can rise without locking out existing keystores. (AMN-CRY-036)
+pub const KDF_ITERATIONS_MIN: u32 = 600_000;
 /// The most PBKDF2 iterations a reader accepts, so a file cannot make opening it
 /// take hours: some sixteen times what is written.
 pub const KDF_ITERATIONS_MAX: u32 = 10_000_000;
@@ -383,6 +389,13 @@ fn derive_kek(passphrase: &SecretBytes, salt: &[u8], iterations: u32) -> SecretA
     kek
 }
 
+/// The signing key a new keystore seals: generated here, or held by a custodian
+/// (which seals it itself, without returning it). (AMN-CRY-011)
+enum KeyToSeal<'a> {
+    Key(&'a SigningKey),
+    Custodian(&'a kms::SoftwareSigningRoot),
+}
+
 /// A keystore, in memory. Its root is unlocked: [`Keystore::read`] has already
 /// unwrapped it.
 pub struct Keystore {
@@ -421,7 +434,7 @@ impl Keystore {
             format!("{key_id}-root"),
             root,
             verifying_key,
-            &signing_key,
+            KeyToSeal::Key(&signing_key),
             rng,
         )
     }
@@ -433,13 +446,13 @@ impl Keystore {
         root_key_id: String,
         (root_public, root_secret): (KemPublicKey, KemSecretKey),
         verifying_key: VerifyingKey,
-        signing_key: &SigningKey,
+        signing_key: KeyToSeal<'_>,
         rng: &mut dyn Rng,
     ) -> Result<Self, SignError> {
         let provider = pqc_agility::backend::fips::provider();
         let mut keystore = Self {
             key_id: key_id.to_string(),
-            alg: signing_key.alg(),
+            alg: verifying_key.alg(),
             verifying_key,
             root_key_id,
             root_suite: WRAP_SUITE,
@@ -454,10 +467,17 @@ impl Keystore {
             },
         };
 
-        // The signing key is never at rest in the clear.
-        keystore.sealed = Kms::new(provider, keystore.trust_root())
-            .seal(SEAL_AAD, signing_key.expose(), rng)
-            .map_err(|e| SignError::Custodian(e.to_string()))?;
+        // The signing key is never at rest in the clear. A key already in a custodian is
+        // sealed by it, never copied out. (AMN-CRY-011)
+        keystore.sealed = match signing_key {
+            KeyToSeal::Key(key) => {
+                Kms::new(provider, keystore.trust_root()).seal(SEAL_AAD, key.expose(), rng)
+            }
+            KeyToSeal::Custodian(root) => {
+                root.seal_signing_key(&keystore.trust_root(), SEAL_AAD, rng)
+            }
+        }
+        .map_err(|e| SignError::Custodian(e.to_string()))?;
         Ok(keystore)
     }
 
@@ -478,7 +498,7 @@ impl Keystore {
             format!("{}-root-{}", self.key_id, crate::hex::hex(&tag)),
             root,
             self.verifying_key.clone(),
-            signing.expose_signing_key(),
+            KeyToSeal::Custodian(&signing),
             rng,
         )
     }
@@ -519,11 +539,38 @@ impl Keystore {
         self.encode_as(VERSION, wrap, rng)
     }
 
+    /// [`Keystore::encode`] with a passphrase wrap of `iterations` PBKDF2 iterations
+    /// (between [`KDF_ITERATIONS_MIN`] and [`KDF_ITERATIONS_MAX`]). (AMN-CRY-036)
+    pub(crate) fn encode_at(
+        &self,
+        wrap: &RootWrap,
+        iterations: u32,
+        rng: &mut dyn Rng,
+    ) -> Result<Vec<u8>, SignError> {
+        if !(KDF_ITERATIONS_MIN..=KDF_ITERATIONS_MAX).contains(&iterations) {
+            return Err(SignError::Custodian(format!(
+                "{iterations} PBKDF2 iterations is outside {KDF_ITERATIONS_MIN} to \
+                 {KDF_ITERATIONS_MAX}"
+            )));
+        }
+        self.encode_as_at(VERSION, wrap, iterations, rng)
+    }
+
     /// [`Keystore::encode`] as `version`: 3, or 2 for the retained test encoder.
     fn encode_as(
         &self,
         version: u8,
         wrap: &RootWrap,
+        rng: &mut dyn Rng,
+    ) -> Result<Vec<u8>, SignError> {
+        self.encode_as_at(version, wrap, KDF_ITERATIONS, rng)
+    }
+
+    fn encode_as_at(
+        &self,
+        version: u8,
+        wrap: &RootWrap,
+        iterations: u32,
         rng: &mut dyn Rng,
     ) -> Result<Vec<u8>, SignError> {
         let mut o = Vec::new();
@@ -535,13 +582,13 @@ impl Keystore {
                 rng.fill(&mut salt);
                 let mut nonce = [0u8; GCM_NONCE_LEN];
                 rng.fill(&mut nonce);
-                let kek = derive_kek(passphrase, &salt, KDF_ITERATIONS);
+                let kek = derive_kek(passphrase, &salt, iterations);
                 let cipher = Aes256GcmAead::new(kek.expose())
                     .seal(&nonce, &aad, self.root_secret.expose())
                     .map_err(|e| SignError::Custodian(format!("cannot wrap the root: {e}")))?;
                 o.push(WRAP_PASSPHRASE);
                 o.extend_from_slice(&salt);
-                o.extend_from_slice(&KDF_ITERATIONS.to_le_bytes());
+                o.extend_from_slice(&iterations.to_le_bytes());
                 o.extend_from_slice(&nonce);
                 put(&mut o, &cipher);
             }
@@ -593,9 +640,9 @@ impl Keystore {
             WRAP_PASSPHRASE => {
                 let salt = c.take(KDF_SALT_LEN, "kdf salt").map_err(malformed)?;
                 let iterations = c.u32("kdf iterations").map_err(malformed)?;
-                if iterations < KDF_ITERATIONS {
+                if iterations < KDF_ITERATIONS_MIN {
                     return Err(malformed(format!(
-                        "kdf iterations {iterations} is below the minimum {KDF_ITERATIONS}"
+                        "kdf iterations {iterations} is below the minimum {KDF_ITERATIONS_MIN}"
                     )));
                 }
                 if iterations > KDF_ITERATIONS_MAX {
@@ -820,12 +867,21 @@ pub fn migrate(bytes: &[u8], wrap: &RootWrap, rng: &mut dyn Rng) -> Result<Vec<u
     let after = Keystore::decode(&migrated, wrap)?;
     let after_root = after.signing_root()?;
     use kms::SigningRoot as _;
+    // The same signing key: the migrated file's key signs a probe that verifies under
+    // the original's verifying key. No key bytes leave either custodian. (AMN-CRY-011)
+    let probe = b"midgard-keystore/migrate-probe/v1";
+    let same_key = after_root.sign(probe).is_ok_and(|signature| {
+        pqc_agility::backend::fips::provider()
+            .sig_for(before.algorithm())
+            .is_ok_and(|scheme| {
+                scheme
+                    .verify(before.verifying_key(), probe, &signature)
+                    .is_ok()
+            })
+    });
     if after.verifying_key != legacy.verifying_key
         || after_root.verifying_key() != before.verifying_key()
-        || !pqc_agility::ct_eq(
-            after_root.expose_signing_key().expose(),
-            before.expose_signing_key().expose(),
-        )
+        || !same_key
     {
         return Err(SignError::Custodian(
             "the migrated keystore does not unseal the same signing key".into(),
@@ -996,7 +1052,9 @@ pub mod test_support {
 }
 
 /// A plaintext development key file. Only [`crate::backend::FileSigner`] consumes
-/// it, and only with the environment opt-in.
+/// it, and only with the environment opt-in; compiled only with the `dev-file-signer`
+/// feature (AMN-CRY-037).
+#[cfg(feature = "dev-file-signer")]
 pub struct DevKeyFile {
     /// Key id.
     pub key_id: String,
@@ -1008,6 +1066,7 @@ pub struct DevKeyFile {
     pub signing_key: SigningKey,
 }
 
+#[cfg(feature = "dev-file-signer")]
 impl DevKeyFile {
     /// Serialise.
     pub fn encode(&self) -> Vec<u8> {
@@ -1047,13 +1106,14 @@ impl DevKeyFile {
         })
     }
 
-    /// Read from disk.
+    /// Read from disk. The file's bytes are held in a zeroised buffer. (AMN-CRY-037)
     pub fn read(path: &Path) -> Result<Self, SignError> {
-        let bytes = std::fs::read(path).map_err(|e| SignError::KeyUnreadable {
-            path: path.to_path_buf(),
-            reason: e.to_string(),
-        })?;
-        Self::decode(&bytes).map_err(|reason| SignError::KeyUnreadable {
+        let bytes =
+            SecretBytes::new(std::fs::read(path).map_err(|e| SignError::KeyUnreadable {
+                path: path.to_path_buf(),
+                reason: e.to_string(),
+            })?);
+        Self::decode(bytes.expose()).map_err(|reason| SignError::KeyUnreadable {
             path: path.to_path_buf(),
             reason,
         })
@@ -1112,7 +1172,7 @@ mod tests {
         let secret = k
             .signing_root()
             .unwrap()
-            .expose_signing_key()
+            .into_signing_key()
             .expose()
             .to_vec();
         let file = encode(&k);
@@ -1317,7 +1377,7 @@ mod tests {
         let mut k = ks();
         let impostor = ks().signing_root().unwrap();
         k.sealed = Kms::new(crate::provider(), k.trust_root())
-            .seal(SEAL_AAD, impostor.expose_signing_key().expose(), &mut rng)
+            .seal(SEAL_AAD, impostor.into_signing_key().expose(), &mut rng)
             .unwrap();
         let reread = decode(&encode(&k)).expect("the header is intact, so it decodes");
         assert!(
@@ -1349,8 +1409,8 @@ mod tests {
 
     fn ct_eq_keys(a: &Keystore, b: &Keystore) -> bool {
         pqc_agility::ct_eq(
-            a.signing_root().unwrap().expose_signing_key().expose(),
-            b.signing_root().unwrap().expose_signing_key().expose(),
+            a.signing_root().unwrap().into_signing_key().expose(),
+            b.signing_root().unwrap().into_signing_key().expose(),
         )
     }
 
@@ -1368,6 +1428,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "dev-file-signer")]
     #[test]
     fn dev_key_file_round_trips() {
         let mut rng = pqc_agility::OsRng;

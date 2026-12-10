@@ -29,7 +29,7 @@ use pq_mtls::{
     TrustAnchor,
 };
 use pqc_agility::backend::fips::{provider as fips_provider, FipsSig};
-use pqc_agility::{SecretBytes, SigId, SigningKey, VerifyingKey};
+use pqc_agility::{SigId, SigningKey, VerifyingKey};
 use telemetry::{Logger, StdoutJsonSink};
 
 /// How often a running service re-reads its revocation list. [MG-SEC-03]
@@ -293,12 +293,11 @@ fn unseal_keystore(
 ) -> Result<(VerifyingKey, SigningKey, SigId), String> {
     let verifying_key = keystore.verifying_key.clone();
     let alg = keystore.alg;
+    // Moved out of the custodian into the identity that signs with it (`kms` feature
+    // `key-export`; AMN-CRY-011). [NFR-PQ-3]
     let root = keystore
         .signing_root()
         .map_err(|e| format!("cannot unseal {}: {e}", path.display()))?;
-    let signing_key = SigningKey::new(
-        alg,
-        SecretBytes::new(root.expose_signing_key().expose().to_vec()),
-    );
+    let signing_key = root.into_signing_key();
     Ok((verifying_key, signing_key, alg))
 }

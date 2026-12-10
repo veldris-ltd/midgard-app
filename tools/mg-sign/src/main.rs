@@ -31,9 +31,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use attest::{
-    json::Json, keystore::DevKeyFile, sign_artefact, FileSigner, Keystore, KmsSigner, Provenance,
-    ReproEntry, RootWrap, SignError,
+    json::Json, sign_artefact, Keystore, KmsSigner, Provenance, ReproEntry, RootWrap, SignError,
 };
+#[cfg(feature = "dev-file-signer")]
+use attest::{keystore::DevKeyFile, FileSigner};
 use pqc_agility::SigId;
 
 const USAGE: &str = "\
@@ -52,8 +53,9 @@ Key sources are explicit and mandatory. mg-sign never searches for a key.
                root is wrapped under the passphrase in --keystore-passphrase-file,
                or in the file MIDGARD_KEYSTORE_PASSPHRASE_FILE names; keygen never
                overwrites an existing keystore.
-  --key-file   a plaintext development key. REFUSED unless
-               MIDGARD_ALLOW_FILE_SIGNING_KEY=1.
+  --key-file   a plaintext development key: only in a build with the
+               dev-file-signer feature, which no release build has, and REFUSED
+               there unless MIDGARD_ALLOW_FILE_SIGNING_KEY=1.
 
   --version    the release version recorded in the signed attestation (default:
                MIDGARD_RELEASE_VERSION); verifiers can require a minimum.
@@ -219,6 +221,8 @@ fn keygen(argv: &[String]) -> Result<(), Failure> {
     };
 
     let passphrase = keystore_passphrase(&args)?;
+    // A new keystore takes only a strong passphrase. (AMN-CRY-036)
+    attest::rewrap::check_new_passphrase(&passphrase).map_err(Failure::Usage)?;
     let mut rng = pqc_agility::OsRng;
     let ks = Keystore::generate(key_id, alg, &mut rng)?;
     ks.write(
@@ -287,6 +291,16 @@ fn sign(argv: &[String]) -> Result<(), Failure> {
             let ks = Keystore::read(Path::new(p), &RootWrap::Passphrase(&passphrase))?;
             Box::new(KmsSigner::new(ks.into_signing_root()?))
         }
+        #[cfg(not(feature = "dev-file-signer"))]
+        (None, Some(_)) => {
+            // A release build has no plaintext key mode at all. (AMN-CRY-037)
+            return Err(Failure::Fatal(
+                "--key-file (a plaintext signing key) is not supported by this build; sign \
+                 from a sealed keystore with --keystore"
+                    .into(),
+            ));
+        }
+        #[cfg(feature = "dev-file-signer")]
         (None, Some(p)) => {
             // Check the opt-in BEFORE touching the key path. Reading first
             // and refusing second would report "cannot read key" for an
@@ -654,6 +668,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "dev-file-signer")]
     #[test]
     fn key_file_is_refused_before_the_key_path_is_touched() {
         // The refusal must not depend on the file existing: an operator without
@@ -828,5 +843,51 @@ mod tests {
         );
         let e = subject_in_report(&rows, "dd").unwrap_err();
         assert!(e.contains("does not cover this artefact"), "{e}");
+    }
+
+    // AC (AMN-CRY-037): a release build of mg-sign rejects a plaintext key file, before
+    // the path is touched.
+    #[cfg(not(feature = "dev-file-signer"))]
+    #[test]
+    fn a_release_build_rejects_a_plaintext_key_file() {
+        let e =
+            sign(&argv(&["--key-file", "/nonexistent/dev.key", "art"])).expect_err("must refuse");
+        match e {
+            Failure::Fatal(m) => assert!(m.contains("not supported by this build"), "{m}"),
+            Failure::Usage(m) => panic!("expected the build refusal, got usage: {m}"),
+        }
+    }
+
+    // AC (AMN-CRY-037): CI asserts the plaintext-key features are off in release builds.
+    // This test runs in the default (release) feature set, and checks that nothing the
+    // release runs turns either feature on.
+    #[test]
+    fn release_builds_never_enable_a_plaintext_key_feature() {
+        assert!(
+            !cfg!(feature = "dev-file-signer"),
+            "the default build must not have the plaintext key mode"
+        );
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for file in [
+            "justfile",
+            "tools/ci/release.sh",
+            "tools/ci/run.sh",
+            "tools/ci/in-toolchain.sh",
+            "deploy/images/build.sh",
+            ".github/workflows/release.yml",
+            "Cargo.toml",
+            "tools/mg-sign/Cargo.toml",
+        ] {
+            let text = std::fs::read_to_string(root.join(file)).unwrap_or_default();
+            for feature in ["dev-file-signer", "dev-plaintext-keys"] {
+                let enabling = text
+                    .lines()
+                    .filter(|l| l.contains(feature))
+                    .filter(|l| !l.trim_start().starts_with('#'))
+                    .filter(|l| !l.trim_start().starts_with(&format!("{feature} =")))
+                    .count();
+                assert_eq!(enabling, 0, "{file} enables {feature}");
+            }
+        }
     }
 }

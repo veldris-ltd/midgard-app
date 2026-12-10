@@ -9,6 +9,12 @@ description = "Crypto/KMS: envelope encryption — AES-256-GCM under an ML-KEM-1
 [features]
 default = ["backend-fips"]
 backend-fips = ["pqc-agility/backend-fips"]
+# `SoftwareSigningRoot::into_signing_key`: moving a signing key out of its custodian into
+# an in-process signer that holds its own key (the IdP issuer, audit writers, mesh
+# identities, administrator passkeys). Each crate that does so enables it, so the
+# exceptions are listed in manifests; the release, admission and model-signing tools
+# do not. (AMN-CRY-011)
+key-export = []
 
 [dependencies]
 pqc-agility = { path = "../../crypto/pqc-agility" }

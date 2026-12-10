@@ -1086,6 +1086,26 @@ pub fn sign_manifest_file(
     Ok(manifest_file_with_signature(&body, &signature))
 }
 
+/// [`sign_manifest_file`] through a custodian (`attest::KmsSigner` over a
+/// `kms::SigningRoot`): the model-signing key signs inside it and is never copied out.
+/// [AC-MS-2] (AMN-CRY-011)
+pub fn sign_manifest_file_with(
+    manifest: &ModelManifest,
+    signer: &dyn attest::SigningBackend,
+) -> Result<String, String> {
+    if signer.verifying_key().alg() != VELDRIS_MODEL_SIG_ALG {
+        return Err(format!(
+            "the signature must be {}",
+            VELDRIS_MODEL_SIG_ALG.as_str()
+        ));
+    }
+    let body = render_manifest_body(manifest)?;
+    let signature =
+        attest::accept::sign_with(&attest::accept::MIMIR_MODEL_FILE, body.as_bytes(), signer)
+            .map_err(|e| format!("cannot sign the manifest: {e}"))?;
+    Ok(manifest_file_with_signature(&body, &signature))
+}
+
 /// Split a manifest file into its signed body and its signature, without reading the
 /// body: the signature line is the last line, and the body is every byte before it.
 /// This is framing, not parsing — nothing in the body is interpreted. [MG-SEC-14]

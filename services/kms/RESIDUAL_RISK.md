@@ -23,8 +23,18 @@ architecture is testable without hardware.
   key to the device and receives back the shared secret. The KMS process **never
   holds the root secret**.
 - The device issues a **signed attestation** binding the root key id + public key and
-  asserting non-exportability; operators verify it at provisioning
-  (`HardwareTrustRoot::verify_attestation`).
+  asserting non-exportability, over a nonce the verifier chooses; operators verify it at
+  provisioning (`HardwareTrustRoot::verify_attestation`) against an
+  `AttestationAnchor` they pin from configuration (the manufacturer's or the
+  organisation's attestation root), never a key the token supplies, at the algorithm the
+  verifier fixes. A production anchor refuses the simulated `SoftHsmToken`
+  (AMN-CRY-012).
+- **No real device driver ships.** `SoftHsmToken` is the only `HardwareToken`, and no
+  release, admission or model key is generated on a device: a PKCS#11 or TPM 2.0 driver
+  needs a library this repository does not vendor (AMN-CRY-011). The release, admission
+  and model-signing tools sign through `kms::SigningRoot::sign`; the keys reach other
+  in-process signers (issuer, audit writers, mesh identities, passkeys) only by
+  `SoftwareSigningRoot::into_signing_key`, behind the `key-export` feature.
 - **Rotation** (`RotatingKms`) seals new data to the new root and keeps prior roots
   for unsealing — **old blobs are never rewritten**.
 

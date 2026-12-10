@@ -58,6 +58,8 @@ pub mod json;
 pub mod keystore;
 pub mod preimage;
 pub mod release_floor;
+#[cfg(feature = "custody")]
+pub mod rewrap;
 pub mod sbom;
 
 use std::path::{Path, PathBuf};
@@ -73,10 +75,14 @@ pub use error::{SignError, VerifyError};
 pub use preimage::DOMAIN_LABEL;
 pub use release_floor::{Admission, ReleaseFloor, ReleaseVersion, RollbackError};
 
+#[cfg(all(feature = "custody", feature = "dev-file-signer"))]
+pub use backend::FileSigner;
 #[cfg(feature = "custody")]
-pub use backend::{FileSigner, KmsSigner};
+pub use backend::KmsSigner;
+#[cfg(all(feature = "custody", feature = "dev-file-signer"))]
+pub use keystore::DevKeyFile;
 #[cfg(feature = "custody")]
-pub use keystore::{DevKeyFile, Keystore, RootWrap};
+pub use keystore::{Keystore, RootWrap};
 
 /// The crypto provider this crate verifies and signs with.
 ///

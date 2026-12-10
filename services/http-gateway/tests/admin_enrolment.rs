@@ -47,7 +47,7 @@ use iam::{DurableDirectory, Enrollment, Pbkdf2Hasher, TotpSecret};
 use kms::{Kms, KmsSealer};
 use policy::{Action, Effect, PolicySet, ResourceId, Role, Rule, RuleId, Selector};
 use pqc_agility::backend::fips::{provider as fips_provider, FipsSig};
-use pqc_agility::{OsRng, Rng, SecretBytes, SigningKey};
+use pqc_agility::{OsRng, Rng};
 
 const NOW: u64 = 1_800_000_000;
 const PASSWORD: &str = "correct horse battery staple";
@@ -448,10 +448,7 @@ fn privilege(state: &StateDir) -> DurablePrivilege {
     let verifying_key = keystore.verifying_key.clone();
     let alg = keystore.alg;
     let root = keystore.into_signing_root().unwrap();
-    let signing_key = SigningKey::new(
-        alg,
-        SecretBytes::new(root.expose_signing_key().expose().to_vec()),
-    );
+    let signing_key = root.into_signing_key();
     DurablePrivilege::open(
         state.admin_privilege(),
         sealer(&state.audit_keystore()),

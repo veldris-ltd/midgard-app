@@ -19,6 +19,14 @@ use http_gateway::state_dir::StateDir;
 use kms::SigningRoot;
 use pqc_agility::OsRng;
 
+/// `mesh issue` requires an explicit identity passphrase (AMN-CRY-035): the shared test
+/// passphrase, named explicitly.
+static IDENTITY_PASSPHRASE_FILE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    attest::keystore::test_support::shared_test_passphrase_file()
+        .display()
+        .to_string()
+});
+
 fn scratch(tag: &str) -> PathBuf {
     let uniq = Box::into_raw(Box::new(0u8)) as usize;
     let dir = std::env::temp_dir().join(format!(
@@ -228,8 +236,8 @@ fn rotate_root_gives_a_new_root_and_keeps_the_key() {
         "the same verifying key"
     );
     assert_eq!(
-        after.expose_signing_key().expose(),
-        before.expose_signing_key().expose(),
+        after.into_signing_key().expose(),
+        before.into_signing_key().expose(),
         "the same signing key"
     );
     // The rotation was recorded, and the enclosure still opens.
@@ -265,6 +273,8 @@ fn rotate_root_refuses_a_keystore_that_seals_data() {
             "inference-server",
             "--out",
             &out_arg,
+            "--identity-passphrase-file",
+            IDENTITY_PASSPHRASE_FILE.as_str(),
         ])
     };
     let issued = mesh("issue");
@@ -374,6 +384,8 @@ fn init_and_mesh_issue_create_private_key_directories() {
     let issued = mg_admin(&[
         "mesh",
         "issue",
+        "--identity-passphrase-file",
+        IDENTITY_PASSPHRASE_FILE.as_str(),
         "--state-dir",
         &state_arg,
         "--service",
@@ -407,6 +419,8 @@ fn an_enclosure_from_an_earlier_build_is_migrated_then_upgraded() {
     let issue = mg_admin(&[
         "mesh",
         "issue",
+        "--identity-passphrase-file",
+        IDENTITY_PASSPHRASE_FILE.as_str(),
         "--state-dir",
         &state_arg,
         "--service",

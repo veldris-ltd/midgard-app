@@ -234,10 +234,45 @@ put it on the runners too.
 |-----|---------|-----------|
 | Workload certs | 30 days by default (`--days`), renew at ~⅔ | `mg-admin mesh renew --within` on a timer (rekey) |
 | Mesh CA key | annually, or on suspicion | new ceremony → dual trust-anchor overlap → re-issue workloads → retire old CA |
-| KMS trust root | per RT-28 policy | `RotatingKms::rotate_to` (old blobs unchanged) |
+| Keystore passphrase (every keystore) | on exposure, or per policy | `mg-model rewrap` / `mg-admin keystore rewrap`: the same root re-wrapped under a new passphrase at the current PBKDF2 cost; see "Changing a keystore passphrase" |
+| Data-sealing root (a state directory's `keys/*.keystore`, a mesh service's `*.audit.keystore`) | **no rotation yet** | not implemented: `keystore rotate-root` refuses these keystores, because no service unseals with more than one root (`RotatingKms` is a tested library that no service's data path uses). Until it is wired in, a compromised data-sealing root means re-initialising the enclosure. Its passphrase can be changed (`keystore rewrap`) |
+| Audit signing key | **no rotation yet** | not implemented: a ledger verifies under exactly one pinned key (`audit_writer::PinnedKey`), so replacing the key would leave earlier entries unverifiable. A pin set with validity ranges and a signed key-roll record are the planned mechanism (AMN-CRY-013) |
 | Release signing key | annually | ceremony → append the new line to `deploy/trust/release-trust.pub` with its validity, give the old line a `not-after`, re-sign, then remove the old line |
 | Bifrost admission key | annually | ceremony → re-open the registry under the new anchor (every resident artefact is re-verified on open, so rotation re-proves the whole registry); validity and revocation as for the release key |
 | Model-signing key | annually | ceremony → re-sign each served model with `mg-model sign`, then replace the line in `model-signing.pub` (exactly one model key may be usable at a time) |
+
+### Changing a keystore passphrase (re-wrap)
+
+A keystore's custody root is wrapped under its passphrase. To change the passphrase —
+because it was exposed (the model keystore's, after the 2026-11-06 ceremony,
+AMN-CRY-016), or on a schedule — or to re-wrap a file at the current PBKDF2 cost, re-wrap
+it. The keys do not change, so no trust anchor, certificate or sealed data does either:
+
+```bash
+umask 077
+head -c 32 /dev/urandom | od -An -vtx1 | tr -d ' \n' > new.passphrase
+mg-model rewrap --keystore model-signing.keystore \
+    --keystore-passphrase-file old.passphrase --new-passphrase-file new.passphrase
+# any other keystore, a state directory's included (both of its keystores, under the
+# same new passphrase, since the gateway opens them with one):
+mg-admin keystore rewrap --keystore FILE --keystore-passphrase-file old.passphrase \
+    --new-passphrase-file new.passphrase [--state-dir DIR]
+```
+
+The new passphrase must be strong (at least 16 bytes, 10 distinct characters and an
+estimated 100 bits; a generated one as above passes). The keystore is never overwritten
+in place: the new file is staged as `FILE.rewrap`, read back from disk under the new
+passphrase and checked to hold the same key id, verifying key and root and to sign under
+that verifying key, then renamed over `FILE`. The original is kept as `FILE.pre-rewrap`,
+which still opens under the old passphrase: once the new passphrase is in place
+everywhere the keystore is opened, destroy the backup and every copy of the old
+passphrase. A second re-wrap waits until the backup is gone. (AMN-CRY-013,
+AMN-CRY-036; `crypto/attest/src/rewrap.rs`)
+
+A new keystore (`mg-sign keygen`, `mg-model keygen`) and a new mesh identity
+(`mg-admin mesh issue`, which requires `--identity-passphrase-file`) take only a strong
+passphrase. Reading an existing keystore checks only its length, as before, so nothing
+already written is locked out (AMN-CRY-035, AMN-CRY-036).
 
 CA rotation is downtime-free the same way workload renewal is: publish the new CA
 anchor alongside the old (verifiers trust both during overlap), re-issue workloads

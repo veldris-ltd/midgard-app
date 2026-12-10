@@ -32,7 +32,9 @@ gateway = { path = "../gateway" }
 # A service's own sealed, PQ-signed ledger, re-verified before it is appended to.
 audit-writer = { path = "../../crypto/audit-writer" }
 attest = { path = "../../crypto/attest" }
-kms = { path = "../kms" }
+# key-export: the issuer, audit and identity keys are handed to the in-process signers
+# that hold them (AMN-CRY-011).
+kms = { path = "../kms", features = ["key-export"] }
 # The per-request policy context every mesh service authorises under. [VLD-ANB-MIDGARD-0063]
 governance = { path = "../governance" }
 # Liveness, readiness and metrics — zero-dependency, cannot egress. [NFR-PRV-1]

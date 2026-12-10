@@ -9,6 +9,8 @@
 //! mg-model verify --dir DIR --trust FILE
 //! mg-model pack   --dir DIR --model-trust FILE --keystore FILE --out FILE
 //! mg-model unpack --bundle FILE --bundle-trust FILE --model-trust FILE --out DIR
+//! mg-model rewrap --keystore FILE --keystore-passphrase-file OLD
+//!                 --new-passphrase-file NEW
 //! ```
 //!
 //! `keygen` writes `DIR/model-signing.keystore`, the ML-DSA-65 signing key sealed at
@@ -18,6 +20,23 @@
 //! keystore in staging; only the public key goes into the enclosure, through the pinned
 //! trust set (`deploy/trust/model-signing.pub`, published by the key ceremony), never
 //! through the volume that holds the weights. [VLD-ANB-MIDGARD-0028]
+//! The directory is created owner-only (0700), the keystore 0600, the passphrase must be
+//! a strong one (`attest::rewrap::check_new_passphrase`), and before keygen reports
+//! success it reads the keystore back from disk, signs a test message through the
+//! custodian and verifies it under the exported trust key; if that pairwise check
+//! fails, both files are removed. (AMN-CRY-038) (AMN-CRY-036)
+//!
+//! `rewrap` changes the keystore's passphrase (or re-wraps it at the current PBKDF2
+//! cost): the same keys, the same trust key, under the passphrase in
+//! `--new-passphrase-file`. The keystore is never overwritten in place: the new file is
+//! staged, read back and checked, then renamed over the old one, and the original is kept
+//! as `FILE.pre-rewrap` for the operator to destroy, with the old passphrase, once the
+//! new one is in its place. (AMN-CRY-013) (AMN-CRY-016)
+//!
+//! `sign` and `pack` sign inside the keystore's custodian (`kms::SigningRoot`); the
+//! signing key is never copied out of it (AMN-CRY-011). `pack` signs a sequence, the
+//! time of packing, into the bundle so an importer keeping a floor refuses an older one
+//! (AMN-CRY-007).
 //!
 //! `sign` streams the weights through SHA-256 and recognises their format from their
 //! first bytes: GGUF or safetensors, and nothing else. It signs the digest, the file's
@@ -54,17 +73,19 @@
 use std::path::{Path, PathBuf};
 use std::process::exit;
 
-use attest::keystore::{passphrase_file, PASSPHRASE_ENV, PASSPHRASE_FLAG};
-use attest::{Keystore, RootWrap};
+use attest::keystore::{create_private_dir, passphrase_file, PASSPHRASE_ENV, PASSPHRASE_FLAG};
+use attest::{Keystore, KmsSigner, RootWrap};
 use bifrost_artefact::{generate_sbom, SbomComponent, BIFROST_SIG_ALG};
 use bifrost_bundle::{
-    import_streaming, pack_streaming_open, BundleError, OpenArtefact, DEFAULT_CHUNK_SIZE,
+    import_streaming, pack_streaming_open_signed, BundleError, BundleHeader, BundleSigner,
+    OpenArtefact, DEFAULT_CHUNK_SIZE,
 };
 use model_server::{
-    digest_weights, parse_trust_key, probe, sign_manifest_file, HwProfile, Licence, LicencePolicy,
-    ModelLoader, ModelManifest, VerifiedModel, WeightsFile, MANIFEST_FILE, VELDRIS_MODEL_SIG_ALG,
+    digest_weights, parse_trust_key, probe, sign_manifest_file_with, HwProfile, Licence,
+    LicencePolicy, ModelLoader, ModelManifest, VerifiedModel, WeightsFile, MANIFEST_FILE,
+    VELDRIS_MODEL_SIG_ALG,
 };
-use pqc_agility::{OsRng, SecretBytes, SigningKey, VerifyingKey};
+use pqc_agility::{OsRng, VerifyingKey};
 use service_runtime::Args;
 
 const USAGE: &str = "usage:
@@ -75,7 +96,10 @@ const USAGE: &str = "usage:
   mg-model verify --dir DIR --trust FILE
   mg-model pack   --dir DIR --model-trust FILE --keystore FILE --out FILE
   mg-model unpack --bundle FILE --bundle-trust FILE --model-trust FILE --out DIR
+  mg-model rewrap --keystore FILE --keystore-passphrase-file OLD --new-passphrase-file NEW
 
+rewrap changes the keystore's passphrase (the keys stay the same), keeping the original
+as FILE.pre-rewrap to be destroyed once the new passphrase is in place.
 keygen, sign and pack also take --keystore-passphrase-file FILE (default: the file
 MIDGARD_KEYSTORE_PASSPHRASE_FILE names); the keystore's root is wrapped under it.";
 
@@ -128,6 +152,12 @@ fn main() {
         .and_then(|a| pack(&a)),
         "unpack" => parse(rest, &["bundle", "bundle-trust", "model-trust", "out"], &[])
             .and_then(|a| unpack(&a)),
+        "rewrap" => parse(
+            rest,
+            &["keystore", PASSPHRASE_FLAG, "new-passphrase-file"],
+            &[],
+        )
+        .and_then(|a| rewrap(&a)),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             return;
@@ -199,22 +229,75 @@ fn keygen(args: &Args) -> Result<String, Failure> {
             )));
         }
     }
-    std::fs::create_dir_all(out)
-        .map_err(|e| Failure::Run(format!("cannot create {}: {e}", out.display())))?;
+    // A new keystore's passphrase must be a strong one. (AMN-CRY-036)
+    let passphrase = keystore_passphrase(args)?;
+    attest::rewrap::check_new_passphrase(&passphrase).map_err(Failure::Run)?;
+    // Owner-only from the moment it exists. (AMN-CRY-038)
+    create_private_dir(out).map_err(|e| Failure::Run(e.to_string()))?;
+    let wrap = RootWrap::Passphrase(&passphrase);
     let key = Keystore::generate(key_id, VELDRIS_MODEL_SIG_ALG, &mut OsRng)
         .map_err(|e| Failure::Run(format!("cannot generate the signing key: {e}")))?;
-    key.write(
-        &keystore_path,
-        &RootWrap::Passphrase(&keystore_passphrase(args)?),
-        &mut OsRng,
-    )
-    .map_err(|e| Failure::Run(format!("cannot write the keystore: {e}")))?;
-    std::fs::write(&trust_path, key.export_verifying_key())
+    key.write(&keystore_path, &wrap, &mut OsRng)
+        .map_err(|e| Failure::Run(format!("cannot write the keystore: {e}")))?;
+    let anchor = key.export_verifying_key();
+    std::fs::write(&trust_path, &anchor)
         .map_err(|e| Failure::Run(format!("cannot write {}: {e}", trust_path.display())))?;
+    // The pairwise self-test: the keystore as written, read back from disk, signs a test
+    // message through its custodian, and the exported trust key verifies it. A keypair
+    // that fails is never left behind to sign anything. (AMN-CRY-038)
+    if let Err(e) = keygen_self_test(&keystore_path, &wrap, &anchor) {
+        let _ = std::fs::remove_file(&keystore_path);
+        let _ = std::fs::remove_file(&trust_path);
+        return Err(Failure::Run(format!(
+            "the new key failed its self-test, and was removed: {e}"
+        )));
+    }
     Ok(format!(
         "wrote {} (keep it in staging) and {} (for mimir-server --model-trust)",
         keystore_path.display(),
         trust_path.display()
+    ))
+}
+
+/// Read the keystore back, sign a test message through its custodian, and verify the
+/// signature under the exported anchor, through the one acceptance decision.
+/// (AMN-CRY-038)
+fn keygen_self_test(keystore: &Path, wrap: &RootWrap, anchor: &str) -> Result<(), String> {
+    let signer = KmsSigner::new(
+        Keystore::read(keystore, wrap)
+            .and_then(Keystore::into_signing_root)
+            .map_err(|e| e.to_string())?,
+    );
+    let anchors = attest::TrustAnchors::parse(anchor)?;
+    let (_, key) = anchors.iter().next().ok_or("no key was exported")?;
+    let body = b"mg-model keygen self-test";
+    let domain = attest::accept::MIMIR_MODEL_FILE;
+    let signature = attest::accept::sign_with(&domain, body, &signer).map_err(|e| e.to_string())?;
+    attest::accept::accept(&domain, body, key, &signature, &[VELDRIS_MODEL_SIG_ALG])
+        .map_err(|e| e.to_string())
+}
+
+/// `rewrap`: the keystore under a new passphrase, the same keys, never overwritten in
+/// place; the original is kept as `FILE.pre-rewrap`. (AMN-CRY-013) (AMN-CRY-036)
+fn rewrap(args: &Args) -> Result<String, Failure> {
+    let path = Path::new(require(args, "keystore")?);
+    let old = keystore_passphrase(args)?;
+    let new =
+        attest::rewrap::new_passphrase_from_file(Path::new(require(args, "new-passphrase-file")?))
+            .map_err(|e| Failure::Run(e.to_string()))?;
+    let backup = attest::rewrap::rewrap_file(
+        path,
+        &RootWrap::Passphrase(&old),
+        &RootWrap::Passphrase(&new),
+        &mut OsRng,
+    )
+    .map_err(|e| Failure::Run(format!("cannot re-wrap {}: {e}", path.display())))?;
+    Ok(format!(
+        "re-wrapped {} under the new passphrase; the keys and the trust key are unchanged. \
+         The original is kept as {}: destroy it, and every copy of the old passphrase, once \
+         the new passphrase is in its place",
+        path.display(),
+        backup.display()
     ))
 }
 
@@ -288,13 +371,11 @@ fn sign(args: &Args) -> Result<String, Failure> {
             VELDRIS_MODEL_SIG_ALG.as_str()
         )));
     }
-    let alg = keystore.alg;
-    let root = keystore
-        .into_signing_root()
-        .map_err(|e| Failure::Run(format!("cannot unseal the signing key: {e}")))?;
-    let signing_key = SigningKey::new(
-        alg,
-        SecretBytes::new(root.expose_signing_key().expose().to_vec()),
+    // Signed inside the custodian; the key is never copied out. (AMN-CRY-011)
+    let signer = KmsSigner::new(
+        keystore
+            .into_signing_root()
+            .map_err(|e| Failure::Run(format!("cannot unseal the signing key: {e}")))?,
     );
 
     let manifest = ModelManifest {
@@ -315,7 +396,7 @@ fn sign(args: &Args) -> Result<String, Failure> {
             size: found.size,
         }),
     };
-    let text = sign_manifest_file(&manifest, &signing_key).map_err(Failure::Usage)?;
+    let text = sign_manifest_file_with(&manifest, &signer).map_err(Failure::Usage)?;
     std::fs::write(&out, text)
         .map_err(|e| Failure::Run(format!("cannot write {}: {e}", out.display())))?;
     Ok(format!(
@@ -407,13 +488,11 @@ fn pack(args: &Args) -> Result<String, Failure> {
             BIFROST_SIG_ALG.as_str()
         )));
     }
-    let alg = keystore.alg;
-    let root = keystore
-        .into_signing_root()
-        .map_err(|e| Failure::Run(format!("cannot unseal the signing key: {e}")))?;
-    let signing_key = SigningKey::new(
-        alg,
-        SecretBytes::new(root.expose_signing_key().expose().to_vec()),
+    // Signed inside the custodian; the key is never copied out. (AMN-CRY-011)
+    let signer = KmsSigner::new(
+        keystore
+            .into_signing_root()
+            .map_err(|e| Failure::Run(format!("cannot unseal the signing key: {e}")))?,
     );
 
     let manifest = model.manifest.clone();
@@ -456,12 +535,18 @@ fn pack(args: &Args) -> Result<String, Failure> {
             expect_sha256: Some(manifest.sha256),
         },
     ];
-    pack_streaming_open(
+    // A signed sequence, the time of packing, so an importer's floor refuses an older
+    // bundle. (AMN-CRY-007)
+    let header = BundleHeader {
+        bundle_id: manifest.id.clone(),
+        label: format!("{}@{}", manifest.id, manifest.version),
+        sequence: attest::anchors::now(),
+    };
+    pack_streaming_open_signed(
         out,
-        manifest.id.as_str(),
-        format!("{}@{}", manifest.id, manifest.version),
+        header,
         &mut artefacts,
-        &signing_key,
+        &BundleSigner::Custodian(&signer),
         DEFAULT_CHUNK_SIZE,
     )
     .map_err(|e| Failure::Run(format!("cannot pack {}: {e}", out.display())))?;

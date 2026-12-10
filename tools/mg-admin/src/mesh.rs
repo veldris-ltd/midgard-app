@@ -51,7 +51,7 @@ use pq_mtls::{
     cert_fingerprint, decode_anchor, decode_cert, decode_crl, encode_anchor, encode_cert,
     encode_crl, CertTerms, Posture, RevocationList, ServiceId, WorkloadIdentity,
 };
-use pqc_agility::{OsRng, Rng, SecretBytes, SigningKey};
+use pqc_agility::{OsRng, Rng};
 
 use crate::{list, passphrase, passphrase_or_default, record_admin_event, Failure, Options};
 
@@ -79,6 +79,32 @@ fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// The passphrase a new service identity is wrapped under: `--identity-passphrase-file`,
+/// required and a strong passphrase; the state directory's own is warned about, since
+/// it would put the service's keys and the issuer's under one secret. (AMN-CRY-035)
+/// (AMN-CRY-036)
+fn identity_passphrase_for_issue(
+    o: &Options,
+    state_passphrase: &pqc_agility::SecretBytes,
+) -> Result<pqc_agility::SecretBytes, Failure> {
+    let path = o.get(IDENTITY_PASSPHRASE).ok_or_else(|| {
+        Failure::Usage(format!(
+            "mesh issue needs --{IDENTITY_PASSPHRASE}: a service's keystores are wrapped under \
+             a passphrase of their own, not the state directory's"
+        ))
+    })?;
+    let identity = attest::rewrap::new_passphrase_from_file(Path::new(path))
+        .map_err(|e| Failure::Run(e.to_string()))?;
+    if pqc_agility::ct_eq(identity.expose(), state_passphrase.expose()) {
+        eprintln!(
+            "mg-admin: WARNING — --{IDENTITY_PASSPHRASE} holds the state directory's passphrase; \
+             whoever holds the service's passphrase can then open the issuer's keystore too. \
+             Give each service a passphrase of its own."
+        );
+    }
+    Ok(identity)
+}
+
 /// The enclosure issuer, unsealed from the state directory.
 fn issuer(state: &StateDir, wrap: &RootWrap) -> Result<Idp, Failure> {
     let issuer = Keystore::read(&state.idp_keystore(), wrap).map_err(|e| {
@@ -87,14 +113,10 @@ fn issuer(state: &StateDir, wrap: &RootWrap) -> Result<Idp, Failure> {
         ))
     })?;
     let issuer_vk = issuer.verifying_key.clone();
-    let issuer_alg = issuer.alg;
     let root = issuer
         .into_signing_root()
         .map_err(|e| Failure::Run(format!("cannot unseal the issuer key: {e}")))?;
-    let issuer_sk = SigningKey::new(
-        issuer_alg,
-        SecretBytes::new(root.expose_signing_key().expose().to_vec()),
-    );
+    let issuer_sk = root.into_signing_key();
     Idp::from_key(IDP_KEY_ID, issuer_vk, issuer_sk)
         .map_err(|e| Failure::Run(format!("the issuer keystore is not usable: {e}")))
 }
@@ -292,7 +314,9 @@ pub(crate) fn mesh_issue(o: &Options) -> Result<String, Failure> {
 
     let passphrase = passphrase(o)?;
     let wrap = RootWrap::Passphrase(&passphrase);
-    let identity_passphrase = passphrase_or_default(o, IDENTITY_PASSPHRASE)?;
+    // A service's keystores are another trust domain than the enclosure's: issuing one
+    // needs a passphrase named explicitly, and strong. (AMN-CRY-035)
+    let identity_passphrase = identity_passphrase_for_issue(o, &passphrase)?;
     let identity_wrap = RootWrap::Passphrase(&identity_passphrase);
 
     let _lock = StateLock::acquire(&state, "mg-admin mesh issue").map_err(Failure::Run)?;

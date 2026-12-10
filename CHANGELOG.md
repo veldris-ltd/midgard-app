@@ -17,6 +17,26 @@ CONTRIBUTING.md for the version policy.
 - Release, admission and model trust anchors take `not-before=` / `not-after=` and
   `revoked <key-id>` lines; every verifier refuses a revoked or out-of-validity key, and
   `docs/ops/PKI.md` holds the emergency revocation procedure (AMN-CRY-015).
+- Client delivery cannot be rolled back: installs and updates are admitted against a
+  release floor sealed in the client store, bundle installs keep only client artefacts,
+  and bundles carry a signed sequence that `mg-bundle import --bundle-floor` and clients
+  refuse to go below (AMN-CRY-007).
+- Release, admission and model signatures are made inside the custodian
+  (`SigningRoot::sign`); the borrowing `expose_signing_key` accessor is gone, and keys
+  reach in-process signers only through the `key-export` feature (AMN-CRY-011).
+- Root attestation is verified against a pinned anchor, over a verifier nonce, at a
+  fixed algorithm and domain; a production anchor refuses the simulated token
+  (AMN-CRY-012).
+- `mg-model rewrap` and `mg-admin keystore rewrap` change a keystore's passphrase without
+  overwriting it in place, keeping a backup; `PKI.md` no longer claims data-sealing roots
+  rotate (AMN-CRY-013).
+- `mg-admin mesh issue` requires an explicit identity passphrase (AMN-CRY-035).
+- Keystores are read down to a minimum PBKDF2 count kept apart from the count written,
+  re-wrapping raises it, and new keystores take only a strong passphrase (AMN-CRY-036).
+- The plaintext signing-key modes of `mg-sign` and `mg-bundle` exist only in development
+  builds, and a test asserts no release script enables them (AMN-CRY-037).
+- `mg-model keygen` creates its directory 0700 and self-tests the new key before it
+  reports success (AMN-CRY-038).
 
 ## [0.1.0-rc.4] — release candidate
 

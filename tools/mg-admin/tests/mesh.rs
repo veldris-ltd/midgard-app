@@ -18,6 +18,14 @@ use policy::Role;
 use pq_mtls::{decode_anchor, decode_cert, verify_cert};
 use pqc_agility::backend::fips::provider as fips_provider;
 
+/// `mesh issue` requires an explicit identity passphrase (AMN-CRY-035): the shared test
+/// passphrase, named explicitly.
+static IDENTITY_PASSPHRASE_FILE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    attest::keystore::test_support::shared_test_passphrase_file()
+        .display()
+        .to_string()
+});
+
 fn scratch(tag: &str) -> PathBuf {
     let uniq = Box::into_raw(Box::new(0u8)) as usize;
     std::env::temp_dir().join(format!(
@@ -60,6 +68,8 @@ fn mesh_issue_writes_a_verifiable_identity_and_never_overwrites_one() {
         mg_admin(&[
             "mesh",
             "issue",
+            "--identity-passphrase-file",
+            IDENTITY_PASSPHRASE_FILE.as_str(),
             "--state-dir",
             &dir_arg,
             "--service",
@@ -175,6 +185,8 @@ fn mesh_certificates_expire_revoke_and_renew() {
     let issued = mg_admin(&[
         "mesh",
         "issue",
+        "--identity-passphrase-file",
+        IDENTITY_PASSPHRASE_FILE.as_str(),
         "--state-dir",
         &dir_arg,
         "--service",
@@ -190,6 +202,8 @@ fn mesh_certificates_expire_revoke_and_renew() {
     let issued = mg_admin(&[
         "mesh",
         "issue",
+        "--identity-passphrase-file",
+        IDENTITY_PASSPHRASE_FILE.as_str(),
         "--state-dir",
         &dir_arg,
         "--service",
@@ -205,6 +219,8 @@ fn mesh_certificates_expire_revoke_and_renew() {
     let bad = mg_admin(&[
         "mesh",
         "issue",
+        "--identity-passphrase-file",
+        IDENTITY_PASSPHRASE_FILE.as_str(),
         "--state-dir",
         &dir_arg,
         "--service",
@@ -341,6 +357,8 @@ fn mesh_issue_binds_clearance_and_purposes_into_the_certificate() {
     let issued = mg_admin(&[
         "mesh",
         "issue",
+        "--identity-passphrase-file",
+        IDENTITY_PASSPHRASE_FILE.as_str(),
         "--state-dir",
         &dir_arg,
         "--service",
@@ -405,6 +423,8 @@ fn mesh_issue_binds_clearance_and_purposes_into_the_certificate() {
     let plain = mg_admin(&[
         "mesh",
         "issue",
+        "--identity-passphrase-file",
+        IDENTITY_PASSPHRASE_FILE.as_str(),
         "--state-dir",
         &dir_arg,
         "--service",
@@ -424,6 +444,8 @@ fn mesh_issue_binds_clearance_and_purposes_into_the_certificate() {
     let empty = mg_admin(&[
         "mesh",
         "issue",
+        "--identity-passphrase-file",
+        IDENTITY_PASSPHRASE_FILE.as_str(),
         "--state-dir",
         &dir_arg,
         "--service",
@@ -459,6 +481,8 @@ fn mesh_upgrade_recertifies_the_existing_keys_in_place() {
     let issued = mg_admin(&[
         "mesh",
         "issue",
+        "--identity-passphrase-file",
+        IDENTITY_PASSPHRASE_FILE.as_str(),
         "--state-dir",
         &dir_arg,
         "--service",
@@ -556,6 +580,8 @@ fn mesh_upgrade_reissues_a_current_certificate_whose_grant_differs() {
     let issued = mg_admin(&[
         "mesh",
         "issue",
+        "--identity-passphrase-file",
+        IDENTITY_PASSPHRASE_FILE.as_str(),
         "--state-dir",
         &dir_arg,
         "--service",
@@ -692,6 +718,8 @@ fn audit_checkpoint_adopts_a_mesh_services_own_ledger() {
     let issued = mg_admin(&[
         "mesh",
         "issue",
+        "--identity-passphrase-file",
+        IDENTITY_PASSPHRASE_FILE.as_str(),
         "--state-dir",
         &dir_arg,
         "--service",

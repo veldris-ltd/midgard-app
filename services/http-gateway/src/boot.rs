@@ -43,7 +43,7 @@ use iam::{DurableDirectory, Idp, Pbkdf2Hasher};
 use kms::{Kms, KmsSealer};
 use policy::DefaultPdp;
 use pqc_agility::backend::fips::{provider as fips_provider, FipsSig};
-use pqc_agility::{OsRng, Rng, SecretBytes, SigningKey, VerifyingKey};
+use pqc_agility::{OsRng, Rng, SigningKey, VerifyingKey};
 
 use crate::admin_api::AdminControl;
 use crate::admin_totp::DurableAdminTotp;
@@ -562,17 +562,14 @@ fn sealer(keystore: &Keystore) -> Box<dyn Sealer> {
     )))
 }
 
-/// A keystore's verifying key and its unsealed signing key. The key is copied out of
-/// the custodian once, into the one component that signs with it.
+/// A keystore's verifying key and its unsealed signing key. The key is moved out of
+/// the custodian once, into the one component that signs with it (`kms` feature
+/// `key-export`; AMN-CRY-011). [NFR-PQ-3]
 fn unseal(keystore: &Keystore, what: &str) -> Result<(VerifyingKey, SigningKey), String> {
     let verifying_key = keystore.verifying_key.clone();
-    let alg = keystore.alg;
     let root = keystore
         .signing_root()
         .map_err(|e| format!("cannot unseal the {what} key: {e}"))?;
-    let signing_key = SigningKey::new(
-        alg,
-        SecretBytes::new(root.expose_signing_key().expose().to_vec()),
-    );
+    let signing_key = root.into_signing_key();
     Ok((verifying_key, signing_key))
 }

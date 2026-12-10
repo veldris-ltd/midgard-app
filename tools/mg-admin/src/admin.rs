@@ -37,7 +37,7 @@ use http_gateway::state_dir::{StateDir, StateLock};
 use iam::TotpSecret;
 use kms::{Kms, KmsSealer};
 use pqc_agility::backend::fips::provider as fips_provider;
-use pqc_agility::{OsRng, Rng, SecretBytes, SigningKey};
+use pqc_agility::{OsRng, Rng};
 
 use crate::http_client::post_json;
 use crate::{
@@ -295,14 +295,10 @@ fn device(o: &Options) -> Result<Signer, Failure> {
         .map_err(|e| Failure::Run(format!("cannot open the passkey keystore {path}: {e}")))?;
     let credential_id = keystore.key_id.clone();
     let verifying_key = keystore.verifying_key.clone();
-    let alg = keystore.alg;
     let root = keystore
         .into_signing_root()
         .map_err(|e| Failure::Run(format!("cannot unseal the passkey: {e}")))?;
-    let signing_key = SigningKey::new(
-        alg,
-        SecretBytes::new(root.expose_signing_key().expose().to_vec()),
-    );
+    let signing_key = root.into_signing_key();
     let device = SoftwareAdminAuthenticator::from_key(
         &fips_provider(),
         &credential_id,
