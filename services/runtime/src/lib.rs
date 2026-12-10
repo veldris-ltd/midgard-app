@@ -24,6 +24,7 @@
 
 pub mod args;
 pub mod client;
+pub mod floor;
 pub mod health_http;
 pub mod identity;
 pub mod lock;
@@ -43,6 +44,7 @@ pub use args::Args;
 /// [VLD-ANB-MIDGARD-0007]
 pub use attest::keystore::{load_passphrase, PASSPHRASE_ENV, PASSPHRASE_FLAG};
 pub use attest::RootWrap;
+pub use floor::{open_sealed_floor, recorded_floor_generation, SealedFloor, FLOOR_RECORDED};
 pub use health_http::{spawn_health_port, spawn_health_port_within, HEALTH_LIMITS};
 pub use identity::{
     audit_pin_file, checkpoint_service_ledger, first_start_marker, ServiceIdentity,

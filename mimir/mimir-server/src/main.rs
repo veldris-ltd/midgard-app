@@ -48,7 +48,10 @@
 //! a supported family this node can serve, and weights whose size, format and SHA-256
 //! match it. A release older than the last one this service accepted for that model, or
 //! the same version with different signed content, is refused: the floor is kept in
-//! `--state-dir` as `model-release.floor`. The trust key never lives inside
+//! `--state-dir` as `model-release.floor.sealed`, sealed under the service's data sealer
+//! and anchored in its audit ledger, so a deleted, edited or rolled-back floor refuses
+//! the start; a plain `model-release.floor` an earlier build kept is sealed on the one
+//! start that upgrades its state (AMN-CRY-030). The trust key never lives inside
 //! `--model-dir`: it is the pinned anchor the image carries at
 //! `/etc/midgard/trust/model-signing.pub` (from `deploy/trust`), or a trust volume of its
 //! own, and a key inside the model directory is refused at start. [VLD-ANB-MIDGARD-0028]
@@ -86,12 +89,14 @@
 //! `--state-dir`; there is no network control surface. Every `--reload-interval`
 //! seconds (default 60, at least 1) the service looks for the stop file `STOP` there
 //! and, for a model engine, re-reads the revocation list (`--revocation-file`, default
-//! `revoked.list` in `--state-dir`; one artefact id per line, `#` comments) and
-//! `--model-trust`, and re-checks the manifest it verified at start-up against them (its
-//! signature and gates; the weights are not hashed again). A deployment that has never
-//! had a revocation list revokes nothing; once the list has existed (at start-up or at a
-//! re-check since), its removal is treated as unreadable, so deleting it cannot undo the
-//! revocations it held. While the stop file is present, inference is refused
+//! `revoked.list` in `--state-dir`; signed by the model-signing key with a rising issue
+//! number, written by `mg-model revoke`) and `--model-trust`, and re-checks the manifest
+//! it verified at start-up against them (its signature and gates; the weights are not
+//! hashed again). A deployment that has never had a revocation list revokes nothing. An
+//! unsigned list, one signed by another key, and one with an older issue than (or the
+//! same issue as, but different from) one already accepted are refused; the highest
+//! accepted is kept sealed in `revocations.seen`, so after any has been accepted a
+//! missing list is refused too, across restarts (AMN-CRY-030). While the stop file is present, inference is refused
 //! `SERVING_STOPPED`; while the model's id is revoked, or its manifest no longer verifies
 //! against the trust key (or either file cannot be read, or the revocation list has been
 //! removed), it is refused `MODEL_REVOKED`. Either way `/readyz` reports
@@ -104,15 +109,15 @@
 use std::collections::BTreeSet;
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use audit_writer::SealedCell;
 use gateway::{Gateway, RequestHandler};
 use governance::Governance;
 use model_server::marking::{accreditation, marking_label, parse_marking as parse_model_marking};
 use model_server::{
-    parse_revocation_list, parse_trust_key, probe, reference_registry, stage_verified_weights,
+    parse_trust_key, probe, reference_registry, stage_verified_weights, verify_revocation_list,
     withdraw_staged, Clock, FamilyAdapter, GemmaAdapter, GraniteAdapter, InferenceHandler,
     InferenceLimits, LicencePolicy, MistralAdapter, ModelBackend, ModelLoader, NemotronAdapter,
     NodeProfile, ReleaseFloor, Server, ServingState, SidecarBackend, StagedWeights, MODEL_REVOKED,
@@ -123,8 +128,9 @@ use pqc_agility::backend::fips::provider as fips_provider;
 use service_runtime::marking::{open_marking, parse_marking};
 use service_runtime::policy_file::parse_policy;
 use service_runtime::{
-    apply_mesh_limits, mesh_limits_from_args, serve_mesh_with, spawn_health_port, Args, DirLock,
-    MeshLimits, ServiceIdentity,
+    apply_mesh_limits, mesh_limits_from_args, open_sealed_floor, recorded_floor_generation,
+    serve_mesh_with, spawn_health_port, unix_seconds, Args, DirLock, MeshLimits, SealedFloor,
+    ServiceIdentity,
 };
 use telemetry::{HealthRegistry, Logger, MetricsRegistry, ReadinessCheck, StdoutJsonSink, Toggle};
 
@@ -143,7 +149,13 @@ const USAGE: &str = "usage: mimir-server --identity-dir DIR [--keystore-passphra
 /// The id of the service's audit ledger.
 const LEDGER_ID: &str = "mimir-inference";
 
-/// The release floor of the models this service has accepted, in its state directory.
+/// The sealed release floor of the models this service has accepted, in its state
+/// directory, and the name its generations are recorded under in the ledger.
+/// (AMN-CRY-030)
+const MODEL_FLOOR_SEALED: &str = "model-release.floor.sealed";
+const MODEL_FLOOR_NAME: &str = "model-release";
+
+/// The plain release floor an earlier build kept; read once, on upgrade.
 /// [MG-SEC-14]
 const MODEL_FLOOR_FILE: &str = "model-release.floor";
 
@@ -154,6 +166,11 @@ const DEFAULT_INFER_TIMEOUT_SECS: u64 = 60;
 /// The operator's stop switch, in the state directory: while it exists nothing is
 /// served. [VLD-ANB-MIDGARD-0057]
 const STOP_FILE: &str = "STOP";
+
+/// The sealed record of the highest signed revocation list accepted, and the domain it
+/// is sealed under. (AMN-CRY-030)
+const REVOCATIONS_SEEN_FILE: &str = "revocations.seen";
+const REVOCATIONS_SEEN_DOMAIN: &[u8] = b"midgard-mimir-revocations-seen/v1";
 
 /// The revocation list, in the state directory unless `--revocation-file` says
 /// otherwise. [VLD-ANB-MIDGARD-0057]
@@ -265,30 +282,100 @@ struct ModelRecheck {
     manifest_bytes: Vec<u8>,
     trust_path: PathBuf,
     revocation_file: PathBuf,
-    /// Whether the revocation list has existed: at start-up, or at any re-check since.
-    /// Once it has, a missing list fails closed, so deleting it cannot undo every
-    /// revocation it held.
-    revocation_list_seen: AtomicBool,
+    /// The highest revocation list accepted so far (its issue and digest), sealed in the
+    /// state directory: an older or unsigned list, or a missing one once any has been
+    /// accepted, fails closed, across restarts. (AMN-CRY-030)
+    seen: Mutex<RevocationsSeen>,
     node: NodeProfile,
+}
+
+/// The sealed record of the highest revocation list accepted, and its value.
+/// (AMN-CRY-030)
+struct RevocationsSeen {
+    cell: SealedCell,
+    held: Option<(u64, [u8; 32])>,
+}
+
+/// The sealed record of the highest revocation list accepted: `issue` (`u64` LE) then
+/// the list's SHA-256. (AMN-CRY-030)
+fn decode_seen(bytes: &[u8]) -> Option<(u64, [u8; 32])> {
+    let issue = u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?);
+    let digest = bytes.get(8..40)?.try_into().ok()?;
+    (bytes.len() == 40).then_some((issue, digest))
+}
+
+/// Open the sealed record of the highest revocation list accepted. (AMN-CRY-030)
+fn open_revocations_seen(
+    state_dir: &Path,
+    sealer: Box<dyn audit_writer::Sealer>,
+) -> Result<RevocationsSeen, String> {
+    let path = state_dir.join(REVOCATIONS_SEEN_FILE);
+    let (cell, value) = SealedCell::open(&path, sealer, REVOCATIONS_SEEN_DOMAIN, None)
+        .map_err(|e| format!("{} does not open: {e}", path.display()))?;
+    let held = match value {
+        Some(bytes) => {
+            Some(decode_seen(&bytes).ok_or_else(|| format!("{} is malformed", path.display()))?)
+        }
+        None => None,
+    };
+    Ok(RevocationsSeen { cell, held })
 }
 
 impl ModelRecheck {
     /// Why the model may no longer be served, if it may not. An unreadable or malformed
-    /// trust key or revocation list fails closed, and so does a revocation list that
-    /// existed and has been removed; a deployment that never had one revokes nothing.
+    /// trust key fails closed, and so does a revocation list that is unsigned, signed by
+    /// another key, older than (or the same issue as, but different from) one already
+    /// accepted, or missing once any has been accepted; a deployment that never had one
+    /// revokes nothing. (AMN-CRY-030) [VLD-ANB-MIDGARD-0057]
     fn refusal(&self) -> Option<String> {
-        let revoked = match std::fs::read_to_string(&self.revocation_file) {
-            Ok(text) => {
-                self.revocation_list_seen.store(true, Ordering::SeqCst);
-                match parse_revocation_list(&text) {
-                    Ok(revoked) => revoked,
-                    Err(e) => return Some(format!("{}: {e}", self.revocation_file.display())),
+        let trust = match read_trust_key(&self.trust_path) {
+            Ok(trust) => trust,
+            Err(e) => return Some(e),
+        };
+        let mut seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let held = seen.held;
+        let revoked = match std::fs::read(&self.revocation_file) {
+            Ok(bytes) => match verify_revocation_list(&bytes, &trust) {
+                Ok(list) => {
+                    match held {
+                        Some((issue, _)) if list.issue < issue => {
+                            return Some(format!(
+                                "{}: revocation list issue {} is older than issue {issue}, \
+                                 already accepted",
+                                self.revocation_file.display(),
+                                list.issue
+                            ))
+                        }
+                        Some((issue, digest)) if list.issue == issue && list.digest != digest => {
+                            return Some(format!(
+                                "{}: a different revocation list claims issue {issue}",
+                                self.revocation_file.display()
+                            ))
+                        }
+                        Some((issue, _)) if list.issue == issue => {}
+                        _ => {
+                            let mut value = list.issue.to_le_bytes().to_vec();
+                            value.extend_from_slice(&list.digest);
+                            if let Err(e) = seen.cell.write(&value) {
+                                return Some(format!(
+                                    "cannot record revocation list issue {}: {e}",
+                                    list.issue
+                                ));
+                            }
+                            seen.held = Some((list.issue, list.digest));
+                        }
+                    }
+                    list.revoked
                 }
-            }
+                Err(e) => return Some(format!("{}: {e}", self.revocation_file.display())),
+            },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if self.revocation_list_seen.load(Ordering::SeqCst) {
+                if let Some((issue, _)) = held {
                     return Some(format!(
-                        "the revocation list {} has been removed",
+                        "the revocation list {} has been removed (issue {issue} was accepted)",
                         self.revocation_file.display()
                     ));
                 }
@@ -300,10 +387,6 @@ impl ModelRecheck {
                     self.revocation_file.display()
                 ))
             }
-        };
-        let trust = match read_trust_key(&self.trust_path) {
-            Ok(trust) => trust,
-            Err(e) => return Some(e),
         };
         ModelLoader::new(trust, LicencePolicy::default())
             .with_revoked(revoked)
@@ -545,6 +628,8 @@ fn sidecar_backend(
     args: &Args,
     engine: EngineChoice,
     state_dir: &Path,
+    floor: &mut ReleaseFloor,
+    seen_sealer: Box<dyn audit_writer::Sealer>,
     infer_timeout: Duration,
 ) -> Result<(Arc<SidecarBackend>, StagedWeights, LogFields, ModelRecheck), String> {
     let dir = Path::new(args.require("model-dir")?);
@@ -556,11 +641,9 @@ fn sidecar_backend(
     // The path trust_path checked is the one the re-verify loop re-reads.
     let trust_path = Path::new(trust_path);
     let trust = read_trust_key(trust_path)?;
-    let mut floor =
-        ReleaseFloor::open(state_dir.join(MODEL_FLOOR_FILE)).map_err(|e| e.to_string())?;
     let node = probe();
-    let mut model = ModelLoader::new(trust, LicencePolicy::default())
-        .verify_dir_at_floor(dir, &node, &mut floor)?;
+    let mut model =
+        ModelLoader::new(trust, LicencePolicy::default()).verify_dir_at_floor(dir, &node, floor)?;
     let staged = stage_verified_weights(&mut model.weights, &model.manifest, &serve)?;
     let manifest = &model.manifest;
 
@@ -603,15 +686,13 @@ fn sidecar_backend(
     let revocation_file = args
         .get("revocation-file")
         .map_or_else(|| state_dir.join(REVOCATION_FILE), PathBuf::from);
-    // Whether the list is there now: if it is, its later removal stops serving. A path
-    // that cannot be checked counts as present, so the re-check fails closed on it.
-    let revocation_list_seen = AtomicBool::new(!matches!(revocation_file.try_exists(), Ok(false)));
+    // The highest signed list accepted, kept sealed across restarts. (AMN-CRY-030)
     let recheck = ModelRecheck {
         id: manifest.id.clone(),
         manifest_bytes: model.manifest_bytes,
         trust_path: trust_path.to_path_buf(),
         revocation_file,
-        revocation_list_seen,
+        seen: Mutex::new(open_revocations_seen(state_dir, seen_sealer)?),
         node,
     };
     Ok((Arc::new(backend), staged, fields, recheck))
@@ -721,15 +802,51 @@ fn run(args: &Args, limits: &MeshLimits, admission: &Admission) -> Result<(), St
 
     let writer = identity.audit_writer(state_dir.join("mimir.ledger"), LEDGER_ID)?;
     let recovered = writer.entries().len();
-    let governance = Governance::with_audit(pdp()?, writer);
+    // The model release floor: sealed under the service's data sealer and anchored in
+    // its ledger, so a deleted or rolled-back floor refuses the start. (AMN-CRY-030)
+    // [MG-SEC-14]
+    let mut sealed_floor = if engine == EngineChoice::Reference {
+        None
+    } else {
+        Some(open_sealed_floor(
+            &state_dir.join(MODEL_FLOOR_SEALED),
+            MODEL_FLOOR_NAME,
+            identity.data_sealer()?,
+            Some(&state_dir.join(MODEL_FLOOR_FILE)),
+            recorded_floor_generation(writer.entries(), MODEL_FLOOR_NAME),
+        )?)
+    };
+    let mut governance = Governance::with_audit(pdp()?, writer);
+    let mut record_floor = |sealed: &mut SealedFloor| -> Result<(), String> {
+        if let Some((action, resource)) = sealed.unrecorded() {
+            governance
+                .record_event("system", &action, &resource, unix_seconds())
+                .map_err(|e| format!("the release floor cannot be recorded: {e:?}"))?;
+        }
+        Ok(())
+    };
+    if let Some((_, sealed)) = sealed_floor.as_mut() {
+        record_floor(sealed)?;
+    }
     ledger_ready.set(true);
 
     let (registry, model_fields, recheck): (Vec<Arc<dyn ModelBackend>>, LogFields, _) = match engine
     {
         EngineChoice::Reference => (reference_registry(), Vec::new(), None),
         _ => {
-            let (sidecar, weights, fields, recheck) =
-                sidecar_backend(args, engine, state_dir, admission.infer_timeout)?;
+            let (floor, sealed) = sealed_floor
+                .as_mut()
+                .expect("a model engine opens its release floor");
+            let (sidecar, weights, fields, recheck) = sidecar_backend(
+                args,
+                engine,
+                state_dir,
+                floor,
+                identity.data_sealer()?,
+                admission.infer_timeout,
+            )?;
+            // The rise this load made is recorded before anything is served.
+            record_floor(sealed)?;
             let _ = sidecar_cell.set(sidecar.clone());
             let _ = weights_cell.set(weights);
             model_ready.set(true);

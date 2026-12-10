@@ -188,8 +188,13 @@ fn run(args: &Args) -> Result<(), String> {
     // governance holds no rules and is used only to record runs.
     let no_rules = PolicySet::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
     let mut audit = Governance::with_audit(DefaultPdp::new(no_rules), writer);
-    let mut store = DurableDatasetStore::open(state_dir.join("datasets"), identity.data_kms()?)
-        .map_err(|e| format!("the dataset store does not open: {e:?}"))?;
+    // Versions and branch refs carry the custody root's origin tag. (AMN-CRY-030)
+    let mut store = DurableDatasetStore::open(
+        state_dir.join("datasets"),
+        identity.data_kms()?,
+        identity.data_sealer()?,
+    )
+    .map_err(|e| format!("the dataset store does not open: {e:?}"))?;
     let mut checkpoints = Checkpoints::open(
         state_dir.join("checkpoints.journal"),
         identity.data_sealer()?,

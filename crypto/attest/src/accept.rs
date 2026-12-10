@@ -80,6 +80,29 @@ pub const DEMO_AUDIT: Domain = Domain::new(b"midgard-demo-audit-v1");
 /// release, nor the other way round. [NFR-PQ-3] [AC-C-13]
 pub const DEVICE_AUDIT: Domain = Domain::new(b"midgard-device-audit-v1");
 
+/// The Bifrost artefact registry's anti-rollback floor, signed by the registry's
+/// admission key so it cannot be forged, and so cannot be lowered, by anyone who can
+/// only write the registry directory. (AMN-CRY-030) [MG-SEC-14]
+pub const BIFROST_REGISTRY_FLOOR: Domain = Domain::new(b"midgard-bifrost-registry-floor-v1");
+
+/// A Mimir model revocation list, signed by the model-signing key with a rising issue
+/// number, so an unsigned, forged or older list is refused. (AMN-CRY-030)
+/// [VLD-ANB-MIDGARD-0057]
+pub const MIMIR_MODEL_REVOCATIONS: Domain = Domain::new(b"midgard-mimir-model-revocations-v1");
+
+/// A Heimdall observation, signed by its feed source. Constructed in
+/// `heimdall_picture::signing` (a crate with no dependencies) with this preimage; a
+/// test in `heimdall-feed-server` checks the two agree. (AMN-CRY-031) [FR-H-3]
+pub const HEIMDALL_OBSERVATION: Domain = Domain::new(b"midgard-heimdall-observation-v1");
+/// A Heimdall picture delta, signed by the replicating node. (AMN-CRY-031) [FR-H-6]
+pub const HEIMDALL_PICTURE_DELTA: Domain = Domain::new(b"midgard-heimdall-picture-delta-v1");
+/// An on-device client model: its id, release number and digest. Constructed in
+/// `midgard_client_inference` with this preimage. (AMN-CRY-031) [AC-C-10]
+pub const CLIENT_MODEL: Domain = Domain::new(b"midgard-client-model-v1");
+/// A client authenticator's assertion over a challenge. Constructed in
+/// `midgard_client_keystore` with this preimage. (AMN-CRY-031) [AC-C-9]
+pub const CLIENT_AUTH_ASSERTION: Domain = Domain::new(b"midgard-client-auth-assertion-v1");
+
 /// Build the canonical preimage for `body` in `domain`.
 pub fn preimage(domain: &Domain, body: &[u8]) -> Vec<u8> {
     let label = domain.label();
@@ -348,6 +371,12 @@ mod tests {
             DEMO_DATASET,
             DEMO_AUDIT,
             DEVICE_AUDIT,
+            BIFROST_REGISTRY_FLOOR,
+            MIMIR_MODEL_REVOCATIONS,
+            HEIMDALL_OBSERVATION,
+            HEIMDALL_PICTURE_DELTA,
+            CLIENT_MODEL,
+            CLIENT_AUTH_ASSERTION,
         ];
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {

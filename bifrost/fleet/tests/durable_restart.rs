@@ -197,3 +197,119 @@ fn tampered_fleet_journal_fails_closed() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn try_open(path: &PathBuf) -> Result<DurableFleet, bifrost_fleet::FleetIoError> {
+    DurableFleet::open(path, Box::new(sealer()), "bifrost-fleet")
+}
+
+fn head(path: &std::path::Path) -> PathBuf {
+    audit_writer::head_path(path)
+}
+
+/// AMN-CRY-030 [RC-12]: a journal cut short at a frame boundary, or put back to an
+/// earlier copy, is detected at open against its authenticated head; a journal one
+/// frame ahead of its head (a crash between the two writes) is rolled forward.
+#[test]
+fn a_truncated_or_rolled_back_fleet_journal_is_refused() {
+    let dir = scratch("truncate");
+    let path = dir.join("fleet.journal");
+    let mut fleet = open(&path);
+    fleet
+        .set_channel("stable", VersionId::new("1.4.0"))
+        .unwrap();
+    let earlier = (
+        std::fs::read(&path).unwrap(),
+        std::fs::read(head(&path)).unwrap(),
+    );
+    fleet
+        .register(Installation::new(
+            "host-a",
+            "stable",
+            VersionId::new("1.4.0"),
+        ))
+        .unwrap();
+    fleet
+        .register(Installation::new(
+            "host-b",
+            "stable",
+            VersionId::new("1.4.0"),
+        ))
+        .unwrap();
+    drop(fleet);
+    let full = std::fs::read(&path).unwrap();
+    let current_head = std::fs::read(head(&path)).unwrap();
+
+    // The earlier copy under the current head.
+    std::fs::write(&path, &earlier.0).unwrap();
+    let e = try_open(&path).err().unwrap();
+    assert!(e.to_string().contains("cut short"), "{e}");
+
+    // Cut at the last frame boundary.
+    let frame_len = |at: usize| u32::from_le_bytes(full[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = 0;
+    let mut boundaries = vec![];
+    while at < full.len() {
+        boundaries.push(at);
+        at += 4 + frame_len(at);
+    }
+    let last = *boundaries.last().unwrap();
+    std::fs::write(&path, &full[..last]).unwrap();
+    assert!(try_open(&path).is_err());
+
+    // The head deleted: refused, not taken for a journal from an earlier build.
+    std::fs::write(&path, &full).unwrap();
+    std::fs::remove_file(head(&path)).unwrap();
+    let e = try_open(&path).err().unwrap();
+    assert!(e.to_string().contains("no authenticated head"), "{e}");
+
+    // A crash between the last frame and its head: the head is one behind, and opens.
+    std::fs::write(&path, &full).unwrap();
+    std::fs::write(head(&path), &current_head).unwrap();
+    let fleet = open(&path);
+    assert_eq!(fleet.fleet().installations().count(), 2);
+    drop(fleet);
+    std::fs::write(head(&path), &earlier.1).unwrap();
+    assert!(try_open(&path).is_err(), "two frames ahead is not a crash");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// AMN-CRY-030: compaction keeps the journal and its head in step, and a journal from
+/// an earlier build (no head) opens only on the upgrading start.
+#[test]
+fn compaction_keeps_the_head_and_an_earlier_builds_journal_needs_the_upgrade() {
+    let dir = scratch("compact-head");
+    let path = dir.join("fleet.journal");
+    let mut fleet = open(&path);
+    fleet
+        .set_channel("stable", VersionId::new("1.4.0"))
+        .unwrap();
+    fleet.compact().unwrap();
+    fleet
+        .register(Installation::new(
+            "host-a",
+            "stable",
+            VersionId::new("1.4.0"),
+        ))
+        .unwrap();
+    drop(fleet);
+    let fleet = open(&path);
+    assert_eq!(fleet.frames(), 2);
+    drop(fleet);
+
+    std::fs::remove_file(head(&path)).unwrap();
+    assert!(try_open(&path).is_err());
+    let provider = fips_provider();
+    let root =
+        SoftwareTrustRoot::generate(&provider, "fleet-root", &mut SeedRng(ROOT_SEED)).unwrap();
+    let upgraded = DurableFleet::open(
+        &path,
+        Box::new(KmsSealer::upgrading(Kms::new(provider, root))),
+        "bifrost-fleet",
+    )
+    .unwrap();
+    assert_eq!(upgraded.fleet().installations().count(), 1);
+    drop(upgraded);
+    assert!(head(&path).exists());
+    assert_eq!(open(&path).fleet().installations().count(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

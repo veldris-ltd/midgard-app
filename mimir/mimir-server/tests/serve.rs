@@ -120,6 +120,18 @@ impl Running {
             .find(|line| line.contains(&needle))
             .cloned()
     }
+
+    /// The last line logged with `message`.
+    fn logged_last(&self, message: &str) -> Option<String> {
+        let needle = format!("\"message\":\"{message}\"");
+        self.log
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|line| line.contains(&needle))
+            .cloned()
+    }
 }
 
 impl Drop for Running {
@@ -506,6 +518,12 @@ fn strs(args: &[String]) -> Vec<&str> {
 
 /// A signed Granite model directory, and the trust file for its signing key.
 fn signed_model(root: &Path) -> (PathBuf, PathBuf) {
+    let (dir, trust, _) = signed_model_with_key(root);
+    (dir, trust)
+}
+
+/// [`signed_model`], and the model-signing key, which also signs revocation lists.
+fn signed_model_with_key(root: &Path) -> (PathBuf, PathBuf, pqc_agility::SigningKey) {
     use model_server::{
         sign_manifest_file, HwProfile, Licence, ModelManifest, WeightFormat, WeightsFile,
         MANIFEST_FILE, VELDRIS_MODEL_SIG_ALG,
@@ -552,7 +570,7 @@ fn signed_model(root: &Path) -> (PathBuf, PathBuf) {
         format!("{} model-signing {hex}\n", VELDRIS_MODEL_SIG_ALG.as_str()),
     )
     .unwrap();
-    (dir, trust)
+    (dir, trust, sk)
 }
 
 #[test]
@@ -602,9 +620,10 @@ fn a_signed_model_is_served_through_its_sidecar_and_a_tampered_one_never_starts(
     let server = start_with(&server_identity, &state, &strs(&args));
     let (status, body) = get(&server.health, "/readyz");
     assert_eq!(status, 200, "{body}");
-    // The accepted release is the floor from now on. [MG-SEC-14]
-    let floor = std::fs::read_to_string(state.join("model-release.floor")).unwrap();
-    assert!(floor.contains(" 1 "), "{floor}");
+    // The accepted release is the floor from now on, sealed and never a plain file.
+    // [MG-SEC-14] (AMN-CRY-030)
+    assert!(state.join("model-release.floor.sealed").exists());
+    assert!(!state.join("model-release.floor").exists());
     let served = probe(&consumers, "forge-worker", &server.mesh);
     assert!(served.status.success(), "{}", text(&served.stderr));
     let out = text(&served.stdout);
@@ -666,6 +685,32 @@ fn a_signed_model_is_served_through_its_sidecar_and_a_tampered_one_never_starts(
     );
     // The marker the sidecar waits on was withdrawn before the check. [MG-SEC-14]
     assert!(!serve.join(model_server::STAGED_MARKER).exists());
+
+    // AMN-CRY-030: with the weights put right, deleting the sealed floor (and its head)
+    // does not reset it to nothing: the ledger records one, so the start is refused.
+    bytes[1_000] ^= 1;
+    std::fs::write(&weights, &bytes).unwrap();
+    for f in [
+        "model-release.floor.sealed",
+        "model-release.floor.sealed.head",
+    ] {
+        std::fs::remove_file(state.join(f)).unwrap();
+    }
+    let deleted = Command::new(env!("CARGO_BIN_EXE_mimir-server"))
+        .env(
+            "MIDGARD_KEYSTORE_PASSPHRASE_FILE",
+            attest::keystore::test_support::shared_test_passphrase_file(),
+        )
+        .args(server_args(&identity_arg, &state_arg))
+        .args(strs(&args))
+        .output()
+        .unwrap();
+    assert_eq!(deleted.status.code(), Some(1));
+    assert!(
+        text(&deleted.stderr).contains("release floor"),
+        "{}",
+        text(&deleted.stderr)
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -884,9 +929,22 @@ struct ModelFixture {
     state: PathBuf,
     trust: PathBuf,
     args: Vec<String>,
+    /// The model-signing key, which signs revocation lists. (AMN-CRY-030)
+    sk: pqc_agility::SigningKey,
 }
 
 impl ModelFixture {
+    /// Revocation list `issue`, revoking `ids`, signed by the model-signing key.
+    /// (AMN-CRY-030)
+    fn revocations(&self, issue: u64, ids: &[&str]) -> String {
+        model_server::sign_revocation_list(
+            issue,
+            &ids.iter().map(|s| s.to_string()).collect(),
+            &self.sk,
+        )
+        .unwrap()
+    }
+
     fn new(tag: &str, sidecar: &str) -> Self {
         let root = scratch(tag);
         let idp = Idp::generate("midgard-idp", &mut OsRng).unwrap();
@@ -902,7 +960,7 @@ impl ModelFixture {
         issue(&idp, &consumers, "forge-worker", &["inference-consumer"]);
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(state.join("policy.json"), POLICY).unwrap();
-        let (model, trust) = signed_model(&root);
+        let (model, trust, sk) = signed_model_with_key(&root);
         let serve = root.join("serve");
         std::fs::create_dir_all(&serve).unwrap();
         let args = [
@@ -928,6 +986,7 @@ impl ModelFixture {
             state,
             trust,
             args,
+            sk,
         }
     }
 
@@ -968,7 +1027,7 @@ fn a_revoked_model_stops_serving_within_the_interval() {
     assert!(served.status.success(), "{}", text(&served.stderr));
 
     let list = fx.state.join("revoked.list");
-    std::fs::write(&list, "# withdrawn: eval regression\ngranite-test\n").unwrap();
+    std::fs::write(&list, fx.revocations(1, &["granite-test"])).unwrap();
     let took = within_10s("readiness drops", || not_ready(&server));
     eprintln!("revocation took effect in {took:?}");
     refused_with(&fx.probe(&server), "MODEL_REVOKED");
@@ -985,7 +1044,7 @@ fn a_revoked_model_stops_serving_within_the_interval() {
     });
 
     // Another model's revocation is not this one's: serving resumes.
-    std::fs::write(&list, "some-other-model\n").unwrap();
+    std::fs::write(&list, fx.revocations(2, &["some-other-model"])).unwrap();
     within_10s("readiness returns", || ready(&server));
     assert!(server.logged("serving resumed").is_some());
     let served = fx.probe(&server);
@@ -994,9 +1053,11 @@ fn a_revoked_model_stops_serving_within_the_interval() {
 
     // The refusal is in the ledger: a served call and its Infer:COMPLETE entry, the
     // refused call's decision and its refusal, and the call after the resume and its
-    // Infer:COMPLETE entry. [VLD-ANB-MIDGARD-0034]
+    // Infer:COMPLETE entry; and, since the release floor is anchored in the ledger, the
+    // floor's first two generations (created, then raised to this model). [VLD-ANB-MIDGARD-0034]
+    // (AMN-CRY-030)
     let server = fx.start();
-    assert_eq!(server.recovered, "7");
+    assert_eq!(server.recovered, "9");
     drop(server);
     let _ = std::fs::remove_dir_all(&fx.root);
 }
@@ -1009,7 +1070,7 @@ fn removing_the_revocation_list_stops_serving() {
     let (sidecar, _) = fake_sidecar("ok");
     let fx = ModelFixture::new("revocation-removed", &sidecar);
     let list = fx.state.join("revoked.list");
-    std::fs::write(&list, "some-other-model\n").unwrap();
+    std::fs::write(&list, fx.revocations(1, &["some-other-model"])).unwrap();
     let server = fx.start();
     within_60s("ready", || ready(&server));
     let served = fx.probe(&server);
@@ -1026,11 +1087,65 @@ fn removing_the_revocation_list_stops_serving() {
         "{stopped}"
     );
 
-    std::fs::write(&list, "some-other-model\n").unwrap();
+    std::fs::write(&list, fx.revocations(1, &["some-other-model"])).unwrap();
     within_60s("readiness returns", || ready(&server));
     let served = fx.probe(&server);
     assert!(served.status.success(), "{}", text(&served.stderr));
     drop(server);
+
+    // AMN-CRY-030: the fact that a list was accepted outlives the process, so after a
+    // restart a missing list still stops serving.
+    std::fs::remove_file(&list).unwrap();
+    let server = fx.start();
+    within_60s("not ready after a restart", || not_ready(&server));
+    refused_with(&fx.probe(&server), "MODEL_REVOKED");
+    drop(server);
+    let _ = std::fs::remove_dir_all(&fx.root);
+}
+
+/// AMN-CRY-030 acceptance: an unsigned list, a list signed by another key, and an older
+/// signed list are refused and stop serving; a newer signed list resumes it.
+/// [VLD-ANB-MIDGARD-0057]
+#[test]
+fn an_unsigned_forged_or_older_revocation_list_stops_serving() {
+    let (sidecar, _) = fake_sidecar("ok");
+    let fx = ModelFixture::new("revocation-signed", &sidecar);
+    let list = fx.state.join("revoked.list");
+    std::fs::write(&list, fx.revocations(3, &["some-other-model"])).unwrap();
+    let server = fx.start();
+    within_60s("ready", || ready(&server));
+
+    // The plain list of an earlier build: unsigned.
+    std::fs::write(&list, "some-other-model\n").unwrap();
+    within_60s("an unsigned list stops serving", || not_ready(&server));
+    let detail = field(&server.logged("serving stopped").unwrap(), "detail").unwrap();
+    assert!(detail.contains("not signed"), "{detail}");
+
+    // Back to the accepted list: serving resumes.
+    std::fs::write(&list, fx.revocations(3, &["some-other-model"])).unwrap();
+    within_60s("the accepted list resumes", || ready(&server));
+
+    // Signed by a key that is not the model-signing key.
+    let other = scratch("revocation-other-key");
+    let (_, _, other_sk) = signed_model_with_key(&other);
+    let forged = model_server::sign_revocation_list(
+        9,
+        &["some-other-model".to_string()].into_iter().collect(),
+        &other_sk,
+    )
+    .unwrap();
+    std::fs::write(&list, forged).unwrap();
+    within_60s("a forged list stops serving", || not_ready(&server));
+    std::fs::write(&list, fx.revocations(4, &[])).unwrap();
+    within_60s("a newer list resumes", || ready(&server));
+
+    // An older issue, genuinely signed: refused.
+    std::fs::write(&list, fx.revocations(2, &[])).unwrap();
+    within_60s("an older list stops serving", || not_ready(&server));
+    let detail = field(&server.logged_last("serving stopped").unwrap(), "detail").unwrap();
+    assert!(detail.contains("older"), "{detail}");
+    drop(server);
+    let _ = std::fs::remove_dir_all(&other);
     let _ = std::fs::remove_dir_all(&fx.root);
 }
 
@@ -1252,7 +1367,7 @@ fn a_trust_anchor_inside_the_model_dir_is_refused_at_start() {
         ),
         "{e}"
     );
-    // Refused before anything was verified: no floor, nothing staged.
+    // Refused before anything was verified: no plain floor, nothing staged.
     assert!(!state.join("model-release.floor").exists());
     assert!(!serve.join(model_server::STAGED_MARKER).exists());
     let _ = std::fs::remove_dir_all(&root);

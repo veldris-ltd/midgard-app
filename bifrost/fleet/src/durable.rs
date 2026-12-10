@@ -20,13 +20,27 @@
 //! and renamed over the journal. Replay treats a `Snapshot` as a full reset, and
 //! replays a `CheckIn` from a journal written before the channel rules existed exactly
 //! as it was recorded. [VLD-ANB-MIDGARD-0042]
+//!
+//! ## The head: truncation and rollback (AMN-CRY-030)
+//! Frames are bound to their positions, but nothing in them said how many there should
+//! be, so a journal cut at a frame boundary, or put back to an earlier copy, opened
+//! without complaint. Beside the journal sits its head (`<journal>.head`, an
+//! [`audit_writer::JournalHead`]): the frame count and a running hash over every sealed
+//! frame, tagged with the custody root's origin key and replaced after every write.
+//! Open refuses a journal shorter than, or different from, what its head commits to,
+//! and a head that does not verify; a journal one frame ahead of its head (a crash
+//! between the two writes) is rolled forward. A compaction writes the new head to
+//! `<journal>.head.next` before it renames the snapshot over the journal, so a crash
+//! between the two is recovered, not refused. A journal an earlier build wrote, with
+//! no head, opens only on the one start that reseals an earlier build's state, which
+//! compacts it and writes its first head.
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use audit_writer::Sealer;
+use audit_writer::{head_path, JournalHead, Sealer};
 use bifrost_rollout::VersionId;
 
 use crate::{AgentReport, CheckIn, Fleet, FleetError, Installation};
@@ -97,6 +111,8 @@ pub struct DurableFleet {
     sealer: Box<dyn Sealer>,
     fleet_id: String,
     op_seq: u64,
+    /// The running hash over every frame, which the head commits to. (AMN-CRY-030)
+    hash: [u8; 32],
     heartbeat_interval: u64,
     /// When each installation's last-seen time was last journalled.
     journalled_seen: BTreeMap<String, u64>,
@@ -117,6 +133,9 @@ impl DurableFleet {
         let fleet_id = fleet_id.into();
         let mut inner = Fleet::new();
         let mut op_seq = 0u64;
+        let domain = head_domain(&fleet_id);
+        // The running hash after each frame: hashes[n] covers the first n.
+        let mut hashes = vec![JournalHead::chain_start(&domain)];
 
         if path.exists() {
             let mut buf = Vec::new();
@@ -139,9 +158,53 @@ impl DurableFleet {
                 let plaintext = sealer
                     .unseal(&aad(&fleet_id, op_seq), &buf[pos..end])
                     .map_err(|e| FleetIoError(e.to_string()))?;
+                let last = *hashes.last().expect("starts with one");
+                hashes.push(JournalHead::chain_next(&last, op_seq, &buf[pos..end]));
                 pos = end;
                 apply(&mut inner, decode_op(&plaintext)?);
                 op_seq += 1;
+            }
+        }
+
+        // The head: what the journal must hold. (AMN-CRY-030)
+        let committed = |h: &JournalHead| -> bool {
+            let n = op_seq;
+            (h.count == n || h.count + 1 == n)
+                && usize::try_from(h.count)
+                    .ok()
+                    .and_then(|c| hashes.get(c))
+                    .is_some_and(|x| *x == h.hash)
+        };
+        let next_path = next_head_path(&path);
+        if let Some(next) = read_head(&next_path, sealer.as_ref(), &domain)? {
+            // A compaction that crashed after its snapshot was renamed into place, or
+            // before: keep whichever head the journal matches.
+            if next.count == op_seq && committed(&next) {
+                std::fs::rename(&next_path, head_path(&path)).map_err(io)?;
+            } else {
+                std::fs::remove_file(&next_path).map_err(io)?;
+            }
+        }
+        match read_head(&head_path(&path), sealer.as_ref(), &domain)? {
+            Some(head) if committed(&head) => {}
+            Some(head) => {
+                return Err(FleetIoError(format!(
+                    "{} holds {op_seq} records, but its head commits to {}: it has been cut \
+                     short or put back to an earlier copy",
+                    path.display(),
+                    head.count
+                )))
+            }
+            None if op_seq == 0 => {}
+            // The one start that reseals an earlier build's state compacts it below.
+            None if sealer.accepts_legacy() => {}
+            None => {
+                return Err(FleetIoError(format!(
+                    "{} has no authenticated head: it was written by an earlier build (start \
+                     the service once on this build to reseal its state), or its head was \
+                     deleted",
+                    path.display()
+                )))
             }
         }
 
@@ -165,6 +228,7 @@ impl DurableFleet {
             sealer,
             fleet_id,
             op_seq,
+            hash: *hashes.last().expect("starts with one"),
             heartbeat_interval: DEFAULT_HEARTBEAT,
             journalled_seen,
         };
@@ -173,6 +237,8 @@ impl DurableFleet {
         if fleet.sealer.accepts_legacy() && fleet.op_seq > 0 {
             fleet.compact()?;
         }
+        // A head missing (a fresh journal) or one record behind is written now.
+        fleet.write_head()?;
         fleet.compact_if_due()?;
         Ok(fleet)
     }
@@ -287,6 +353,15 @@ impl DurableFleet {
             .sealer
             .seal(&aad(&self.fleet_id, 0), &encode_snapshot(&self.inner))
             .map_err(|e| FleetIoError(e.to_string()))?;
+        let hash = JournalHead::chain_next(
+            &JournalHead::chain_start(&head_domain(&self.fleet_id)),
+            0,
+            &sealed,
+        );
+        // The new head goes beside the old one first, so a crash on either side of the
+        // rename below is recovered on open. (AMN-CRY-030)
+        let next_path = next_head_path(&self.path);
+        write_file_atomic(&next_path, &self.head_for(1, hash)?.encode())?;
         let tmp = self.path.with_extension("journal.tmp");
         let mut opts = OpenOptions::new();
         opts.create(true).write(true).truncate(true);
@@ -307,7 +382,25 @@ impl DurableFleet {
         // on it (it is positioned at its end).
         self.file = file;
         self.op_seq = 1;
+        self.hash = hash;
+        std::fs::rename(&next_path, head_path(&self.path)).map_err(io)?;
         Ok(())
+    }
+
+    fn head_for(&self, count: u64, hash: [u8; 32]) -> Result<JournalHead, FleetIoError> {
+        JournalHead::new(
+            self.sealer.as_ref(),
+            &head_domain(&self.fleet_id),
+            count,
+            hash,
+        )
+        .map_err(|e| FleetIoError(e.to_string()))
+    }
+
+    /// Commit the journal's current length and hash in its head. (AMN-CRY-030)
+    fn write_head(&self) -> Result<(), FleetIoError> {
+        let head = self.head_for(self.op_seq, self.hash)?;
+        write_file_atomic(&head_path(&self.path), &head.encode())
     }
 
     /// The number of frames in the journal (one after a compaction).
@@ -339,9 +432,60 @@ impl DurableFleet {
             .map_err(|e| FleetIoError(e.to_string()))?;
         self.file.write_all(&frame(&sealed)).map_err(io)?;
         self.file.sync_all().map_err(io)?;
+        self.hash = JournalHead::chain_next(&self.hash, self.op_seq, &sealed);
         self.op_seq += 1;
-        Ok(())
+        self.write_head()
     }
+}
+
+/// The domain the journal's head commits under: the record AAD without the sequence.
+fn head_domain(fleet_id: &str) -> Vec<u8> {
+    let mut d = JOURNAL_DS.to_vec();
+    d.extend_from_slice(&(fleet_id.len() as u32).to_le_bytes());
+    d.extend_from_slice(fleet_id.as_bytes());
+    d
+}
+
+/// Where a compaction puts the head of the snapshot it is about to rename into place.
+fn next_head_path(journal: &Path) -> PathBuf {
+    let mut name = head_path(journal).into_os_string();
+    name.push(".next");
+    PathBuf::from(name)
+}
+
+/// Read and verify the head at `path`, if there is one. (AMN-CRY-030)
+fn read_head(
+    path: &Path,
+    sealer: &dyn Sealer,
+    domain: &[u8],
+) -> Result<Option<JournalHead>, FleetIoError> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io(e)),
+    };
+    let head = JournalHead::decode(&bytes).map_err(|e| FleetIoError(e.to_string()))?;
+    head.verify(sealer, domain)
+        .map_err(|e| FleetIoError(format!("{}: {e}", path.display())))?;
+    Ok(Some(head))
+}
+
+/// Replace `path` with `bytes`: a temporary file, `fsync`, rename.
+fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), FleetIoError> {
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let mut opts = OpenOptions::new();
+    opts.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&tmp).map_err(io)?;
+    file.write_all(bytes).map_err(io)?;
+    file.sync_all().map_err(io)?;
+    std::fs::rename(&tmp, path).map_err(io)
 }
 
 fn frame(sealed: &[u8]) -> Vec<u8> {
@@ -582,6 +726,18 @@ mod tests {
             }
             fn unseal(&self, aad: &[u8], s: &[u8]) -> Result<Vec<u8>, audit_writer::AuditError> {
                 self.0.unseal(aad, s)
+            }
+            // A wrapper passes the origin key through, or the journal's head cannot be
+            // written. (AMN-CRY-030)
+            fn authenticate(
+                &self,
+                label: &[u8],
+                msg: &[u8],
+            ) -> Result<[u8; 32], audit_writer::AuditError> {
+                self.0.authenticate(label, msg)
+            }
+            fn accepts_legacy(&self) -> bool {
+                self.0.accepts_legacy()
             }
         }
         let dir = scratch("legacy");

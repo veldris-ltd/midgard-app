@@ -128,6 +128,12 @@ impl<R: TrustRoot> DatasetStore<R> {
         self.versions.get(content_id)
     }
 
+    /// Every branch and the content id it points at, in name order (what the durable
+    /// store seals as its refs). [RC-11]
+    pub(crate) fn branches(&self) -> impl Iterator<Item = (&str, ContentId)> + '_ {
+        self.branches.iter().map(|(b, id)| (b.as_str(), *id))
+    }
+
     /// Whether a version is present.
     pub fn contains(&self, content_id: &ContentId) -> bool {
         self.versions.contains_key(content_id)

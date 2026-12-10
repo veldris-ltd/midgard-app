@@ -31,7 +31,7 @@ pub use sbom::{generate_sbom, SbomComponent};
 pub use signed::{build_with_signer, check_sbom, SignedArtefact};
 
 #[cfg(feature = "backend-fips")]
-pub use durable::DurableArtefactRegistry;
+pub use durable::{DurableArtefactRegistry, FloorSigner};
 #[cfg(feature = "backend-fips")]
 pub use registry::ArtefactRegistry;
 #[cfg(feature = "backend-fips")]

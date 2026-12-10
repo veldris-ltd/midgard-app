@@ -22,6 +22,13 @@
 //! ([`ReleaseFloor::open`]) persists every rise before [`ReleaseFloor::admit`] returns
 //! (temp file, `fsync`, rename), so a restart cannot be used to forget it.
 //!
+//! A plain floor file can be deleted or put back to an earlier copy by anyone who can
+//! write the directory. A service therefore keeps its floor behind a [`FloorStore`]
+//! ([`ReleaseFloor::with_store`]): sealed with an origin tag and anchored in its audit
+//! ledger (`service_runtime::open_sealed_floor`), or signed by the registry's admission
+//! key (the Bifrost artefact registry), so a forged, deleted or rolled-back floor is
+//! refused. (AMN-CRY-030) [MG-SEC-14]
+//!
 //! Versions order as release versions: dot-separated numbers compared numerically
 //! (`1.10` > `1.9`, and a missing component counts as 0, so `1.0` = `1.0.0`), then an
 //! optional `-pre-release`, which sorts below the release itself with SemVer's rules
@@ -33,6 +40,7 @@ use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::hex::{hex, unhex};
 
@@ -217,6 +225,36 @@ pub enum Admission {
     Same,
 }
 
+/// Where a floor kept outside a plain file is persisted: every rise is handed to
+/// [`FloorStore::save`] as the floor's text form before [`ReleaseFloor::admit`]
+/// returns, and a store that cannot keep it refuses the rise. (AMN-CRY-030)
+pub trait FloorStore: Send + Sync {
+    /// Persist `text` ([`ReleaseFloor::to_text`]) durably, or say why not.
+    fn save(&self, text: &str) -> Result<(), String>;
+}
+
+/// Where a floor persists.
+#[derive(Clone, Default)]
+enum Backing {
+    /// Nowhere: it lasts as long as the process.
+    #[default]
+    Memory,
+    /// A plain text file.
+    File(PathBuf),
+    /// A caller's store: sealed, or signed. (AMN-CRY-030)
+    Store(Arc<dyn FloorStore>),
+}
+
+impl fmt::Debug for Backing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Backing::Memory => f.write_str("Memory"),
+            Backing::File(p) => f.debug_tuple("File").field(p).finish(),
+            Backing::Store(_) => f.write_str("Store"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Mark {
     version: String,
@@ -227,7 +265,7 @@ struct Mark {
 /// The highest release accepted per artefact id, optionally persisted to a file.
 #[derive(Debug, Clone, Default)]
 pub struct ReleaseFloor {
-    path: Option<PathBuf>,
+    backing: Backing,
     marks: BTreeMap<String, Mark>,
 }
 
@@ -243,7 +281,7 @@ impl ReleaseFloor {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, RollbackError> {
         let path = path.as_ref().to_path_buf();
         let mut floor = Self {
-            path: Some(path.clone()),
+            backing: Backing::File(path.clone()),
             marks: BTreeMap::new(),
         };
         let text = match fs::read_to_string(&path) {
@@ -266,8 +304,26 @@ impl ReleaseFloor {
     /// does not read back exactly. (AMN-CRY-007)
     pub fn from_text(text: &str) -> Result<Self, RollbackError> {
         Ok(Self {
-            path: None,
+            backing: Backing::Memory,
             marks: Self::parse_marks(text, "release floor")?,
+        })
+    }
+
+    /// A floor kept in `store`: read from `text` ([`to_text`](Self::to_text)) when the
+    /// store holds one, empty otherwise, and handed back to the store on every rise.
+    /// Whether an absent text may mean "no floor yet" is the store's owner's decision,
+    /// made before this is called. (AMN-CRY-030)
+    pub fn with_store(
+        text: Option<&str>,
+        store: Arc<dyn FloorStore>,
+    ) -> Result<Self, RollbackError> {
+        let marks = match text {
+            Some(text) => Self::parse_marks(text, "release floor")?,
+            None => BTreeMap::new(),
+        };
+        Ok(Self {
+            backing: Backing::Store(store),
+            marks,
         })
     }
 
@@ -322,14 +378,19 @@ impl ReleaseFloor {
     /// try a series of admissions and keep them only if all pass. (AMN-CRY-007)
     pub fn clone_in_memory(&self) -> Self {
         Self {
-            path: None,
+            backing: Backing::Memory,
             marks: self.marks.clone(),
         }
     }
 
-    /// Whether the floor file exists yet (always `false` in memory).
+    /// Whether the floor file exists yet (always `false` in memory; always `true` for a
+    /// floor kept in a [`FloorStore`], whose owner decides what an absent one means).
     pub fn is_persisted(&self) -> bool {
-        self.path.as_ref().is_some_and(|p| p.exists())
+        match &self.backing {
+            Backing::Memory => false,
+            Backing::File(p) => p.exists(),
+            Backing::Store(_) => true,
+        }
     }
 
     /// The highest version accepted for `id`, and the digest of its signed content.
@@ -456,10 +517,17 @@ impl ReleaseFloor {
         self.persist()
     }
 
-    /// Write the floor to its file (temp, `fsync`, rename). A no-op in memory.
+    /// Write the floor to its file (temp, `fsync`, rename), or hand it to its store. A
+    /// no-op in memory.
     fn persist(&self) -> Result<(), RollbackError> {
-        let Some(path) = &self.path else {
-            return Ok(());
+        let path = match &self.backing {
+            Backing::Memory => return Ok(()),
+            Backing::Store(store) => {
+                return store
+                    .save(&self.to_text())
+                    .map_err(|e| RollbackError::Io(format!("release floor: {e}")))
+            }
+            Backing::File(path) => path,
         };
         let text = self.to_text();
         let io = |e: std::io::Error| RollbackError::Io(format!("{}: {e}", path.display()));
@@ -568,6 +636,39 @@ mod tests {
             Err(RollbackError::Io(_))
         ));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // (AMN-CRY-030) [MG-SEC-14]: a floor kept in a store hands every rise to it before
+    // the rise returns, and a store that cannot keep it refuses the rise.
+    #[test]
+    fn a_floor_in_a_store_persists_every_rise_or_refuses_it() {
+        use std::sync::Mutex;
+        struct Kept(Mutex<Vec<String>>, bool);
+        impl FloorStore for Kept {
+            fn save(&self, text: &str) -> Result<(), String> {
+                if self.1 {
+                    return Err("full".into());
+                }
+                self.0.lock().unwrap().push(text.to_string());
+                Ok(())
+            }
+        }
+        let kept = Arc::new(Kept(Mutex::new(Vec::new()), false));
+        let mut floor = ReleaseFloor::with_store(None, kept.clone()).unwrap();
+        assert!(floor.is_persisted());
+        floor.admit("m", "1.0", &[1u8; 32]).unwrap();
+        let saved = kept.0.lock().unwrap().last().cloned().unwrap();
+        let back = ReleaseFloor::with_store(Some(&saved), kept.clone()).unwrap();
+        assert_eq!(back.get("m"), Some(("1.0", &[1u8; 32])));
+
+        let refusing = Arc::new(Kept(Mutex::new(Vec::new()), true));
+        let mut floor = ReleaseFloor::with_store(Some(&saved), refusing).unwrap();
+        assert!(matches!(
+            floor.admit("m", "2.0", &[2u8; 32]),
+            Err(RollbackError::Io(_))
+        ));
+        assert_eq!(floor.get("m"), Some(("1.0", &[1u8; 32])), "not raised");
+        assert!(ReleaseFloor::with_store(Some("garbage"), kept).is_err());
     }
 
     // (AMN-CRY-007) [AC-C-7]: a floor kept outside a plain file round-trips through its

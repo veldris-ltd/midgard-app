@@ -73,7 +73,7 @@ pub use attestation::{Provenance, ReproEntry};
 pub use backend::SigningBackend;
 pub use error::{SignError, VerifyError};
 pub use preimage::DOMAIN_LABEL;
-pub use release_floor::{Admission, ReleaseFloor, ReleaseVersion, RollbackError};
+pub use release_floor::{Admission, FloorStore, ReleaseFloor, ReleaseVersion, RollbackError};
 
 #[cfg(all(feature = "custody", feature = "dev-file-signer"))]
 pub use backend::FileSigner;

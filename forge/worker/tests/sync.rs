@@ -358,6 +358,7 @@ fn the_worker_syncs_versioned_datasets_into_the_enclosure_over_the_mesh() {
     let datasets = DurableDatasetStore::open(
         worker_state.join("datasets"),
         worker_identity.data_kms().unwrap(),
+        worker_identity.data_sealer().unwrap(),
     )
     .unwrap();
     assert_eq!(datasets.len(), 3);
