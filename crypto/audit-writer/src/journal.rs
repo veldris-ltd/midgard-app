@@ -43,7 +43,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use pqc_agility::hash::{ct_eq, sha256};
+use pqc_agility::hash::sha256;
 
 use crate::error::AuditError;
 use crate::file::Sealer;
@@ -121,8 +121,13 @@ impl JournalHead {
                 "the journal head is for another journal".into(),
             ));
         }
-        let want = sealer.authenticate(HEAD_LABEL, &Self::body(domain, self.count, &self.hash))?;
-        if !ct_eq(&want, &self.tag) {
+        // The current root's tag, or one a retired root made before a rotation.
+        // (AMN-CRY-013)
+        if !sealer.verify_authenticated(
+            HEAD_LABEL,
+            &Self::body(domain, self.count, &self.hash),
+            &self.tag,
+        )? {
             return Err(AuditError::Unauthenticated(
                 "the journal head's tag does not verify under the custody root".into(),
             ));

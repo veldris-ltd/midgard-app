@@ -290,8 +290,8 @@ put it on the runners too.
 | Workload certs | 30 days by default (`--days`), renew at ~⅔ | `mg-admin mesh renew --within` on a timer (rekey) |
 | Mesh CA key | annually, or on suspicion | new ceremony → dual trust-anchor overlap → re-issue workloads → retire old CA |
 | Keystore passphrase (every keystore) | on exposure, or per policy | `mg-model rewrap` / `mg-admin keystore rewrap`: the same root re-wrapped under a new passphrase at the current PBKDF2 cost; see "Changing a keystore passphrase" |
-| Data-sealing root (a state directory's `keys/*.keystore`, a mesh service's `*.audit.keystore`) | **no rotation yet** | not implemented: `keystore rotate-root` refuses these keystores, because no service unseals with more than one root (`RotatingKms` is a tested library that no service's data path uses). Until it is wired in, a compromised data-sealing root means re-initialising the enclosure. Its passphrase can be changed (`keystore rewrap`) |
-| Audit signing key | **no rotation yet** | not implemented: a ledger verifies under exactly one pinned key (`audit_writer::PinnedKey`), so replacing the key would leave earlier entries unverifiable. A pin set with validity ranges and a signed key-roll record are the planned mechanism (AMN-CRY-013) |
+| Data-sealing root (a state directory's `keys/*.keystore`, a mesh service's `*.audit.keystore`) | on suspicion, or per policy | `mg-admin keystore rotate-data-root`: a new current root, the old one kept as a retired root that every reader loads, so old data stays readable and new data is sealed under the new root; see "Rotating a data-sealing root". Its passphrase can be changed (`keystore rewrap`) |
+| Audit signing key | on suspicion, or per policy | `mg-admin audit roll-key` (a state directory): the old key signs a key-roll record naming the new one in each ledger, and the pin becomes a pin set; see "Rolling the audit signing key" |
 | Release signing key | annually | ceremony → append the new line to `deploy/trust/release-trust.pub` with its validity, give the old line a `not-after`, re-sign, then remove the old line |
 | Bifrost admission key | annually | ceremony → re-open the registry under the new anchor (every resident artefact is re-verified on open, so rotation re-proves the whole registry); validity and revocation as for the release key |
 | Model-signing key | annually | ceremony → re-sign each served model with `mg-model sign`, then replace the line in `model-signing.pub` (exactly one model key may be usable at a time) |
@@ -332,6 +332,74 @@ already written is locked out (AMN-CRY-035, AMN-CRY-036).
 CA rotation is downtime-free the same way workload renewal is: publish the new CA
 anchor alongside the old (verifiers trust both during overlap), re-issue workloads
 under the new CA, then drop the old anchor.
+
+### Rotating a data-sealing root (AMN-CRY-013)
+
+A state directory's `keys/idp.keystore` and `keys/audit.keystore`, and a mesh service's
+`<service>.audit.keystore`, seal data (identity directory, ledgers, object store,
+journals) under their custody root, so `keystore rotate-root`, which drops the old root,
+refuses them. `rotate-data-root` keeps it:
+
+```bash
+# the gateway (or the service) stopped
+mg-admin keystore rotate-data-root --keystore DIR/keys/audit.keystore --state-dir DIR
+mg-admin keystore rotate-data-root --keystore DIR/keys/idp.keystore --state-dir DIR
+```
+
+1. The current file is copied, owner-only, to `FILE.retired/<old root id>.keystore`.
+2. A keystore with the same signing key under a new ML-KEM-1024 root is staged, read back
+   and checked to unseal the same signing key, recorded in the audit ledger with
+   `--state-dir`, and renamed over `FILE`.
+3. From then on every reader of `FILE` (`attest::Keystore::read`) also reads
+   `FILE.retired/`, under the same passphrase, and keeps those roots as retired roots:
+   `kms::Kms` and `kms::KmsSealer` seal only to the current root, and open a record, or
+   verify a journal head or approval MAC, made under a retired one
+   (`kms::TrustRoot::retired_key_ids`). A retired copy that does not open, or holds
+   another key id, stops the reader.
+
+Keep `FILE.retired/` with the keystore everywhere it goes: backups, volumes, Secrets.
+Records already written stay sealed under the old root; there is no command yet that
+re-seals a whole enclosure under the new root, so a retired root stays needed (and stays
+as sensitive as the current one) until the enclosure is re-initialised or such a command
+exists. Removing `FILE.retired/` before then makes the old data unreadable, which the
+gateway reports as a refusal to boot. On Kubernetes
+and compose the identity volumes hold flat files: putting a mesh service's
+`.retired/` copy into its identity Secret is not yet provisioned by the chart or
+`init.sh`. Tested by `services/kms/tests/root_rotation.rs` and
+`tools/mg-admin/tests/rotation.rs`.
+
+### Rolling the audit signing key (AMN-CRY-013)
+
+A ledger used to verify under exactly one pinned key, so the audit key could never be
+replaced. Now the key is rolled inside each ledger, and the pin becomes a **pin set**:
+
+```bash
+# the gateway stopped; audit.pin is the pin the gateway runs with (--audit-pin)
+mg-admin audit roll-key --state-dir DIR --audit-pin /etc/midgard/audit.pin \
+    --new-pin-out /etc/midgard/audit.pin.new [--checkpoint-mirror MIRROR]
+mv /etc/midgard/audit.pin.new /etc/midgard/audit.pin   # then start the gateway
+```
+
+1. A keystore with a **new signing key under the same custody root** is staged as
+   `keys/audit.keystore.next`; the root does not change, so nothing sealed changes.
+2. In the governance ledger and the dual-control ledger the **old** key signs a key-roll
+   record (action `KEY ROLL audit signing key`, resource
+   `audit-key:<alg>:<SHA-256 of the new key>`), and the **new** key signs the checkpoint
+   that covers it and everything after (`audit_writer::AuditWriter::roll_key`).
+3. The new pin set goes to `--new-pin-out` and `trust/audit.pub`: the old key's line ends
+   `until-roll`, then the new key's line. The old keystore is kept as
+   `keys/audit.keystore.rolled`; destroy it once the gateway has started.
+
+A verifier (`audit_writer::verify_ledger`) checks each entry under the key in effect at
+its position: a key's validity range in a ledger runs from where it begins (or the roll
+record naming it) to the roll record naming its successor, and the pin set must list the
+keys in that order. A roll to a key the pin set does not name next is refused; so is a
+ledger that ends under a retired key, and a roll record no checkpoint under the new key
+covers, so whoever holds only a retired key cannot extend or forge a ledger. Interrupted,
+the command can be run again with the same `--audit-pin`; it finishes what is left. A
+mesh service's own ledger verifies under a pin set the same way (`open_pinned`), but no
+command rolls a mesh service's audit key yet: re-issue it with `mesh issue` as before.
+Tested by `crypto/audit-writer/tests/key_roll.rs` and `tools/mg-admin/tests/rotation.rs`.
 
 ## Release, admission and model anchors: validity and revocation
 
@@ -536,7 +604,9 @@ release, admission and model-signing keystores, a mesh service's identity keysto
 (`<service>.keystore`) and an administrator's passkey. A state directory's
 `keys/*.keystore` and a mesh service's `<service>.audit.keystore` seal the enclosure's
 data (identity directory, ledgers, object store) under their root, so `rotate-root`
-refuses them; re-initialise the enclosure instead. [VLD-ANB-MIDGARD-0007]
+refuses them; give them a new root with `mg-admin keystore rotate-data-root`, which keeps
+the old root readable ("Rotating a data-sealing root"). [VLD-ANB-MIDGARD-0007]
+(AMN-CRY-013)
 
 ## Releasing without a forge
 

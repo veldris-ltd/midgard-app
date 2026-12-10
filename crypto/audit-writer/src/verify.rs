@@ -14,6 +14,7 @@ use crate::checkpoint::LedgerCheckpoint;
 use crate::error::AuditError;
 use crate::pin::PinnedKey;
 use crate::record::{LedgerId, SealedEntry};
+use crate::roll::{is_roll, verify_pinned_chain};
 
 /// Verify an entire chain.
 ///
@@ -68,6 +69,12 @@ pub fn verify_chain(
 /// [`AuditError::CheckpointMismatch`] when the tail was rewritten, and
 /// [`AuditError::SignatureInvalid`] / [`AuditError::CheckpointInvalid`] when the
 /// ledger was signed by any key but the pinned one. [MG-SEC-05]
+///
+/// Under a pin set each entry is checked under the generation in effect at its
+/// position, which moves only at a signed key-roll record naming the next pinned
+/// key; the checkpoint under the generation in effect at its count; and the ledger
+/// must end under the current key, with any roll record vouched for by a checkpoint
+/// the new key signed ([`AuditError::KeyRoll`]). (AMN-CRY-013)
 pub fn verify_ledger(
     entries: &[SealedEntry],
     checkpoint: Option<&LedgerCheckpoint>,
@@ -76,7 +83,29 @@ pub fn verify_ledger(
     pin: &PinnedKey,
 ) -> Result<(), AuditError> {
     let checkpoint = checkpoint.ok_or(AuditError::CheckpointMissing)?;
-    verify_chain(entries, provider, ledger_id, &|alg| pin.resolve(alg))?;
-    checkpoint.verify_signature(provider, ledger_id, pin.key())?;
-    checkpoint.check_covers(entries)
+    let gens = verify_pinned_chain(entries, provider, ledger_id, pin)?;
+    let keys = pin.generations();
+    let end = gens[entries.len()];
+    let at = usize::try_from(checkpoint.count)
+        .ok()
+        .and_then(|c| gens.get(c))
+        .copied()
+        .unwrap_or(end);
+    checkpoint.verify_signature(provider, ledger_id, keys[at])?;
+    checkpoint.check_covers(entries)?;
+    if end != keys.len() - 1 {
+        return Err(AuditError::KeyRoll(
+            "the ledger ends under an audit key the pin set has retired".into(),
+        ));
+    }
+    // A roll the new key has not vouched for proves nothing: the retired key alone
+    // could have written it. Only a checkpoint under the new key covers it.
+    if (checkpoint.count as usize) < entries.len() && entries.last().is_some_and(is_roll) {
+        return Err(AuditError::KeyRoll(
+            "the ledger's last entry rolls the audit key, and no checkpoint under the new \
+             key covers it; finish the roll with `mg-admin audit roll-key`"
+                .into(),
+        ));
+    }
+    Ok(())
 }

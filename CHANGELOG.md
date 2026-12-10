@@ -13,6 +13,13 @@ Remediation of Veldris's AMUN readiness assessment VLD-ASR-AMN-MIDGARD-20261204;
 finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
 
 ### Security
+- **The audit signing key and the data-sealing roots can be replaced.** `mg-admin audit
+  roll-key` has the old audit key sign a key-roll record naming the new one in each
+  ledger, and the pin becomes a pin set (`until-roll`), so earlier entries still verify;
+  `mg-admin keystore rotate-data-root` gives a keystore whose root seals data a new root
+  and keeps the old one as a retired root every reader loads, so old data stays readable
+  and new data is sealed under the new root. `docs/ops/PKI.md` describes both
+  (AMN-CRY-013).
 - **AES-GCM IVs are generated inside the crypto module.** `pqc-agility` no longer has
   an encrypt call that takes an IV: `Aes256GcmAead::seal_random` draws a 96-bit IV and
   refuses a key's 2^32+1th seal, and `Aes256GcmCounter` owns a fixed-field-and-counter IV

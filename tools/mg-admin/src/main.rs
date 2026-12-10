@@ -58,6 +58,7 @@ mod admin;
 mod forge;
 mod http_client;
 mod mesh;
+mod rotate;
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, IsTerminal};
@@ -138,6 +139,9 @@ USAGE:
   mg-admin keystore migrate --keystore <file> [--state-dir <dir>]
   mg-admin keystore verify --keystore <file> [--state-dir <dir>]
   mg-admin keystore rotate-root --keystore <file> [--state-dir <dir>]
+  mg-admin keystore rotate-data-root --keystore <file> [--state-dir <dir>]
+  mg-admin audit roll-key --state-dir <dir> --audit-pin <file> --new-pin-out <file> \\
+                          [--checkpoint-mirror <dir>]
   mg-admin keystore rewrap --keystore <file> --new-passphrase-file <file> [--state-dir <dir>]
 
   Every command also takes --keystore-passphrase-file <file> (default: the file named
@@ -273,8 +277,24 @@ COMMANDS:
              root seals nothing but their own key (release, admission, model-signing,
              a mesh service's identity keystore, an administrator's passkey); a state
              directory's keystores and a mesh service's audit keystore are refused,
-             since their root seals the enclosure's data. With --state-dir the rotation
-             is recorded in that enclosure's audit ledger.
+             since their root seals the enclosure's data: use rotate-data-root. With
+             --state-dir the rotation is recorded in that enclosure's audit ledger.
+  keystore rotate-data-root
+             give a keystore whose root seals data (a state directory's keys/*.keystore,
+             a mesh service's <service>.audit.keystore) a new custody root, keeping the
+             old one readable: the current file is kept as <file>.retired/<root>.keystore,
+             which every reader of <file> loads, so data sealed under the old root still
+             opens and new data is sealed under the new one. Keep the .retired directory
+             with the keystore. With --state-dir the rotation is recorded in that
+             enclosure's audit ledger. Stop the gateway first. (AMN-CRY-013)
+  audit roll-key
+             replace the state directory's audit signing key: the old key signs a
+             key-roll record naming the new one in the governance and dual-control
+             ledgers, and the new key signs from there, so every earlier entry still
+             verifies. The custody root is unchanged. The new pin set (old key marked
+             until-roll, then the new key) is written to --new-pin-out and
+             trust/audit.pub; give it to the gateway's --audit-pin. Safe to run again
+             after an interruption. Stop the gateway first. (AMN-CRY-013)
   keystore rewrap
              change a keystore's passphrase (the one --keystore-passphrase-file names)
              to the one in --new-passphrase-file, which must be a strong one, re-wrapping
@@ -503,6 +523,14 @@ fn run(argv: &[String]) -> Result<String, Failure> {
         ["keystore", "rotate-root", rest @ ..] => {
             keystore_rotate_root(&options(rest, &["keystore", "state-dir"], &[])?)
         }
+        ["keystore", "rotate-data-root", rest @ ..] => {
+            rotate::keystore_rotate_data_root(&options(rest, &["keystore", "state-dir"], &[])?)
+        }
+        ["audit", "roll-key", rest @ ..] => rotate::audit_roll_key(&options(
+            rest,
+            &["state-dir", "audit-pin", "new-pin-out", "checkpoint-mirror"],
+            &[],
+        )?),
         [] => Err(Failure::Usage("no command given".into())),
         _ => Err(Failure::Usage(format!(
             "unknown command '{}'",
@@ -873,6 +901,14 @@ fn replace_keystore(
     std::fs::rename(&staged, path)
         .map_err(|e| Failure::Run(format!("cannot replace {}: {e}", path.display())))?;
     Ok(keystore)
+}
+
+/// Seconds since the Unix epoch, for timestamps the ledger records.
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// `keystore rotate-root --keystore FILE`: give a version 3 keystore a new custody

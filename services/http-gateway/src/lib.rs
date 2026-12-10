@@ -29,6 +29,7 @@ mod activation;
 pub mod admin_api;
 pub mod admin_totp;
 pub mod approval_journal;
+pub mod audit_roll;
 pub mod boot;
 pub mod cli;
 pub mod credentials;

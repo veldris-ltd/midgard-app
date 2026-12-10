@@ -56,6 +56,10 @@ pub enum AuditError {
     TornFrame { checkpoint: u64, found: u64 },
     /// The key the ledger is checked with is not the pinned audit key. [MG-SEC-05]
     KeyNotPinned,
+    /// A key-roll record is malformed, names a key the pin set does not hold next,
+    /// or is not vouched for by the new key; or the ledger ends under a key the pin
+    /// set has retired. (AMN-CRY-013)
+    KeyRoll(String),
     /// The checkpoint mirror vouches for more entries than the local checkpoint: the
     /// ledger and its checkpoint were rolled back together. [MG-SEC-05]
     RolledBack { mirrored: u64, local: u64 },
@@ -123,6 +127,7 @@ impl fmt::Display for AuditError {
                  crash"
             ),
             AuditError::KeyNotPinned => write!(f, "the audit key is not the pinned audit key"),
+            AuditError::KeyRoll(why) => write!(f, "audit key roll: {why}"),
             AuditError::RolledBack { mirrored, local } => write!(
                 f,
                 "the ledger was rolled back: its checkpoint mirror vouches for {mirrored} \

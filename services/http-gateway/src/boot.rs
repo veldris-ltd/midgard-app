@@ -757,13 +757,32 @@ pub fn approval_path(file: &Path) -> std::path::PathBuf {
     std::path::PathBuf::from(name)
 }
 
-/// The MAC of `bytes` as the file called `name`, under the audit root's origin key.
-fn state_file_tag(keystore: &Keystore, name: &str, bytes: &[u8]) -> Result<[u8; 32], String> {
+/// What a state file's MAC covers: its name, then its bytes.
+fn state_file_message(name: &str, bytes: &[u8]) -> Vec<u8> {
     let mut msg = (name.len() as u32).to_le_bytes().to_vec();
     msg.extend_from_slice(name.as_bytes());
     msg.extend_from_slice(bytes);
+    msg
+}
+
+/// The MAC of `bytes` as the file called `name`, under the audit root's origin key.
+fn state_file_tag(keystore: &Keystore, name: &str, bytes: &[u8]) -> Result<[u8; 32], String> {
     sealer(keystore)
-        .authenticate(STATE_FILE_LABEL, &msg)
+        .authenticate(STATE_FILE_LABEL, &state_file_message(name, bytes))
+        .map_err(|e| format!("cannot authenticate {name}: {e}"))
+}
+
+/// Whether `tag` is the MAC of `bytes` as the file called `name`: under the audit
+/// root's origin key, or a retired root's from before the root was rotated.
+/// (AMN-CRY-013) (AMN-CRY-021)
+fn state_file_tag_verifies(
+    keystore: &Keystore,
+    name: &str,
+    bytes: &[u8],
+    tag: &[u8; 32],
+) -> Result<bool, String> {
+    sealer(keystore)
+        .verify_authenticated(STATE_FILE_LABEL, &state_file_message(name, bytes), tag)
         .map_err(|e| format!("cannot authenticate {name}: {e}"))
 }
 
@@ -827,10 +846,14 @@ fn read_approved(file: &Path, audit_keystore: &Keystore, approve: bool) -> Resul
         )
     };
     let text = std::fs::read_to_string(&mac).map_err(|_| refused("it has no .mac"))?;
-    let want = attest::hex::hex(&state_file_tag(audit_keystore, &file_name(file), &bytes)?);
-    match text.trim().split_once(' ') {
-        Some((STATE_FILE_MAC_ALG, got))
-            if pqc_agility::ct_eq(got.trim().as_bytes(), want.as_bytes()) => {}
+    let tag: Option<[u8; 32]> = match text.trim().split_once(' ') {
+        Some((STATE_FILE_MAC_ALG, got)) => {
+            attest::hex::unhex(got.trim()).and_then(|t| <[u8; 32]>::try_from(t.as_slice()).ok())
+        }
+        _ => None,
+    };
+    match tag {
+        Some(tag) if state_file_tag_verifies(audit_keystore, &file_name(file), &bytes, &tag)? => {}
         _ => return Err(refused("its .mac does not match it")),
     }
     String::from_utf8(bytes).map_err(|_| format!("{} is not UTF-8", file.display()))
@@ -861,7 +884,7 @@ fn upgrade_hint(e: &AuditError) -> &'static str {
 
 /// The checkpoint mirror in `dir`. It must be an existing directory outside the state
 /// directory: a mirror inside it rolls back with it. [MG-SEC-05]
-fn mirror_in(state: &StateDir, dir: &Path) -> Result<Box<dyn CheckpointMirror>, String> {
+pub(crate) fn mirror_in(state: &StateDir, dir: &Path) -> Result<Box<dyn CheckpointMirror>, String> {
     Ok(Box::new(mirror_dir_in(state, dir)?))
 }
 
@@ -912,7 +935,7 @@ pub fn read_audit_pin(path: &Path) -> Result<PinnedKey, String> {
     PinnedKey::read(path).map_err(|e| e.to_string())
 }
 
-fn read_keystore(path: &Path, what: &str, wrap: &RootWrap) -> Result<Keystore, String> {
+pub(crate) fn read_keystore(path: &Path, what: &str, wrap: &RootWrap) -> Result<Keystore, String> {
     Keystore::read(path, wrap)
         .map_err(|e| format!("cannot open the {what} keystore {}: {e}", path.display()))
 }
@@ -925,7 +948,7 @@ fn sealer(keystore: &Keystore) -> Box<dyn Sealer> {
 /// A sealer under a keystore's custody root; `upgrading` also reads records an
 /// earlier build sealed without an origin tag, for the one boot that reseals them.
 /// (AMN-CRY-001)
-fn sealer_mode(keystore: &Keystore, upgrading: bool) -> Box<dyn Sealer> {
+pub(crate) fn sealer_mode(keystore: &Keystore, upgrading: bool) -> Box<dyn Sealer> {
     let kms = Kms::new(fips_provider(), keystore.trust_root());
     if upgrading {
         Box::new(KmsSealer::upgrading(kms))
@@ -937,7 +960,10 @@ fn sealer_mode(keystore: &Keystore, upgrading: bool) -> Box<dyn Sealer> {
 /// A keystore's verifying key and its unsealed signing key. The key is moved out of
 /// the custodian once, into the one component that signs with it (`kms` feature
 /// `key-export`; AMN-CRY-011). [NFR-PQ-3]
-fn unseal(keystore: &Keystore, what: &str) -> Result<(VerifyingKey, SigningKey), String> {
+pub(crate) fn unseal(
+    keystore: &Keystore,
+    what: &str,
+) -> Result<(VerifyingKey, SigningKey), String> {
     let verifying_key = keystore.verifying_key.clone();
     let root = keystore
         .signing_root()

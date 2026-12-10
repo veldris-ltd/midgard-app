@@ -160,6 +160,49 @@ impl<S: LedgerStore> AuditWriter<S> {
         self.store.record_checkpoint(checkpoint)
     }
 
+    /// Roll the audit key: the current key signs a key-roll record naming
+    /// `next_verifying_key`, then the writer signs with `next_signing_key` from here
+    /// on, starting with a checkpoint that covers the roll record. Returns the roll
+    /// record's sequence number. The pin must then become a pin set ending in the new
+    /// key ([`crate::PinnedKey::rolled_to`]). Both keys use this writer's scheme.
+    /// (AMN-CRY-013)
+    pub fn roll_key(
+        &mut self,
+        next_signing_key: SigningKey,
+        next_verifying_key: VerifyingKey,
+        ts: &str,
+    ) -> Result<u64, AuditError> {
+        if next_verifying_key == self.verifying_key {
+            return Err(AuditError::KeyRoll(
+                "the new audit key is the current one".into(),
+            ));
+        }
+        let record = crate::roll::roll_record(&self.ledger_id, &next_verifying_key, ts);
+        let (seq, prev_hash) = match self.store.last() {
+            Some(e) => (e.seq + 1, e.entry_hash),
+            None => (0, genesis_hash(&self.ledger_id)),
+        };
+        let eh = entry_hash(seq, &prev_hash, &record);
+        let sig = self
+            .scheme
+            .sign(&self.signing_key, &signing_preimage(&eh))?;
+        let entry = SealedEntry {
+            record,
+            seq,
+            prev_hash,
+            entry_hash: eh,
+            sig_alg: self.signing_key.alg(),
+            pq_signature: sig,
+        };
+        self.store.append(entry)?;
+        // From here the new key signs; its first signature is the checkpoint that
+        // vouches for the roll record.
+        self.signing_key = next_signing_key;
+        self.verifying_key = next_verifying_key;
+        self.seal_checkpoint()?;
+        Ok(seq)
+    }
+
     /// Seal and append a record, returning its sequence number, then refresh the
     /// signed checkpoint. A checkpoint that cannot be recorded fails the append: the
     /// entry is already durable (one entry ahead of the checkpoint is tolerated on

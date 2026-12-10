@@ -84,6 +84,23 @@ pub trait Sealer: Send + Sync {
         ))
     }
 
+    /// Whether `tag` is [`authenticate`](Sealer::authenticate)'s MAC of `msg` under
+    /// `label`. A sealer whose custody root was rotated also accepts a tag made under
+    /// a retired predecessor it still holds, so heads written before the rotation
+    /// verify; the default checks against the current origin key only. Wrappers must
+    /// pass it through. (AMN-CRY-013)
+    fn verify_authenticated(
+        &self,
+        label: &[u8],
+        msg: &[u8],
+        tag: &[u8; 32],
+    ) -> Result<bool, AuditError> {
+        Ok(pqc_agility::hash::ct_eq(
+            &self.authenticate(label, msg)?,
+            tag,
+        ))
+    }
+
     /// Whether [`unseal`](Sealer::unseal) also reads records written before records
     /// carried an origin tag. Only the operator's one-off upgrade uses such a sealer;
     /// a store opened through one rewrites itself with every record sealed afresh.
@@ -103,6 +120,14 @@ impl<S: Sealer + ?Sized> Sealer for Box<S> {
     fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], AuditError> {
         (**self).authenticate(label, msg)
     }
+    fn verify_authenticated(
+        &self,
+        label: &[u8],
+        msg: &[u8],
+        tag: &[u8; 32],
+    ) -> Result<bool, AuditError> {
+        (**self).verify_authenticated(label, msg, tag)
+    }
     fn accepts_legacy(&self) -> bool {
         (**self).accepts_legacy()
     }
@@ -117,6 +142,14 @@ impl<S: Sealer + ?Sized> Sealer for std::sync::Arc<S> {
     }
     fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], AuditError> {
         (**self).authenticate(label, msg)
+    }
+    fn verify_authenticated(
+        &self,
+        label: &[u8],
+        msg: &[u8],
+        tag: &[u8; 32],
+    ) -> Result<bool, AuditError> {
+        (**self).verify_authenticated(label, msg, tag)
     }
     fn accepts_legacy(&self) -> bool {
         (**self).accepts_legacy()
