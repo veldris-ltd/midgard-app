@@ -37,10 +37,37 @@
 //! Throttled attempts are coalesced on the ledger rather than written one per probe: a
 //! locked name's first throttled attempt is recorded and later ones are counted onto
 //! its next recorded event, and a throttled source is recorded at most once per
-//! [`SOURCE_RECORD_INTERVAL`] with the count suppressed since. State is in memory: a
-//! restart clears it, as it clears every issued token. [VLD-ANB-MIDGARD-0005]
+//! [`SOURCE_RECORD_INTERVAL`] with the count suppressed since. [VLD-ANB-MIDGARD-0005]
+//!
+//! An IPv6 client is charged by its /64, the prefix one subscriber is routed, so
+//! rotating addresses within it gains no fresh allowance ([`source_bucket`]). A name's
+//! lock, and the failure count behind it, are written to a sealed journal where the
+//! gateway keeps one ([`LoginThrottle::open_persisted`]), so a restart does not clear
+//! an active lock; the per-source buckets are still in memory. (AMN-CRY-024)
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
+use std::path::Path;
+
+use audit_writer::{SealedJournal, Sealer};
+
+/// The domain lock records are sealed under. (AMN-CRY-024)
+const LOCK_DOMAIN: &[u8] = b"midgard-login-locks-v1";
+
+/// The key a client address's source allowance is kept under: an IPv4 address as it
+/// is, an IPv6 address by its /64 (`2001:db8:1:2::/64`), since one subscriber is
+/// routed a whole /64 and could otherwise rotate through it for fresh allowances. An
+/// IPv4-mapped IPv6 address counts as the IPv4 address. (AMN-CRY-024) [NFR-SEC-1]
+pub fn source_bucket(ip: IpAddr) -> String {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            let prefix = std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0);
+            format!("{prefix}/64")
+        }
+    }
+}
 
 /// Failures a name may have before it is locked.
 pub const FREE_FAILURES: u32 = 5;
@@ -123,18 +150,121 @@ struct SourceRecord {
 
 /// Per-username failure counts and lockouts, and when each throttled source was last
 /// recorded.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct LoginThrottle {
     names: BTreeMap<String, Failures>,
     sources: BTreeMap<String, SourceRecord>,
     /// Locked entries evicted because every entry was locked.
     evicted_locked: u64,
+    /// Where locks are kept across a restart, if anywhere. (AMN-CRY-024)
+    journal: Option<SealedJournal>,
+    /// Lock records the journal could not take. (AMN-CRY-024)
+    unpersisted: u64,
+}
+
+impl std::fmt::Debug for LoginThrottle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginThrottle")
+            .field("tracked", &self.names.len())
+            .field("persisted", &self.journal.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// One lock record: the name, its failure count, its last failure and its lock's end.
+fn encode_lock(name: &str, f: &Failures) -> Vec<u8> {
+    let mut o = Vec::with_capacity(name.len() + 24);
+    o.extend_from_slice(&(name.len() as u32).to_le_bytes());
+    o.extend_from_slice(name.as_bytes());
+    o.extend_from_slice(&f.count.to_le_bytes());
+    o.extend_from_slice(&f.last.to_le_bytes());
+    o.extend_from_slice(&f.locked_until.to_le_bytes());
+    o
+}
+
+fn decode_lock(b: &[u8]) -> Option<(String, u32, u64, u64)> {
+    let n = u32::from_le_bytes(b.get(..4)?.try_into().ok()?) as usize;
+    let name = std::str::from_utf8(b.get(4..4 + n)?).ok()?.to_string();
+    let rest = b.get(4 + n..)?;
+    if rest.len() != 20 {
+        return None;
+    }
+    let count = u32::from_le_bytes(rest[..4].try_into().ok()?);
+    let last = u64::from_le_bytes(rest[4..12].try_into().ok()?);
+    let until = u64::from_le_bytes(rest[12..20].try_into().ok()?);
+    Some((name, count, last, until))
 }
 
 impl LoginThrottle {
     /// An empty throttle.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A throttle that keeps each lock, and the failure count behind it, in the sealed
+    /// journal at `path`, restoring those still live at `now` as it opens: a restart
+    /// does not clear an active lock. A journal over [`MAX_TRACKED`] records is
+    /// rewritten with the live ones alone. (AMN-CRY-024) [NFR-SEC-1]
+    pub fn open_persisted(path: &Path, sealer: Box<dyn Sealer>, now: u64) -> Result<Self, String> {
+        let shared: std::sync::Arc<dyn Sealer> = std::sync::Arc::from(sealer);
+        let open = |p: &Path| {
+            SealedJournal::open(p, Box::new(Shared(shared.clone())), LOCK_DOMAIN)
+                .map_err(|e| format!("the login lock journal does not open: {e}"))
+        };
+        let (journal, records) = open(path)?;
+        let mut throttle = Self::new();
+        for record in &records {
+            let (name, count, last, until) =
+                decode_lock(record).ok_or("the login lock journal holds a malformed record")?;
+            let live = now < until || now.saturating_sub(last) < FAILURE_WINDOW;
+            if !live || count == 0 {
+                throttle.names.remove(&name);
+                continue;
+            }
+            if throttle.names.len() >= MAX_TRACKED && !throttle.names.contains_key(&name) {
+                continue;
+            }
+            let f = throttle.entry(&name, last);
+            f.count = count;
+            f.last = last;
+            f.locked_until = until;
+        }
+        let journal = if records.len() > MAX_TRACKED {
+            drop(journal);
+            let staging = path.with_extension("compacting");
+            let _ = std::fs::remove_file(&staging);
+            {
+                let (mut fresh, _) = open(&staging)?;
+                for (name, f) in &throttle.names {
+                    fresh
+                        .append(&encode_lock(name, f))
+                        .map_err(|e| format!("cannot compact the login lock journal: {e}"))?;
+                }
+            }
+            std::fs::rename(&staging, path)
+                .map_err(|e| format!("cannot replace {}: {e}", path.display()))?;
+            open(path)?.0
+        } else {
+            journal
+        };
+        throttle.journal = Some(journal);
+        Ok(throttle)
+    }
+
+    /// Lock records the journal could not take since this throttle opened; each such
+    /// lock still holds until a restart. (AMN-CRY-024)
+    pub fn unpersisted(&self) -> u64 {
+        self.unpersisted
+    }
+
+    /// Write `username`'s state to the journal, if there is one.
+    fn persist(&mut self, username: &str) {
+        let (Some(journal), Some(f)) = (self.journal.as_mut(), self.names.get(username)) else {
+            return;
+        };
+        if journal.append(&encode_lock(username, f)).is_err() {
+            self.unpersisted += 1;
+        }
     }
 
     /// Reserve an attempt on `username` before its password is checked, under the
@@ -209,12 +339,34 @@ impl LoginThrottle {
             .unwrap_or(MAX_LOCKOUT)
             .min(MAX_LOCKOUT);
         f.locked_until = now.saturating_add(lockout);
+        self.persist(username);
         Some(lockout)
     }
 
     /// Record a successful login: `username` starts again from no failures. Attempts
     /// on it still in flight keep their reservations.
     pub fn record_success(&mut self, username: &str) {
+        // A name that had been locked starts again from no failures after a restart
+        // too. (AMN-CRY-024)
+        let was_locked = self
+            .names
+            .get(username)
+            .is_some_and(|f| f.count > FREE_FAILURES);
+        if was_locked && self.journal.is_some() {
+            if let Some(journal) = self.journal.as_mut() {
+                let cleared = Failures {
+                    count: 0,
+                    last: 0,
+                    locked_until: 0,
+                    in_flight: 0,
+                    recorded_lock: 0,
+                    suppressed: 0,
+                };
+                if journal.append(&encode_lock(username, &cleared)).is_err() {
+                    self.unpersisted += 1;
+                }
+            }
+        }
         match self.names.get_mut(username) {
             Some(f) if f.in_flight > 0 => {
                 f.count = 0;
@@ -360,11 +512,95 @@ impl LoginThrottle {
     }
 }
 
+/// One sealer behind the journal and its compaction.
+struct Shared(std::sync::Arc<dyn Sealer>);
+
+impl Sealer for Shared {
+    fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, audit_writer::AuditError> {
+        self.0.seal(aad, plaintext)
+    }
+
+    fn unseal(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, audit_writer::AuditError> {
+        self.0.unseal(aad, sealed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const T: u64 = 1_800_000_000;
+
+    /// Seals nothing: enough to show what the journal keeps.
+    struct Clear;
+    impl Sealer for Clear {
+        fn seal(&self, _: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, audit_writer::AuditError> {
+            Ok(plaintext.to_vec())
+        }
+        fn unseal(&self, _: &[u8], sealed: &[u8]) -> Result<Vec<u8>, audit_writer::AuditError> {
+            Ok(sealed.to_vec())
+        }
+    }
+
+    /// (AMN-CRY-024) [NFR-SEC-1] Two addresses in one IPv6 /64 share a source bucket;
+    /// another /64, and IPv4 addresses, do not; a mapped IPv4 address is the IPv4 one.
+    #[test]
+    fn an_ipv6_64_is_one_source() {
+        let a: IpAddr = "2001:db8:1:2::1".parse().unwrap();
+        let b: IpAddr = "2001:db8:1:2:ffff:ffff:ffff:fffe".parse().unwrap();
+        let c: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        assert_eq!(source_bucket(a), source_bucket(b));
+        assert_eq!(source_bucket(a), "2001:db8:1:2::/64");
+        assert_ne!(source_bucket(a), source_bucket(c));
+        let v4: IpAddr = "192.0.2.7".parse().unwrap();
+        let mapped: IpAddr = "::ffff:192.0.2.7".parse().unwrap();
+        assert_eq!(source_bucket(v4), "192.0.2.7");
+        assert_eq!(source_bucket(mapped), source_bucket(v4));
+        assert_ne!(
+            source_bucket("192.0.2.8".parse().unwrap()),
+            source_bucket(v4)
+        );
+    }
+
+    /// (AMN-CRY-024) [NFR-SEC-1] A restart does not clear an active lock: the lock and
+    /// its count come back from the journal, and a success clears them for good.
+    #[test]
+    fn a_restart_does_not_clear_an_active_lock() {
+        let path = std::env::temp_dir().join(format!("login-locks-{}.journal", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut t = LoginThrottle::open_persisted(&path, Box::new(Clear), T).unwrap();
+            for _ in 0..=FREE_FAILURES {
+                t.begin_attempt("op", T).unwrap();
+                t.finish_attempt("op", Outcome::Failure, T);
+            }
+            assert_eq!(t.retry_after("op", T), Some(FIRST_LOCKOUT));
+            t.record_failure("other", T);
+        }
+        let mut t = LoginThrottle::open_persisted(&path, Box::new(Clear), T + 5).unwrap();
+        assert_eq!(t.retry_after("op", T + 5), Some(FIRST_LOCKOUT - 5));
+        assert_eq!(
+            t.begin_attempt("op", T + 5),
+            Err(Refusal::Locked {
+                retry_after: FIRST_LOCKOUT - 5
+            })
+        );
+        // Once the lock lapses one more failure locks it again, for longer.
+        let later = T + FIRST_LOCKOUT;
+        t.begin_attempt("op", later).unwrap();
+        assert_eq!(
+            t.finish_attempt("op", Outcome::Failure, later),
+            Some(FIRST_LOCKOUT * 2)
+        );
+        let lapsed = later + FIRST_LOCKOUT * 2;
+        t.begin_attempt("op", lapsed).unwrap();
+        t.finish_attempt("op", Outcome::Success, lapsed);
+        drop(t);
+        let t = LoginThrottle::open_persisted(&path, Box::new(Clear), lapsed).unwrap();
+        assert_eq!(t.retry_after("op", lapsed), None);
+        assert_eq!(t.unpersisted(), 0);
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn a_name_is_locked_after_its_free_failures_and_the_wait_doubles() {
