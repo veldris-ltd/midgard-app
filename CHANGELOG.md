@@ -9,6 +9,15 @@ CONTRIBUTING.md for the version policy.
 
 ## [Unreleased]
 
+### Security
+- Verify-before-run binds identity and version: the signed attestation records the
+  release version and role (`mg-sign --version/--role`), and `mg-verify` refuses a validly
+  signed binary whose signed name is not the service it starts, or older than
+  `--min-version` / `--min-version-file` (AMN-CRY-014).
+- Release, admission and model trust anchors take `not-before=` / `not-after=` and
+  `revoked <key-id>` lines; every verifier refuses a revoked or out-of-validity key, and
+  `docs/ops/PKI.md` holds the emergency revocation procedure (AMN-CRY-015).
+
 ## [0.1.0-rc.4] — release candidate
 
 The fourth release candidate. `v0.1.0-rc.3` was published as a pre-release on

@@ -454,7 +454,11 @@ sign path:
     [ -n "${MIDGARD_REPRO_REPORT:-}" ] && [ -f "${MIDGARD_REPRO_REPORT}" ] && repro=(--repro "${MIDGARD_REPRO_REPORT}")
     pass=()
     [ -n "${MIDGARD_SIGNING_KEYSTORE_PASSPHRASE_FILE:-}" ] && pass=(--keystore-passphrase-file "${MIDGARD_SIGNING_KEYSTORE_PASSPHRASE_FILE}")
-    cargo run -q --release -p mg-sign -- sign --keystore "$MIDGARD_SIGNING_KEYSTORE" "${pass[@]}" "${repro[@]}" "{{path}}"
+    # The release identity the attestation records, so verify-before-run can refuse a
+    # binary of another name or one older than the image's minimum. (AMN-CRY-014)
+    release=(--version "${MIDGARD_RELEASE_VERSION:-$(bash tools/ci/release-artefacts.sh --version)}")
+    [ -n "${MIDGARD_RELEASE_ROLE:-}" ] && release+=(--role "${MIDGARD_RELEASE_ROLE}")
+    cargo run -q --release -p mg-sign -- sign --keystore "$MIDGARD_SIGNING_KEYSTORE" "${pass[@]}" "${repro[@]}" "${release[@]}" "{{path}}"
 
 # Generate a signing keystore and export its trust anchor. Local/dev use; real
 # key ceremonies, rotation and distribution are RF-SC-8. The keystore's root is wrapped

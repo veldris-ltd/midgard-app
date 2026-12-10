@@ -1268,30 +1268,39 @@ pub fn parse_revocation_list(text: &str) -> Result<BTreeSet<String>, String> {
 }
 
 /// Parse the model-signing trust key: the `<alg> <key-id> <hex>` line `mg-model keygen`
-/// exports. Blank lines and `#` comments are ignored; exactly one ML-DSA-65 key is
-/// accepted.
+/// exports, optionally with `not-before=` / `not-after=` and `revoked <key-id>` lines
+/// (`attest::anchors`). Blank lines and `#` comments are ignored; exactly one ML-DSA-65
+/// key must be usable now — not revoked and inside its validity — so a revoked or
+/// expired model key stops vouching for models. [AC-MS-2] (AMN-CRY-015)
 pub fn parse_trust_key(text: &str) -> Result<pqc_agility::VerifyingKey, String> {
-    let mut keys = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'));
-    let line = keys.next().ok_or("the trust file holds no key")?;
-    if keys.next().is_some() {
-        return Err("the trust file must hold exactly one key".into());
+    parse_trust_key_at(text, attest::anchors::now())
+}
+
+/// [`parse_trust_key`] judged at `now` (seconds since the epoch). [AC-MS-2]
+/// (AMN-CRY-015)
+pub fn parse_trust_key_at(text: &str, now: u64) -> Result<pqc_agility::VerifyingKey, String> {
+    let anchors = attest::TrustAnchors::parse(text)?;
+    if anchors.is_empty() {
+        return Err("the trust file holds no key".into());
     }
-    let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() != 3 {
-        return Err("expected `<alg> <key-id> <hex>`".into());
-    }
-    if parts[0] != VELDRIS_MODEL_SIG_ALG.as_str() {
+    if let Some((_, other)) = anchors
+        .iter()
+        .find(|(_, k)| k.alg() != VELDRIS_MODEL_SIG_ALG)
+    {
         return Err(format!(
             "the model-signing key must be {}, not {}",
             VELDRIS_MODEL_SIG_ALG.as_str(),
-            parts[0]
+            other.alg().as_str()
         ));
     }
-    let bytes = unhex(parts[2])
-        .filter(|b| !b.is_empty())
-        .ok_or("the key is not hex")?;
-    Ok(pqc_agility::VerifyingKey::new(VELDRIS_MODEL_SIG_ALG, bytes))
+    let mut usable = anchors.usable(VELDRIS_MODEL_SIG_ALG, now).into_iter();
+    match (usable.next(), usable.next()) {
+        (Some((_, key)), None) => Ok(key.clone()),
+        (None, _) => Err(
+            "the trust file holds no model-signing key usable now (revoked or outside its \
+             validity)"
+                .into(),
+        ),
+        (Some(_), Some(_)) => Err("the trust file must hold exactly one usable key".into()),
+    }
 }

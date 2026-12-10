@@ -317,30 +317,24 @@ fn signing_key(
     Ok(key)
 }
 
-/// The keys a bundle may verify under: every ML-DSA-65 anchor in a trust-anchor file,
-/// or the one key in a plaintext trust file.
+/// The keys a bundle may verify under: every ML-DSA-65 anchor in a trust-anchor file
+/// that is usable now (not revoked in the file, inside its validity), or the one key in
+/// a plaintext trust file. [AC-B-3] (AMN-CRY-015)
 fn trust_keys(anchors: Option<&str>, trustfile: Option<&str>) -> Result<Vec<VerifyingKey>, String> {
     match (anchors, trustfile) {
         (Some(path), None) => {
             let text =
                 std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-            let mut keys = Vec::new();
-            for (n, line) in text.lines().enumerate() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') {
-                    continue;
-                }
-                let parts: Vec<&str> = line.split_whitespace().collect();
-                if parts.len() != 3 {
-                    return Err(format!("{path}:{}: expected `<alg> <key-id> <hex>`", n + 1));
-                }
-                if parts[0] == BIFROST_SIG_ALG.as_str() {
-                    keys.push(VerifyingKey::new(BIFROST_SIG_ALG, hex_decode(parts[2])?));
-                }
-            }
+            let anchors = attest::TrustAnchors::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+            let keys: Vec<VerifyingKey> = anchors
+                .usable(BIFROST_SIG_ALG, attest::anchors::now())
+                .into_iter()
+                .map(|(_, key)| key.clone())
+                .collect();
             if keys.is_empty() {
                 return Err(format!(
-                    "{path} holds no {} anchor to verify a bundle with",
+                    "{path} holds no {} anchor usable now (none, or every one revoked or \
+                     outside its validity) to verify a bundle with",
                     BIFROST_SIG_ALG.as_str()
                 ));
             }

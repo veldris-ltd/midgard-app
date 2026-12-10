@@ -17,8 +17,12 @@
 //! mg-sign sign   --keystore <path> | --key-file <path>
 //!                [--sbom <path>] [--source-revision <rev>]
 //!                [--rustc-version <v>] [--toolchain-sha256 <hex>]
-//!                [--repro <path>] <artefact>
+//!                [--repro <path>] [--version <v>] [--role <role>] <artefact>
 //! ```
+//!
+//! `--version` and `--role` record the release identity in the signed attestation, so
+//! a verifier can refuse a binary of another name or role, or older than a minimum
+//! (AMN-CRY-014). `--version` defaults to `MIDGARD_RELEASE_VERSION`.
 //!
 //! Exit codes: `0` signed, `2` usage error, `1` everything else. There is no
 //! success path that did not produce a valid signature.
@@ -39,7 +43,8 @@ usage:
   mg-sign sign   (--keystore <path> | --key-file <path>) [--sbom <path>]
                  [--keystore-passphrase-file <path>]
                  [--source-revision <rev>] [--rustc-version <v>]
-                 [--toolchain-sha256 <hex>] [--repro <path>] <artefact>
+                 [--toolchain-sha256 <hex>] [--repro <path>]
+                 [--version <v>] [--role <role>] <artefact>
 
 Key sources are explicit and mandatory. mg-sign never searches for a key.
   --keystore   a sealed keystore (mg-sign keygen). The signing key is unsealed
@@ -49,6 +54,10 @@ Key sources are explicit and mandatory. mg-sign never searches for a key.
                overwrites an existing keystore.
   --key-file   a plaintext development key. REFUSED unless
                MIDGARD_ALLOW_FILE_SIGNING_KEY=1.
+
+  --version    the release version recorded in the signed attestation (default:
+               MIDGARD_RELEASE_VERSION); verifiers can require a minimum.
+  --role       what the artefact is for (e.g. service), recorded likewise.
 ";
 
 /// ML-KEM-1024 and ML-DSA-87 keygen hold large fixed-size arrays by value. An
@@ -249,6 +258,8 @@ fn sign(argv: &[String]) -> Result<(), Failure> {
             "toolchain-sha256",
             "repro",
             "keystore-passphrase-file",
+            "version",
+            "role",
         ],
     )?;
 
@@ -384,11 +395,27 @@ fn gather_provenance(args: &Args, repro: Vec<ReproEntry>) -> Result<Provenance, 
         }
     };
 
+    // The release identity (AMN-CRY-014). A version must be one a verifier can order,
+    // or it could never meet a minimum: refuse it here rather than sign it.
+    let version = args
+        .get("version")
+        .map(str::to_string)
+        .or_else(|| std::env::var("MIDGARD_RELEASE_VERSION").ok())
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default();
+    if !version.is_empty() {
+        attest::ReleaseVersion::parse(&version)
+            .map_err(|e| Failure::Usage(format!("--version: {e}")))?;
+    }
+    let role = args.get("role").unwrap_or_default().trim().to_string();
+
     Ok(Provenance {
         source_revision,
         toolchain_sha256,
         rustc_version,
         repro,
+        version,
+        role,
     })
 }
 

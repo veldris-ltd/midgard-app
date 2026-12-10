@@ -235,12 +235,79 @@ put it on the runners too.
 | Workload certs | 30 days by default (`--days`), renew at ~⅔ | `mg-admin mesh renew --within` on a timer (rekey) |
 | Mesh CA key | annually, or on suspicion | new ceremony → dual trust-anchor overlap → re-issue workloads → retire old CA |
 | KMS trust root | per RT-28 policy | `RotatingKms::rotate_to` (old blobs unchanged) |
-| Release signing key | annually | ceremony → update `deploy/trust/release-trust.pub` |
-| Bifrost admission key | annually | ceremony → re-open the registry under the new anchor (every resident artefact is re-verified on open, so rotation re-proves the whole registry) |
+| Release signing key | annually | ceremony → append the new line to `deploy/trust/release-trust.pub` with its validity, give the old line a `not-after`, re-sign, then remove the old line |
+| Bifrost admission key | annually | ceremony → re-open the registry under the new anchor (every resident artefact is re-verified on open, so rotation re-proves the whole registry); validity and revocation as for the release key |
+| Model-signing key | annually | ceremony → re-sign each served model with `mg-model sign`, then replace the line in `model-signing.pub` (exactly one model key may be usable at a time) |
 
 CA rotation is downtime-free the same way workload renewal is: publish the new CA
 anchor alongside the old (verifiers trust both during overlap), re-issue workloads
 under the new CA, then drop the old anchor.
+
+## Release, admission and model anchors: validity and revocation
+
+The three anchor files in `deploy/trust/` (`release-trust.pub`, `bifrost-trust.pub`,
+`model-signing.pub`) take a validity period on each key line and revocation lines
+(AMN-CRY-015; the format is `crypto/attest/src/anchors.rs`):
+
+```text
+ML-DSA-87 midgard-release-2027 <hex> not-before=2027-01-01 not-after=2028-12-31
+revoked midgard-release-2026 compromised 2026-12-01, MG-1234
+```
+
+- **Validity.** `not-before=` and `not-after=` take a UTC date (a date-only `not-after`
+  runs to the end of that day) or `YYYY-MM-DDTHH:MM:SSZ`. A signature carries no trusted
+  time, so validity is judged when verifying: after `not-after` nothing signed under the
+  key is accepted, however old, so re-sign what must outlive its key before it expires.
+  A line with no bound is open-ended; the anchors committed by the 2026-11-06 ceremony
+  have none and keep working unchanged. Give the next ceremony's keys an explicit period
+  (the rotation cadence below is annual) and keep the old line, with its `not-after`,
+  until everything it signed is re-signed.
+- **Revocation.** `revoked <key-id> [reason]` withdraws a key id. A revocation in any
+  anchor file a verifier is given wins over the key's line in any other, so a
+  revocation can be shipped as a file of its own. It needs no signature: a revocation can
+  only take trust away, and the worst a forged one does is refuse a release, which fails
+  closed.
+- **Who checks.** `mg-verify` (the release gate and every image's verify-before-run
+  entrypoint), `mg-bundle import` (admission anchors) and `mimir-server` / `mg-model
+  verify` (the model key: exactly one model key must be usable now). A key outside its
+  validity or revoked is refused like an unknown one.
+
+### Emergency revocation of a release, admission or model key
+
+When a signing key is lost or suspected compromised:
+
+1. **Revoke at once, everywhere it is trusted.** Add `revoked <key-id> <reason>` to the
+   anchor file in `deploy/trust/` in a signed commit reviewed by the other maintainer,
+   and record it in `CHANGELOG.md`. For enclosures already deployed, put the same line
+   into the anchor each verifier reads: the `mimir-model-trust` ConfigMap for the model
+   key, the anchor file `mg-bundle import --trust-anchor` is given at an air-gapped site
+   for the admission key; a release image carries its anchor inside it, so for the
+   release key the images are rebuilt (step 3) and redeployed.
+2. **Hold a ceremony for the replacement** ([KEY_CEREMONY.md](KEY_CEREMONY.md)), append
+   its anchor line with a `not-before` of today, and put the new public half on the
+   signing runners as well (the copies their `MIDGARD_TRUST_ANCHORS` names).
+3. **Re-sign and re-release.** Every artefact signed under the revoked key is refused
+   from the moment its revocation is in a verifier's anchors; re-run the release under the
+   new key and redeploy. A model signed under a revoked model key must be re-signed with
+   `mg-model sign` before `mimir-server` loads it again.
+4. **Record** the revocation, its reason and what was re-signed in the ceremony record
+   under `docs/ops/ceremonies/`.
+
+The procedure is exercised by `crypto/attest/tests/release_identity.rs`
+(`a_revoked_or_out_of_validity_key_is_refused`), `mimir/model-server/tests/model_dir.rs`
+and the anchor tests in `crypto/attest/src/anchors.rs`; a rehearsal on a real enclosure
+is the release manager's to record.
+
+### What a release signature now binds (AMN-CRY-014)
+
+The signed attestation (`<artefact>.att`) records the artefact's name and, since
+AMN-CRY-014, its release version and role (`mg-sign sign --version V --role R`; `just
+sign` passes the workspace version). After the signature holds, `mg-verify` reads it
+back and refuses a validly signed artefact whose signed name is not `--expect-name`
+(always `$MIDGARD_SERVICE` under `--run-service`), whose role is not `--expect-role`, or
+whose version is older than `--min-version` / `--min-version-file`. Artefacts signed
+before this record no version: they still verify where no minimum is set, and are
+refused wherever one is.
 
 ## Optional: threshold / quorum signing
 

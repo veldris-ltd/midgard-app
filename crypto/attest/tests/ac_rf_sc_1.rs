@@ -92,6 +92,7 @@ fn provenance() -> Provenance {
             package: "mg-sbom".into(),
             sha256: "cd".repeat(32),
         }],
+        ..Default::default()
     }
 }
 
@@ -630,6 +631,9 @@ fn the_verdict_line_holds_each_field_exactly_once() {
         key_id: "release key".into(),
         alg: SigId::MlDsa87,
         components: 3,
+        signed_name: "app".into(),
+        version: None,
+        role: None,
     };
     let line = verdict.line();
     assert_eq!(

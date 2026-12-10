@@ -42,6 +42,12 @@ pub struct Provenance {
     pub rustc_version: String,
     /// Per-package reproducibility digests from `mg-repro`, if available.
     pub repro: Vec<ReproEntry>,
+    /// The release version this artefact is, e.g. `0.1.0-rc.4`. Empty: not recorded
+    /// (how every attestation before AMN-CRY-014 reads). Bound by the signature like the
+    /// rest of the file, so a verifier can refuse a release older than a minimum.
+    pub version: String,
+    /// What the artefact is for, e.g. `service`. Empty: not recorded.
+    pub role: String,
 }
 
 /// What the signer is attesting to.
@@ -103,6 +109,15 @@ pub fn render(subject: &Subject<'_>, prov: &Provenance) -> String {
     s.push_str("  \"predicate\": {\n");
     s.push_str(&format!("    \"buildType\": \"{}\",\n", esc(BUILD_TYPE)));
     s.push_str("    \"hermetic\": true,\n");
+    // The release identity, only when the signer recorded one: an attestation without
+    // it renders byte-for-byte as before. (AMN-CRY-014)
+    if !prov.role.is_empty() || !prov.version.is_empty() {
+        s.push_str(&format!(
+            "    \"release\": {{ \"role\": \"{}\", \"version\": \"{}\" }},\n",
+            esc(&prov.role),
+            esc(&prov.version)
+        ));
+    }
     s.push_str("    \"reproducible\": [");
     if repro.is_empty() {
         s.push(']');
@@ -150,6 +165,81 @@ pub fn render(subject: &Subject<'_>, prov: &Provenance) -> String {
     s
 }
 
+/// What a signed attestation says about its artefact: read back only after the
+/// signature over the attestation's digest has verified, so these are the signer's
+/// claims, not an attacker's. (AMN-CRY-014) [AC-B-1]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Claims {
+    /// The artefact name the signer recorded (its file name at signing).
+    pub name: String,
+    /// The artefact digest the attestation names.
+    pub artefact_sha256: [u8; 32],
+    /// The SBOM digest the attestation names.
+    pub sbom_sha256: [u8; 32],
+    /// The signing key id the attestation names.
+    pub key_id: String,
+    /// The release version, if the signer recorded one.
+    pub version: Option<String>,
+    /// The artefact's role, if the signer recorded one.
+    pub role: Option<String>,
+}
+
+/// Read the claims out of an attestation [`render`] wrote. Strict: the statement and
+/// predicate types must be this format's, there must be exactly one subject, and every
+/// field read must be present with the right type. (AMN-CRY-014)
+pub fn claims(bytes: &[u8]) -> Result<Claims, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "the attestation is not UTF-8")?;
+    let doc = crate::json::parse(text)?;
+    let s = |v: Option<&crate::json::Json>, what: &str| -> Result<String, String> {
+        v.and_then(crate::json::Json::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| format!("the attestation has no {what}"))
+    };
+    let digest = |v: Option<&crate::json::Json>, what: &str| -> Result<[u8; 32], String> {
+        crate::hex::unhex(&s(v, what)?)
+            .and_then(|b| <[u8; 32]>::try_from(b).ok())
+            .ok_or_else(|| format!("the attestation's {what} is not a SHA-256 digest"))
+    };
+    if s(doc.get("_type"), "_type")? != STATEMENT_TYPE {
+        return Err("not an in-toto Statement v1".into());
+    }
+    if s(doc.get("predicateType"), "predicateType")? != PREDICATE_TYPE {
+        return Err("not a Midgard provenance predicate".into());
+    }
+    let subject = match doc.get("subject").and_then(crate::json::Json::as_array) {
+        Some([one]) => one,
+        _ => return Err("the attestation must name exactly one subject".into()),
+    };
+    let predicate = doc
+        .get("predicate")
+        .ok_or("the attestation has no predicate")?;
+    let (version, role) = match predicate.get("release") {
+        None => (None, None),
+        Some(r) => {
+            let version = s(r.get("version"), "release version")?;
+            let role = s(r.get("role"), "release role")?;
+            (
+                Some(version).filter(|v| !v.is_empty()),
+                Some(role).filter(|r| !r.is_empty()),
+            )
+        }
+    };
+    Ok(Claims {
+        name: s(subject.get("name"), "subject name")?,
+        artefact_sha256: digest(
+            subject.get("digest").and_then(|d| d.get("sha256")),
+            "subject digest",
+        )?,
+        sbom_sha256: digest(predicate.get("sbomSha256"), "SBOM digest")?,
+        key_id: s(
+            predicate.get("signature").and_then(|g| g.get("keyId")),
+            "signing key id",
+        )?,
+        version,
+        role,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +269,8 @@ mod tests {
                     sha256: "cc".repeat(32),
                 },
             ],
+            version: String::new(),
+            role: String::new(),
         }
     }
 
@@ -254,5 +346,38 @@ mod tests {
         p.repro.clear();
         let out = render(&subject(&a, &b), &p);
         assert!(out.contains("\"reproducible\": [],"));
+    }
+
+    // (AMN-CRY-014) [AC-B-1]: an attestation without a release identity renders as it
+    // always did, and one with it carries the version and role a verifier reads back.
+    #[test]
+    fn the_release_identity_is_recorded_only_when_given_and_reads_back() {
+        let (a, b) = ([1u8; 32], [2u8; 32]);
+        let plain = render(&subject(&a, &b), &prov());
+        assert!(!plain.contains("\"release\""));
+        let c = claims(plain.as_bytes()).expect("reads back");
+        assert_eq!(c.name, "mg-sbom");
+        assert_eq!(c.artefact_sha256, a);
+        assert_eq!(c.sbom_sha256, b);
+        assert_eq!(c.key_id, "release-key-1");
+        assert_eq!((c.version, c.role), (None, None));
+
+        let mut p = prov();
+        p.version = "0.1.0-rc.4".into();
+        p.role = "service".into();
+        let c = claims(render(&subject(&a, &b), &p).as_bytes()).expect("reads back");
+        assert_eq!(c.version.as_deref(), Some("0.1.0-rc.4"));
+        assert_eq!(c.role.as_deref(), Some("service"));
+    }
+
+    #[test]
+    fn claims_refuse_what_is_not_this_format() {
+        for bad in [
+            "{}",
+            "not json",
+            r#"{"_type": "https://in-toto.io/Statement/v1", "predicateType": "x"}"#,
+        ] {
+            assert!(claims(bad.as_bytes()).is_err(), "{bad}");
+        }
     }
 }

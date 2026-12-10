@@ -125,6 +125,7 @@ impl Bundle {
                 toolchain_sha256: "ab".repeat(32),
                 rustc_version: "rustc 1.82.0".into(),
                 repro: Vec::new(),
+                ..Default::default()
             },
         )
         .expect("sign");
@@ -157,7 +158,19 @@ impl Bundle {
     fn signed_over_sbom(tag: &str, sbom: &str) -> Self {
         let b = Self::scratch(tag, "mg-sbom");
         std::fs::write(b.sbom(), sbom).expect("write sbom");
-        let att = b"{}\n";
+        // A genuine attestation for these bytes: since AMN-CRY-014 the verifier reads
+        // the signed attestation back, so a placeholder would be refused on its own.
+        let att = attest::attestation::render(
+            &attest::attestation::Subject {
+                name: "mg-sbom",
+                artefact_sha256: &attest::preimage::digest(b"deployable bytes"),
+                sbom_sha256: &attest::preimage::digest(sbom.as_bytes()),
+                algorithm: "ML-DSA-87",
+                key_id: "release-key-1",
+            },
+            &Provenance::default(),
+        );
+        let att = att.as_bytes();
         std::fs::write(att_path(&b.artefact), att).expect("write att");
 
         let mut rng = pqc_agility::OsRng;
@@ -880,4 +893,69 @@ fn run_service_trust_anchor_comes_only_from_its_own_command_line() {
         !stdout(&out).contains("genuine.pub") && !stderr(&out).contains("genuine.pub"),
         "the other anchor path is never used"
     );
+}
+
+/// `svc` and its sidecars copied in under another service's name.
+fn renamed(b: &Bundle, name: &str) -> PathBuf {
+    let to = b.dir.join(name);
+    for ext in ["", ".sig", ".att", ".sbom.cdx.json"] {
+        std::fs::copy(
+            format!("{}{ext}", b.artefact.display()),
+            format!("{}{ext}", to.display()),
+        )
+        .expect("copy under another name");
+    }
+    to
+}
+
+// AC (AMN-CRY-014): verify-before-run refuses a validly signed binary whose signed name
+// is not the service it was asked to start, and never starts it. [AC-B-1]
+#[test]
+fn run_service_refuses_a_validly_signed_binary_of_another_name() {
+    let b = Bundle::service("run-renamed", true);
+    renamed(&b, "http-gateway");
+    let out = b.run_service(&[("MIDGARD_SERVICE", "http-gateway")], &["--help"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(stderr(&out).contains("signed name"), "{}", stderr(&out));
+    assert!(
+        !stdout(&out).contains("usage:"),
+        "the service must not start"
+    );
+}
+
+// AC (AMN-CRY-014): `--expect-name`, `--min-version` and `--min-version-file` refuse a
+// validly signed artefact of another name or below the minimum. The bundle here records
+// no version (as every artefact signed before AMN-CRY-014 does), so any minimum refuses
+// it, while without one it verifies exactly as before. [AC-B-1]
+#[test]
+fn the_expected_name_and_minimum_version_are_enforced_from_the_command_line() {
+    let b = Bundle::good("expect");
+    let run = |extra: &[&str]| {
+        Command::new(EXE)
+            .arg(&b.artefact)
+            .arg("--trust-anchor")
+            .arg(&b.anchors)
+            .args(extra)
+            .output()
+            .expect("run mg-verify")
+    };
+    assert!(run(&["--expect-name", "mg-sbom"]).status.success());
+    let other = run(&["--expect-name", "mg-scan"]);
+    assert_eq!(other.status.code(), Some(1), "{}", stderr(&other));
+    let min = run(&["--min-version", "0.1.0"]);
+    assert_eq!(min.status.code(), Some(1), "{}", stderr(&min));
+    assert!(
+        stderr(&min).contains("records no release version"),
+        "{}",
+        stderr(&min)
+    );
+
+    let file = b.dir.join("min-version");
+    std::fs::write(&file, "0.1.0\n").unwrap();
+    let f = file.to_string_lossy().into_owned();
+    assert_eq!(run(&["--min-version-file", &f]).status.code(), Some(1));
+    // An empty minimum file is a usage error, never "no minimum".
+    std::fs::write(&file, "\n").unwrap();
+    assert_eq!(run(&["--min-version-file", &f]).status.code(), Some(2));
+    assert_eq!(run(&["--min-version", "latest"]).status.code(), Some(2));
 }

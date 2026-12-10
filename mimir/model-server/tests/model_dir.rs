@@ -19,10 +19,11 @@ use std::path::PathBuf;
 
 use attest::{ReleaseFloor, RollbackError};
 use model_server::{
-    manifest_file_with_signature, parse_revocation_list, parse_trust_key, render_manifest_body,
-    sign_manifest_file, stage_verified_weights, verify_manifest_file, withdraw_staged, HwProfile,
-    Licence, LicencePolicy, LoadError, ManifestFileError, ModelLoader, ModelManifest, NodeProfile,
-    WeightFormat, WeightsFile, MANIFEST_FILE, STAGED_MARKER, VELDRIS_MODEL_SIG_ALG,
+    manifest_file_with_signature, parse_revocation_list, parse_trust_key, parse_trust_key_at,
+    render_manifest_body, sign_manifest_file, stage_verified_weights, verify_manifest_file,
+    withdraw_staged, HwProfile, Licence, LicencePolicy, LoadError, ManifestFileError, ModelLoader,
+    ModelManifest, NodeProfile, WeightFormat, WeightsFile, MANIFEST_FILE, STAGED_MARKER,
+    VELDRIS_MODEL_SIG_ALG,
 };
 use pqc_agility::backend::fips::FipsSig;
 use pqc_agility::hash::sha256;
@@ -288,6 +289,17 @@ fn signed_manifest_bodies_and_trust_keys_parse_strictly() {
     assert!(parse_trust_key(&format!("{line}{line}")).is_err());
     assert!(parse_trust_key(&format!("ML-DSA-87 model-signing {hex}")).is_err());
     assert!(parse_trust_key("").is_err());
+
+    // A model key outside its validity, or revoked, vouches for nothing; the committed
+    // form, with no validity, is open-ended. [AC-MS-2] (AMN-CRY-015)
+    let line = line.trim_end();
+    let day = |d: &str| attest::anchors::parse_time(d, false).unwrap();
+    let bounded = format!("{line} not-before=2026-01-01 not-after=2026-12-31\n");
+    assert!(parse_trust_key_at(&bounded, day("2026-06-01")).is_ok());
+    assert!(parse_trust_key_at(&bounded, day("2027-01-01")).is_err());
+    assert!(parse_trust_key_at(&bounded, day("2025-12-31")).is_err());
+    assert!(parse_trust_key_at(&format!("{line}\nrevoked model-signing\n"), 0).is_err());
+    assert!(parse_trust_key_at(&format!("{line}\n"), u64::MAX / 2).is_ok());
 }
 
 /// Anti-rollback: once a release is accepted, an older signed release of the same model

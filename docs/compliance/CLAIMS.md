@@ -1056,7 +1056,7 @@ Native applications for iOS, Android and Linux, a Tauri desktop application, a w
 
 Each release artefact passes one gate, in order, and each stage fails closed: built twice and proven bit-identical, described by a CycloneDX SBOM with component hashes, scanned offline for advisories and licences, signed with ML-DSA with a provenance attestation, then verified. The tooling the release jobs run is pinned too: the shell-audit server comes from a lockfile with registry integrity hashes, not fetched by name, and no checkout keeps the workflow token. A release tag is verified independently of the commit it tags: against the signing runner's own copy of allowed_signers, which the committed copy must equal, on a commit that must be on main, by scripts from a separate checkout of main; tag creation is restricted to a release-managers team by a ruleset applied as code. History is signed and reviewed: the commits job, in both pipelines, refuses a change set holding a commit that is neither signed by a key the base commit lists in allowed_signers nor a two-parent forge merge that GitHub verifies or that adds nothing of its own; the signed history ruleset on main and dev (required signatures, no force push or deletion, a pull request with code-owner review, no bypass) is applied as code and its live state exported for review; both maintainers own the trust set and the pipelines.
 
-**Limit.** The gate has run with throwaway keys only (a rehearsal on 2026-09-15). No key ceremony has been held, release keys have no revocation, and the release workflow has not run on a signing runner. Every CI job image is pinned by digest on both forges (GitLab images by digest, GitHub actions by commit), but the GitLab images are still pulled from Docker Hub until the owner mirrors them. The advisory scan refuses a snapshot more than 45 days old; the weekly advisory-refresh job and Renovate are configured on both forges but have not yet run on either. The tag-creation ruleset, the runner's copy of allowed_signers and an ephemeral runner are owner actions not yet confirmed by exported evidence. No maintainer commit key is in allowed_signers yet, so the commits job passes only where GitHub verifies a commit and fails on CodeLab; that the signed history ruleset is live will be shown by docs/compliance/evidence/rulesets-<date>.json, which no maintainer has exported and committed yet.
+**Limit.** The gate has run with throwaway keys only (a rehearsal on 2026-09-15). No key ceremony has been held; release, admission and model anchors take a validity period and revocation lines, but the committed anchors are open-ended and revocation reaches a deployed enclosure only by redeploying its anchors, and the release workflow has not run on a signing runner. Every CI job image is pinned by digest on both forges (GitLab images by digest, GitHub actions by commit), but the GitLab images are still pulled from Docker Hub until the owner mirrors them. The advisory scan refuses a snapshot more than 45 days old; the weekly advisory-refresh job and Renovate are configured on both forges but have not yet run on either. The tag-creation ruleset, the runner's copy of allowed_signers and an ephemeral runner are owner actions not yet confirmed by exported evidence. No maintainer commit key is in allowed_signers yet, so the commits job passes only where GitHub verifies a commit and fails on CodeLab; that the signed history ruleset is live will be shown by docs/compliance/evidence/rulesets-<date>.json, which no maintainer has exported and committed yet.
 
 - Criteria: AC-M-6, AC-B-1
 - Source:
@@ -1128,13 +1128,15 @@ The workspace builds and its tests run with no network: every dependency is vend
 
 ### `verify-before-run` (operable)
 
-Each service image re-verifies the ML-DSA signature, SBOM and provenance of its binary against the pinned release trust key before starting it, and refuses to start when verification fails.
+Each service image re-verifies the ML-DSA signature, SBOM and provenance of its binary against the pinned release trust key before starting it, and refuses to start when verification fails, when the key is revoked or outside its validity, or when the signed provenance names another binary than the service asked for.
 
-**Limit.** Exercised in the release rehearsal of 2026-09-15 with throwaway drill keys only. No release image has been built, and the compose and kind images are built from source and start their binaries directly. The release chart binds each pod to the signed image by digest (deploy/helm/set-digests.sh), so a tag moved in the registry cannot substitute an image that skips the check. The images carry the pinned trust set read-only at /etc/midgard/trust, where mimir-server reads the model-signing anchor, and the release preflight refuses a release without that anchor; the key ceremony has not yet committed it.
+**Limit.** Exercised in the release rehearsal of 2026-09-15 with throwaway drill keys only. mg-verify can refuse a release older than a minimum (--min-version-file), but the release images do not yet carry one, so an older signed binary of the same service placed in an image still starts; the committed anchors have no validity period until the next ceremony gives them one. No release image has been built, and the compose and kind images are built from source and start their binaries directly. The release chart binds each pod to the signed image by digest (deploy/helm/set-digests.sh), so a tag moved in the registry cannot substitute an image that skips the check. The images carry the pinned trust set read-only at /etc/midgard/trust, where mimir-server reads the model-signing anchor, and the release preflight refuses a release without that anchor; the key ceremony has not yet committed it.
 
 - Criteria: AC-B-1
 - Source:
-  - [`tools/mg-verify/src/main.rs:292`](../../tools/mg-verify/src/main.rs)
+  - [`tools/mg-verify/src/main.rs:376`](../../tools/mg-verify/src/main.rs)
+  - [`crypto/attest/src/lib.rs`](../../crypto/attest/src/lib.rs)
+  - [`crypto/attest/src/anchors.rs`](../../crypto/attest/src/anchors.rs)
   - [`deploy/images/service.Dockerfile`](../../deploy/images/service.Dockerfile)
   - [`deploy/images/service.Dockerfile:50`](../../deploy/images/service.Dockerfile)
   - [`tools/ci/release-preflight.sh:124`](../../tools/ci/release-preflight.sh)
@@ -1146,6 +1148,10 @@ Each service image re-verifies the ML-DSA signature, SBOM and provenance of its 
   - [`tools/mg-verify/tests/ac_rf_sc_2.rs::run_service_with_an_artefact_path_is_a_usage_error`](../../tools/mg-verify/tests/ac_rf_sc_2.rs)
   - [`tools/mg-verify/tests/ac_rf_sc_2.rs::run_service_with_no_service_options_refuses_to_start`](../../tools/mg-verify/tests/ac_rf_sc_2.rs)
   - [`tools/mg-verify/tests/ac_rf_sc_2.rs::run_service_trust_anchor_comes_only_from_its_own_command_line`](../../tools/mg-verify/tests/ac_rf_sc_2.rs)
+  - [`tools/mg-verify/tests/ac_rf_sc_2.rs::run_service_refuses_a_validly_signed_binary_of_another_name`](../../tools/mg-verify/tests/ac_rf_sc_2.rs)
+  - [`tools/mg-verify/tests/ac_rf_sc_2.rs::the_expected_name_and_minimum_version_are_enforced_from_the_command_line`](../../tools/mg-verify/tests/ac_rf_sc_2.rs)
+  - [`crypto/attest/tests/release_identity.rs::a_revoked_or_out_of_validity_key_is_refused`](../../crypto/attest/tests/release_identity.rs)
+  - [`crypto/attest/tests/release_identity.rs::a_release_older_than_the_minimum_is_refused`](../../crypto/attest/tests/release_identity.rs)
 - Service tests:
   - [`deploy/images/build.sh:103`](../../deploy/images/build.sh)
 - Stated at:

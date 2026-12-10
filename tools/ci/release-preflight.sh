@@ -160,7 +160,8 @@ anchor() { # anchor FILE ALG WHAT
         bad "$file is not committed; the key ceremony (RT-35) publishes the $what's public half there"
     elif grep -qiE 'sk=|private' "$file"; then
         bad "$file holds private key material"
-    elif tr -d '\r' < "$file" | grep -qE "^$alg [^ ]+ [0-9a-fA-F]+$"; then
+    # An anchor line may carry a validity period (AMN-CRY-015).
+    elif tr -d '\r' < "$file" | grep -qE "^$alg [^ ]+ [0-9a-fA-F]+( not-(before|after)=[0-9TZ:-]+)*$"; then
         ok "$file pins an $alg key"
     else
         bad "$file has no \"$alg <key-id> <hex>\" line"

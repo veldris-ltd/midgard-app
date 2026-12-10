@@ -81,6 +81,7 @@ impl Fixture {
                 toolchain_sha256: "ab".repeat(32),
                 rustc_version: "rustc 1.82.0".into(),
                 repro: Vec::new(),
+                ..Default::default()
             },
         )
         .expect("sign");

@@ -20,9 +20,13 @@
 //! All three digests are bound into one signing preimage
 //! ([`preimage`]), so any tamper — to the binary, to its bill of materials, or to
 //! its provenance — is the same single signature failure. There is no way to swap
-//! content under a valid signature, and the acceptance decision never depends on
+//! content under a valid signature, and the signature decision never depends on
 //! parsing the attestation. The SBOM *is* parsed — strictly, by [`json`] — because
-//! "is this a bill of materials" is a structural question a digest cannot answer.
+//! "is this a bill of materials" is a structural question a digest cannot answer, and
+//! so, once the signature holds, is the attestation: it records the artefact's name and
+//! (since AMN-CRY-014) its release version and role, which [`verify_artefact_with`]
+//! compares with what the caller expects, so a validly signed binary of another name,
+//! or one older than a minimum, is refused.
 //!
 //! ## Fail closed
 //! [`sign_artefact`] writes nothing until every step has succeeded — including
@@ -32,7 +36,9 @@
 //! [`verify_artefact`] returns `Result<Verdict, VerifyError>` — never a boolean,
 //! never a warning tier — and refuses when trust anchors are absent, when the key
 //! is not among them, when the algorithm is not approved for release signing, and
-//! when the domain label is not this protocol's.
+//! when the domain label is not this protocol's. An anchor carries a validity period and
+//! may be revoked ([`anchors`]); a key outside its validity, or revoked, is refused like
+//! an unknown one.
 //!
 //! ## No ambient authority
 //! Nothing here looks for a key, a trust anchor, or a configuration file on its
@@ -41,6 +47,7 @@
 #![forbid(unsafe_code)]
 
 pub mod accept;
+pub mod anchors;
 pub mod attestation;
 pub mod backend;
 pub mod envelope;
@@ -53,13 +60,13 @@ pub mod preimage;
 pub mod release_floor;
 pub mod sbom;
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use pqc_agility::hash::sha256;
-use pqc_agility::{CryptoProvider, SigId, VerifyingKey};
+use pqc_agility::{CryptoProvider, SigId};
 
 pub use accept::{accept, AcceptError, Domain};
+pub use anchors::{AnchorError, TrustAnchors, Validity};
 pub use attestation::{Provenance, ReproEntry};
 pub use backend::SigningBackend;
 pub use error::{SignError, VerifyError};
@@ -258,106 +265,6 @@ pub fn sign_artefact(
     })
 }
 
-/// The release keys a verifier will accept.
-///
-/// There is no constructor that reads a default location: anchors are supplied
-/// explicitly, and an empty set is a refusal rather than a bypass. Distribution,
-/// rotation and revocation of anchors are RF-SC-8.
-#[derive(Debug, Default, Clone)]
-pub struct TrustAnchors {
-    keys: BTreeMap<String, VerifyingKey>,
-}
-
-impl TrustAnchors {
-    /// An empty set. Verifying against it always refuses.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Trust `key_id` with this verifying key.
-    pub fn insert(&mut self, key_id: impl Into<String>, key: VerifyingKey) -> &mut Self {
-        self.keys.insert(key_id.into(), key);
-        self
-    }
-
-    /// Parse anchors from the `<alg> <key-id> <hex>` lines
-    /// [`Keystore::export_verifying_key`] emits. Blank lines and `#` comments are
-    /// ignored; a malformed line is an error, never a silently skipped anchor.
-    pub fn parse(text: &str) -> Result<Self, String> {
-        let mut out = Self::new();
-        for (n, line) in text.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() != 3 {
-                return Err(format!("line {}: expected `<alg> <key-id> <hex>`", n + 1));
-            }
-            let alg = APPROVED_RELEASE_ALGS
-                .iter()
-                .copied()
-                .find(|a| a.as_str() == parts[0])
-                .ok_or_else(|| {
-                    format!(
-                        "line {}: {} is not an approved release algorithm",
-                        n + 1,
-                        parts[0]
-                    )
-                })?;
-            let bytes = hex::unhex(parts[2])
-                .ok_or_else(|| format!("line {}: key is not valid hex", n + 1))?;
-            if out.get(parts[1]).is_some() {
-                return Err(format!(
-                    "line {}: key id {:?} is listed more than once",
-                    n + 1,
-                    parts[1]
-                ));
-            }
-            out.insert(parts[1], VerifyingKey::new(alg, bytes));
-        }
-        Ok(out)
-    }
-
-    /// Fold another anchor set into this one.
-    ///
-    /// The same key id carrying the same key is harmless and is accepted. The
-    /// same key id carrying a *different* key is an error: which one a verifier
-    /// trusts must not depend on the order its anchor files were named in.
-    pub fn merge(&mut self, other: TrustAnchors) -> Result<&mut Self, String> {
-        for (id, key) in other.keys {
-            match self.keys.get(&id) {
-                Some(have) if have.alg() == key.alg() && have.as_bytes() == key.as_bytes() => {}
-                Some(_) => return Err(format!("key id {id:?} is anchored to two different keys")),
-                None => {
-                    self.keys.insert(id, key);
-                }
-            }
-        }
-        Ok(self)
-    }
-
-    /// Whether any anchor is present.
-    pub fn is_empty(&self) -> bool {
-        self.keys.is_empty()
-    }
-
-    /// How many anchors are present.
-    pub fn len(&self) -> usize {
-        self.keys.len()
-    }
-
-    /// Look up an anchor.
-    pub fn get(&self, key_id: &str) -> Option<&VerifyingKey> {
-        self.keys.get(key_id)
-    }
-
-    /// Every anchor, by key id, in key-id order.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &VerifyingKey)> {
-        self.keys.iter().map(|(id, key)| (id.as_str(), key))
-    }
-}
-
 /// What a passing verification established.
 #[derive(Debug, Clone)]
 pub struct Verdict {
@@ -371,6 +278,31 @@ pub struct Verdict {
     pub alg: SigId,
     /// Components in the bound SBOM.
     pub components: usize,
+    /// The artefact name the signed attestation records. (AMN-CRY-014)
+    pub signed_name: String,
+    /// The release version the signed attestation records, if any. (AMN-CRY-014)
+    pub version: Option<String>,
+    /// The role the signed attestation records, if any. (AMN-CRY-014)
+    pub role: Option<String>,
+}
+
+/// What a verifier requires of an artefact beyond a valid signature under a usable
+/// anchor. [AC-B-1] (AMN-CRY-014) (AMN-CRY-015)
+#[derive(Debug, Clone, Default)]
+pub struct VerifyPolicy {
+    /// The time anchors' validity is judged at, in seconds since the epoch; `None` is
+    /// now.
+    pub now: Option<u64>,
+    /// The artefact name the signed attestation must record, e.g. the service a
+    /// launcher was asked to start. A validly signed binary of another name is
+    /// refused.
+    pub expect_name: Option<String>,
+    /// The role the signed attestation must record. An attestation without one is
+    /// refused.
+    pub expect_role: Option<String>,
+    /// The oldest release version accepted. An attestation that records no version, or
+    /// an older one, is refused.
+    pub min_version: Option<String>,
 }
 
 /// Encode a free-text verdict field so it cannot contain a space or an `=`.
@@ -394,15 +326,22 @@ impl Verdict {
     /// The one-line machine-readable form the CLI prints on stdout. Each field
     /// appears exactly once and holds no whitespace: `artefact` and `key` are
     /// percent-encoded outside `[A-Za-z0-9._-]`.
+    ///
+    /// A release version, when the attestation records one, follows as `version=`;
+    /// a verdict for an attestation without one reads exactly as it always did.
     pub fn line(&self) -> String {
-        format!(
+        let mut line = format!(
             "ok artefact={} digest={} key={} alg={} components={}",
             verdict_field(&self.artefact),
             hex::hex(&self.artefact_sha256),
             verdict_field(&self.key_id),
             self.alg.as_str(),
             self.components
-        )
+        );
+        if let Some(v) = &self.version {
+            line.push_str(&format!(" version={}", verdict_field(v)));
+        }
+        line
     }
 }
 
@@ -436,6 +375,20 @@ pub fn verify_artefact_bytes(
     artefact: &Path,
     anchors: &TrustAnchors,
 ) -> Result<Verdict, VerifyError> {
+    verify_artefact_with(bytes, artefact, anchors, &VerifyPolicy::default())
+}
+
+/// [`verify_artefact_bytes`] under a [`VerifyPolicy`]: the signing key must be usable
+/// at the policy's time (anchored, not revoked, inside its validity), and the signed
+/// attestation must record the expected name and role and a version no older than the
+/// minimum. The attestation is read only after the signature over its digest holds.
+/// `[AC-B-1]` `[AC-RF-SC-2d]` (AMN-CRY-014) (AMN-CRY-015)
+pub fn verify_artefact_with(
+    bytes: &[u8],
+    artefact: &Path,
+    anchors: &TrustAnchors,
+    policy: &VerifyPolicy,
+) -> Result<Verdict, VerifyError> {
     if anchors.is_empty() {
         return Err(VerifyError::NoTrustAnchors);
     }
@@ -466,16 +419,22 @@ pub fn verify_artefact_bytes(
         });
     }
     let alg = env.signature.alg();
-    let anchor = anchors
-        .get(&env.key_id)
-        .ok_or_else(|| VerifyError::UntrustedKey {
+    let now = policy.now.unwrap_or_else(anchors::now);
+    let anchor = anchors.check(&env.key_id, now).map_err(|e| match e {
+        AnchorError::Unknown => VerifyError::UntrustedKey {
             key_id: env.key_id.clone(),
-        })?;
+        },
+        refused => VerifyError::KeyNotUsable {
+            key_id: env.key_id.clone(),
+            reason: refused.to_string(),
+        },
+    })?;
 
     // Recompute the body from what is actually on disk and hand the decision to
     // the one acceptor. Every tamper — the binary, the SBOM, or the attestation —
     // lands here as one failure.
-    let body = preimage::body(&artefact_sha256, &sha256(&sbom_bytes), &sha256(&att_bytes));
+    let sbom_sha256 = sha256(&sbom_bytes);
+    let body = preimage::body(&artefact_sha256, &sbom_sha256, &sha256(&att_bytes));
     accept::accept(
         &accept::RELEASE_ARTEFACT,
         &body,
@@ -492,6 +451,20 @@ pub fn verify_artefact_bytes(
         reason,
     })?;
 
+    // Likewise the attestation: signed, so what it says is the signer's word. It must
+    // describe these very bytes, and the identity it records must be the one expected.
+    // (AMN-CRY-014)
+    let claims = attestation::claims(&att_bytes).map_err(VerifyError::AttestationInvalid)?;
+    if claims.artefact_sha256 != artefact_sha256
+        || claims.sbom_sha256 != sbom_sha256
+        || claims.key_id != env.key_id
+    {
+        return Err(VerifyError::AttestationInvalid(
+            "the attestation describes other bytes or another key than it is signed with".into(),
+        ));
+    }
+    check_identity(&claims, policy)?;
+
     Ok(Verdict {
         artefact: artefact
             .file_name()
@@ -501,5 +474,47 @@ pub fn verify_artefact_bytes(
         key_id: env.key_id,
         alg,
         components,
+        signed_name: claims.name,
+        version: claims.version,
+        role: claims.role,
     })
+}
+
+/// The identity checks of a [`VerifyPolicy`] against what the signer attested.
+/// (AMN-CRY-014)
+fn check_identity(claims: &attestation::Claims, policy: &VerifyPolicy) -> Result<(), VerifyError> {
+    if let Some(expected) = &policy.expect_name {
+        if &claims.name != expected {
+            return Err(VerifyError::IdentityMismatch {
+                field: "name",
+                expected: expected.clone(),
+                signed: claims.name.clone(),
+            });
+        }
+    }
+    if let Some(expected) = &policy.expect_role {
+        if claims.role.as_ref() != Some(expected) {
+            return Err(VerifyError::IdentityMismatch {
+                field: "role",
+                expected: expected.clone(),
+                signed: claims.role.clone().unwrap_or_else(|| "(none)".into()),
+            });
+        }
+    }
+    if let Some(minimum) = &policy.min_version {
+        let floor = ReleaseVersion::parse(minimum).map_err(VerifyError::BelowMinimum)?;
+        let signed = claims.version.as_deref().ok_or_else(|| {
+            VerifyError::BelowMinimum(format!(
+                "the attestation records no release version, and at least {minimum} is required"
+            ))
+        })?;
+        let version = ReleaseVersion::parse(signed)
+            .map_err(|e| VerifyError::BelowMinimum(format!("the signed version: {e}")))?;
+        if version < floor {
+            return Err(VerifyError::BelowMinimum(format!(
+                "version {signed} is older than the minimum {minimum} (anti-rollback)"
+            )));
+        }
+    }
+    Ok(())
 }
