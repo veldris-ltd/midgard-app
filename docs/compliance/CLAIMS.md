@@ -374,7 +374,7 @@ The gateway edge speaks plaintext HTTP and is kept off the network by default. I
 
 WebAuthn assertion verification, a JWKS endpoint and federation with an enterprise identity provider. The principal assertion verifier checks the type, challenge and origin of client data parsed at the edge, the RP id, user presence, user verification by policy and the signature counter, which the directory persists per passkey. Federation assertions carry an issuer, an audience, a validity window of at most five minutes and a single-use nonce, and the bridge refuses one that is mis-scoped, stale, not yet valid or replayed.
 
-**Until it is operable, say:** "Users sign in with a password and an optional one-time code. Administrators hold ML-DSA passkeys in keystore files and prove a second factor, a one-time code the gateway checks and accepts once, on every administration request; the passkey alone is not MFA. WebAuthn verification and federation are implemented and tested as libraries; no browser flow uses them. Federation assertions carry an issuer, an audience, a validity window and a single-use nonce, and the replay cache is per process. The principal verifier checks type, challenge, origin, RP id, user presence, user verification by policy and the signature counter, and accepts no origin until one is configured; passkey registration (COSE/CBOR attestation) is out of scope."
+**Until it is operable, say:** "Users sign in with a password and a one-time code: a principal with no second factor is refused, and a password-only entry is moved onto one by dual-controlled re-activation. Administrators hold ML-DSA key-signature credentials (not WebAuthn) in keystore files, bound to the issuing gateway's identity, and prove a second factor, a one-time code the gateway checks and accepts once, on every administration request; the key signature alone is not MFA. WebAuthn verification and federation are implemented and tested as libraries; no browser flow uses them. Federation assertions carry an issuer, an audience, a validity window and a single-use nonce, and the replay cache is per process. The principal verifier checks type, challenge, origin, RP id, user presence, user verification by policy and the signature counter, and accepts no origin until one is configured; passkey registration (COSE/CBOR attestation) is out of scope."
 
 **Milestone.** The second-factor decision is recorded and the console login uses it (RF-IAM-1, RF-UI-1).
 
@@ -383,8 +383,12 @@ WebAuthn assertion verification, a JWKS endpoint and federation with an enterpri
   - [`services/iam/src/directory.rs:1`](../../services/iam/src/directory.rs)
   - [`services/iam/src/federation.rs:1`](../../services/iam/src/federation.rs)
   - [`services/iam/src/mfa.rs:1`](../../services/iam/src/mfa.rs)
+  - [`services/iam/src/auth.rs:1`](../../services/iam/src/auth.rs)
   - [`services/http-gateway/src/webauthn_client_data.rs:1`](../../services/http-gateway/src/webauthn_client_data.rs)
 - Tests:
+  - [`services/iam/tests/lifecycle.rs::a_password_only_entry_is_refused_at_login`](../../services/iam/tests/lifecycle.rs)
+  - [`services/http-gateway/tests/admin_enrolment.rs::a_password_only_principal_is_refused_until_reactivated`](../../services/http-gateway/tests/admin_enrolment.rs)
+  - [`admin/identity/tests/rc_30.rs::an_assertion_for_one_verifier_is_refused_by_another`](../../admin/identity/tests/rc_30.rs)
   - [`admin/identity/tests/passkeys.rs::a_registered_passkey_signs_in_after_a_restart`](../../admin/identity/tests/passkeys.rs)
   - [`admin/identity/tests/passkeys.rs::an_assertion_for_one_purpose_does_not_verify_for_another`](../../admin/identity/tests/passkeys.rs)
   - [`services/iam/tests/federation.rs::a_fresh_assertion_mints_a_local_token`](../../services/iam/tests/federation.rs)

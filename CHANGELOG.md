@@ -9,6 +9,43 @@ CONTRIBUTING.md for the version policy.
 
 ## [Unreleased]
 
+### Security
+- **Every principal needs a second factor.** A login with no second factor enrolled is
+  refused, `mg-admin user add` always enrols TOTP, and a password-only principal is
+  moved onto a factor by re-activation; only the development gateway's in-memory demo
+  logins are exempt. (AMN-CRY-005)
+- **Principals have a lifecycle.** `POST /api/v1/admin/principals` and `mg-admin
+  principal disable|reactivate|remove|revoke-sessions` park a change for a second
+  administrator; `POST /api/v1/password` changes a password with the current one and a
+  code. Tokens carry a session generation, so a disabled or removed principal's
+  tokens, and every token from before a password change or revoke-all, are refused.
+  (AMN-CRY-004)
+- **Tokens name their audience and key**, the edge checks issuer and audience, and
+  tokens are signed by `keys/token.keystore`, apart from the mesh CA key;
+  `mg-admin token rotate` keeps the previous key verifying until its tokens expire.
+  Tokens minted before this release are refused (the format is now v3). (AMN-CRY-020)
+- **Login locks survive a restart** (sealed `login-locks.journal`), and an IPv6 client
+  is charged by its /64. (AMN-CRY-024)
+- **Passwords are hashed at Argon2id 64 MiB, t=3, with an optional pepper**
+  (`keys/password-pepper.key`, written by `mg-admin init`), re-hashed at the next
+  sign-in, and a chosen password is checked against a deny list of known-compromised
+  passwords (built in, plus `password-denylist.txt`). (AMN-CRY-026)
+- **Administrator assertions are bound to the gateway that asked**, and are no longer
+  called WebAuthn or phishing resistant: `AuthFactor::KeySignature`,
+  `KeySignatureAssertion`, audit `factors=totp+key-signature`; `mg-admin --gateway-id`
+  pins the gateway. (AMN-CRY-027)
+- **Activation costs one key derivation whatever the name**, so its timing no longer
+  reveals pending activations. (AMN-CRY-023)
+- **Activation completes only with a first code from the new factor** (the first
+  request returns the `otpauth` URI with `202`), the URI is percent-encoded, and
+  subjects are limited to letters, digits, `.`, `_`, `-` and `@`. (AMN-CRY-045)
+- **`--profile production` refuses weak ledger anchors**: no external `--audit-pin`,
+  or neither `--checkpoint-mirror` nor `--no-checkpoint-mirror`; under the default
+  profile each weaker choice is printed and recorded as `CONFIG ...`. (AMN-CRY-039)
+- **The keys and identities views are real**: `GET /api/v1/keys` lists the state
+  directory's key files and `GET /api/v1/identities` the enrolled principals; the
+  development gateway's keys view is labelled sample data. (AMN-CRY-040)
+
 ## [0.1.0-rc.4] — release candidate
 
 The fourth release candidate. `v0.1.0-rc.3` was published as a pre-release on

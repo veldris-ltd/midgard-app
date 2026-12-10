@@ -216,13 +216,15 @@ The password is read from standard input, and only from a pipe or a file: `mg-ad
 ```bash
 read -rs PASSWORD
 printf '%s\n' "$PASSWORD" | ./target/release/mg-admin user add --state-dir ./enclosure \
-  --subject olivia --roles operator --clearance internal --purposes operations --totp
+  --subject olivia --roles operator --clearance internal --purposes operations
 unset PASSWORD
 ```
 
 - `--clearance` is a marking band: `open`, `internal`, `restricted` or `confidential`. `--compartments A,B` adds compartments.
-- `--totp` also enrols a TOTP second factor and prints its `otpauth://` URI once, for the user's authenticator app. Their logins then need the current code as well as the password.
-- Passwords must be at least 12 characters. An enrolled user is never replaced.
+- `--subject` is 1 to 64 letters, digits, `.`, `_`, `-` or `@`.
+- Every user gets a TOTP second factor: `user add` prints its `otpauth://` URI once, for the user's authenticator app, and every login needs the current code as well as the password. A user without a second factor cannot log in (`--totp` is still accepted and changes nothing). The codes are HMAC-SHA256, which the URI declares; an authenticator app that ignores `algorithm=SHA256` and computes SHA-1 gives codes that are refused.
+- Passwords must be at least 12 characters, not one repeated character, not contain the user's name, and not be on the deny list of known-compromised passwords: a small built-in list, plus `password-denylist.txt` in the state directory, one password per line, if you put one there (a published breach corpus, filtered to 12 characters or more, is a good source). An enrolled user is never replaced.
+- Passwords are hashed with Argon2id at 64 MiB and 3 passes, with the pepper `mg-admin init` writes to `keys/password-pepper.key`. A state directory made before the pepper has none; to add one, write 32 random bytes there with the gateway stopped (`head -c 32 /dev/urandom > keys/password-pepper.key; chmod 600 keys/password-pepper.key`). Each password is re-hashed with it at its owner's next sign-in; keep the file with the keystores, because a lost pepper means every peppered password must be reset by re-activation.
 - Every enrolment is recorded in the audit ledger before it takes effect.
 
 `./target/release/mg-admin user list --state-dir ./enclosure` shows who is enrolled.
@@ -235,11 +237,13 @@ cp ./enclosure/trust/audit.pub /etc/midgard/audit.pin   # somewhere the state di
     --allow-origin http://localhost:5173
 ```
 
+`--profile production` makes the anchors below mandatory: the gateway refuses to start without `--audit-pin` naming a file outside the state directory, and without either `--checkpoint-mirror DIR` or the explicit waiver `--no-checkpoint-mirror`. Under the default profile it starts without them, but prints each weaker choice and records it in the audit ledger as `CONFIG ...`.
+
 At startup the gateway re-verifies every recovered audit entry and refuses to start if anything fails to authenticate. That covers a tampered or mismatched keystore, journal or ledger, and an invalid policy file. The ledger is checked under the pinned key, not the key in `keys/audit.keystore`: an audit keystore that does not hold the pinned key refuses to start, and so does a ledger that is missing, has lost its checkpoint, or is shorter than its checkpoint says. Without `--audit-pin` the gateway pins `trust/audit.pub` inside the state directory and says so; that still refuses a swapped keystore, but not one swapped together with the trust file beside it. It prints how many users are enrolled. `--bind ADDR` changes the address (default `127.0.0.1:7710`), and each `--allow-origin` adds a browser origin (there are none by default).
 
 To make it detectable when the ledger and its checkpoint are rolled back together, give the gateway a checkpoint mirror on another mount: seed it once with `mg-admin audit checkpoint --state-dir ./enclosure --audit-pin /etc/midgard/audit.pin --checkpoint-mirror /mnt/audit-mirror`, then add `--checkpoint-mirror /mnt/audit-mirror` to the command above. Every checkpoint is then written there too, and a ledger behind its mirror refuses to start ([docs/ops/BACKUP_RESTORE.md](../ops/BACKUP_RESTORE.md)).
 
-Log in from the Midgard console ([step 4 above](#4-start-the-midgard-console)) with the user you enrolled. From the command line, add `"totp":"123456"` to the login body when the user has a second factor:
+Log in from the Midgard console ([step 4 above](#4-start-the-midgard-console)) with the user you enrolled. From the command line, the login body carries the current code as `"totp"`:
 
 ```bash
 curl -s -X POST http://127.0.0.1:7710/api/v1/login -H 'content-type: application/json' \
@@ -280,10 +284,17 @@ The approval prints a single-use activation code. bob hands it to olivia himself
 read -rs PASSWORD
 curl -s -X POST http://127.0.0.1:7710/api/v1/activate -H 'content-type: application/json' \
   -d "{\"username\":\"olivia\",\"activationCode\":\"<code>\",\"password\":\"$PASSWORD\"}"
+```
+
+The reply (`202`) carries the `otpauth` URI for her authenticator app; nothing is changed yet. She then sends the same request again with a code from the app, which completes the activation:
+
+```bash
+curl -s -X POST http://127.0.0.1:7710/api/v1/activate -H 'content-type: application/json' \
+  -d "{\"username\":\"olivia\",\"activationCode\":\"<code>\",\"password\":\"$PASSWORD\",\"totp\":\"123456\"}"
 unset PASSWORD
 ```
 
-The reply's `otpauth` URI goes into her authenticator app; she logs in with her password and its code.
+That code is spent, so her first login uses the next one.
 
 - Until the approval, and then until she activates, olivia cannot log in.
 - No password or second factor passes through either administrator. The request names only who olivia is and what she may do, with roles and purposes the served `policy.json` names; the gateway creates her credentials at approval.
@@ -292,7 +303,38 @@ The reply's `otpauth` URI goes into her authenticator app; she logs in with her 
 - `enrol reject --id <enrolment id> --reason <text>` discards a waiting request. If the approval cannot be written, the same approver runs `enrol approve` again.
 - A waiting request survives a gateway restart. Each command signs a fresh single-use challenge, issued to the administrator it names and answerable by no one else, and the gateway accepts each one-time code once, so a second command within the same 30 seconds waits for the next code. The passkey alone is refused.
 - Requests, approvals and refusals all appear in the audit ledger.
-- `--gateway` must be a loopback address, because administration runs over plain HTTP.
+- `--gateway` must be a loopback address, because administration runs over plain HTTP. Each signature names the gateway's identity (the `verifier` its challenge carries), so it is refused by any other gateway; `--gateway-id <verifier>` makes `mg-admin` refuse to sign for a gateway that names another. The administrator's credential is a key-signature assertion from a keystore file, not WebAuthn, and not phishing resistant.
+
+#### Changing a user after enrolment
+
+The same dual control covers every later change to a user. alice requests, a different administrator approves with `enrol approve`, and `enrol list` and `enrol reject` show and discard these requests too:
+
+```bash
+./target/release/mg-admin principal disable \
+  --gateway http://127.0.0.1:7710 --admin alice --keystore ./alice.passkey \
+  --subject olivia --justification "laptop stolen"
+./target/release/mg-admin enrol approve --gateway http://127.0.0.1:7710 --admin bob --keystore ./bob.passkey \
+  --id <request id> --subject olivia
+```
+
+- `disable` stops her logins, and every token she holds is refused on its next request.
+- `reactivate` gives her a new activation code and a new TOTP secret, clears her password, ends her sessions and lifts a disablement; she activates again as above. It is also how a user enrolled with a password alone by an earlier release gets a second factor: until then they cannot log in.
+- `revoke-sessions` refuses every token issued to her so far; she can sign in again.
+- `remove` deletes her; a user enrolled later under the same name starts with none of her sessions.
+
+olivia changes her own password with her token, her current password and a code:
+
+```bash
+curl -s -X POST http://127.0.0.1:7710/api/v1/password -H 'content-type: application/json' \
+  -H "authorization: Bearer $TOKEN" \
+  -d '{"currentPassword":"…","newPassword":"…","totp":"123456"}'
+```
+
+Every token she held, this one included, is then refused, and she signs in again.
+
+#### Rotating the token key
+
+Tokens are signed with `keys/token.keystore`, apart from the issuer key that signs mesh certificates. With the gateway stopped, `mg-admin token rotate --state-dir ./enclosure` moves it to `keys/token.previous.keystore` and creates a new one. After a restart the gateway signs with the new key and still accepts tokens of the previous one, so nobody is signed out; delete `keys/token.previous.keystore` an hour later, when the last of those tokens has expired. On a state directory made before the token key existed, the first `token rotate` creates one, and every session signs in again.
 
 ### Limits of a real enclosure today
 
@@ -304,7 +346,7 @@ The reply's `otpauth` URI goes into her authenticator app; she logs in with her 
 | **Most administration is offline** | Enrolment works while the gateway runs, but `init`, `user add`, `import` and `admin add` need `midgard.lock`, which the gateway holds, so stop it first. A gateway killed outright leaves the lock behind. On Linux the next start detects that its holder is gone and takes it over; elsewhere you remove it after confirming nothing is running. |
 | **No administration console** | Online enrolment is command-line only. A browser cannot produce the post-quantum passkey assertions administrators sign with. |
 | **Software key custody** | The keystores are files, their custody roots wrapped under an operator passphrase (PBKDF2-HMAC-SHA256, 600,000 iterations, AES-256-GCM). The keystore format also takes a root sealed to an external trust root (`RootWrap::External` over `kms::TrustRoot`), tested against the SoftHSM stand-in, but no HSM or TPM driver is wired in: hardware custody remains the GA target. |
-| **Platform views are still fixed data** | Identities, keys, compute, observability and resilience views come from `data.rs`. |
+| **Platform views are still fixed data** | Compute, observability and resilience views come from `data.rs`. The keys view lists the key files the state directory holds, and the identities view the users the directory enrols; the development gateway serves its keys view as labelled sample data (`"sample": true`, `X-Sample-Data: true`). |
 
 ---
 
