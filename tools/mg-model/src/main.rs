@@ -11,7 +11,16 @@
 //! mg-model unpack --bundle FILE --bundle-trust FILE --model-trust FILE --out DIR
 //! mg-model rewrap --keystore FILE --keystore-passphrase-file OLD
 //!                 --new-passphrase-file NEW
+//! mg-model revoke --keystore FILE --list FILE (--add ID,.. | --remove ID,..)
 //! ```
+//!
+//! `revoke` keeps a model revocation list (`mimir-server`'s `revoked.list`): it reads
+//! the list at `--list` if there is one, checks it is signed by the keystore's key, adds
+//! or removes ids, and writes it back as the next issue, signed by the model-signing key
+//! inside its custodian. A running service refuses an unsigned list, one signed by
+//! another key, and one older than a list it has accepted, and remembers across restarts
+//! that it accepted one, so neither deleting nor replacing the list undoes a
+//! revocation. (AMN-CRY-030) [VLD-ANB-MIDGARD-0057]
 //!
 //! `keygen` writes `DIR/model-signing.keystore`, the ML-DSA-65 signing key sealed at
 //! rest, and `DIR/model-signing.pub`, the trust key `mimir-server --model-trust` reads.
@@ -74,16 +83,16 @@ use std::path::{Path, PathBuf};
 use std::process::exit;
 
 use attest::keystore::{create_private_dir, passphrase_file, PASSPHRASE_ENV, PASSPHRASE_FLAG};
-use attest::{Keystore, KmsSigner, RootWrap};
+use attest::{Keystore, KmsSigner, RootWrap, SigningBackend};
 use bifrost_artefact::{generate_sbom, SbomComponent, BIFROST_SIG_ALG};
 use bifrost_bundle::{
     import_streaming, pack_streaming_open_signed, BundleError, BundleHeader, BundleSigner,
     OpenArtefact, DEFAULT_CHUNK_SIZE,
 };
 use model_server::{
-    digest_weights, parse_trust_key, probe, sign_manifest_file_with, HwProfile, Licence,
-    LicencePolicy, ModelLoader, ModelManifest, VerifiedModel, WeightsFile, MANIFEST_FILE,
-    VELDRIS_MODEL_SIG_ALG,
+    digest_weights, parse_trust_key, probe, sign_manifest_file_with, sign_revocation_list_with,
+    verify_revocation_list, HwProfile, Licence, LicencePolicy, ModelLoader, ModelManifest,
+    VerifiedModel, WeightsFile, MANIFEST_FILE, VELDRIS_MODEL_SIG_ALG,
 };
 use pqc_agility::{OsRng, VerifyingKey};
 use service_runtime::Args;
@@ -97,9 +106,12 @@ const USAGE: &str = "usage:
   mg-model pack   --dir DIR --model-trust FILE --keystore FILE --out FILE
   mg-model unpack --bundle FILE --bundle-trust FILE --model-trust FILE --out DIR
   mg-model rewrap --keystore FILE --keystore-passphrase-file OLD --new-passphrase-file NEW
+  mg-model revoke --keystore FILE --list FILE (--add ID,.. | --remove ID,..)
 
 rewrap changes the keystore's passphrase (the keys stay the same), keeping the original
 as FILE.pre-rewrap to be destroyed once the new passphrase is in place.
+revoke signs the next issue of a model revocation list (mimir-server's revoked.list),
+adding or removing model ids; it takes --keystore-passphrase-file too.
 keygen, sign and pack also take --keystore-passphrase-file FILE (default: the file
 MIDGARD_KEYSTORE_PASSPHRASE_FILE names); the keystore's root is wrapped under it.";
 
@@ -158,6 +170,12 @@ fn main() {
             &[],
         )
         .and_then(|a| rewrap(&a)),
+        "revoke" => parse(
+            rest,
+            &["keystore", "list", "add", "remove", PASSPHRASE_FLAG],
+            &[],
+        )
+        .and_then(|a| revoke(&a)),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             return;
@@ -191,6 +209,71 @@ fn keystore_passphrase(args: &Args) -> Result<pqc_agility::SecretBytes, Failure>
     )
     .map_err(Failure::Usage)?;
     RootWrap::passphrase_from_file(&path).map_err(|e| Failure::Run(e.to_string()))
+}
+
+/// Sign the next issue of a model revocation list. (AMN-CRY-030) [VLD-ANB-MIDGARD-0057]
+fn revoke(args: &Args) -> Result<String, Failure> {
+    let list = Path::new(require(args, "list")?);
+    let ids = |key: &str| -> Vec<String> {
+        args.get(key)
+            .map(|v| {
+                v.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let (add, remove) = (ids("add"), ids("remove"));
+    if add.is_empty() == remove.is_empty() {
+        return Err(Failure::Usage(
+            "give exactly one of --add or --remove, with at least one id".into(),
+        ));
+    }
+    let keystore_path = require(args, "keystore")?;
+    let keystore = Keystore::read(
+        Path::new(keystore_path),
+        &RootWrap::Passphrase(&keystore_passphrase(args)?),
+    )
+    .map_err(|e| Failure::Run(format!("cannot open the keystore: {e}")))?;
+    if keystore.alg != VELDRIS_MODEL_SIG_ALG {
+        return Err(Failure::Run(format!(
+            "{keystore_path} holds a {} key; revocation lists are signed with {}",
+            keystore.alg.as_str(),
+            VELDRIS_MODEL_SIG_ALG.as_str()
+        )));
+    }
+    let signer = KmsSigner::new(
+        keystore
+            .into_signing_root()
+            .map_err(|e| Failure::Run(format!("cannot unseal the signing key: {e}")))?,
+    );
+    // The list in force must be this key's: never re-sign what someone else wrote.
+    let (issue, mut revoked) = match std::fs::read(list) {
+        Ok(bytes) => {
+            let current = verify_revocation_list(&bytes, signer.verifying_key())
+                .map_err(|e| Failure::Run(format!("{}: {e}", list.display())))?;
+            (current.issue, current.revoked)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (0, Default::default()),
+        Err(e) => return Err(Failure::Run(format!("cannot read {}: {e}", list.display()))),
+    };
+    revoked.extend(add);
+    for id in &remove {
+        revoked.remove(id);
+    }
+    let text = sign_revocation_list_with(issue + 1, &revoked, &signer).map_err(Failure::Run)?;
+    let tmp = list.with_extension("tmp");
+    std::fs::write(&tmp, text)
+        .and_then(|()| std::fs::rename(&tmp, list))
+        .map_err(|e| Failure::Run(format!("cannot write {}: {e}", list.display())))?;
+    Ok(format!(
+        "wrote revocation list issue {} to {}: {} model id(s) revoked",
+        issue + 1,
+        list.display(),
+        revoked.len()
+    ))
 }
 
 fn require<'a>(args: &'a Args, key: &str) -> Result<&'a str, Failure> {

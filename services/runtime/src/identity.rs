@@ -9,6 +9,13 @@
 //! restart. A list that does not verify, or is older than the one in force, is refused
 //! and logged, and the one in force stays. [MG-SEC-03]
 //!
+//! The list also says when the next one is due. A list already past it refuses the
+//! start; once the one in force goes stale every handshake is refused until a newer
+//! one arrives, and the refusal is logged on every reload. The list's age and the time
+//! left until it goes stale are exported as gauges
+//! ([`ServiceIdentity::export_crl_metrics`]), and a list within a day of going stale
+//! is logged as a warning, so an alert fires before the mesh stops. (AMN-CRY-017)
+//!
 //! Both keystores are opened under the [`RootWrap`] the caller passes (the binary
 //! reads the operator's passphrase file); this crate never reads the environment.
 //! The audit keystore is unlocked once, at load, and kept. [VLD-ANB-MIDGARD-0007]
@@ -47,13 +54,24 @@ use pq_mtls::{
 };
 use pqc_agility::backend::fips::{provider as fips_provider, FipsSig};
 use pqc_agility::{SigId, SigningKey, VerifyingKey};
-use telemetry::{Logger, StdoutJsonSink};
+use telemetry::{Logger, MetricsRegistry, StdoutJsonSink};
 
 /// How often a running service re-reads its revocation list. [MG-SEC-03]
 pub const CRL_RELOAD_INTERVAL: Duration = Duration::from_secs(30);
 
 /// The revocation list file in a service's identity directory.
 pub const CRL_FILE: &str = "mesh.crl";
+
+/// Gauge: seconds since the revocation list in force was signed. (AMN-CRY-017)
+pub const CRL_AGE_GAUGE: &str = "mesh_crl_age_seconds";
+/// Gauge: seconds until the revocation list in force goes stale (negative once it
+/// has, when every handshake is refused). Alert well before it reaches zero.
+/// (AMN-CRY-017)
+pub const CRL_REMAINING_GAUGE: &str = "mesh_crl_seconds_until_stale";
+/// Gauge: the version of the revocation list in force. (AMN-CRY-017)
+pub const CRL_VERSION_GAUGE: &str = "mesh_crl_version";
+/// How close to going stale a list is logged as a warning. (AMN-CRY-017)
+pub const CRL_WARN_WITHIN: Duration = Duration::from_secs(86_400);
 
 /// The pinned audit key of `service`'s ledger, in its identity directory: one
 /// `<alg> <key-id> <hex>` line. (AMN-CRY-009)
@@ -154,6 +172,12 @@ impl ServiceIdentity {
                 let logger = Logger::new(&log_service, &StdoutJsonSink);
                 match outcome {
                     Ok(_) => logger.info("revocation list updated", &[]),
+                    // Stale: every handshake is being refused. (AMN-CRY-017)
+                    Err(e @ pq_mtls::MtlsError::CrlStale { .. }) => logger.error(
+                        "revocation list is stale: every peer is refused until a newer \
+                         list arrives (mg-admin mesh refresh-crl)",
+                        &[("reason", &e.to_string())],
+                    ),
                     Err(e) => logger.warn("revocation list refused", &[("reason", &e.to_string())]),
                 }
             },
@@ -168,6 +192,43 @@ impl ServiceIdentity {
             dir,
             upgrading: AtomicBool::new(false),
         })
+    }
+
+    /// Export the revocation list's age, the time left until it goes stale and its
+    /// version to `metrics` as of `now` ([`CRL_AGE_GAUGE`], [`CRL_REMAINING_GAUGE`],
+    /// [`CRL_VERSION_GAUGE`]), and return the time left (negative once stale).
+    /// (AMN-CRY-017) [MG-SEC-03]
+    pub fn export_crl_metrics(&self, metrics: &MetricsRegistry, now: u64) -> Option<i64> {
+        export_crl_gauges(&self.anchor, metrics, now)
+    }
+
+    /// Keep the revocation-list gauges current: export them now and every
+    /// [`CRL_RELOAD_INTERVAL`] for the life of the process, logging a warning while the
+    /// list is within [`CRL_WARN_WITHIN`] of going stale and an error once it has.
+    /// Every service with a health port calls this. (AMN-CRY-017)
+    pub fn watch_crl(&self, metrics: Arc<MetricsRegistry>) {
+        let anchor = self.anchor.clone();
+        let service = self.service.clone();
+        let export = move |metrics: &MetricsRegistry| {
+            let remaining = export_crl_gauges(&anchor, metrics, crate::unix_seconds());
+            let logger = Logger::new(&service, &StdoutJsonSink);
+            match remaining {
+                Some(left) if left <= 0 => logger.error(
+                    "revocation list is stale: every peer is refused",
+                    &[("seconds_until_stale", &left.to_string())],
+                ),
+                Some(left) if (left as u64) < CRL_WARN_WITHIN.as_secs() => logger.warn(
+                    "revocation list goes stale soon: re-sign it (mg-admin mesh refresh-crl)",
+                    &[("seconds_until_stale", &left.to_string())],
+                ),
+                _ => {}
+            }
+        };
+        export(&metrics);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(CRL_RELOAD_INTERVAL);
+            export(&metrics);
+        });
     }
 
     /// When the service's certificate expires (Unix seconds). [MG-SEC-02]
@@ -303,6 +364,31 @@ impl ServiceIdentity {
                 )
             })
     }
+}
+
+/// Set the revocation-list gauges for `anchor` at `now`; the time left until the list
+/// goes stale, or `None` if no signed list is installed. (AMN-CRY-017)
+fn export_crl_gauges(anchor: &TrustAnchor, metrics: &MetricsRegistry, now: u64) -> Option<i64> {
+    let (issued_at, next_update) = anchor.crl_times()?;
+    let remaining = i64::try_from(next_update)
+        .unwrap_or(i64::MAX)
+        .saturating_sub(i64::try_from(now).unwrap_or(i64::MAX));
+    metrics.describe(
+        CRL_AGE_GAUGE,
+        "Seconds since the mesh revocation list in force was signed.",
+    );
+    metrics.describe(
+        CRL_REMAINING_GAUGE,
+        "Seconds until the mesh revocation list goes stale; at zero every peer is refused.",
+    );
+    metrics.describe(
+        CRL_VERSION_GAUGE,
+        "Version of the mesh revocation list in force.",
+    );
+    metrics.set_gauge(CRL_AGE_GAUGE, &[], now.saturating_sub(issued_at) as f64);
+    metrics.set_gauge(CRL_REMAINING_GAUGE, &[], remaining as f64);
+    metrics.set_gauge(CRL_VERSION_GAUGE, &[], anchor.crl_version() as f64);
+    Some(remaining)
 }
 
 /// Adopt a service's own audit ledger written before ledgers had checkpoints, the

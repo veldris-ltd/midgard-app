@@ -172,15 +172,21 @@ endpoint for it.
    `docker compose exec mimir-server touch /state/STOP`, or
    `kubectl exec <mimir-server pod> -- touch /state/STOP`). Calls are refused
    `SERVING_STOPPED`.
-2. To withdraw one model, add its manifest id (the `model` field of the `serving` log
-   line) on a line of its own to `/state/revoked.list` (or the `--revocation-file`
-   path); `#` starts a comment. Calls are refused `MODEL_REVOKED`. An unreadable or
-   malformed list also stops serving: it fails closed.
+2. To withdraw one model, sign its manifest id (the `model` field of the `serving` log
+   line) into the revocation list with the model-signing keystore, in staging:
+   `mg-model revoke --keystore model-signing.keystore --list revoked.list --add <id>`,
+   then copy `revoked.list` to `/state/revoked.list` (or the `--revocation-file`
+   path). Calls are refused `MODEL_REVOKED`. The list is signed and carries an issue
+   number that only rises: an unsigned list (including the plain list of an earlier
+   build), one signed by another key, an older issue than one already accepted, and a
+   missing list once one has been accepted (remembered across restarts in
+   `/state/revocations.seen`) all stop serving: they fail closed. (AMN-CRY-030)
 3. Within one interval the log says `serving stopped` with the `reason` and `detail`,
    then `drained` once the completions already admitted have returned (at most
    `--infer-timeout` later; `drain timed out` if they have not).
-4. To resume, delete `/state/STOP`, or remove the id from `revoked.list` (only once the
-   model is approved again). Within one interval the log says `serving resumed`.
+4. To resume, delete `/state/STOP`, or sign the next issue without the id
+   (`mg-model revoke ... --remove <id>`, only once the model is approved again) and copy
+   it in. Within one interval the log says `serving resumed`.
 5. **Verify:** while stopped, `GET /readyz` on the health port returns 503 with
    `model-verified` failing, so an orchestrator stops routing; `mimir-probe` is refused
    `SERVING_STOPPED` or `MODEL_REVOKED`; `/metrics` counts

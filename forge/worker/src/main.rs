@@ -180,13 +180,21 @@ fn run(args: &Args) -> Result<(), String> {
             std::env::var(service_runtime::PASSPHRASE_ENV).ok(),
         )?),
     )?;
+    // The revocation list's age and time to staleness on /metrics. (AMN-CRY-017)
+    // [MG-SEC-03]
+    identity.watch_crl(metrics.clone());
     let writer = identity.audit_writer(state_dir.join("worker.ledger"), LEDGER_ID)?;
     // The worker decides nothing itself — the gateway authorises every sync — so its
     // governance holds no rules and is used only to record runs.
     let no_rules = PolicySet::new(Vec::new()).map_err(|e| format!("{e:?}"))?;
     let mut audit = Governance::with_audit(DefaultPdp::new(no_rules), writer);
-    let mut store = DurableDatasetStore::open(state_dir.join("datasets"), identity.data_kms()?)
-        .map_err(|e| format!("the dataset store does not open: {e:?}"))?;
+    // Versions and branch refs carry the custody root's origin tag. (AMN-CRY-030)
+    let mut store = DurableDatasetStore::open(
+        state_dir.join("datasets"),
+        identity.data_kms()?,
+        identity.data_sealer()?,
+    )
+    .map_err(|e| format!("the dataset store does not open: {e:?}"))?;
     let mut checkpoints = Checkpoints::open(
         state_dir.join("checkpoints.journal"),
         identity.data_sealer()?,

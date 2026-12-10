@@ -28,6 +28,7 @@ pub mod layer;
 pub mod limits;
 pub mod observation;
 pub mod picture;
+pub mod signing;
 
 pub use delta::PictureDelta;
 pub use entity::{Classification, ClassificationSource, Track, TrackedEntity};
@@ -37,3 +38,4 @@ pub use layer::Layer;
 pub use limits::PictureLimits;
 pub use observation::{Attr, Observation};
 pub use picture::Picture;
+pub use signing::{labelled, OBSERVATION_LABEL, PICTURE_DELTA_LABEL};

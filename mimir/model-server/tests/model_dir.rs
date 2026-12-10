@@ -581,3 +581,33 @@ fn a_verified_manifest_is_rechecked_against_the_current_key_and_revocations() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// AMN-CRY-030 [VLD-ANB-MIDGARD-0057]: a revocation list verifies only under the
+/// model-signing key and only in its own domain; a list signed as a manifest file, by
+/// another key, edited, or with no issue is refused.
+#[test]
+fn a_signed_revocation_list_verifies_only_in_its_own_domain() {
+    let scheme = FipsSig::new(model_server::VELDRIS_MODEL_SIG_ALG);
+    let (vk, sk) = scheme.keypair(&mut OsRng).unwrap();
+    let ids: std::collections::BTreeSet<String> = ["granite-a".to_string()].into();
+    let text = model_server::sign_revocation_list(4, &ids, &sk).unwrap();
+    let list = model_server::verify_revocation_list(text.as_bytes(), &vk).unwrap();
+    assert_eq!(list.issue, 4);
+    assert_eq!(list.revoked, ids);
+
+    // The same body signed in the manifest-file domain.
+    let body = model_server::render_revocation_list_body(4, &ids).unwrap();
+    let wrong_domain =
+        attest::accept::sign_in_domain(&attest::accept::MIMIR_MODEL_FILE, body.as_bytes(), &sk)
+            .unwrap();
+    let forged = model_server::manifest_file_with_signature(&body, &wrong_domain);
+    assert!(model_server::verify_revocation_list(forged.as_bytes(), &vk).is_err());
+
+    // Another key; an edited body; issue zero; an unsigned plain list.
+    let (other_vk, _) = scheme.keypair(&mut OsRng).unwrap();
+    assert!(model_server::verify_revocation_list(text.as_bytes(), &other_vk).is_err());
+    let edited = text.replace("granite-a", "granite-b");
+    assert!(model_server::verify_revocation_list(edited.as_bytes(), &vk).is_err());
+    assert!(model_server::sign_revocation_list(0, &ids, &sk).is_err());
+    assert!(model_server::verify_revocation_list(b"granite-a\n", &vk).is_err());
+}

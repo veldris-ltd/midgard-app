@@ -24,7 +24,8 @@ use crate::replay::{FreshnessPolicy, ReplayGuard};
 pub struct SignedObservation {
     /// The observation payload.
     pub observation: Observation,
-    /// ML-DSA / SLH-DSA signature over `observation.canonical_bytes()`.
+    /// ML-DSA / SLH-DSA signature over `observation.signing_bytes()`: its canonical
+    /// bytes under the observation purpose label. (AMN-CRY-031)
     pub signature: Signature,
 }
 
@@ -54,7 +55,8 @@ pub fn sign_observation(
     signing_key: &SigningKey,
     observation: Observation,
 ) -> Result<SignedObservation, FeedError> {
-    let signature = scheme.sign(signing_key, &observation.canonical_bytes())?;
+    // Under the observation's purpose label, never the bare bytes. (AMN-CRY-031)
+    let signature = scheme.sign(signing_key, &observation.signing_bytes())?;
     Ok(SignedObservation {
         observation,
         signature,
@@ -195,11 +197,7 @@ impl FeedGateway {
         let scheme = provider.sig_for(key.alg())?;
 
         scheme
-            .verify(
-                key,
-                &signed.observation.canonical_bytes(),
-                &signed.signature,
-            )
+            .verify(key, &signed.observation.signing_bytes(), &signed.signature)
             .map_err(|_| FeedError::SignatureInvalid(feed.clone()))
     }
 }

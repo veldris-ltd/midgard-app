@@ -52,7 +52,8 @@ pub use resumption::{
     MODE_FULL, MODE_RESUME, NEW_TICKET_AAD,
 };
 pub use revocation::{
-    decode_crl, encode_crl, reload_crl_file, spawn_crl_reloader, RevocationList, CRL_MAGIC,
+    decode_crl, encode_crl, reload_crl_file, reload_crl_file_at, spawn_crl_reloader,
+    RevocationList, CRL_MAGIC, CRL_MAGIC_V1, DEFAULT_CRL_LIFETIME_SECS,
 };
 pub use session::{Authorization, Session};
 pub use wire::{

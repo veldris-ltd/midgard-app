@@ -127,3 +127,48 @@ fn mechanism_defaults_match_each_platform() {
         AuthMechanism::WebAuthn
     );
 }
+
+/// AMN-CRY-031 [AC-C-9]: an assertion is verified under its own purpose label and bound
+/// to its credential. The credential key's signature over the bare nonce (the old
+/// construction), over the nonce under another purpose's label, or for another
+/// credential id, is denied.
+#[test]
+fn an_assertion_signature_made_for_another_purpose_is_denied() {
+    use midgard_client_keystore::{
+        assertion_signing_bytes, AuthAssertion, RegisteredCredential, CLIENT_AUTH_LABEL,
+    };
+    use pqc_agility::backend::fips::FipsSig;
+    use pqc_agility::SignatureScheme;
+
+    let provider = fips_provider();
+    let scheme = FipsSig::new(SigId::MlDsa65);
+    let (vk, sk) = scheme.keypair(&mut SeedRng(7)).unwrap();
+    let credential = RegisteredCredential {
+        credential_id: "device-credential".into(),
+        public_key: vk,
+        mechanism: AuthMechanism::TouchId,
+    };
+    let challenge = AuthChallenge::sample(&mut SeedRng(8));
+    let assert_with = |msg: &[u8]| AuthAssertion {
+        credential_id: "device-credential".into(),
+        mechanism: AuthMechanism::TouchId,
+        signature: scheme.sign(&sk, msg).unwrap(),
+    };
+
+    let genuine = assert_with(&assertion_signing_bytes("device-credential", &challenge));
+    verify_assertion(&credential, &challenge, &genuine, &provider).unwrap();
+
+    let bare = assert_with(&challenge.nonce);
+    assert!(verify_assertion(&credential, &challenge, &bare, &provider).is_err());
+
+    let label = b"midgard-client-model-v1";
+    let mut other = vec![label.len() as u8];
+    other.extend_from_slice(label);
+    other.extend_from_slice(
+        &assertion_signing_bytes("device-credential", &challenge)[1 + CLIENT_AUTH_LABEL.len()..],
+    );
+    assert!(verify_assertion(&credential, &challenge, &assert_with(&other), &provider).is_err());
+
+    let for_other_credential = assert_with(&assertion_signing_bytes("other", &challenge));
+    assert!(verify_assertion(&credential, &challenge, &for_other_credential, &provider).is_err());
+}

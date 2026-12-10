@@ -86,6 +86,13 @@ impl Observation {
         codec::encode_observation(self)
     }
 
+    /// What a feed source signs and the gateway verifies: the canonical bytes under
+    /// the observation's own purpose label, so the signature stands for nothing else.
+    /// (AMN-CRY-031) [FR-H-3] [NFR-PQ-3]
+    pub fn signing_bytes(&self) -> Vec<u8> {
+        crate::signing::labelled(crate::signing::OBSERVATION_LABEL, &self.canonical_bytes())
+    }
+
     /// Reconstruct an observation from its canonical bytes — the inverse of
     /// [`Observation::canonical_bytes`]. A receiver decodes the transmitted bytes
     /// and re-derives the same value to verify the feed signature. Fails closed on

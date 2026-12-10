@@ -26,6 +26,8 @@ gateway = { path = "../../services/gateway" }
 governance = { path = "../../services/governance" }
 telemetry = { path = "../../services/telemetry" }
 service-runtime = { path = "../../services/runtime" }
+# The sealed record of the highest model revocation list accepted. (AMN-CRY-030)
+audit-writer = { path = "../../crypto/audit-writer" }
 # The serving core and its audited PQ-mTLS handler. [FR-MI-1] [FR-MI-8]
 model-server = { path = "../model-server" }
 # The consumer side `mimir-probe` calls it through — the same client the products use.

@@ -42,6 +42,17 @@ pub enum MtlsError {
         /// The version offered.
         offered: u64,
     },
+    /// The installed revocation list is past its next-update time: no peer is trusted
+    /// until a newer list arrives. (AMN-CRY-017) [MG-SEC-03]
+    CrlStale {
+        /// When the list went stale (Unix seconds).
+        next_update: u64,
+        /// The time of the check.
+        now: u64,
+    },
+    /// A revocation list carries no next-update time (the first format), so it could
+    /// be held forever: refused. (AMN-CRY-017)
+    CrlNoExpiry,
     /// The negotiated suite is not a hybrid (ML-KEM + X25519) suite, and this side
     /// requires one. [MG-SEC-12]
     HybridRequired,
@@ -94,6 +105,15 @@ impl fmt::Display for MtlsError {
             MtlsError::CrlRollback { installed, offered } => write!(
                 f,
                 "revocation list version {offered} would replace newer version {installed}"
+            ),
+            MtlsError::CrlStale { next_update, now } => write!(
+                f,
+                "revocation list went stale at {next_update} (now {now}); a newer list is due"
+            ),
+            MtlsError::CrlNoExpiry => write!(
+                f,
+                "revocation list has no next-update time (first format); re-sign it with \
+                 `mg-admin mesh refresh-crl` or `mg-admin mesh upgrade`"
             ),
             MtlsError::HybridRequired => write!(f, "a hybrid key exchange is required"),
             MtlsError::UnsupportedVersion(v) => write!(f, "unsupported protocol version {v}"),

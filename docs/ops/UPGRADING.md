@@ -31,6 +31,7 @@ The short version, for each way of running Midgard:
 | The mesh protocol is version 3 (X-Wing key combination, hybrid key exchange required, an end-of-stream marker; since AMN-CRY-008 an injective transcript that binds both signatures before key confirmation). | MG-SEC-09, MG-SEC-12, AMN-CRY-008 | A service on this release refuses one on the earlier release. **Upgrade every service together**; there is no mixed-version window. |
 | Certificates carry a serial, a validity window and a clearance; trust anchors have a new format. | MG-SEC-02, MG-SEC-04 | Certificates (`*.cert`) and anchors (`mesh.anchor`) written by the earlier release are refused. → [Step 4](#4--bring-every-mesh-identity-up-to-date). |
 | Revocation is a signed list, `mesh.crl`, beside every identity. | MG-SEC-03 | A service without `mesh.crl` does not start. → [Step 4](#4--bring-every-mesh-identity-up-to-date). |
+| The list says when the next is due (`MGCRL2`), and goes stale after seven days. | AMN-CRY-017 | A service refuses a list in the first format (`MGCRL1`) or a stale one, and refuses every peer once its list goes stale. `mesh upgrade` rewrites it; then run `mesh refresh-crl` daily. → [Step 4](#4--bring-every-mesh-identity-up-to-date). |
 | Every audit ledger keeps a signed checkpoint. | MG-SEC-05 | A ledger written before checkpoints does not open. → [Step 3](#3--adopt-the-audit-ledgers). |
 | The gateway does not start without `--state-dir`; development mode needs `--dev` and listens on loopback only. | MG-SEC-06 | Change any command line, unit file or script that starts `http-gateway` with no options or with a bare address. → [Step 5](#5--change-the-gateways-command-line). |
 | Passwords are stored with Argon2id; stored hashes outside fixed cost bounds are refused. | MG-SEC-11 | Nothing to do. Existing PBKDF2 passwords (210,000 iterations) still sign in, and each is replaced with Argon2id at its owner's next sign-in. |
@@ -42,6 +43,10 @@ The short version, for each way of running Midgard:
 | Administrators prove each request with a passkey **and** a one-time code the gateway checks. | VLD-ANB-MIDGARD-0008 | An administrator with no TOTP secret gets 401 on every administration route, `enrol` included, until one is set. → [Step 5a](#5a--give-every-administrator-a-totp-secret). |
 | Session tokens are `midgard-token-v2`. | VLD-ANB-MIDGARD-0021 | A token minted before the upgrade no longer verifies: **everyone signs in again**. Nothing to run; tell your users. |
 | Heimdall observations are format version 2 (a sequence inside the signed bytes). | VLD-ANB-MIDGARD-0041 | A version 1 observation is refused. **Rebuild every feed source** and deploy it with `heimdall-feed`. → [Step 6a](#6a--rebuild-every-heimdall-feed-source). |
+| Anti-rollback state is authenticated: `mimir-server`'s model release floor is sealed and recorded in its ledger (`model-release.floor.sealed`), the Forge dataset store's versions carry an origin tag and its branch refs are sealed (`refs.sealed`), and the Bifrost fleet journal has an authenticated head. | AMN-CRY-030 | Nothing to run: each service seals its own on the one start that reseals an earlier build's state (its ledger does not yet record sealed state), and refuses the plain files on any later start. |
+| The Bifrost artefact registry's release floor is signed by the admission key (`release.floor.signed`). | AMN-CRY-030 | A registry with a plain `release.floor` does not open until `mg-register upgrade --registry DIR --keystore ADMISSION.keystore --admission-anchor bifrost-trust.pub` signs it. |
+| The model revocation list (`revoked.list`) is signed by the model-signing key with a rising issue number. | AMN-CRY-030 | A plain list stops serving (`MODEL_REVOKED`). Re-create it in staging with `mg-model revoke --keystore model-signing.keystore --list revoked.list --add <id>,..` and copy it into the state directory ([RUNBOOKS.md](RUNBOOKS.md) RB-8). |
+| Heimdall observations and picture deltas are signed under their own purpose labels. | AMN-CRY-031 | A source or node from the earlier release is refused (`signature rejected`). Rebuild every feed source and deploy it with `heimdall-feed`, as for format version 2. |
 
 ## 1 — Back up
 
@@ -320,6 +325,10 @@ its log says which file and why. Then:
   the service it renews ([PKI.md](PKI.md)). Services do not yet renew themselves.
 - **Revocation now works.** `mg-admin mesh revoke --cert FILE --out DIR,DIR,...` signs a
   newer list into every directory named; running services pick it up within 30 seconds.
+- **Re-sign the revocation list daily.** A list is current for seven days, and a service
+  whose list has gone stale refuses every peer. Run `mg-admin mesh refresh-crl --out
+  DIR,DIR,...` daily, from a timer, with every service directory ([PKI.md](PKI.md)).
+  (AMN-CRY-017)
 - **Check the break-glass role bindings.** A grant now needs the requester to hold
   `breakglass.request` and a different administrator holding `breakglass.approve`.
 

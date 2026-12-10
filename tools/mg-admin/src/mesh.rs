@@ -21,6 +21,13 @@
 //! master copy lives in the state directory's `trust/` and only ever moves forward.
 //! [MG-SEC-03]
 //!
+//! Every list is current for [`pq_mtls::DEFAULT_CRL_LIFETIME_SECS`] (seven days) and a
+//! service refuses every peer once its list is past that time, so a withheld list stops
+//! the mesh instead of keeping a revoked certificate alive. `mesh refresh-crl` re-signs
+//! the list as its next version and writes it into each service directory; it runs
+//! daily from a timer, and every other `mesh` command re-signs a list more than a day
+//! old (and one in the first format, which has no next-update time). (AMN-CRY-017)
+//!
 //! `mesh upgrade` brings a service issued before certificates carried terms up to date
 //! in place: it certifies the identity key the service already holds, and rewrites the
 //! trust anchor and revocation list in their current formats. It never touches the
@@ -50,6 +57,7 @@ use policy::{Compartment, Purpose, Role};
 use pq_mtls::{
     cert_fingerprint, decode_anchor, decode_cert, decode_crl, encode_anchor, encode_cert,
     encode_crl, CertTerms, Posture, RevocationList, ServiceId, WorkloadIdentity,
+    DEFAULT_CRL_LIFETIME_SECS,
 };
 use pqc_agility::{OsRng, Rng};
 
@@ -68,6 +76,10 @@ const DAY: u64 = 86_400;
 /// The revocation list file name, in the state directory's `trust/` and in each
 /// service's identity directory.
 const CRL_FILE: &str = "mesh.crl";
+
+/// A master list older than this is re-signed by the next `mesh` command that reads it.
+/// (AMN-CRY-017)
+const CRL_REFRESH_AFTER: u64 = DAY;
 
 /// The file a service's identity keystore is written to.
 pub(crate) fn identity_keystore(out: &Path, service: &str) -> std::path::PathBuf {
@@ -232,14 +244,35 @@ fn master_crl_path(state: &StateDir) -> PathBuf {
     state.trust().join(CRL_FILE)
 }
 
+/// Sign `revoked` as list `version`, current for [`DEFAULT_CRL_LIFETIME_SECS`] from
+/// now. (AMN-CRY-017)
+fn sign_crl_now(
+    idp: &Idp,
+    version: u64,
+    revoked: BTreeSet<[u8; 32]>,
+) -> Result<RevocationList, Failure> {
+    let now = now_secs();
+    idp.sign_crl(version, now, now + DEFAULT_CRL_LIFETIME_SECS, revoked)
+        .map_err(|e| Failure::Run(format!("cannot sign the revocation list: {e}")))
+}
+
 /// The enclosure's current signed revocation list: the master copy, verified against
-/// the issuer, or a signed, empty version 1 if none has been issued yet.
+/// the issuer, or a signed, empty version 1 if none has been issued yet. A master copy
+/// more than [`CRL_REFRESH_AFTER`] old, stale, or in the first format is re-signed as
+/// its next version first (and so is any copy when `force`), so whatever a command
+/// writes out is current for days. (AMN-CRY-017)
 fn current_crl(state: &StateDir, idp: &Idp) -> Result<RevocationList, Failure> {
+    current_crl_refreshed(state, idp, false)
+}
+
+fn current_crl_refreshed(
+    state: &StateDir,
+    idp: &Idp,
+    force: bool,
+) -> Result<RevocationList, Failure> {
     let path = master_crl_path(state);
     if !path.exists() {
-        let first = idp
-            .sign_crl(1, now_secs(), BTreeSet::new())
-            .map_err(|e| Failure::Run(format!("cannot sign the revocation list: {e}")))?;
+        let first = sign_crl_now(idp, 1, BTreeSet::new())?;
         std::fs::create_dir_all(state.trust())
             .map_err(|e| Failure::Run(format!("cannot create {}: {e}", state.trust().display())))?;
         replace(&path, &encode_crl(&first))?;
@@ -256,6 +289,12 @@ fn current_crl(state: &StateDir, idp: &Idp) -> Result<RevocationList, Failure> {
                 path.display()
             ))
         })?;
+    let now = now_secs();
+    if force || crl.is_stale_at(now) || crl.age_at(now) >= CRL_REFRESH_AFTER {
+        let next = sign_crl_now(idp, crl.version + 1, crl.revoked)?;
+        replace(&path, &encode_crl(&next))?;
+        return Ok(next);
+    }
     Ok(crl)
 }
 
@@ -516,10 +555,11 @@ pub(crate) fn mesh_upgrade(o: &Options) -> Result<String, Failure> {
         replace(&anchor_path, &encode_anchor(&anchor))?;
         done.push(format!("rewrote {}", anchor_path.display()));
     }
+    // A list in the first format, or a stale one, is rewritten too. (AMN-CRY-017)
     let crl_current = std::fs::read(&crl_path)
         .ok()
         .and_then(|bytes| decode_crl(&bytes).ok())
-        .is_some_and(|c| c.version >= crl.version);
+        .is_some_and(|c| c.version >= crl.version && !c.is_stale_at(now_secs()));
     if !crl_current {
         replace(&crl_path, &encode_crl(&crl))?;
         done.push(format!(
@@ -665,9 +705,7 @@ pub(crate) fn mesh_revoke(o: &Options) -> Result<String, Failure> {
                 cert.identity.id.0, cert.terms.serial
             ),
         )?;
-        let next = idp
-            .sign_crl(current.version + 1, now_secs(), revoked)
-            .map_err(|e| Failure::Run(format!("cannot sign the revocation list: {e}")))?;
+        let next = sign_crl_now(&idp, current.version + 1, revoked)?;
         replace(&master_crl_path(&state), &encode_crl(&next))?;
         next
     };
@@ -683,5 +721,40 @@ pub(crate) fn mesh_revoke(o: &Options) -> Result<String, Failure> {
         crl.version,
         outs.len(),
         if outs.len() == 1 { "y" } else { "ies" }
+    ))
+}
+
+/// Re-sign the enclosure's revocation list as its next version, current for
+/// [`DEFAULT_CRL_LIFETIME_SECS`], keep it as the master copy and write it into every
+/// `--out` directory. Services refuse every peer once their list is stale, so this
+/// runs daily from a timer. (AMN-CRY-017) [MG-SEC-03]
+pub(crate) fn mesh_refresh_crl(o: &Options) -> Result<String, Failure> {
+    let state = StateDir::new(o.require("state-dir")?);
+    let outs: Vec<PathBuf> = list(o.require("out")?)
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    if outs.is_empty() {
+        return Err(Failure::Usage(
+            "--out needs at least one service directory".into(),
+        ));
+    }
+    let passphrase = passphrase(o)?;
+    let wrap = RootWrap::Passphrase(&passphrase);
+    let _lock = StateLock::acquire(&state, "mg-admin mesh refresh-crl").map_err(Failure::Run)?;
+    let idp = issuer(&state, &wrap)?;
+    let crl = current_crl_refreshed(&state, &idp, true)?;
+    let bytes = encode_crl(&crl);
+    for dir in &outs {
+        replace(&dir.join(CRL_FILE), &bytes)?;
+    }
+    Ok(format!(
+        "re-signed the revocation list as version {}, current until {} (Unix seconds); \
+         written to {} director{}. Run this again within {} days.",
+        crl.version,
+        crl.next_update.unwrap_or_default(),
+        outs.len(),
+        if outs.len() == 1 { "y" } else { "ies" },
+        DEFAULT_CRL_LIFETIME_SECS / DAY,
     ))
 }

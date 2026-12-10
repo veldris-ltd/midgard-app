@@ -1264,6 +1264,138 @@ fn parse_manifest_body(text: &str) -> Result<ModelManifest, String> {
     })
 }
 
+/// The first line of a signed model revocation list (format 2). (AMN-CRY-030)
+pub const REVOCATION_LIST_HEADER: &str = "midgard-model-revocations 2";
+
+/// A model revocation list that verified under the model-signing key: its issue
+/// number, which only rises, the ids it revokes, and the SHA-256 of its signed body,
+/// so the same issue with other contents is told apart. (AMN-CRY-030)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedRevocationList {
+    /// The issue number: a verifier refuses one lower than it has already accepted.
+    pub issue: u64,
+    /// The artefact ids revoked.
+    pub revoked: BTreeSet<String>,
+    /// SHA-256 of the signed body.
+    pub digest: [u8; 32],
+}
+
+/// Render the signed body of revocation list `issue`. Issue 0 is refused: the first
+/// list is issue 1. (AMN-CRY-030)
+pub fn render_revocation_list_body(
+    issue: u64,
+    revoked: &BTreeSet<String>,
+) -> Result<String, String> {
+    if issue == 0 {
+        return Err("a revocation list's issue starts at 1".into());
+    }
+    let mut body = format!("{REVOCATION_LIST_HEADER}\nissue {issue}\n");
+    for id in revoked {
+        check_token("id", id)?;
+        body.push_str(id);
+        body.push('\n');
+    }
+    Ok(body)
+}
+
+/// Sign revocation list `issue` with the model-signing key through its custodian
+/// (`mg-model revoke`): the body, then a signature over its exact bytes in the
+/// [`attest::accept::MIMIR_MODEL_REVOCATIONS`] domain. (AMN-CRY-030)
+pub fn sign_revocation_list_with(
+    issue: u64,
+    revoked: &BTreeSet<String>,
+    signer: &dyn attest::SigningBackend,
+) -> Result<String, String> {
+    if signer.verifying_key().alg() != VELDRIS_MODEL_SIG_ALG {
+        return Err(format!(
+            "the signature must be {}",
+            VELDRIS_MODEL_SIG_ALG.as_str()
+        ));
+    }
+    let body = render_revocation_list_body(issue, revoked)?;
+    let signature = attest::accept::sign_with(
+        &attest::accept::MIMIR_MODEL_REVOCATIONS,
+        body.as_bytes(),
+        signer,
+    )
+    .map_err(|e| format!("cannot sign the revocation list: {e}"))?;
+    Ok(manifest_file_with_signature(&body, &signature))
+}
+
+/// [`sign_revocation_list_with`] with a key held in process (tests, and tools that hold
+/// their own key). (AMN-CRY-030)
+#[cfg(feature = "backend-fips")]
+pub fn sign_revocation_list(
+    issue: u64,
+    revoked: &BTreeSet<String>,
+    signing_key: &pqc_agility::SigningKey,
+) -> Result<String, String> {
+    if signing_key.alg() != VELDRIS_MODEL_SIG_ALG {
+        return Err(format!(
+            "the signature must be {}",
+            VELDRIS_MODEL_SIG_ALG.as_str()
+        ));
+    }
+    let body = render_revocation_list_body(issue, revoked)?;
+    let signature = attest::accept::sign_in_domain(
+        &attest::accept::MIMIR_MODEL_REVOCATIONS,
+        body.as_bytes(),
+        signing_key,
+    )
+    .map_err(|e| format!("cannot sign the revocation list: {e}"))?;
+    Ok(manifest_file_with_signature(&body, &signature))
+}
+
+/// Verify a signed model revocation list under the model-signing `trust_key` and only
+/// then parse it. A list that is unsigned (including the plain list of an earlier
+/// build), signed by another key or in another domain, or malformed is refused.
+/// (AMN-CRY-030) [VLD-ANB-MIDGARD-0057]
+pub fn verify_revocation_list(
+    bytes: &[u8],
+    trust_key: &pqc_agility::VerifyingKey,
+) -> Result<SignedRevocationList, String> {
+    if bytes.len() > MAX_MANIFEST_FILE * 16 {
+        return Err("the revocation list is too large".into());
+    }
+    if !bytes.starts_with(REVOCATION_LIST_HEADER.as_bytes()) {
+        return Err(
+            "the revocation list is not signed (an earlier build's plain list is no longer \
+             accepted): sign it with `mg-model revoke`"
+                .into(),
+        );
+    }
+    let (body, signature) = split_manifest_file(bytes).map_err(|e| e.to_string())?;
+    attest::accept::accept(
+        &attest::accept::MIMIR_MODEL_REVOCATIONS,
+        body,
+        trust_key,
+        &signature,
+        &[VELDRIS_MODEL_SIG_ALG],
+    )
+    .map_err(|e| format!("the revocation list's signature does not verify: {e}"))?;
+    let text = std::str::from_utf8(body).map_err(|_| "the revocation list is not text")?;
+    let mut lines = text.lines();
+    if lines.next() != Some(REVOCATION_LIST_HEADER) {
+        return Err("not a revocation list".into());
+    }
+    let issue = lines
+        .next()
+        .and_then(|l| l.strip_prefix("issue "))
+        .and_then(|n| n.parse::<u64>().ok())
+        .filter(|&n| n > 0)
+        .ok_or("the revocation list has no issue number")?;
+    let mut revoked = BTreeSet::new();
+    for (n, id) in lines.enumerate() {
+        check_token("id", id).map_err(|e| format!("line {}: {e}", n + 3))?;
+        revoked.insert(id.to_string());
+    }
+    Ok(SignedRevocationList {
+        issue,
+        revoked,
+        digest: pqc_agility::hash::sha256(body),
+    })
+}
+
 /// Parse a model revocation list: the artefact ids a running service must stop serving,
 /// one per line, each one word of printable ASCII (a manifest's `id`). Blank lines and
 /// lines starting with `#` are ignored; an empty list revokes nothing. `mimir-server`

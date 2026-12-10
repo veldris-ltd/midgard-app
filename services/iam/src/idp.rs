@@ -218,11 +218,15 @@ impl Idp {
     }
 
     /// Sign a revocation list: the only form in which verifiers accept revocations.
-    /// `version` must be higher than any list issued before. [MG-SEC-03]
+    /// `version` must be higher than any list issued before. The list is current over
+    /// `[issued_at, next_update)`: verifiers refuse every peer once it is stale, so the
+    /// issuer re-signs it before then (AMN-CRY-017). A version of zero, or a
+    /// `next_update` not after `issued_at`, is refused. [MG-SEC-03]
     pub fn sign_crl(
         &self,
         version: u64,
         issued_at: u64,
+        next_update: u64,
         revoked: BTreeSet<[u8; 32]>,
     ) -> Result<RevocationList, TokenError> {
         RevocationList::sign(
@@ -231,6 +235,7 @@ impl Idp {
             &self.signing_key,
             version,
             issued_at,
+            next_update,
             revoked,
         )
         .map_err(|_| TokenError::BadSignature)

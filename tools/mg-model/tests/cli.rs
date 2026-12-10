@@ -424,3 +424,48 @@ fn rewrap_changes_the_passphrase_and_keeps_a_backup() {
         .expect("the original is kept under the old passphrase");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// AMN-CRY-030 [VLD-ANB-MIDGARD-0057]: `revoke` signs each change to the model
+/// revocation list as its next issue under the model-signing key, and refuses to
+/// re-sign a list it did not sign.
+#[test]
+fn revoke_signs_each_issue_and_refuses_a_foreign_list() {
+    let dir = scratch("revoke");
+    let keys = dir.join("keys");
+    let out = mg_model(&["keygen", "--out", s(&keys)]);
+    assert!(out.status.success(), "{}", text(&out));
+    let keystore = keys.join("model-signing.keystore");
+    let trust = model_server::parse_trust_key(
+        &std::fs::read_to_string(keys.join("model-signing.pub")).unwrap(),
+    )
+    .unwrap();
+    let list = dir.join("revoked.list");
+    let revoke = |args: &[&str]| {
+        let mut all = vec!["revoke", "--keystore", s(&keystore), "--list", s(&list)];
+        all.extend_from_slice(args);
+        mg_model(&all)
+    };
+
+    let out = revoke(&["--add", "granite-a,granite-b"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let first =
+        model_server::verify_revocation_list(&std::fs::read(&list).unwrap(), &trust).unwrap();
+    assert_eq!(first.issue, 1);
+    assert_eq!(first.revoked.len(), 2);
+
+    let out = revoke(&["--remove", "granite-a"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let second =
+        model_server::verify_revocation_list(&std::fs::read(&list).unwrap(), &trust).unwrap();
+    assert_eq!(second.issue, 2);
+    assert!(second.revoked.contains("granite-b") && !second.revoked.contains("granite-a"));
+
+    // Neither or both of --add and --remove is a usage error.
+    assert_eq!(revoke(&[]).status.code(), Some(2));
+    // A plain (unsigned) list is never re-signed.
+    std::fs::write(&list, "granite-b\n").unwrap();
+    let out = revoke(&["--add", "granite-c"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("not signed"), "{}", text(&out));
+    let _ = std::fs::remove_dir_all(&dir);
+}

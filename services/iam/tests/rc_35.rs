@@ -253,11 +253,15 @@ fn the_signed_list_carries_the_revocation_to_other_verifiers() {
     let after = ca.signed_crl(NOW).unwrap();
     assert!(after.version > before.version);
 
-    remote.install_crl(&after, ca.idp().provider()).unwrap();
+    remote
+        .install_crl_at(&after, ca.idp().provider(), NOW)
+        .unwrap();
     let err = handshake(&gw_cert, &gw_sk, &cl_cert, &cl_sk, &remote, &remote).unwrap_err();
     assert!(matches!(err, MtlsError::PeerCertRevoked), "{err:?}");
     // The pre-revocation list cannot be replayed to undo it.
-    assert!(remote.install_crl(&before, ca.idp().provider()).is_err());
+    assert!(remote
+        .install_crl_at(&before, ca.idp().provider(), NOW)
+        .is_err());
 }
 
 /// MG-SEC-02: a certificate issued for a window does not work outside it.
@@ -272,4 +276,38 @@ fn an_expired_certificate_no_longer_handshakes() {
     let anchor = ca.trust_anchor();
     let err = handshake(&gw_cert, &gw_sk, &cl_cert, &cl_sk, &anchor, &anchor).unwrap_err();
     assert!(matches!(err, MtlsError::PeerCertExpired { .. }), "{err:?}");
+}
+
+/// AMN-CRY-017 [MG-SEC-03]: the CA's list says when the next one is due; a verifier
+/// holding it refuses every peer from then on, until the CA signs a newer one.
+#[test]
+fn a_stale_signed_list_stops_the_mesh_until_a_newer_one_arrives() {
+    let idp = Idp::generate("mesh-ca", &mut SeedRng(1)).unwrap();
+    let mut ca = MeshCa::new(idp);
+    let (gw_id, gw_sk) = workload("svc-gateway", &["server"], 2);
+    let (gw_cert, _) = ca.issue(&gw_id, NOW, NOW + TTL, posture()).unwrap();
+    let (cl_id, cl_sk) = workload("svc-client", &["client"], 3);
+    let (cl_cert, _) = ca.issue(&cl_id, NOW, NOW + TTL, posture()).unwrap();
+
+    let remote = ca.idp().trust_anchor();
+    let list = ca.signed_crl_valid_for(NOW - 10, 5).unwrap();
+    assert_eq!(list.next_update, Some(NOW - 5));
+    assert!(list.version >= 1, "the CA never signs version zero");
+    assert!(matches!(
+        remote.install_crl_at(&list, ca.idp().provider(), NOW),
+        Err(MtlsError::CrlStale { .. })
+    ));
+    remote
+        .install_crl_at(&list, ca.idp().provider(), NOW - 6)
+        .unwrap();
+    let err = handshake(&gw_cert, &gw_sk, &cl_cert, &cl_sk, &remote, &remote).unwrap_err();
+    assert!(matches!(err, MtlsError::CrlStale { .. }), "{err:?}");
+
+    ca.revoke(0).unwrap();
+    remote
+        .install_crl_at(&ca.signed_crl(NOW).unwrap(), ca.idp().provider(), NOW)
+        .unwrap();
+    // The newer list is current again; it revokes the gateway, so that is the refusal.
+    let err = handshake(&gw_cert, &gw_sk, &cl_cert, &cl_sk, &remote, &remote).unwrap_err();
+    assert!(matches!(err, MtlsError::PeerCertRevoked), "{err:?}");
 }

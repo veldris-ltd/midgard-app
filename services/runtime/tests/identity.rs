@@ -61,7 +61,7 @@ fn issue(idp: &Idp, dir: &Path, service: &str, roles: &[&str]) {
         .unwrap();
     std::fs::write(dir.join(format!("{service}.cert")), encode_cert(&cert)).unwrap();
     std::fs::write(dir.join("mesh.anchor"), encode_anchor(&idp.trust_anchor())).unwrap();
-    let crl = idp.sign_crl(1, 0, Default::default()).unwrap();
+    let crl = idp.sign_crl(1, 0, u64::MAX, Default::default()).unwrap();
     std::fs::write(dir.join("mesh.crl"), pq_mtls::encode_crl(&crl)).unwrap();
     // The pinned audit key and the first-start marker. (AMN-CRY-009)
     std::fs::write(
@@ -160,7 +160,7 @@ fn an_identity_that_does_not_verify_is_refused() {
     // The list in the directory is signed by the real CA, not the swapped-in anchor.
     let e = refused(&other_anchor, "mimir-server");
     assert!(e.contains("is not a revocation list signed by"), "{e}");
-    let rogue_crl = rogue.sign_crl(1, 0, Default::default()).unwrap();
+    let rogue_crl = rogue.sign_crl(1, 0, u64::MAX, Default::default()).unwrap();
     std::fs::write(
         other_anchor.join("mesh.crl"),
         pq_mtls::encode_crl(&rogue_crl),
@@ -255,4 +255,47 @@ fn a_service_ledger_opens_only_under_its_pin_and_never_quietly_anew() {
     .unwrap();
     assert!(identity.audit_writer(&ledger, "mimir-inference").is_err());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// AMN-CRY-017 [MG-SEC-03]: a revocation list past its next-update time refuses the
+// start, as does a list in the first format with none; a current list's age and the
+// time left until it goes stale are exported as gauges.
+#[test]
+fn a_stale_revocation_list_refuses_the_start_and_its_age_is_exported() {
+    let idp = Idp::generate("midgard-idp", &mut OsRng).unwrap();
+    let dir = scratch("crl-fresh");
+    issue(&idp, &dir, "mimir-server", &["inference-server"]);
+    let now = service_runtime::unix_seconds();
+
+    let stale = idp
+        .sign_crl(2, now - 100, now - 10, Default::default())
+        .unwrap();
+    std::fs::write(dir.join("mesh.crl"), pq_mtls::encode_crl(&stale)).unwrap();
+    let e = refused(&dir, "mimir-server");
+    assert!(e.contains("stale"), "{e}");
+
+    let current = idp
+        .sign_crl(3, now - 100, now + 3_600, Default::default())
+        .unwrap();
+    std::fs::write(dir.join("mesh.crl"), pq_mtls::encode_crl(&current)).unwrap();
+    let identity = ServiceIdentity::load(
+        &dir,
+        "mimir-server",
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .unwrap();
+    let metrics = telemetry::MetricsRegistry::new();
+    let left = identity.export_crl_metrics(&metrics, now).unwrap();
+    assert_eq!(left, 3_600);
+    let text = metrics.render();
+    assert!(text.contains("mesh_crl_age_seconds 100"), "{text}");
+    assert!(text.contains("mesh_crl_seconds_until_stale 3600"), "{text}");
+    assert!(text.contains("mesh_crl_version 3"), "{text}");
+    // Past its next-update time the gauge goes negative and handshakes are refused.
+    assert_eq!(
+        identity.export_crl_metrics(&metrics, now + 3_700),
+        Some(-100)
+    );
+    assert!(identity.anchor.check_crl_fresh(now + 3_600).is_err());
+    let _ = std::fs::remove_dir_all(dir);
 }

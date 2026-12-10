@@ -35,9 +35,16 @@ impl PictureDelta {
         }
     }
 
-    /// Canonical bytes — the signing/verification preimage for replication.
+    /// Canonical bytes — what replication carries; see
+    /// [`signing_bytes`](crate::signing::labelled) for what is signed.
     pub fn canonical_bytes(&self) -> Vec<u8> {
         codec::encode_delta(self)
+    }
+
+    /// What a replicating node signs for canonical delta bytes `bytes`: them under the
+    /// picture delta's own purpose label. (AMN-CRY-031) [FR-H-6] [NFR-PQ-3]
+    pub fn signing_bytes(bytes: &[u8]) -> Vec<u8> {
+        crate::signing::labelled(crate::signing::PICTURE_DELTA_LABEL, bytes)
     }
 
     /// Decode canonical bytes back into a delta, failing closed on malformed input.

@@ -41,11 +41,12 @@
 
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use attest::{accept, envelope::SigEnvelope, preimage, TrustAnchors, APPROVED_RELEASE_ALGS};
 use bifrost_artefact::{
-    build_with_signer, generate_sbom, DurableArtefactRegistry, SbomComponent, SignedArtefact,
-    BIFROST_SIG_ALG,
+    build_with_signer, generate_sbom, DurableArtefactRegistry, FloorSigner, SbomComponent,
+    SignedArtefact, BIFROST_SIG_ALG,
 };
 use kms::SigningRoot;
 use pqc_agility::hash::sha256;
@@ -60,6 +61,8 @@ USAGE:
                          --release-anchor <file> --admission-anchor <file> \\
                          [--keystore-passphrase-file <file>]
   mg-register list       --registry <dir> --admission-anchor <file> [--key-id <id>]
+  mg-register upgrade    --registry <dir> --keystore <path> --admission-anchor <file> \\
+                         [--keystore-passphrase-file <file>]
 
 REGISTER:
   --registry          directory holding the durable artefact registry. Created if
@@ -85,6 +88,12 @@ LIST:
   Prints one line per registered artefact — `<id> <version> <component> <sha256>` —
   sorted, after re-verifying every one of them. --key-id picks the anchor when the
   file pins more than one.
+
+UPGRADE:
+  Signs the release floor of a registry an earlier build wrote, whose floor was a plain
+  file anyone who could write the directory could lower, with the admission key: the
+  floor it held, raised to the highest release it holds per id, after re-verifying
+  every artefact. Until then the registry refuses to open. (AMN-CRY-030)
 ";
 
 /// The component kind the bundle's own files are admitted under.
@@ -108,6 +117,7 @@ fn main() -> ExitCode {
     }
     let result = match argv.first().map(String::as_str) {
         Some("list") => list(&argv[1..]),
+        Some("upgrade") => upgrade(&argv[1..]),
         Some("register") => register(&argv[1..]),
         _ => register(&argv),
     };
@@ -271,8 +281,70 @@ fn register(argv: &[String]) -> Result<String, Failure> {
     };
 
     // --- 2. The admission key, which must be the pinned one --------------------
+    let (signing_root, trust_key) = admission_key(&args, keystore_path, admission_anchor)?;
+    let signing_root = Arc::new(signing_root);
+
+    // --- 3. Sign for admission, inside the custodian ---------------------------
+    let admit = |id: String, component: &str, payload: Vec<u8>, sbom: String| {
+        build_with_signer(id, version, component, payload, sbom, |msg| {
+            signing_root.sign(msg)
+        })
+        .map_err(|e| Failure::Run(format!("the admission key could not sign: {e}")))
+    };
+    // The bundle's own files describe the artefact they belong to.
+    let describes = |name: &str| {
+        generate_sbom(
+            name,
+            version,
+            ATTESTATION,
+            vec![SbomComponent::new(id, version)],
+        )
+    };
+
+    let mut batch: Vec<SignedArtefact> = vec![admit(id.to_string(), component, payload, sbom)?];
+    let mut attestations = vec![(format!("{id}.sig"), sig), (format!("{id}.att"), att)];
+    if let Some(bytes) = repro {
+        attestations.push((format!("{id}.repro.json"), bytes));
+    }
+    for (name, bytes) in attestations {
+        let sbom = describes(&name);
+        batch.push(admit(name, ATTESTATION, bytes, sbom)?);
+    }
+
+    // --- 4. Admit ---------------------------------------------------------------
+    // Opening re-verifies everything already resident; ingest verifies each of
+    // these before it is persisted. Either failing aborts the release.
+    // The floor rises under the admission key too. (AMN-CRY-030)
+    let mut registry =
+        DurableArtefactRegistry::open_signing(registry_dir, trust_key, floor_signer(&signing_root))
+            .map_err(|e| Failure::Run(format!("cannot open registry {registry_dir}: {e}")))?;
+    let admitted = batch.len() - 1;
+    for artefact in batch {
+        let name = artefact.manifest.id.clone();
+        registry
+            .ingest(artefact)
+            .map_err(|e| Failure::Run(format!("registry rejected {name} {version}: {e}")))?;
+    }
+
+    Ok(format!(
+        "registered id={id} version={version} component={component} digest={} sbom={} \
+         release-key={} attestations={admitted} resident={}",
+        attest::hex::hex(&payload_sha256),
+        attest::hex::hex(&sbom_sha256),
+        verdict.key_id,
+        registry.len(),
+    ))
+}
+
+/// Open the registry's admission keystore and check it is the key pinned in the
+/// admission anchor: its signing root and verifying key.
+fn admission_key(
+    args: &[(String, String)],
+    keystore_path: &str,
+    admission_anchor: &str,
+) -> Result<(kms::SoftwareSigningRoot, VerifyingKey), Failure> {
     let passphrase_path = attest::keystore::passphrase_file(
-        get(&args, "keystore-passphrase-file"),
+        get(args, "keystore-passphrase-file"),
         std::env::var(attest::keystore::PASSPHRASE_ENV).ok(),
     )
     .map_err(Failure::Usage)?;
@@ -325,54 +397,45 @@ fn register(argv: &[String]) -> Result<String, Failure> {
             )))
         }
     }
+    Ok((signing_root, trust_key))
+}
 
-    // --- 3. Sign for admission, inside the custodian ---------------------------
-    let admit = |id: String, component: &str, payload: Vec<u8>, sbom: String| {
-        build_with_signer(id, version, component, payload, sbom, |msg| {
-            signing_root.sign(msg)
-        })
-        .map_err(|e| Failure::Run(format!("the admission key could not sign: {e}")))
-    };
-    // The bundle's own files describe the artefact they belong to.
-    let describes = |name: &str| {
-        generate_sbom(
-            name,
-            version,
-            ATTESTATION,
-            vec![SbomComponent::new(id, version)],
-        )
-    };
+/// The admission key, signing the registry's release floor. (AMN-CRY-030)
+fn floor_signer(root: &Arc<kms::SoftwareSigningRoot>) -> FloorSigner {
+    let root = Arc::clone(root);
+    Arc::new(move |msg: &[u8]| root.sign(msg).map_err(|e| e.to_string()))
+}
 
-    let mut batch: Vec<SignedArtefact> = vec![admit(id.to_string(), component, payload, sbom)?];
-    let mut attestations = vec![(format!("{id}.sig"), sig), (format!("{id}.att"), att)];
-    if let Some(bytes) = repro {
-        attestations.push((format!("{id}.repro.json"), bytes));
+/// Sign the floor of a registry an earlier build wrote. (AMN-CRY-030)
+fn upgrade(argv: &[String]) -> Result<String, Failure> {
+    let args = parse(
+        argv,
+        &[
+            "registry",
+            "keystore",
+            "keystore-passphrase-file",
+            "admission-anchor",
+        ],
+    )?;
+    let registry_dir = require(&args, "registry")?;
+    let keystore_path = require(&args, "keystore")?;
+    let admission_anchor = require(&args, "admission-anchor")?;
+    if !Path::new(registry_dir).is_dir() {
+        return Err(Failure::Run(format!(
+            "{registry_dir} is not a registry directory"
+        )));
     }
-    for (name, bytes) in attestations {
-        let sbom = describes(&name);
-        batch.push(admit(name, ATTESTATION, bytes, sbom)?);
-    }
-
-    // --- 4. Admit ---------------------------------------------------------------
-    // Opening re-verifies everything already resident; ingest verifies each of
-    // these before it is persisted. Either failing aborts the release.
-    let mut registry = DurableArtefactRegistry::open(registry_dir, trust_key)
-        .map_err(|e| Failure::Run(format!("cannot open registry {registry_dir}: {e}")))?;
-    let admitted = batch.len() - 1;
-    for artefact in batch {
-        let name = artefact.manifest.id.clone();
-        registry
-            .ingest(artefact)
-            .map_err(|e| Failure::Run(format!("registry rejected {name} {version}: {e}")))?;
-    }
-
+    let (signing_root, trust_key) = admission_key(&args, keystore_path, admission_anchor)?;
+    let registry = DurableArtefactRegistry::upgrade(
+        registry_dir,
+        trust_key,
+        floor_signer(&Arc::new(signing_root)),
+    )
+    .map_err(|e| Failure::Run(format!("cannot upgrade registry {registry_dir}: {e}")))?;
     Ok(format!(
-        "registered id={id} version={version} component={component} digest={} sbom={} \
-         release-key={} attestations={admitted} resident={}",
-        attest::hex::hex(&payload_sha256),
-        attest::hex::hex(&sbom_sha256),
-        verdict.key_id,
-        registry.len(),
+        "the release floor of {registry_dir} is signed by the admission key; {} artefacts \
+         re-verified",
+        registry.len()
     ))
 }
 

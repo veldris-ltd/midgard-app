@@ -530,6 +530,7 @@ dependencies = [
 name = "forge-dataset-store"
 version = "0.1.0-rc.4"
 dependencies = [
+ "audit-writer",
  "kms",
  "pqc-agility",
 ]
@@ -1109,6 +1110,7 @@ name = "mimir-server"
 version = "0.1.0-rc.4"
 dependencies = [
  "attest",
+ "audit-writer",
  "gateway",
  "governance",
  "iam",

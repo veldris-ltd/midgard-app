@@ -127,6 +127,7 @@ USAGE:
                       [--days <n>] [--clearance <band>] [--compartments <c,..>] \\
                       [--purposes <p,..>]
   mg-admin mesh revoke --state-dir <dir> --cert <file> --out <dir,..>
+  mg-admin mesh refresh-crl --state-dir <dir> --out <dir,..>
   mg-admin mesh upgrade --state-dir <dir> --service <name> --roles <r,..> --out <dir> \\
                         [--days <n>] [--clearance <band>] [--compartments <c,..>] \\
                         [--purposes <p,..> | --no-purposes]
@@ -237,6 +238,12 @@ COMMANDS:
              revoke the certificate in --cert: sign the next revocation list and write it
              as mesh.crl into each --out service directory. Running services pick it up
              without a restart.
+  mesh refresh-crl
+             re-sign the current revocation list as its next version, current for seven
+             days, and write it as mesh.crl into each --out service directory. A
+             service refuses every peer once its list is past that time (AMN-CRY-017),
+             so run it daily from a timer, with every service directory. Every other
+             mesh command also re-signs a list more than a day old.
   mesh upgrade
              bring a service issued by an earlier release up to date in place: reissue its
              certificate for the key it already holds (with --roles, as at issue), and
@@ -492,6 +499,9 @@ fn run(argv: &[String]) -> Result<String, Failure> {
         )?),
         ["mesh", "revoke", rest @ ..] => {
             mesh::mesh_revoke(&options(rest, &["state-dir", "cert", "out"], &[])?)
+        }
+        ["mesh", "refresh-crl", rest @ ..] => {
+            mesh::mesh_refresh_crl(&options(rest, &["state-dir", "out"], &[])?)
         }
         ["audit", "checkpoint", rest @ ..] => audit_checkpoint(&options(
             rest,

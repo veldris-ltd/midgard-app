@@ -145,6 +145,11 @@ pub fn certify(
 struct Revocations {
     /// Version of the last signed list installed (0: none yet).
     version: u64,
+    /// When the installed list was signed (0: none yet).
+    issued_at: u64,
+    /// When the installed list goes stale (`None`: no list installed, as in the CA's
+    /// own in-process view). (AMN-CRY-017)
+    next_update: Option<u64>,
     revoked: BTreeSet<[u8; 32]>,
 }
 
@@ -203,17 +208,60 @@ impl TrustAnchor {
         self.read().version
     }
 
-    /// Install a signed revocation list. It must verify under this anchor's CA key and
-    /// must not be older than the list already installed: an attacker who can write
-    /// the list file cannot forge one, and cannot roll a revocation back by restoring
-    /// an earlier signed list. Returns whether the state changed (an identical
-    /// re-install is a no-op). [MG-SEC-03]
+    /// When the installed list was signed and when it goes stale (Unix seconds), or
+    /// `None` if no signed list is installed: what a service exports as the list's age.
+    /// (AMN-CRY-017)
+    pub fn crl_times(&self) -> Option<(u64, u64)> {
+        let r = self.read();
+        r.next_update.map(|next| (r.issued_at, next))
+    }
+
+    /// Refuse if the installed list is stale at `now`: once an anchor holds a signed
+    /// list it trusts no peer past that list's next-update time, until a newer list is
+    /// installed. An anchor that never installed one (the CA's own view) is not held to
+    /// this. (AMN-CRY-017) [MG-SEC-03]
+    pub fn check_crl_fresh(&self, now: u64) -> Result<(), MtlsError> {
+        match self.read().next_update {
+            Some(next_update) if now >= next_update => {
+                Err(MtlsError::CrlStale { next_update, now })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Install a signed revocation list, at the system clock's time. See
+    /// [`TrustAnchor::install_crl_at`].
     pub fn install_crl(
         &self,
         crl: &crate::revocation::RevocationList,
         provider: &CryptoProvider,
     ) -> Result<bool, MtlsError> {
+        self.install_crl_at(crl, provider, crate::revocation::unix_now())
+    }
+
+    /// Install a signed revocation list at `now`. It must verify under this anchor's
+    /// CA key and must not be older than the list already installed: an attacker who
+    /// can write the list file cannot forge one, and cannot roll a revocation back by
+    /// restoring an earlier signed list. It must also be current: a list of version
+    /// zero, a list with no next-update time (the first format) and a list already
+    /// past its next-update time are refused (AMN-CRY-017). Returns whether the state
+    /// changed (an identical re-install is a no-op). [MG-SEC-03]
+    pub fn install_crl_at(
+        &self,
+        crl: &crate::revocation::RevocationList,
+        provider: &CryptoProvider,
+        now: u64,
+    ) -> Result<bool, MtlsError> {
         crl.verify(self, provider)?;
+        let Some(next_update) = crl.next_update else {
+            return Err(MtlsError::CrlNoExpiry);
+        };
+        if crl.version == 0 || next_update <= crl.issued_at {
+            return Err(MtlsError::CrlUntrusted);
+        }
+        if now >= next_update {
+            return Err(MtlsError::CrlStale { next_update, now });
+        }
         let mut state = self.write();
         if crl.version < state.version {
             return Err(MtlsError::CrlRollback {
@@ -228,9 +276,18 @@ impl TrustAnchor {
                     offered: crl.version,
                 });
             }
+            // The same list, re-signed later with a later next-update time, extends
+            // it; nothing else about it can change.
+            if state.next_update.is_some_and(|held| next_update > held) {
+                state.issued_at = crl.issued_at;
+                state.next_update = Some(next_update);
+                return Ok(true);
+            }
             return Ok(false);
         }
         state.version = crl.version;
+        state.issued_at = crl.issued_at;
+        state.next_update = Some(next_update);
         // The signed list is authoritative; in-process revocations are kept too, so
         // installing a list never un-revokes anything this process already refuses.
         state.revoked.extend(crl.revoked.iter().copied());
@@ -333,8 +390,9 @@ pub fn canonical_cert_body(id: &WorkloadIdentity, terms: &CertTerms) -> Vec<u8> 
 
 /// Verify a certificate chains to the trust anchor, **is inside its validity window
 /// at `now`**, and **is not revoked**. Fails closed: an untrusted chain, an expired or
-/// not-yet-valid cert, or a revoked cert is rejected — on every handshake. [RC-35]
-/// [MG-SEC-02] [MG-SEC-03]
+/// not-yet-valid cert, or a revoked cert is rejected — on every handshake. An anchor
+/// whose installed revocation list is past its next-update time refuses every cert
+/// (AMN-CRY-017). [RC-35] [MG-SEC-02] [MG-SEC-03]
 pub fn verify_cert(
     cert: &IdentityCert,
     anchor: &TrustAnchor,
@@ -361,6 +419,8 @@ pub fn verify_cert(
             now,
         });
     }
+    // A stale revocation list vouches for no one. (AMN-CRY-017)
+    anchor.check_crl_fresh(now)?;
     // Revocation gate: a revoked cert never establishes a session. [RC-35]
     if anchor.is_revoked(&cert_fingerprint(cert)) {
         return Err(MtlsError::PeerCertRevoked);

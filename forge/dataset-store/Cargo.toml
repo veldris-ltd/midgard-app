@@ -16,6 +16,8 @@ backend-fips = ["kms/backend-fips", "pqc-agility/backend-fips"]
 [dependencies]
 # At-rest sealing (AES-256-GCM under an ML-KEM-1024-wrapped key). [NFR-PQ-2]
 kms = { path = "../../services/kms" }
+# Origin-authenticated tags and the sealed branch refs (AMN-CRY-030).
+audit-writer = { path = "../../crypto/audit-writer" }
 # SHA-256 content addressing + the Rng seam used when sealing.
 pqc-agility = { path = "../../crypto/pqc-agility" }
 

@@ -496,6 +496,8 @@ fn server_finished(traffic: &[u8; 32]) -> [u8; 32] {
 /// Refuse to resume with a server whose certificate has since been revoked or has
 /// expired. [MG-SEC-02] [MG-SEC-03]
 fn recheck_peer_cert(anchor: &TrustAnchor, cert: PeerCert, now: u64) -> Result<(), MtlsError> {
+    // A stale revocation list vouches for no one. (AMN-CRY-017)
+    anchor.check_crl_fresh(now)?;
     if anchor.is_revoked(&cert.fingerprint) {
         return Err(MtlsError::PeerCertRevoked);
     }

@@ -122,3 +122,37 @@ fn ac_h_2_wrong_key_is_rejected() {
         Err(FeedError::SignatureInvalid(FeedId("radar-1".into())))
     );
 }
+
+/// AMN-CRY-031 [AC-H-2] [NFR-PQ-3]: an observation is verified under its own purpose
+/// label. The same key's signature over the bare canonical bytes (the old construction,
+/// and what a signer of caller-chosen bytes would produce), or over the bytes under the
+/// picture-delta label, is refused.
+#[test]
+fn an_observation_signature_made_for_another_purpose_is_refused() {
+    let (vk, sk) = keypair(1);
+    let mut registry = FeedRegistry::new();
+    registry.register(FeedId("radar-1".into()), vk);
+    let gateway = FeedGateway::new(registry, provider()).with_clock(|| 100);
+    let obs = observation("radar-1", "trk-9");
+    let scheme = FipsSig::new(ALG);
+
+    let bare = scheme.sign(&sk, &obs.canonical_bytes()).unwrap();
+    let as_delta = scheme
+        .sign(
+            &sk,
+            &heimdall_picture::labelled(
+                heimdall_picture::PICTURE_DELTA_LABEL,
+                &obs.canonical_bytes(),
+            ),
+        )
+        .unwrap();
+    for signature in [bare, as_delta] {
+        let forged = SignedObservation {
+            observation: obs.clone(),
+            signature,
+        };
+        assert!(gateway.authenticate(&forged).is_err());
+    }
+    // The labelled one is accepted.
+    assert!(gateway.authenticate(&sign(obs, &sk)).is_ok());
+}

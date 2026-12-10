@@ -176,6 +176,9 @@ fn run(args: &Args, limits: &MeshLimits) -> Result<(), String> {
             std::env::var(service_runtime::PASSPHRASE_ENV).ok(),
         )?),
     )?;
+    // The revocation list's age and time to staleness on /metrics. (AMN-CRY-017)
+    // [MG-SEC-03]
+    identity.watch_crl(metrics.clone());
 
     let read = |name: &str| {
         let path = state_dir.join(name);
