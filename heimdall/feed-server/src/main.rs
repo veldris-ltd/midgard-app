@@ -256,6 +256,9 @@ fn run(args: &Args, limits: &MeshLimits, picture_limits: PictureLimits) -> Resul
             std::env::var(service_runtime::PASSPHRASE_ENV).ok(),
         )?),
     )?;
+    // The revocation list's age and time to staleness on /metrics. (AMN-CRY-017)
+    // [MG-SEC-03]
+    identity.watch_crl(metrics.clone());
 
     let policy_path = state_dir.join("policy.json");
     let policy_text = std::fs::read_to_string(&policy_path)

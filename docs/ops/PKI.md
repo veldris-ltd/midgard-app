@@ -33,10 +33,21 @@ service holds beside its identity:
 - **A client names the peer it means to reach.** Every mesh call carries the expected
   service; any other certificate, however valid, is refused before the client sends
   its key exchange (`PeerIdentityMismatch`). [MG-SEC-01]
-- **Revocation is a list the CA signs.** `mesh.crl` (format `MGCRL1`) holds the
-  SHA-256 fingerprints of revoked certificates and a version number. Every service
+- **Revocation is a list the CA signs.** `mesh.crl` (format `MGCRL2`) holds the
+  SHA-256 fingerprints of revoked certificates, a version number, when it was signed
+  and when the next list is due (`next_update`, seven days on). Every service
   needs it to start, re-reads it every 30 seconds, and refuses a list the CA did not
-  sign or one older than the list in force (`CrlUntrusted`, `CrlRollback`). Since
+  sign or one older than the list in force (`CrlUntrusted`, `CrlRollback`).
+- **A list goes stale.** A list past its `next_update` refuses the start, and once the
+  list in force goes stale every handshake and resumption is refused (`CrlStale`) until
+  a newer one arrives: a withheld list stops the mesh rather than keeping a revoked
+  certificate alive. A list of version zero, or in the first format (`MGCRL1`, which
+  has no `next_update`), is refused (`CrlNoExpiry`). Each service exports the list's
+  age as `mesh_crl_age_seconds`, the time left as `mesh_crl_seconds_until_stale` and its
+  version as `mesh_crl_version` on its health port's `/metrics`, warns in its log a day
+  before the list goes stale and logs an error once it has: alert on
+  `mesh_crl_seconds_until_stale < 172800`. (AMN-CRY-017) [MG-SEC-03]
+- Since
   renewal **rekeys** (a new certificate is a new key), a fingerprint names exactly one
   certificate, so revoking one never revokes its renewals. [MG-SEC-03]
 - The **CA registry** (`MeshCa`) records what was issued, its window and its status;
@@ -97,6 +108,20 @@ Sessions already open are not cut; to end them, restart the peer.
 On Kubernetes the list is part of each `<service>-identity` Secret; update the Secret's
 `mesh.crl` key and the kubelet updates the mounted file.
 
+## Keeping the list current (daily)
+
+```bash
+mg-admin mesh refresh-crl --state-dir STATE \
+  --out /srv/mimir-identity,/srv/fleet-identity,/srv/heimdall-identity,/srv/gateway-identity
+```
+
+re-signs the list as its next version, current for seven days, and writes it into every
+`--out` directory. Run it **daily from a timer**, beside `mesh renew`, naming every
+service directory (on Kubernetes, update each `<service>-identity` Secret's `mesh.crl`).
+Every other `mesh` command (`issue`, `renew`, `revoke`, `upgrade`, and so `mg-admin
+init`) also re-signs a master list more than a day old before writing it. A service
+whose list goes stale refuses every peer until it gets a newer one. (AMN-CRY-017)
+
 ## Upgrading identities from an earlier release
 
 Certificates and anchors written before certificates carried terms are refused, and
@@ -107,7 +132,8 @@ mg-admin mesh upgrade --state-dir STATE --service mimir-server --roles inference
 ```
 
 It reissues the certificate for the key the service already holds and rewrites
-`mesh.anchor` and `mesh.crl`. It keeps **both keystores**: the audit keystore signs the
+`mesh.anchor` and `mesh.crl` (a list in the first format, `MGCRL1`, or a stale one, is
+rewritten as a current `MGCRL2` list). It keeps **both keystores**: the audit keystore signs the
 service's ledger and seals its state, so a new one would lock the service out of both
 (which is why `mesh issue` is not the way to upgrade). On a current service it changes
 nothing. The whole procedure is in [UPGRADING.md](UPGRADING.md).
@@ -288,6 +314,7 @@ put it on the runners too.
 | Key | Cadence | Mechanism |
 |-----|---------|-----------|
 | Workload certs | 30 days by default (`--days`), renew at ~⅔ | `mg-admin mesh renew --within` on a timer (rekey) |
+| Mesh revocation list | current for 7 days; re-sign daily | `mg-admin mesh refresh-crl` on a timer (AMN-CRY-017) |
 | Mesh CA key | annually, or on suspicion | new ceremony → dual trust-anchor overlap → re-issue workloads → retire old CA |
 | Keystore passphrase (every keystore) | on exposure, or per policy | `mg-model rewrap` / `mg-admin keystore rewrap`: the same root re-wrapped under a new passphrase at the current PBKDF2 cost; see "Changing a keystore passphrase" |
 | Data-sealing root (a state directory's `keys/*.keystore`, a mesh service's `*.audit.keystore`) | **no rotation yet** | not implemented: `keystore rotate-root` refuses these keystores, because no service unseals with more than one root (`RotatingKms` is a tested library that no service's data path uses). Until it is wired in, a compromised data-sealing root means re-initialising the enclosure. Its passphrase can be changed (`keystore rewrap`) |

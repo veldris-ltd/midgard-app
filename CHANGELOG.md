@@ -13,6 +13,11 @@ Remediation of Veldris's AMUN readiness assessment VLD-ASR-AMN-MIDGARD-20261204;
 finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
 
 ### Security
+- **A mesh revocation list says when the next is due, and a stale one stops the mesh.**
+  `mesh.crl` (now `MGCRL2`) carries a signed next-update time, seven days on; a service
+  refuses a stale list, a first-format list and version zero, refuses every peer once
+  its list goes stale, exports `mesh_crl_seconds_until_stale` with alert rules, and
+  `mg-admin mesh refresh-crl` re-signs it daily (AMN-CRY-017).
 - **No claim of a validation that does not exist.** The crypto backend was called
   validated by ACVP in five places, which it is not; no CAVP or FIPS 140-3 certificate is held. The wording
   is corrected and `tools/ci/validation-claims.sh` fails the claims job on any such claim

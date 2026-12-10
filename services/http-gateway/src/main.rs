@@ -313,6 +313,8 @@ fn start_mesh(
     wrap: &RootWrap,
 ) -> Result<SocketAddr, String> {
     let identity = ServiceIdentity::load(identity_dir, service, wrap)?;
+    // The mesh revocation list's age and time to staleness on /metrics. (AMN-CRY-017)
+    identity.watch_crl(gateway.metrics_registry());
     let policy_path = StateDir::new(state_dir).policy();
     let text = std::fs::read_to_string(&policy_path)
         .map_err(|e| format!("cannot read {}: {e}", policy_path.display()))?;

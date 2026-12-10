@@ -95,7 +95,9 @@ impl MeshCa {
             idp,
             issued: BTreeMap::new(),
             revoked_fingerprints: BTreeSet::new(),
-            crl_version: 0,
+            // Version 0 means "no list"; the first list the CA signs is version 1.
+            // (AMN-CRY-017)
+            crl_version: 1,
             next_serial: 0,
         }
     }
@@ -181,10 +183,26 @@ impl MeshCa {
     }
 
     /// The current revocation list, signed and versioned, for distribution to
-    /// verifiers ([`TrustAnchor::install_crl`]). [MG-SEC-03]
+    /// verifiers ([`TrustAnchor::install_crl`]), current for
+    /// [`pq_mtls::DEFAULT_CRL_LIFETIME_SECS`] from `now`. [MG-SEC-03] (AMN-CRY-017)
     pub fn signed_crl(&self, now: u64) -> Result<RevocationList, CaError> {
+        self.signed_crl_valid_for(now, pq_mtls::DEFAULT_CRL_LIFETIME_SECS)
+    }
+
+    /// [`MeshCa::signed_crl`], current for `lifetime_secs` from `now`: verifiers refuse
+    /// every peer once it is stale, so it is re-signed before then. (AMN-CRY-017)
+    pub fn signed_crl_valid_for(
+        &self,
+        now: u64,
+        lifetime_secs: u64,
+    ) -> Result<RevocationList, CaError> {
         self.idp
-            .sign_crl(self.crl_version, now, self.revoked_fingerprints.clone())
+            .sign_crl(
+                self.crl_version,
+                now,
+                now.saturating_add(lifetime_secs),
+                self.revoked_fingerprints.clone(),
+            )
             .map_err(CaError::Sign)
     }
 

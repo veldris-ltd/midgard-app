@@ -498,6 +498,7 @@ On Kubernetes, the chart's `modelServing` values for `mimir-server` run the same
 | **Nothing calls Mimir yet** | The gateway does not route AI requests to `mimir-server`. Only `mimir-probe` does. |
 | **Not the release image** | The image is built from source and unsigned. |
 | **Certificates are renewed by hand** | Certificates expire after 30 days. Nothing in compose renews them yet: run `mg-admin mesh renew --within 10` for each service (see [docs/ops/PKI.md](../ops/PKI.md)) and restart it, or the service stops at expiry. |
+| **The revocation list is refreshed by hand** | The signed revocation list is current for seven days, after which every service refuses every peer (AMN-CRY-017). `init` re-signs it on every `up`, but nothing in compose re-signs it while the stack runs: run `mg-admin mesh refresh-crl --out DIR,DIR,...` daily with every identity directory. |
 
 ---
 
@@ -619,7 +620,7 @@ The security release (MG-SEC-01 to MG-SEC-15) changes the mesh protocol and the 
 
 ### Keep mesh identities current
 
-Certificates are valid for 30 days by default (`--days`). Run `mg-admin mesh renew --within 10` for each service daily and restart what it renews. To revoke one, `mg-admin mesh revoke --cert FILE --out DIR,DIR,...` with every service's identity directory: each picks the new list up within 30 seconds. [docs/ops/PKI.md](../ops/PKI.md) covers both.
+Certificates are valid for 30 days by default (`--days`). Run `mg-admin mesh renew --within 10` for each service daily and restart what it renews. The revocation list is current for seven days: run `mg-admin mesh refresh-crl --out DIR,DIR,...` daily with every service's identity directory, or every service refuses its peers once the list goes stale (AMN-CRY-017). To revoke one, `mg-admin mesh revoke --cert FILE --out DIR,DIR,...` with every service's identity directory: each picks the new list up within 30 seconds. [docs/ops/PKI.md](../ops/PKI.md) covers both.
 
 ## What is not yet runnable
 

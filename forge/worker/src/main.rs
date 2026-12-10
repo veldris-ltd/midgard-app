@@ -180,6 +180,9 @@ fn run(args: &Args) -> Result<(), String> {
             std::env::var(service_runtime::PASSPHRASE_ENV).ok(),
         )?),
     )?;
+    // The revocation list's age and time to staleness on /metrics. (AMN-CRY-017)
+    // [MG-SEC-03]
+    identity.watch_crl(metrics.clone());
     let writer = identity.audit_writer(state_dir.join("worker.ledger"), LEDGER_ID)?;
     // The worker decides nothing itself — the gateway authorises every sync — so its
     // governance holds no rules and is used only to record runs.

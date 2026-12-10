@@ -37,6 +37,20 @@ groups:
         labels: {severity: page, area: mesh}
         annotations:
           summary: PQ-mTLS peers are being refused; a misissued or revoked identity is in use
+      # The mesh revocation list goes stale seven days after it is signed, and then every
+      # handshake is refused. Each mesh service exports the time left. (AMN-CRY-017)
+      - alert: MidgardRevocationListAgeing
+        expr: min(mesh_crl_seconds_until_stale) < 172800
+        labels: {severity: ticket, area: mesh}
+        annotations:
+          summary: The mesh revocation list goes stale within two days; run mg-admin mesh refresh-crl
+          runbook: docs/ops/PKI.md
+      - alert: MidgardRevocationListStale
+        expr: min(mesh_crl_seconds_until_stale) < 3600
+        labels: {severity: page, area: mesh}
+        annotations:
+          summary: The mesh revocation list is stale or within an hour of it; every peer will be refused
+          runbook: docs/ops/PKI.md
   - name: midgard-integrity
     rules:
       # An audit chain or sealed store that fails to verify stops its service from

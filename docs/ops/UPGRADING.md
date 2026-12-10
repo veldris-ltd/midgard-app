@@ -31,6 +31,7 @@ The short version, for each way of running Midgard:
 | The mesh protocol is version 3 (X-Wing key combination, hybrid key exchange required, an end-of-stream marker; since AMN-CRY-008 an injective transcript that binds both signatures before key confirmation). | MG-SEC-09, MG-SEC-12, AMN-CRY-008 | A service on this release refuses one on the earlier release. **Upgrade every service together**; there is no mixed-version window. |
 | Certificates carry a serial, a validity window and a clearance; trust anchors have a new format. | MG-SEC-02, MG-SEC-04 | Certificates (`*.cert`) and anchors (`mesh.anchor`) written by the earlier release are refused. → [Step 4](#4--bring-every-mesh-identity-up-to-date). |
 | Revocation is a signed list, `mesh.crl`, beside every identity. | MG-SEC-03 | A service without `mesh.crl` does not start. → [Step 4](#4--bring-every-mesh-identity-up-to-date). |
+| The list says when the next is due (`MGCRL2`), and goes stale after seven days. | AMN-CRY-017 | A service refuses a list in the first format (`MGCRL1`) or a stale one, and refuses every peer once its list goes stale. `mesh upgrade` rewrites it; then run `mesh refresh-crl` daily. → [Step 4](#4--bring-every-mesh-identity-up-to-date). |
 | Every audit ledger keeps a signed checkpoint. | MG-SEC-05 | A ledger written before checkpoints does not open. → [Step 3](#3--adopt-the-audit-ledgers). |
 | The gateway does not start without `--state-dir`; development mode needs `--dev` and listens on loopback only. | MG-SEC-06 | Change any command line, unit file or script that starts `http-gateway` with no options or with a bare address. → [Step 5](#5--change-the-gateways-command-line). |
 | Passwords are stored with Argon2id; stored hashes outside fixed cost bounds are refused. | MG-SEC-11 | Nothing to do. Existing PBKDF2 passwords (210,000 iterations) still sign in, and each is replaced with Argon2id at its owner's next sign-in. |
@@ -320,6 +321,10 @@ its log says which file and why. Then:
   the service it renews ([PKI.md](PKI.md)). Services do not yet renew themselves.
 - **Revocation now works.** `mg-admin mesh revoke --cert FILE --out DIR,DIR,...` signs a
   newer list into every directory named; running services pick it up within 30 seconds.
+- **Re-sign the revocation list daily.** A list is current for seven days, and a service
+  whose list has gone stale refuses every peer. Run `mg-admin mesh refresh-crl --out
+  DIR,DIR,...` daily, from a timer, with every service directory ([PKI.md](PKI.md)).
+  (AMN-CRY-017)
 - **Check the break-glass role bindings.** A grant now needs the requester to hold
   `breakglass.request` and a different administrator holding `breakglass.approve`.
 

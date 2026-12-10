@@ -299,6 +299,29 @@ fn mesh_certificates_expire_revoke_and_renew() {
     assert!(again.status.success(), "{}", stderr(&again));
     assert_eq!(read_crl(&out_a).version, 2);
 
+    // AMN-CRY-017 [MG-SEC-03]: every list says when the next is due, a week on, and
+    // `mesh refresh-crl` re-signs it as the next version, keeping its revocations.
+    let v2 = read_crl(&out_a);
+    let due = v2.next_update.expect("a list says when the next is due");
+    assert!(due > t + 6 * 86_400 && due <= now() + 7 * 86_400, "{due}");
+    let refreshed = mg_admin(&[
+        "mesh",
+        "refresh-crl",
+        "--state-dir",
+        &dir_arg,
+        "--out",
+        &both,
+    ]);
+    assert!(refreshed.status.success(), "{}", stderr(&refreshed));
+    for out in [&out_a, &out_b] {
+        let crl = read_crl(out);
+        assert_eq!(crl.version, 3);
+        assert!(crl.revoked.contains(&cert_a.fingerprint()));
+        assert!(crl.next_update.unwrap() >= due);
+        let fresh = decode_anchor(&std::fs::read(out.join("mesh.anchor")).unwrap()).unwrap();
+        fresh.install_crl(&crl, &fips_provider()).unwrap();
+    }
+
     // svc-b (7 days) is not due within 3 days, and is within 30.
     let early = mg_admin(&[
         "mesh",

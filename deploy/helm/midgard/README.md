@@ -134,6 +134,11 @@ Certificates are renewed with `mg-admin mesh renew` and revoked with
 kubelet refreshes the mounted files and each service re-reads `mesh.crl` within 30
 seconds. A changed passphrase needs a pod restart, since it is copied at pod start.
 
+The list is current for seven days, and a service whose list has gone stale refuses
+every peer (AMN-CRY-017): run `mg-admin mesh refresh-crl` daily and update every
+`<name>-identity` with the list it writes. Alert on each service's
+`mesh_crl_seconds_until_stale` gauge.
+
 ## Testing
 
 `bash deploy/helm/midgard/tests/render-providers.sh` renders each provider and checks
