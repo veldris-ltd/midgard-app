@@ -8,6 +8,12 @@
 //! ([`verify_assertion`]) checks the assertion against the registered *public*
 //! credential; on success the caller may unlock the keystore. This is the WebAuthn
 //! model, applied uniformly across the native biometrics.
+//!
+//! The assertion signs the challenge under its own purpose label and bound to the
+//! credential that answers it ([`assertion_signing_bytes`]), never the bare nonce: a
+//! credential key can then never be made to produce, by answering a chosen
+//! "challenge", a signature that stands for anything else, and no other signature
+//! stands for an assertion. (AMN-CRY-031)
 
 use pqc_agility::{CryptoProvider, Rng, SigId, Signature, VerifyingKey};
 
@@ -84,7 +90,8 @@ pub struct AuthAssertion {
     pub credential_id: String,
     /// The mechanism used.
     pub mechanism: AuthMechanism,
-    /// Signature over the challenge nonce.
+    /// Signature over [`assertion_signing_bytes`]: the challenge under the assertion
+    /// purpose label, bound to the credential. (AMN-CRY-031)
     pub signature: Signature,
 }
 
@@ -101,6 +108,24 @@ pub trait PlatformAuthenticator {
         provider: &CryptoProvider,
         challenge: &AuthChallenge,
     ) -> Result<AuthAssertion, KeystoreError>;
+}
+
+/// The purpose label an authentication assertion is signed under, in the construction
+/// `attest::accept` defines (registered there as `CLIENT_AUTH_ASSERTION`).
+/// (AMN-CRY-031)
+pub const CLIENT_AUTH_LABEL: &[u8] = b"midgard-client-auth-assertion-v1";
+
+/// What an authenticator signs to answer `challenge` with `credential_id`: under
+/// [`CLIENT_AUTH_LABEL`], the credential id (length-prefixed) and the nonce.
+/// (AMN-CRY-031) `[AC-C-9]`
+pub fn assertion_signing_bytes(credential_id: &str, challenge: &AuthChallenge) -> Vec<u8> {
+    let mut o = Vec::with_capacity(1 + CLIENT_AUTH_LABEL.len() + 4 + credential_id.len() + 32);
+    o.push(CLIENT_AUTH_LABEL.len() as u8);
+    o.extend_from_slice(CLIENT_AUTH_LABEL);
+    o.extend_from_slice(&(credential_id.len() as u32).to_le_bytes());
+    o.extend_from_slice(credential_id.as_bytes());
+    o.extend_from_slice(&challenge.nonce);
+    o
 }
 
 /// Verify an assertion against a registered credential and the challenge that was
@@ -121,7 +146,7 @@ pub fn verify_assertion(
     scheme
         .verify(
             &credential.public_key,
-            &challenge.nonce,
+            &assertion_signing_bytes(&credential.credential_id, challenge),
             &assertion.signature,
         )
         .map_err(|_| KeystoreError::AuthDenied)
@@ -179,7 +204,10 @@ impl PlatformAuthenticator for SoftwareAuthenticator {
             .sig_for(self.signing_key.alg())
             .map_err(|_| KeystoreError::AuthBackendUnavailable)?;
         let signature = scheme
-            .sign(&self.signing_key, &challenge.nonce)
+            .sign(
+                &self.signing_key,
+                &assertion_signing_bytes(&self.credential.credential_id, challenge),
+            )
             .map_err(|e| KeystoreError::AuthFailed(e.to_string()))?;
         Ok(AuthAssertion {
             credential_id: self.credential.credential_id.clone(),

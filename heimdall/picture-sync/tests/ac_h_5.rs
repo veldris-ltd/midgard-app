@@ -171,3 +171,39 @@ fn ac_h_5_delta_from_untrusted_node_is_rejected() {
     );
     assert_eq!(node_b.picture().entity_count(), 0);
 }
+
+/// AMN-CRY-031 [AC-H-5] [NFR-PQ-3]: a picture delta is verified under its own purpose
+/// label. The same node key's signature over the bare delta bytes, or over them under
+/// the observation label, is refused and merges nothing.
+#[test]
+fn a_delta_signature_made_for_another_purpose_is_refused() {
+    let (gw, feed_sk) = feed_gateway();
+    let mut node_a = FusionEngine::new();
+    node_a.ingest(&verified(&gw, &feed_sk, "A123", 100, 480.0), 100);
+    let (a_vk, a_sk) = keypair(10);
+    let repl = Replicator::new(provider());
+    let genuine = repl.export(&a_sk, node_a.picture()).unwrap();
+    let scheme = FipsSig::new(ALG);
+
+    let bare = scheme.sign(&a_sk, &genuine.bytes).unwrap();
+    let as_observation = scheme
+        .sign(
+            &a_sk,
+            &heimdall_picture::labelled(heimdall_picture::OBSERVATION_LABEL, &genuine.bytes),
+        )
+        .unwrap();
+    for signature in [bare, as_observation] {
+        let forged = heimdall_picture_sync::SignedDelta {
+            bytes: genuine.bytes.clone(),
+            signature,
+        };
+        let mut node_b = FusionEngine::new();
+        assert_eq!(
+            repl.import(&a_vk, &forged, node_b.picture_mut()),
+            Err(SyncError::SignatureInvalid)
+        );
+        assert_eq!(node_b.picture().entity_count(), 0);
+    }
+    let mut node_b = FusionEngine::new();
+    assert!(repl.import(&a_vk, &genuine, node_b.picture_mut()).is_ok());
+}

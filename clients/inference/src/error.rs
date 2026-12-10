@@ -14,6 +14,16 @@ pub enum InferenceError {
     ModelSignatureInvalid,
     /// No signature backend is available to verify a model.
     SignatureBackendUnavailable,
+    /// The model is an older release than one already loaded for its id, or the same
+    /// release with other contents (anti-rollback). (AMN-CRY-031) `[AC-C-10]`
+    ModelRollback {
+        /// The model id.
+        id: String,
+        /// The release offered.
+        offered: u64,
+        /// The highest release already loaded.
+        floor: u64,
+    },
     /// A remote result came back ungrounded/uncited — refused. `[AC-C-6]`
     Ungrounded,
     /// The on-device runtime failed to produce a result.
@@ -28,6 +38,11 @@ impl fmt::Display for InferenceError {
             InferenceError::ModelSignatureInvalid => {
                 write!(f, "on-device model signature invalid; refusing to load")
             }
+            InferenceError::ModelRollback { id, offered, floor } => write!(
+                f,
+                "on-device model {id} release {offered} is not newer than release {floor}, \
+                 already loaded; refusing to load"
+            ),
             InferenceError::SignatureBackendUnavailable => {
                 write!(f, "no signature backend available to verify the model")
             }

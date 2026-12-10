@@ -42,7 +42,10 @@ pub use adapter::{
     choose_tier, seal_audit, serve, AuditNote, InferenceResult, Served, TierDecision, TierSource,
 };
 pub use error::InferenceError;
-pub use model::{verify_and_load, SignedModel, VerifiedModel};
+pub use model::{
+    model_signing_bytes, sign_model, verify_and_load, verify_and_load_at_floor, ModelFloor,
+    SignedModel, VerifiedModel, CLIENT_MODEL_LABEL,
+};
 pub use ondevice::{MockOnDeviceRuntime, OnDeviceOutput, OnDeviceRuntime, ProposedAction, Refusal};
 pub use reasoner::{FixedReasoner, PrivacyFirstReasoner, TierProposal, TierReasoner};
 pub use remote::{MockRemoteInference, RemoteInference, RemoteOutput};

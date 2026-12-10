@@ -14,7 +14,8 @@ use crate::error::SyncError;
 pub struct SignedDelta {
     /// Canonical delta bytes (`PictureDelta::canonical_bytes`).
     pub bytes: Vec<u8>,
-    /// ML-DSA / SLH-DSA signature over `bytes`.
+    /// ML-DSA / SLH-DSA signature over `PictureDelta::signing_bytes(bytes)`: the bytes
+    /// under the picture-delta purpose label. (AMN-CRY-031)
     pub signature: Signature,
 }
 
@@ -40,7 +41,7 @@ impl Replicator {
         let bytes = PictureDelta::snapshot(picture).canonical_bytes();
         let provider = self.provider.read().expect("crypto provider lock poisoned");
         let scheme = provider.sig_for(signing_key.alg())?;
-        let signature = scheme.sign(signing_key, &bytes)?;
+        let signature = scheme.sign(signing_key, &PictureDelta::signing_bytes(&bytes))?;
         Ok(SignedDelta { bytes, signature })
     }
 
@@ -64,7 +65,11 @@ impl Replicator {
             let provider = self.provider.read().expect("crypto provider lock poisoned");
             let scheme = provider.sig_for(peer_key.alg())?;
             scheme
-                .verify(peer_key, &delta.bytes, &delta.signature)
+                .verify(
+                    peer_key,
+                    &PictureDelta::signing_bytes(&delta.bytes),
+                    &delta.signature,
+                )
                 .map_err(|_| SyncError::SignatureInvalid)?;
         }
         // Only now — after the signature checks out — decode and merge.

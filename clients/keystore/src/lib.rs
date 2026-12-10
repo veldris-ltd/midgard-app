@@ -42,8 +42,8 @@ mod error;
 #[cfg(feature = "backend-fips")]
 pub mod sealed_root;
 pub use auth::{
-    verify_assertion, AuthAssertion, AuthChallenge, AuthMechanism, PlatformAuthenticator,
-    RegisteredCredential, SoftwareAuthenticator,
+    assertion_signing_bytes, verify_assertion, AuthAssertion, AuthChallenge, AuthMechanism,
+    PlatformAuthenticator, RegisteredCredential, SoftwareAuthenticator, CLIENT_AUTH_LABEL,
 };
 pub use error::KeystoreError;
 

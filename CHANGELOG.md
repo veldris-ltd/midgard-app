@@ -18,6 +18,19 @@ finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
   refuses a stale list, a first-format list and version zero, refuses every peer once
   its list goes stale, exports `mesh_crl_seconds_until_stale` with alert rules, and
   `mg-admin mesh refresh-crl` re-signs it daily (AMN-CRY-017).
+- **Anti-rollback state can no longer be forged, deleted or put back.** Mimir's model
+  release floor is sealed and anchored in its ledger; the Bifrost registry's floor is
+  signed by the admission key (`mg-register upgrade` signs an existing one); the model
+  revocation list is signed with a rising issue (`mg-model revoke`) and the highest
+  accepted is kept sealed; Forge dataset versions carry an origin tag and branch refs
+  are sealed; the fleet journal has an authenticated head (AMN-CRY-030).
+- **Every Heimdall and client signature is made for one purpose.** Observations, picture
+  deltas, on-device models and client authentication assertions are signed under their
+  own labels in the `attest::accept` construction, so a signature made for one is refused
+  for every other; the on-device model signature covers its id and release, and an older
+  release is refused (AMN-CRY-031).
+- **Keystore format golden vectors.** `crypto/attest/tests/vectors/keystore_v3.txt` pins
+  the version 3 encoding and is decoded and used to sign on every test run (AMN-CRY-047).
 - **No claim of a validation that does not exist.** The crypto backend was called
   validated by ACVP in five places, which it is not; no CAVP or FIPS 140-3 certificate is held. The wording
   is corrected and `tools/ci/validation-claims.sh` fails the claims job on any such claim
