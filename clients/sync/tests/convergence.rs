@@ -1,4 +1,4 @@
-//! AC-C-4 — offline edits merge conflict-free on reconnect with no data loss.
+//! AC-C-4 — offline edits merge conflict-free on reconnect with no data loss. [AC-C-4] [FR-C-4]
 //!
 //! The CRDT contract is order-independence: whatever order a replica sees the ops
 //! in, it must land on the same state, and every independent edit must survive.
