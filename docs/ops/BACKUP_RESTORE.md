@@ -1,5 +1,14 @@
 # Backup & Restore — durable stores
 
+| Document control | |
+|---|---|
+| Owner (role) | Engineering lead |
+| Approver (role) | Accountable executive |
+| Version | 0.1 |
+| Status | **Draft — awaiting approval** |
+| Approval date | — |
+| Next review | 12 months after approval, or when a store or the backup tooling changes |
+
 Every durable store in Midgard is the **same primitive**: a KMS-sealed, append-only
 journal (`audit_writer::SealedJournal`) — encrypted at rest under the KMS envelope
 (AES-256-GCM under an ML-KEM-1024-wrapped key, sealed to the trust root), `fsync`ed per
@@ -29,9 +38,11 @@ Because the journals are **append-only and `fsync`ed per record**, a plain file 
 a **consistent snapshot** (no quiesce, no lock needed — a copy captures a prefix of the
 log, which is always valid and re-verifiable).
 
-1. **Continuous (preferred):** ship each journal's newly-`fsync`ed bytes to a warm
-   replica inside the enclosure (append-only tail follow). RPO ≤ 60 s.
-2. **Snapshot (fallback):** on the snapshot cadence (≤ 5 min), for each store:
+1. **Continuous shipping** of each journal's newly-`fsync`ed bytes to a warm replica
+   is **not implemented**: Midgard has no replica and no tail follower (see
+   [DR_PLAN.md](DR_PLAN.md), "Recovery objectives"). [AMN-SOC-005]
+2. **Snapshot:** on the operator's snapshot interval, which is the RPO
+   ([DR_PLAN.md](DR_PLAN.md)), run from the operator's own timer, for each store:
    - `fsync` the store's data directory,
    - copy every `*.journal` file to the backup vault, tagged with a monotonic
      snapshot id + timestamp,

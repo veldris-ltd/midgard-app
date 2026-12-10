@@ -1219,7 +1219,7 @@ Highly available clusters, replication between sites, zero-downtime operation an
 **Milestone.** The replica-model decision, then RF-DEP-2 and RF-RES-3.
 
 - Source:
-  - [`docs/ops/DR_PLAN.md:16`](../../docs/ops/DR_PLAN.md)
+  - [`docs/ops/DR_PLAN.md:25:one replica`](../../docs/ops/DR_PLAN.md)
 - Stated at:
   - [`docs/releases/v0.1.0-rc.1.md:119`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:135`](../../docs/releases/v0.1.0-rc.2.md)
