@@ -116,6 +116,30 @@ already handle image indexes, as the external images are ones. Checked on an aar
 host: `http-gateway` built for both architectures, reproducible, and started on
 aarch64.
 
+*I2c plan.* The single-server install runs on compose, from one image holding every
+service's binary and two helper scripts, which today is compiled on the server. From a
+release, that image is assembled from the release's verified binaries instead. The
+release therefore publishes, gated and signed like every other artefact:
+
+- **`midgard-installer-kit`**, a reproducible archive of `deploy/installer`,
+  `deploy/compose`, `deploy/trust` and `samples`: what `mg-install` reads, without
+  the source it compiles;
+- **`get.sh`**, written by the release with its tag, the SHA-256 of each
+  architecture's `mg-verify` and the release trust anchor.
+
+The console needs nothing new: the release's `midgard-console-midgard` bundle is already
+the build the installer serves, an HTTP-gateway console calling the gateway on the
+server's loopback (`VITE_GATEWAY` unset means `http`, and that address is its default).
+
+`get.sh` checks the downloaded `mg-verify` against its hash, then verifies the kit with
+it and runs the kit's `mg-install --release DIR`. In that mode the installer downloads
+this architecture's binaries and the console bundle (`midgard-console-midgard`) into DIR, verifies every one with
+`mg-verify` against the anchor (refusing the install at the first failure), builds the
+compose image from them (`deploy/compose/release.Dockerfile`, no compiler) and the
+console image from the bundle, and carries on with the same steps as today. Nothing it
+runs was compiled on the server or left unverified. `--release DIR` also takes a
+directory filled by hand, for a server that cannot reach GitHub.
+
 The source build stays (`sudo deploy/installer/mg-install --from-source`), for
 development and for a checkout that is ahead of the latest release.
 

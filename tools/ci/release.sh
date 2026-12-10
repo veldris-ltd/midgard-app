@@ -81,16 +81,20 @@ version="$(bash tools/ci/release-artefacts.sh --version)"
 manifest="$(bash tools/ci/release-artefacts.sh --rows)"
 # kind id dir file package
 js_manifest="$(bash tools/ci/js-artefacts.sh --rows)"
+# The single-server installer kit (tools/ci/installer-kit.sh): one archive, gated as a
+# `deploy` artefact.
+kit=1
 if [ -n "$only" ]; then
     wanted=" ${only//,/ } "
     # Collected first: `grep -q` in a pipeline exits at the first match, and under
     # pipefail the writer it cut off would then fail the whole test.
-    shipped="$(awk 'NF {print $2}' <<<"$manifest"; awk 'NF {print $2}' <<<"$js_manifest")"
+    shipped="$(awk 'NF {print $2}' <<<"$manifest"; awk 'NF {print $2}' <<<"$js_manifest"; echo midgard-installer-kit)"
     for name in ${only//,/ }; do
         grep -qx "$name" <<<"$shipped" || fail "--only names $name, which the workspace does not ship"
     done
     manifest="$(awk -v wanted="$wanted" 'index(wanted, " " $2 " ")' <<<"$manifest")"
     js_manifest="$(awk -v wanted="$wanted" 'index(wanted, " " $2 " ")' <<<"$js_manifest")"
+    [[ "$wanted" == *" midgard-installer-kit "* ]] || kit=0
 fi
 lines() { awk 'NF' <<<"$1" | wc -l | tr -d ' '; }
 # Every Rust binary is gated once per Linux architecture a release ships, each
@@ -108,7 +112,7 @@ if [ "$dry_run" -ne 1 ] && [ "$targets" != "x86_64-unknown-linux-gnu aarch64-unk
     fail "MIDGARD_RELEASE_TARGETS is for dry runs; a release gates every architecture"
 fi
 ntargets="$(wc -w <<<"$targets" | tr -d ' ')"
-count=$(( $(lines "$manifest") * ntargets + $(lines "$js_manifest") ))
+count=$(( $(lines "$manifest") * ntargets + $(lines "$js_manifest") + kit ))
 [ "$count" -gt 0 ] || fail "the release manifest is empty — nothing would be gated"
 clash="$({ awk 'NF {print $2}' <<<"$manifest"; awk 'NF {print $2}' <<<"$js_manifest"; } | sort | uniq -d)"
 [ -z "$clash" ] || fail "one registry id for two artefacts: $(echo $clash)"
@@ -216,6 +220,24 @@ if [ -n "$js_manifest" ]; then
         echo "gate passed: $name $id ($out/$file)"
         echo "$id $version $kind $file" >> "$out/artefacts.txt"
     done <<<"$js_manifest"
+fi
+
+# 2c. The installer kit: the same five stages. installer-kit.sh is its reproducible
+#     build (two packs, compared), the others are the tools every artefact goes through.
+if [ "$kit" = 1 ]; then
+    ci_group "gate midgard-installer-kit (deploy)"
+    bash tools/ci/installer-kit.sh build --out "$out" </dev/null || fail "the installer kit did not build reproducibly"
+    kitfile="$out/midgard-installer-kit.tar.gz"
+    cargo run -q --release -p mg-sbom -- --out "$kitfile.sbom.cdx.json" "$kitfile" </dev/null \
+        || fail "midgard-installer-kit: no SBOM"
+    cargo run -q --release -p mg-scan -- "$kitfile.sbom.cdx.json" \
+        --out "$out/midgard-installer-kit.scan-findings.json" </dev/null || fail "midgard-installer-kit did not pass the scan"
+    MIDGARD_REPRO_REPORT="$out/midgard-installer-kit.repro.json" just sign "$kitfile" </dev/null \
+        || fail "midgard-installer-kit could not be signed"
+    just verify "$kitfile" </dev/null || fail "midgard-installer-kit did not verify"
+    ci_endgroup
+    echo "gate passed: midgard-installer-kit ($kitfile)"
+    echo "midgard-installer-kit $version deploy midgard-installer-kit.tar.gz" >> "$out/artefacts.txt"
 fi
 
 # --- 3. admit each to the Bifrost registry -------------------------------------------
