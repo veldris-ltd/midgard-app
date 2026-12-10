@@ -36,6 +36,7 @@ out which system it is running under from the variables that system always sets
 | `tools/ci/release-preflight.sh` | asserts a signing runner is provisioned |
 | `tools/ci/vendor-check.sh` | checks `/vendor` is exactly what `Cargo.lock` names, and that Cargo is pinned to it |
 | `tools/ci/claims.sh` | renders the claims ledger and checks every row against the files, lines and tests it cites |
+| `tools/ci/pr-reviews.sh` | exports a period's merged pull requests with their authors and approvers, the quarterly evidence in [CHANGE_APPROVAL.md](CHANGE_APPROVAL.md); run by a maintainer, not by a job |
 | `renovate.json` | the weekly dependency updates for both ecosystems (see [Dependency updates](#dependency-updates)) |
 | `tools/ci/shell-audit/` | the exact versions, in a lockfile, of the tools the shell-audit job runs |
 | `tools/ci/tests/*.test.sh` | tests for the scripts above |

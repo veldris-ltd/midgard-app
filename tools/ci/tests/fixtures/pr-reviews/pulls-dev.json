@@ -1,0 +1,8 @@
+[
+  {"number": 104, "title": "feat: two", "state": "closed", "merged_at": "2026-11-20T09:30:00Z",
+   "merge_commit_sha": "m104", "user": {"login": "bob"}, "head": {"sha": "h104"}, "base": {"ref": "dev"}},
+  {"number": 105, "title": "docs: three", "state": "closed", "merged_at": "2026-12-31T23:00:00Z",
+   "merge_commit_sha": "m105", "user": {"login": "alice"}, "head": {"sha": "h105"}, "base": {"ref": "dev"}},
+  {"number": 106, "title": "merged after the period", "state": "closed", "merged_at": "2027-01-01T00:00:01Z",
+   "merge_commit_sha": "m106", "user": {"login": "bob"}, "head": {"sha": "h106"}, "base": {"ref": "dev"}}
+]

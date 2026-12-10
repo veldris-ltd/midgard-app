@@ -1,0 +1,10 @@
+[
+  {"number": 101, "title": "fix: one", "state": "closed", "merged_at": "2026-10-05T10:00:00Z",
+   "merge_commit_sha": "m101", "user": {"login": "alice"}, "head": {"sha": "h101"}, "base": {"ref": "main"}},
+  {"number": 102, "title": "closed without merging", "state": "closed", "merged_at": null,
+   "merge_commit_sha": null, "user": {"login": "bob"}, "head": {"sha": "h102"}, "base": {"ref": "main"}}
+]
+[
+  {"number": 103, "title": "merged before the period", "state": "closed", "merged_at": "2026-09-30T23:59:59Z",
+   "merge_commit_sha": "m103", "user": {"login": "alice"}, "head": {"sha": "h103"}, "base": {"ref": "main"}}
+]
