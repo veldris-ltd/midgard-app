@@ -1219,7 +1219,7 @@ Highly available clusters, replication between sites, zero-downtime operation an
 **Milestone.** The replica-model decision, then RF-DEP-2 and RF-RES-3.
 
 - Source:
-  - [`docs/ops/DR_PLAN.md:16`](../../docs/ops/DR_PLAN.md)
+  - [`docs/ops/DR_PLAN.md:25:one replica`](../../docs/ops/DR_PLAN.md)
 - Stated at:
   - [`docs/releases/v0.1.0-rc.1.md:119`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:135`](../../docs/releases/v0.1.0-rc.2.md)
@@ -1276,7 +1276,7 @@ Personal data can be erased and exported per subject, and each durable store enf
 - Source:
   - [`docs/compliance/RETENTION.md:1`](../../docs/compliance/RETENTION.md)
   - [`services/iam/src/directory.rs:67`](../../services/iam/src/directory.rs)
-  - [`docs/compliance/DATA_RESIDENCY.md:64:Act as data controller`](../../docs/compliance/DATA_RESIDENCY.md)
+  - [`docs/compliance/DATA_RESIDENCY.md:73:Act as data controller`](../../docs/compliance/DATA_RESIDENCY.md)
 
 ## Outside this repository
 

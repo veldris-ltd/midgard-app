@@ -1,5 +1,14 @@
 # Retention schedule: durable stores and personal data
 
+| Document control | |
+|---|---|
+| Owner (role) | Data protection lead |
+| Approver (role) | Accountable executive |
+| Version | 0.1 |
+| Status | **Draft — awaiting approval** |
+| Approval date | — |
+| Next review | 12 months after approval, and when erasure or retention enforcement ships |
+
 What each durable store keeps, what personal data it may hold, how long, and how that
 data will be removed. [VLD-ANB-MIDGARD-0070] [NFR-PRV-1]
 

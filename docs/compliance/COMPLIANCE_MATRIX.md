@@ -1,5 +1,14 @@
 # Compliance & Standards Matrix
 
+| Document control | |
+|---|---|
+| Owner (role) | ISMS manager |
+| Approver (role) | Accountable executive |
+| Version | 0.1 |
+| Status | **Draft — awaiting approval** |
+| Approval date | — |
+| Next review | 12 months after approval, and with the Statement of Applicability |
+
 Every standards claim Midgard makes traces to a concrete, implemented control. This
 matrix is the authoritative map; the inline `[STD:...]` tags in the source point back
 here. It is a self-attestation of design conformance, **not** a certification —
@@ -40,13 +49,64 @@ activity on top of these controls.
 | **V5** (Validation/encoding) | Fail-closed decoding | Hand-rolled codecs fail closed on malformed input (fabric, pq-mtls, audit) |
 | **V14.2 / V14.3** (Build / secrets) | No secrets in source; secure build | CI secret scan; keys never in repo (KMS/OIDC identity); provenance gate |
 
-## Management systems (ISO/IEC 27001)
+## Management systems (ISO/IEC 27001:2022)
 
-Midgard supplies the technical controls an ISMS relies on: access control (A.9 → PDP,
-RBAC, dual-control), cryptography (A.10 → PQ crypto + key mgmt), operations security
-(A.12 → runbooks, logging, backup), communications security (A.13 → PQ-mTLS, no
-egress), and supplier/supply-chain (A.15 → SBOM, signed releases). Certification is
-organisational and out of repo scope; these controls are the evidence base.
+Midgard supplies technical controls an information security management system relies
+on, mapped below to the Annex A numbering of ISO/IEC 27001:2022 (the 2013 numbering,
+A.9 to A.15, is withdrawn). These rows describe the **product's** controls, which help
+an operator meet a control in their own deployment. Veldris's own management system,
+with its Statement of Applicability of all 93 controls, is in
+[`isms/`](isms/README.md). Certification is organisational: it needs an approved
+management system that has operated, an internal audit and a management review, then
+an accredited certification body's audit.
+
+| Annex A (2022) | Control | Product control (where implemented) |
+|---|---|---|
+| **5.15, 8.3** | Access control; information access restriction | Deny-by-default policy decision point with role, marking and purpose (`crypto/policy`, `services/governance`) |
+| **5.16, 5.17, 8.5** | Identity; authentication information; secure authentication | Password with Argon2id, single-use one-time codes, post-quantum administrator passkeys (`services/iam`, `admin/identity`); WebAuthn and federation are libraries only |
+| **5.18, 8.2** | Access rights; privileged access | Dual-control enrolment, least-privilege service identities; guarded admin actions and break-glass are libraries only (`admin/orchestrator`, `admin/breakglass`) |
+| **5.3** | Segregation of duties | No self-approval on enrolment and human-gated actions |
+| **8.24** | Use of cryptography | ML-KEM, ML-DSA, SLH-DSA, AES-256-GCM, SHA-2/3 and KDFs behind one agility layer; KMS envelope; PQ-mTLS (see the FIPS table above) |
+| **8.15** | Logging | PQ-signed, append-only audit ledger re-verified at start (`crypto/audit-writer`); structured service logs |
+| **8.16** | Monitoring activities | Liveness, readiness, Prometheus metrics and SLO breach gauges (`services/telemetry`); no alert rules or routing yet |
+| **8.13** | Information backup | Uniform snapshot and verified restore of sealed journals (`docs/ops/BACKUP_RESTORE.md`, `admin/config/tests/dr_drill.rs`) |
+| **5.30, 8.14** | ICT readiness for continuity; redundancy | Restore from snapshots (`docs/ops/DR_PLAN.md`); one replica per service, high availability specified only |
+| **8.20, 8.21, 8.22** | Network security; network services; segregation | PQ-mTLS mesh, default-deny network policy, no egress (`crypto/pq-mtls`, `deploy/helm`) |
+| **5.14** | Information transfer | Signed air-gap bundle verified against operator anchors (`tools/mg-bundle`) |
+| **8.10, 5.34** | Information deletion; privacy and PII | Not implemented: stores are append-only ([RETENTION.md](RETENTION.md)) |
+| **8.25, 8.28, 8.29** | Secure development life cycle; secure coding; security testing | Offline vendored builds, reproducibility check, SBOM and advisory gate, acceptance gate (`tools/ci`, `docs/dev/CI.md`) |
+| **8.32** | Change management | Signed commits, reviewed pull requests, signed release tags (`tools/ci/verify-commits.sh`, `tools/ci/verify-tag.sh`) |
+| **5.19–5.22** | Supplier and ICT supply chain | Vendored, checksum-verified dependencies; digest-pinned images and actions; licence allow-list (`tools/ci/vendor-check.sh`, `supply-chain/`) |
+| **8.19** | Installation of software on operational systems | Verify-before-run release images (`deploy/images/service.Dockerfile`) |
+
+## SOC 2 Trust Services Criteria (Security)
+
+The 2017 Trust Services Criteria with the 2022 points of focus, common criteria only
+(Security). The system proposed for an examination is Veldris's development, build,
+signing and release of Midgard ([`isms/ISMS_SCOPE.md`](isms/ISMS_SCOPE.md)); the
+product controls below are what that system delivers to customers. Entity-level
+criteria are met, if at all, by Veldris's management system, not by product code.
+No examination has been carried out.
+
+| Criteria | Subject | Where |
+|---|---|---|
+| **CC1.1–CC1.5** | Control environment | [Staff code of conduct](isms/STAFF_CODE_OF_CONDUCT.md), [roles](isms/ROLES.md), [screening and disciplinary](isms/SCREENING_AND_DISCIPLINARY.md), [training record](isms/templates/TRAINING_AND_ACKNOWLEDGEMENT_RECORD.md) (drafts) |
+| **CC2.1–CC2.3** | Information and communication | Claims ledger checked in CI ([CLAIMS.md](CLAIMS.md)); `SECURITY.md`; [information security policy](isms/INFORMATION_SECURITY_POLICY.md); incident notification (`docs/ops/INCIDENT_RESPONSE.md`) |
+| **CC3.1–CC3.4** | Risk assessment | [Risk method](isms/RISK_METHOD.md), [residual-risk register](RESIDUAL_RISK_REGISTER.md), threat model (`docs/security/THREAT_MODEL.md`) |
+| **CC4.1–CC4.2** | Monitoring of controls | Gate records (`gate-runs/`), [internal audit programme](isms/INTERNAL_AUDIT_PROGRAMME.md), [corrective actions](isms/CORRECTIVE_ACTIONS.md) |
+| **CC5.1–CC5.3** | Control activities | This matrix; the [Statement of Applicability](isms/STATEMENT_OF_APPLICABILITY.md); the topic policies |
+| **CC6.1** | Logical access, encryption and key management | Rulesets and signer lists; product policy decision point, KMS envelope, key ceremony |
+| **CC6.2–CC6.3** | Registration, removal, least privilege | [Joiner, mover and leaver](isms/JOINER_MOVER_LEAVER.md); dual-control enrolment; release keys only on the signing runner |
+| **CC6.4** | Physical access | Not assessable from the repository; see the Statement of Applicability, Annex A 7 |
+| **CC6.5** | Disposal | Not implemented in the product ([RETENTION.md](RETENTION.md)) |
+| **CC6.6–CC6.7** | Boundary protection; transmission | Default-deny network policy, loopback-bound edge, PQ-mTLS mesh, signed air-gap bundle; TLS at the edge is the operator's |
+| **CC6.8** | Malicious software | Reproducible, signed, verify-before-run release; secret scanning |
+| **CC7.1** | Vulnerabilities and configuration | Offline advisory scan on every run, weekly refresh, Renovate, [toolchain policy](../dev/TOOLCHAIN_POLICY.md) |
+| **CC7.2** | Anomaly monitoring | Not met: product exposes metrics and logs but no alerting; Veldris's own monitoring is in the [logging and monitoring policy](isms/policies/LOGGING_AND_MONITORING.md) (draft) |
+| **CC7.3–CC7.5** | Incidents and recovery | `docs/ops/INCIDENT_RESPONSE.md`, `docs/ops/DR_PLAN.md`, DR drill |
+| **CC8.1** | Change management | Signed, reviewed changes; gated, signed releases; [quarterly review export](../dev/CHANGE_APPROVAL.md) |
+| **CC9.1** | Business disruption | [Business continuity plan](isms/BUSINESS_CONTINUITY_PLAN.md) (draft); `docs/ops/DR_PLAN.md` |
+| **CC9.2** | Vendors and partners | [Supplier register](isms/SUPPLIER_REGISTER.md) (draft); pinning and vendoring |
 
 ## Identity standards
 

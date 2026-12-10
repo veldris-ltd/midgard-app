@@ -1,0 +1,2 @@
+[{"user": {"login": "alice"}, "state": "APPROVED", "submitted_at": "2026-11-19T12:00:00Z", "commit_id": "h104-earlier"},
+ {"user": {"login": "carol"}, "state": "COMMENTED", "submitted_at": "2026-11-20T08:00:00Z", "commit_id": "h104"}]

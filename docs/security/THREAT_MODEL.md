@@ -1,5 +1,14 @@
 # Midgard Threat Model
 
+| Document control | |
+|---|---|
+| Owner (role) | Security officer |
+| Approver (role) | Accountable executive |
+| Version | 0.1 |
+| Status | **Draft — awaiting approval** |
+| Approval date | — |
+| Next review | Each release, and whenever a trust boundary changes (review log at the end) |
+
 Scope: the Midgard enclosure — its crypto, transport, identity, key custody,
 governance, data platform, admin plane, and supply chain. Methodology: STRIDE over
 the trust boundaries, with each threat mapped to the implemented, tested control.
@@ -38,21 +47,28 @@ the trust boundaries, with each threat mapped to the implemented, tested control
 
 ## STRIDE
 
+Each control below is in a running service unless it is marked *library only*: a
+tested library that no deployed service uses yet, graded `reference` in the claims
+ledger ([CLAIMS.md](../compliance/CLAIMS.md)), with the ledger row named. A library-only
+control does not mitigate the threat in a deployment today; the residual-risk register
+row for it is PARTIAL. [AMN-SOC-006]
+
 ### Spoofing (identity)
 - *Threat:* impersonating a workload, user, or the CA.
 - *Controls:* PQ-mTLS mutual auth with IdP-issued certs (`crypto/pq-mtls`,
   `services/iam`); ML-DSA-signed tokens verified on every request
-  (`services/http-gateway`); real WebAuthn assertion + password + TOTP for principals
-  and admins (RT-29/30); federation verifies upstream assertions before minting local
-  tokens. **HNDL:** hybrid X25519+ML-KEM handshake, fail-closed if PQ is unavailable —
+  (`services/http-gateway`); password and a single-use one-time code for principals,
+  and a post-quantum passkey with a one-time code for administrators (RT-29/30).
+  *Library only:* WebAuthn assertion verification, and federation that verifies
+  upstream assertions before minting local tokens (`webauthn-oidc-federation`). **HNDL:** hybrid X25519+ML-KEM handshake, fail-closed if PQ is unavailable —
   no classical-only downgrade.
 
 ### Tampering (integrity)
 - *Threat:* altering data at rest, audit records, config, or releases.
 - *Controls:* KMS-sealed append-only journals with the sequence bound into the AEAD
   AAD — a reordered/spliced/edited record fails authentication on replay (RT-09..14);
-  PQ-signed audit chain (`crypto/audit-writer`, `verify_chain`); signed, hash-linked
-  config history; reproducible builds + PQ-signed artefacts + SBOM
+  PQ-signed audit chain (`crypto/audit-writer`, `verify_chain`); *library only:* the
+  signed, hash-linked config history (`config-reconciliation`); reproducible builds + PQ-signed artefacts + SBOM
   (`mg-sign`/`mg-verify`/`mg-sbom`), verified fail-closed. A tampered backup is
   rejected on restore (RT-34 drill).
 - *Threat:* loading signed software that is old, swapped, or checked against the wrong
@@ -82,9 +98,13 @@ the trust boundaries, with each threat mapped to the implemented, tested control
 
 ### Repudiation
 - *Threat:* denying an action was taken.
-- *Controls:* every consequential action (query/apply, admin commit, dual-control
-  approval, break-glass grant/expiry/review, DR action) is sealed into the PQ-signed
-  audit chain as one linked transaction (RT-31/32). Post-mortems read the chain, not
+- *Controls:* edge admission, every object-fabric call, human-gated action approvals
+  and dual-control principal enrolment are sealed into the PQ-signed audit chain
+  (`audit-ledger`, `human-gated-actions`, `dual-control-enrolment`). *Library only:*
+  admin commits as one linked, dual-approved transaction (`admin-guarded-actions`,
+  RT-31) and break-glass grant, expiry and review (`break-glass`, RT-32). DR actions and
+  host-level changes are not in any ledger; the incident record is their trail
+  (`docs/ops/INCIDENT_RESPONSE.md`). Post-mortems read the chain and that record, not
   memory.
 
 ### Information disclosure (confidentiality)
@@ -106,7 +126,8 @@ the trust boundaries, with each threat mapped to the implemented, tested control
   service that cannot take it logs one line and runs with per-secret locks only;
   copies the compiler leaves in registers or on the stack, and the internal state of
   the RustCrypto hash and HMAC types, are not wiped; the software KMS root exposes the
-  root in memory unless a hardware root is used (`services/kms/RESIDUAL_RISK.md`).
+  root in memory unless a hardware root is used, and none is in use yet
+  (`hardware-key-custody`: reference; `services/kms/RESIDUAL_RISK.md`).
 - *Threat (map tiles):* the Heimdall console's map tiles egressing from the enclosure.
   *Controls:* the tile source is fixed at build time and fails closed: `none` by
   default (the signed build), `mirror` (one HTTPS origin inside the enclosure), or an
@@ -125,8 +146,8 @@ the trust boundaries, with each threat mapped to the implemented, tested control
 ### Denial of service
 - *Threat:* exhausting the gateway or a service.
 - *Controls:* per-identity token-bucket rate limiting + per-connection quotas
-  (RT-25); readiness gating and SLO breach observability (RT-33); DR restore within
-  RTO/RPO (RT-34). *Residual:* full multi-node clustering DoS resilience is a
+  (RT-25); readiness gating and SLO breach observability (RT-33); restore from verified
+  snapshots (RT-34; the objectives the design supports are in `docs/ops/DR_PLAN.md`). *Residual:* full multi-node clustering DoS resilience is a
   deployment-tier concern (RT-40).
 - *Threat:* a hostile or broken tile source exhausting the Heimdall console by
   decoding (an oversize body, an image of huge dimensions, a vector-tile decompression
@@ -142,11 +163,14 @@ the trust boundaries, with each threat mapped to the implemented, tested control
 ### Elevation of privilege
 - *Threat:* gaining capabilities beyond one's role.
 - *Controls:* no all-powerful role; strictly read-only Auditor; scoped, expiring
-  role bindings; step-up + fresh re-auth for admin scopes; **dual-control** for
-  high-risk actions via the guarded-action orchestrator, gated on a single-use
-  time-boxed token (RT-31); **break-glass** is time-boxed, alerted, capability-scoped,
-  and auto-expiring with mandatory review (RT-32). Deny-by-default PDP; read-up
-  blocked by clearance dominance.
+  role bindings; step-up + fresh re-auth for admin scopes; **dual control** with no
+  self-approval on principal enrolment (`dual-control-enrolment`). *Library only:*
+  dual control for other high-risk actions via the guarded-action orchestrator, gated
+  on a single-use time-boxed token (`admin-guarded-actions`, RT-31), and **break-glass**,
+  time-boxed, alerted, capability-scoped and auto-expiring with mandatory review
+  (`break-glass`, RT-32); until they are served, the interim procedures in
+  `docs/ops/RUNBOOKS.md` (RB-5, RB-6) apply. Deny-by-default PDP; read-up blocked by
+  clearance dominance.
 
 ## Cross-cutting posture
 
@@ -161,7 +185,8 @@ the trust boundaries, with each threat mapped to the implemented, tested control
 
 | Risk | Status | Reference |
 |------|--------|-----------|
-| Software KMS root secret in process memory | Documented; use hardware root in prod | `services/kms/RESIDUAL_RISK.md` (RT-28) |
+| Software KMS root secret in process memory | Documented; no hardware root is in use (`hardware-key-custody`: reference); the hardware custody route is an owner decision | `services/kms/RESIDUAL_RISK.md` (RT-28) |
+| Dual control for admin changes other than enrolment, break-glass, and configuration reconciliation are library only | Tracked; interim manual procedures in `docs/ops/RUNBOOKS.md` RB-5 and RB-6 | RF-AD-1, RF-AD-3, RF-CA-11 |
 | Best-effort secret zeroization; process-wide mlockall needs an unlimited `RLIMIT_MEMLOCK` (no guard pages) | Tracked | RT-39, VLD-ANB-MIDGARD-0036 |
 | No deployment-tier (real cluster/HSM/GPU) acceptance yet | Tracked | RT-40 |
 | Product-console HTTP transports (non-Midgard) not built | Tracked | RT-37/45 |
@@ -172,4 +197,9 @@ the trust boundaries, with each threat mapped to the implemented, tested control
 | Clients: audit rows carry no action id, so a source could swap the audit ids of two identical actions and the device could not tell; the device signs each statement with its own key (sealed to the root) and shows a row as device-signed only after a check | Accepted while the demo enclosure writes both rows; the gateway's rows must carry the action id | `clients/core/src/session.rs` (`row_is_for`), `clients/core/src/device_audit.rs` |
 | Clients: a build that could open an unpinned demo dataset would trust any dataset key | Prevented: the release build graph never enables `demo-unpinned` (`tools/ci/no-test-backend.sh`) | `clients/core/src/demo/` |
 
-Review this document each release and whenever a trust boundary changes.
+Review this document each release and whenever a trust boundary changes, and record
+each review here.
+
+| Date | Reviewer (role) | Trigger | Outcome |
+|------|-----------------|---------|---------|
+| 2026-12-10 | Drafted for the security officer; not a review by the owner | AMUN finding AMN-SOC-006 | Library-only controls marked against the claims ledger |

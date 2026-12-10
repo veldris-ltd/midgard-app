@@ -1,5 +1,14 @@
 # CA / PKI & Certificate Lifecycle
 
+| Document control | |
+|---|---|
+| Owner (role) | Security officer |
+| Approver (role) | Accountable executive |
+| Version | 0.1 |
+| Status | **Draft — awaiting approval** |
+| Approval date | — |
+| Next review | 12 months after approval, or when the certificate model changes |
+
 How the PQ-mTLS mesh's certificate authority is bootstrapped and operated: issuance,
 renewal, revocation, the HSM key ceremony, rotation cadence, optional threshold
 signing, and the release **signing-runner** provisioning. All in-enclosure, all

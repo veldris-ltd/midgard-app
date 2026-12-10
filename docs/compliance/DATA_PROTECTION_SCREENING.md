@@ -1,5 +1,14 @@
 # Data-protection screening: published sample datasets
 
+| Document control | |
+|---|---|
+| Owner (role) | Data protection lead |
+| Approver (role) | Accountable executive |
+| Version | 0.1 |
+| Status | **Draft — awaiting approval** |
+| Approval date | — |
+| Next review | 2 May 2027 (as below), or when a sample is added or refreshed |
+
 This is a **screening record, not a full data protection impact assessment (DPIA)**.
 It records what personal data the sample datasets published in [`samples/`](../../samples/)
 may hold, the basis on which Veldris publishes them, and what was done about it. Whether

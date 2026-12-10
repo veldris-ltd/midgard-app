@@ -1,5 +1,14 @@
 # Release key ceremony
 
+| Document control | |
+|---|---|
+| Owner (role) | Security officer |
+| Approver (role) | Accountable executive |
+| Version | 0.1 |
+| Status | **Draft — awaiting approval** |
+| Approval date | — |
+| Next review | 12 months after approval, and before each key ceremony |
+
 The ceremony makes the keys a release is signed with: the release signing key, the
 Bifrost admission key, the model-signing key, and the list of SSH keys that may sign a
 release tag. It needs no forge and no network, and is best held on a machine with every

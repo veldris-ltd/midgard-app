@@ -35,6 +35,23 @@ finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
 - **The CI gates cover `dev` as well as `main`, as code** (`tools/ci/github-rules.sh`,
   AMN-SOC-002), and pull requests carry the contribution checklist (AMN-SOC-016).
 
+### Added
+- **A draft information security management system** in `docs/compliance/isms/`: scope, information security policy, nine topic policies and measurable objectives, each with a document control table and awaiting approval (AMN-ISO-001).
+- **A risk method, a risk treatment plan and a Statement of Applicability** of all 93 Annex A:2022 controls; the residual-risk register gains sixteen organisational risks and an owner and proposed treatment for every product row, with no decision yet made (AMN-ISO-002).
+- **An internal audit programme and a management review procedure**, with templates; no audit or review has been held (AMN-ISO-003).
+- **A corrective action log** tracing every ANUBIS finding to its fix and test, and the AMUN findings to `AMUN_REMEDIATION.md` (AMN-ISO-004).
+- **A governance set**: staff code of conduct, roles, joiner-mover-leaver, screening and disciplinary process, and a training record template (AMN-SOC-001).
+- **A supplier register** with carve-out or inclusive proposals and the operator's complementary controls (AMN-SOC-008).
+- **`tools/ci/pr-reviews.sh`**, a quarterly export of merged pull requests with their approvers, and a written release-tag deputy procedure in `docs/dev/CHANGE_APPROVAL.md` (AMN-SOC-011).
+- **A toolchain update policy** in `docs/dev/TOOLCHAIN_POLICY.md`, recording the proposed decision of 2026-12-10 to stay on Rust 1.82.0 pending a reviewed upgrade (AMN-SOC-013).
+- **An owner decisions list**, `docs/compliance/isms/OWNER_DECISIONS.md`, with options and a recommendation for each.
+
+### Changed
+- **The disaster recovery plan states the objectives the snapshot design supports** (RPO the operator's snapshot interval, RTO a four-hour target to confirm), assumes no hardware root, and gains a restore test record template and a business continuity plan (AMN-SOC-005).
+- **Runbook steps and threat-model mitigations that rest on library-only controls** are marked not yet available in a deployment, with interim procedures (AMN-SOC-006).
+- **The incident response plan** has an owner, roles to assign, notification criteria and time limits (ICO 72 hours, customers, NCSC, contractual) and a tabletop schedule with a record template; no exercise has been held (AMN-SOC-010).
+- **Documents under `docs/ops` and `docs/compliance` carry a document control table**; the compliance matrix uses ISO/IEC 27001:2022 Annex A numbering and maps the SOC 2 Trust Services Criteria; stale statements about the rulesets export, the pipelines' runs, certificate expiry and tagged releases are corrected (AMN-ISO-006).
+
 ## [0.1.0-rc.4] — release candidate
 
 The fourth release candidate. `v0.1.0-rc.3` was published as a pre-release on

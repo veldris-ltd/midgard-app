@@ -530,7 +530,7 @@ id = "high-availability"
 area = "Deployment and operations"
 claim = "Highly available clusters, replication between sites, zero-downtime operation and a 99.9% control-plane availability objective."
 status = "spec"
-evidence = ["docs/ops/DR_PLAN.md:16"]
+evidence = ["docs/ops/DR_PLAN.md:25:one replica"]
 fallback = "Each service runs as one replica holding a single-writer state directory. Availability comes from restart and recovery, not from replicas. High-availability and multi-site topologies are specified, not implemented, and no availability figure has been measured."
 milestone = "The replica-model decision, then RF-DEP-2 and RF-RES-3."
 stated_in = ["docs/releases/v0.1.0-rc.1.md:119", "docs/releases/v0.1.0-rc.2.md:135", "docs/releases/v0.1.0-rc.3.md:135", "docs/releases/v0.1.0-rc.4.md:135"]
@@ -561,7 +561,7 @@ area = "Deployment and operations"
 claim = "Personal data can be erased and exported per subject, and each durable store enforces a retention period: the directory, object and dataset journals seal each record under its own data key, erasure destroys the key and leaves a tombstone, and compaction drops shredded records."
 status = "spec"
 limit = "The audit ledger is immutable by design and is not subject to erasure."
-evidence = ["docs/compliance/RETENTION.md:1", "services/iam/src/directory.rs:67", "docs/compliance/DATA_RESIDENCY.md:64:Act as data controller"]
+evidence = ["docs/compliance/RETENTION.md:1", "services/iam/src/directory.rs:67", "docs/compliance/DATA_RESIDENCY.md:73:Act as data controller"]
 fallback = "Every durable store is an append-only sealed journal: access control, encryption at rest and in transit and an immutable audit trail are provided, but no record is deleted, compacted or exported, and a replaced record (such as an earlier password hash) stays in the journal. Retention targets are documented in docs/compliance/RETENTION.md and are not enforced; subject erasure and export are not implemented."
 milestone = "The follow-on to ANUBIS WP-29: per-record data keys with crypto-shred tombstones for the directory, object and dataset journals, then erasure, export and retention through mg-admin (VLD-ANB-MIDGARD-0070)."
 
