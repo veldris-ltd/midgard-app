@@ -80,8 +80,16 @@ pub struct SharedSecret(SecretArray<32>);
 
 impl SharedSecret {
     /// Construct from raw bytes (crate-internal; produced by a backend).
+    #[cfg_attr(not(feature = "test-backend"), allow(dead_code))]
     pub(crate) fn from_bytes(b: [u8; 32]) -> Self {
         SharedSecret(SecretArray::new(b))
+    }
+    /// Copy a backend's wrapped secret in without passing it by value, so no unwiped
+    /// copy is left on the stack. [AMN-FMV-010]
+    pub(crate) fn from_zeroizing(b: &zeroize::Zeroizing<[u8; 32]>) -> Self {
+        let mut s = SecretArray::zeroed();
+        s.expose_mut().copy_from_slice(b.as_slice());
+        SharedSecret(s)
     }
     /// Borrow the 32-byte secret.
     pub fn expose(&self) -> &[u8; 32] {

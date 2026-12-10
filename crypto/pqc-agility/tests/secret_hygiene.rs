@@ -81,3 +81,88 @@ fn fips_backend_never_grows_a_secret_key() {
         path.display()
     );
 }
+
+/// AMN-FMV-010: the decapsulation and signing paths hand the vendored FIPS crates
+/// their secret arrays by value (their API takes nothing else). Each array handed over
+/// must be a `Zeroizing` wrapper's contents (`*name` where `name` is bound to a
+/// `Zeroizing::new(..)`), the frames the copy went through must be scrubbed after
+/// the call, and no shared secret may be built from a bare by-value array.
+/// [AC-51.2] [NFR-PQ-2]
+#[test]
+fn fips_backend_hands_over_secret_arrays_only_from_wiping_wrappers() {
+    let (path, src) = source("src/backend/fips.rs");
+    let lines: Vec<&str> = src.lines().collect();
+    let mut handoffs = 0;
+    for (i, line) in lines.iter().enumerate() {
+        let code = line.trim_start();
+        if code.starts_with("//") {
+            continue;
+        }
+        for pat in ["try_from_bytes(*", "::from(*"] {
+            let Some(at) = code.find(pat) else { continue };
+            handoffs += 1;
+            let rest = &code[at + pat.len()..];
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            // The binding, searched backwards from the hand-off.
+            let bound = lines[..i].iter().rev().take(12).any(|l| {
+                (l.contains(&format!("let {name}:")) || l.contains(&format!("let {name} =")))
+                    && l.contains("Zeroizing")
+            });
+            assert!(
+                bound,
+                "{}:{}: `{pat}{name}` hands over an array that is not a Zeroizing \
+                 wrapper's contents",
+                path.display(),
+                i + 1
+            );
+            let scrubbed = lines[i..]
+                .iter()
+                .take(12)
+                .any(|l| l.contains("scrub_stack()"));
+            assert!(
+                scrubbed,
+                "{}:{}: a by-value secret hand-off is not followed by scrub_stack()",
+                path.display(),
+                i + 1
+            );
+        }
+        assert!(
+            !code.contains("SharedSecret::from_bytes(*"),
+            "{}:{}: a shared secret built from a by-value array; use from_zeroizing",
+            path.display(),
+            i + 1
+        );
+    }
+    // ML-KEM-768/1024 decapsulation, ML-DSA-44/65/87 signing, and the X25519 static
+    // scalar: if this drops, the guard above is no longer looking at those paths.
+    assert!(
+        handoffs >= 3,
+        "{}: expected the decapsulation, signing and X25519 hand-offs; found {handoffs}",
+        path.display()
+    );
+}
+
+/// AMN-FMV-010: the decapsulation and signing paths still work end to end with every
+/// hand-off wrapped and scrubbed. [AC-51.2]
+#[cfg(feature = "backend-fips")]
+#[test]
+fn wrapped_decapsulation_and_signing_round_trip() {
+    use pqc_agility::backend::fips::provider;
+    use pqc_agility::{KemSuiteId, OsRng, SigId};
+    let p = provider();
+    for suite in [KemSuiteId::MlKem768, KemSuiteId::HybridX25519MlKem1024] {
+        let kem = p.kem_for(suite).unwrap();
+        let (pk, sk) = kem.keypair(&mut OsRng).unwrap();
+        let (ct, sent) = kem.encapsulate(&pk, &mut OsRng).unwrap();
+        assert_eq!(sent.expose(), kem.decapsulate(&sk, &ct).unwrap().expose());
+    }
+    for alg in [SigId::MlDsa65, SigId::SlhDsaSha2_128s] {
+        let s = p.sig_for(alg).unwrap();
+        let (vk, sk) = s.keypair(&mut OsRng).unwrap();
+        let sig = s.sign(&sk, b"hygiene").unwrap();
+        s.verify(&vk, b"hygiene", &sig).unwrap();
+    }
+}
