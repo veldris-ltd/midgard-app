@@ -31,6 +31,8 @@ const ADMINISTRATION: &[(&str, &str)] = &[
     ("POST", "/api/v1/admin/enrolments"),
     ("POST", "/api/v1/admin/enrolments/approve"),
     ("POST", "/api/v1/admin/enrolments/list"),
+    // Principal lifecycle under dual control (AMN-CRY-004).
+    ("POST", "/api/v1/admin/principals"),
 ];
 
 /// Object data, read through the fabric, which filters every object with
@@ -46,6 +48,8 @@ const FABRIC: &[(&str, &str)] = &[
 /// the ledger rows it may read, the policy), carrying no object bodies.
 const GOVERNANCE: &[(&str, &str)] = &[
     ("GET", "/api/v1/whoami"),
+    // The caller changes its own password, with both factors (AMN-CRY-004).
+    ("POST", "/api/v1/password"),
     ("GET", "/api/v1/approvals"),
     ("POST", "/api/v1/approvals"),
     ("GET", "/api/v1/audit"),

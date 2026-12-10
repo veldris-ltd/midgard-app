@@ -523,6 +523,17 @@ impl Sealer for Shared {
     fn unseal(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, audit_writer::AuditError> {
         self.0.unseal(aad, sealed)
     }
+
+    // The journal tags its records and head under the origin key, and the operator's
+    // upgrade reads untagged records: both must reach the real sealer, or the journal
+    // refuses to open. (AMN-CRY-001) (AMN-CRY-024) [NFR-SEC-1]
+    fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], audit_writer::AuditError> {
+        self.0.authenticate(label, msg)
+    }
+
+    fn accepts_legacy(&self) -> bool {
+        self.0.accepts_legacy()
+    }
 }
 
 #[cfg(test)]
@@ -539,6 +550,20 @@ mod tests {
         }
         fn unseal(&self, _: &[u8], sealed: &[u8]) -> Result<Vec<u8>, audit_writer::AuditError> {
             Ok(sealed.to_vec())
+        }
+        // The journal authenticates its records and head with the sealer's origin
+        // secret (AMN-CRY-001, AMN-CRY-010); a fixed test key stands in for it.
+        fn authenticate(
+            &self,
+            label: &[u8],
+            msg: &[u8],
+        ) -> Result<[u8; 32], audit_writer::AuditError> {
+            let mut input = label.to_vec();
+            input.extend_from_slice(msg);
+            Ok(pqc_agility::hmac_sha256(
+                b"login-throttle test origin key",
+                &input,
+            ))
         }
     }
 
