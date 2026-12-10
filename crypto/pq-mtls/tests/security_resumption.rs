@@ -13,21 +13,23 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use policy::Purpose;
+use pq_mtls::Role;
 use pq_mtls::{
     issue_ticket, mutual_handshake, read_frame, run_resume_initiator, run_resume_responder,
     write_frame, ClientTicket, Initiator, MtlsError, Responder, Resumed, Session, TicketKey,
     MODE_RESUME,
 };
 use pqc_agility::hash::{hkdf_sha256_32, sha256};
-use pqc_agility::{Ciphertext, KemPublicKey, KemSuiteId, Rng};
+use pqc_agility::{Aes256GcmAead, Ciphertext, KemPublicKey, KemSuiteId, Rng, GCM_NONCE_LEN};
 
 const NOW: u64 = 1_800_000_000;
 const RESUME_INFO: &[u8] = b"midgard-pqmtls-resume-traffic-v3";
+const TICKET_AAD: &[u8] = b"midgard-pqmtls-ticket-v3";
+const RECORD_INFO: &[u8] = b"midgard-pqmtls-record-v2";
 
 /// A completed full handshake, a ticket issued on it, and the CA.
 struct Fixture {
     ca: Ca,
-    client: Session,
     key: TicketKey,
     ticket: ClientTicket,
 }
@@ -63,12 +65,7 @@ fn fixture() -> Fixture {
     let key = TicketKey::generate(&mut SeedRng(3));
     let bytes = issue_ticket(&key, &ss, NOW, 3_600, &mut SeedRng(4)).unwrap();
     let ticket = ClientTicket::new(&cs, bytes);
-    Fixture {
-        ca,
-        client: cs,
-        key,
-        ticket,
-    }
+    Fixture { ca, key, ticket }
 }
 
 // ---- message layout (as run_resume_initiator / run_resume_responder send it) --
@@ -191,11 +188,11 @@ fn resumed_traffic_differs_when_the_kem_share_changes() {
     let b = resume_via(&f, 11, &untouched, &untouched);
     let (ac, asrv) = (a.client.unwrap(), a.server.unwrap());
     let (bc, bsrv) = (b.client.unwrap(), b.server.unwrap());
-    assert_eq!(ac.traffic_secret(), asrv.session.traffic_secret());
-    assert_eq!(bc.traffic_secret(), bsrv.session.traffic_secret());
+    assert_eq!(ac.channel_binding(), asrv.session.channel_binding());
+    assert_eq!(bc.channel_binding(), bsrv.session.channel_binding());
     assert_ne!(
-        ac.traffic_secret(),
-        bc.traffic_secret(),
+        ac.channel_binding(),
+        bc.channel_binding(),
         "a fresh KEM share gives a fresh traffic secret"
     );
 
@@ -252,9 +249,13 @@ fn binder_covers_kem_share() {
 
 /// The resumed traffic secret is HKDF-SHA256 with salt = SHA-256(ResumeHello ||
 /// ResumeAccept up to its finished MAC), which is public, and IKM = RMS || KEM
-/// shared secret, which is not. The test rebuilds the client's ephemeral key from
-/// its seed (the client draws its nonce, then its key pair), decapsulates the
-/// observed ciphertext and recomputes the secret.
+/// shared secret, which is not. The test works from outside the crate, which can
+/// read no key (AMN-CRY-018): it recovers the RMS by opening the ticket with the
+/// ticket key it generated, rebuilds the client's ephemeral key from its seed (the
+/// client draws its nonce, then its key pair), decapsulates the observed ciphertext,
+/// recomputes the secret, and shows a record the resumed session sealed opens under
+/// the client-to-server key derived from it and from nothing else.
+/// [AMN-CRY-047] [AC-52.3]
 #[test]
 fn hkdf_roles_salt_public_ikm_secret() {
     let f = fixture();
@@ -276,29 +277,47 @@ fn hkdf_roles_salt_public_ikm_secret() {
     let ct_range = accept_ct(&run.accept);
     let ct = Ciphertext::new(suite, run.accept[ct_range.clone()].to_vec());
     let ss = kem.decapsulate(&sk, &ct).unwrap();
-    let rms = f.client.resumption_secret();
+
+    // The RMS, from the ticket: key id || nonce || AEAD(body), body ending in the RMS.
+    let mut ticket_key = [0u8; 32];
+    SeedRng(3).fill(&mut ticket_key);
+    let t = &f.ticket.ticket;
+    let mut aad = TICKET_AAD.to_vec();
+    aad.push(t[0]);
+    let nonce: [u8; GCM_NONCE_LEN] = t[1..1 + GCM_NONCE_LEN].try_into().unwrap();
+    let body = Aes256GcmAead::new(&ticket_key)
+        .open(&nonce, &aad, &t[1 + GCM_NONCE_LEN..])
+        .expect("the ticket opens under the key the fixture generated");
+    let rms = &body[body.len() - 32..];
 
     let mut transcript = run.hello.clone();
     transcript.extend_from_slice(&run.accept[..ct_range.end]);
     let salt = sha256(&transcript);
-    let mut ikm = rms.expose().to_vec();
-    ikm.extend_from_slice(ss.expose());
-    assert_eq!(
-        session.traffic_secret(),
-        &hkdf_sha256_32(&salt, &ikm, RESUME_INFO),
+    let ikm = [rms, ss.expose().as_slice()].concat();
+
+    // A record the resumed client seals, and whether a candidate traffic secret's
+    // client-to-server key opens it.
+    let (mut sealer, _) = session.records(Role::Initiator);
+    let record = sealer.seal(b"probe-aad", b"probe").unwrap();
+    let opens_under = |traffic: [u8; 32]| {
+        let key = hkdf_sha256_32(b"client-to-server", &traffic, RECORD_INFO);
+        Aes256GcmAead::new(&key)
+            .open(&[0u8; GCM_NONCE_LEN], b"probe-aad", &record)
+            .map(|pt| pt == [&[0u8][..], b"probe"].concat())
+            .unwrap_or(false)
+    };
+    assert!(
+        opens_under(hkdf_sha256_32(&salt, &ikm, RESUME_INFO)),
         "salt = transcript hash, IKM = RMS || shared secret"
     );
 
     // Everything an observer sees, plus the RMS, is not enough without the shared
     // secret, and the RMS is not in the salt role.
-    let mut without_ss = rms.expose().to_vec();
-    without_ss.extend_from_slice(&[0u8; 32]);
-    assert_ne!(
-        session.traffic_secret(),
-        &hkdf_sha256_32(&salt, &without_ss, RESUME_INFO)
-    );
-    assert_ne!(
-        session.traffic_secret(),
-        &hkdf_sha256_32(rms.expose(), &transcript, RESUME_INFO)
-    );
+    let without_ss = [rms, &[0u8; 32]].concat();
+    assert!(!opens_under(hkdf_sha256_32(
+        &salt,
+        &without_ss,
+        RESUME_INFO
+    )));
+    assert!(!opens_under(hkdf_sha256_32(rms, &transcript, RESUME_INFO)));
 }

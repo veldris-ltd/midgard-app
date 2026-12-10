@@ -45,7 +45,7 @@ fn successful_mutual_handshake() {
     );
 
     let (cs, ss) = mutual_handshake(&mut init, &mut resp).expect("handshake must succeed");
-    assert_eq!(cs.traffic_secret(), ss.traffic_secret());
+    assert_eq!(cs.channel_binding(), ss.channel_binding());
     assert_eq!(cs.peer().id.0, "svc-server");
     assert_eq!(ss.peer().id.0, "svc-client");
     assert!(cs.suite().is_post_quantum());

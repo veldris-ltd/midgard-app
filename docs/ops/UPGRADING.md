@@ -19,7 +19,7 @@ The short version, for each way of running Midgard:
 
 | Change | Bug | What it means for an existing enclosure |
 |---|---|---|
-| The mesh protocol is version 2 (X-Wing key combination, hybrid key exchange required, an end-of-stream marker). | MG-SEC-09, MG-SEC-12 | A service on this release refuses one on the earlier release. **Upgrade every service together**; there is no mixed-version window. |
+| The mesh protocol is version 3 (X-Wing key combination, hybrid key exchange required, an end-of-stream marker; since AMN-CRY-008 an injective transcript that binds both signatures before key confirmation). | MG-SEC-09, MG-SEC-12, AMN-CRY-008 | A service on this release refuses one on the earlier release. **Upgrade every service together**; there is no mixed-version window. |
 | Certificates carry a serial, a validity window and a clearance; trust anchors have a new format. | MG-SEC-02, MG-SEC-04 | Certificates (`*.cert`) and anchors (`mesh.anchor`) written by the earlier release are refused. → [Step 4](#4--bring-every-mesh-identity-up-to-date). |
 | Revocation is a signed list, `mesh.crl`, beside every identity. | MG-SEC-03 | A service without `mesh.crl` does not start. → [Step 4](#4--bring-every-mesh-identity-up-to-date). |
 | Every audit ledger keeps a signed checkpoint. | MG-SEC-05 | A ledger written before checkpoints does not open. → [Step 3](#3--adopt-the-audit-ledgers). |

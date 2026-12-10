@@ -38,7 +38,7 @@ fn signatures<'a>(src: &'a str, name: &str) -> Vec<&'a str> {
 /// a bare `[u8; 32]`.
 const GUARDED: &[(&str, &[&str])] = &[
     ("src/backend/fips.rs", &["mlkem_encaps", "mlkem_decaps"]),
-    ("../pq-mtls/src/handshake.rs", &["derive_traffic"]),
+    ("../pq-mtls/src/handshake.rs", &["derive"]),
     ("../pq-mtls/src/session.rs", &["resumption_secret"]),
     (
         "../pq-mtls/src/resumption.rs",

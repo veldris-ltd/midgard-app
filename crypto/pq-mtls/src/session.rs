@@ -13,6 +13,9 @@ use pqc_agility::{KemSuiteId, SecretArray};
 use crate::identity::{IdentityCert, WorkloadIdentity};
 use crate::posture::Posture;
 
+/// HKDF salt of [`Session::channel_binding`].
+const CHANNEL_BINDING_SALT: &[u8] = b"midgard-pqmtls-channel-binding-v3";
+
 /// What the responder authorised the peer for: the effective clearance (the lower of
 /// what its certificate grants and what it asked for), the declared purpose, and the
 /// purposes its certificate binds. A resumption ticket carries exactly this, so a
@@ -114,22 +117,41 @@ impl Session {
         self.suite
     }
 
-    /// The 32-byte traffic secret. [`Session::records`] derives the two directional
-    /// AES-256-GCM keys from it internally; this accessor exposes it so tests can
-    /// confirm both peers agree on the same secret.
-    pub fn traffic_secret(&self) -> &[u8; 32] {
+    /// The 32-byte traffic secret, for the record layer and ticket issuance inside
+    /// this crate only. No public function returns traffic or resumption key bytes;
+    /// a caller that needs to tie something to the session uses
+    /// [`Session::channel_binding`]. [AMN-CRY-018]
+    #[cfg_attr(not(feature = "backend-fips"), allow(dead_code))]
+    pub(crate) fn traffic_secret(&self) -> &[u8; 32] {
         self.traffic_secret.expose()
     }
 
     /// The resumption master secret (RMS) for this session: a one-way derivation
     /// of the traffic secret. A future abbreviated handshake resumes from this
     /// pre-shared secret instead of re-running KEM + signatures. Compromising the
-    /// RMS does not reveal the traffic secret (HKDF is one-way). [RT-25]
-    pub fn resumption_secret(&self) -> SecretArray<32> {
+    /// RMS does not reveal the traffic secret (HKDF is one-way). It never leaves the
+    /// crate: [`crate::resumption::issue_ticket`] seals it into the ticket and
+    /// [`crate::resumption::ClientTicket::new`] keeps it on the initiator. [RT-25]
+    /// [AMN-CRY-018]
+    #[cfg_attr(not(feature = "backend-fips"), allow(dead_code))]
+    pub(crate) fn resumption_secret(&self) -> SecretArray<32> {
         SecretArray::new(pqc_agility::hash::hkdf_sha256_32(
             b"midgard-pqmtls-resumption-master-v2",
             self.traffic_secret.expose(),
             b"resumption-master",
         ))
+    }
+
+    /// A public value both ends of the session compute alike and nobody else can: an
+    /// HKDF output of the traffic secret under its own label, like a TLS exporter.
+    /// It binds an application-level token or a log line to this session, and lets
+    /// tests confirm both peers agree, without revealing any key: the traffic secret
+    /// cannot be recovered from it. [AMN-CRY-018]
+    pub fn channel_binding(&self) -> [u8; 32] {
+        pqc_agility::hash::hkdf_sha256_32(
+            CHANNEL_BINDING_SALT,
+            self.traffic_secret.expose(),
+            b"channel-binding",
+        )
     }
 }
