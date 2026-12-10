@@ -1,7 +1,8 @@
 /* `logout` ends a session at the edge: one `POST /logout` with the token as the
  * bearer. A 401 (the token was already dead) still resolves, so the console clears
- * its state; any other failure is reported. Run with `pnpm --filter @midgard/sdk test`.
- * [RC-37] [VLD-ANB-MIDGARD-0021] */
+ * its state; any other failure is reported; and a plaintext URL off loopback is refused
+ * before any request is made (AMN-CRY-034). Run with `pnpm --filter @midgard/sdk test`.
+ * [RC-37] [VLD-ANB-MIDGARD-0021] [NFR-SEC-1] */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -48,4 +49,13 @@ test('logout reports any other failure', async () => {
     assert.match(String(e), /sign-out not recorded/);
     return true;
   });
+});
+
+test('logout refuses a plaintext URL off loopback before any request (AMN-CRY-034)', async () => {
+  const calls = fakeFetch(204);
+  await assert.rejects(logout('http://gateway.example.org/api/v1', 'abcd'));
+  await assert.rejects(logout('http://10.0.0.5:7710/api/v1', 'abcd'));
+  assert.equal(calls.length, 0);
+  await logout('https://gateway.example.org/api/v1', 'abcd');
+  assert.equal(calls.length, 1);
 });

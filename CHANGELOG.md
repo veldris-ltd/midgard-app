@@ -11,6 +11,7 @@ CONTRIBUTING.md for the version policy.
 
 ### Security
 - Connector secrets are zeroised when dropped and cannot be cloned; the SigV4 key input and SCRAM intermediates are wiped after use, and SigV4 credentials print redacted. (AMN-CRY-029)
+- The TypeScript SDK's `logout` refuses a plaintext gateway URL off loopback before it sends the bearer, as `login` and `whoami` do. (AMN-CRY-034)
 
 ## [0.1.0-rc.4] — release candidate
 
