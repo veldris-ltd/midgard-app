@@ -34,7 +34,7 @@ pub use action::{ActionFunction, Effect, FunctionRuntime};
 // The ledger seam the fabric is generic over, so consumers name it through one
 // surface without depending on `audit-writer` directly. [AC-M-4]
 pub use audit_writer::{InMemoryLedger, LedgerStore};
-pub use durable::DurableObjectStore;
+pub use durable::{Disposal, DurableObjectStore, DAY_SECS};
 pub use error::FabricError;
 pub use fabric::{ApplyActionResponse, Fabric, QueryResponse};
 // The governance spine owns the policy context and audit signature algorithm;
