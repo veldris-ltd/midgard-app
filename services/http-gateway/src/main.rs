@@ -94,6 +94,7 @@ fn main() {
             println!("{USAGE}");
             return;
         }
+        #[cfg(feature = "dev-demo")]
         Ok(Command::Dev(addr)) => {
             eprintln!(
                 "http-gateway: DEVELOPMENT MODE — seeded data and the published demo logins, \
@@ -105,6 +106,13 @@ fn main() {
             }
             return;
         }
+        // A build without the `dev-demo` feature (every release build) carries no demo
+        // logins and no development mode. (AMN-CRY-044)
+        #[cfg(not(feature = "dev-demo"))]
+        Ok(Command::Dev(_)) => fail_usage(
+            "this build has no development mode; build with `--features dev-demo` \
+             (never for a deployment)",
+        ),
         Ok(Command::Serve(args)) => *args,
         Err(message) => fail_usage(&message),
     };

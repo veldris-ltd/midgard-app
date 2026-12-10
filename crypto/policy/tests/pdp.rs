@@ -223,3 +223,41 @@ fn duplicate_rule_ids_rejected() {
     ]);
     assert!(err.is_err());
 }
+
+/// AMN-CRY-022: a role-only resource is decided by the rules alone. Its marking is the
+/// bottom of the lattice and its purpose the caller's, so the mandatory and purpose
+/// gates never refuse it, whatever the subject's clearance; it says so of itself, so a
+/// caller can record the decision as role-only. [NFR-SEC-2]
+#[test]
+fn a_role_only_resource_is_decided_by_the_rules_alone() {
+    let r = Resource::role_only(ResourceId("route".into()), Purpose("investigation".into()));
+    assert!(r.is_role_only(&Purpose("investigation".into())));
+    assert!(!r.is_role_only(&Purpose("other".into())));
+    assert!(
+        !resource(ClassificationLevel::SECRET, &[], &["investigation"])
+            .is_role_only(&Purpose("investigation".into()))
+    );
+    assert_eq!(policy::ROLE_ONLY_REASON, "role-only");
+
+    let lowest = subject(
+        ClassificationLevel::UNCLASSIFIED,
+        &[],
+        &["analyst"],
+        &["investigation"],
+    );
+    let permit = DefaultPdp::new(
+        PolicySet::new(vec![rule("p", "analyst", "read", Effect::Permit)]).unwrap(),
+    );
+    assert_eq!(
+        permit
+            .decide(&request(&lowest, &r, "read", "investigation"))
+            .effect,
+        Effect::Permit
+    );
+    let none = DefaultPdp::new(PolicySet::new(vec![]).unwrap());
+    assert_eq!(
+        none.decide(&request(&lowest, &r, "read", "investigation"))
+            .effect,
+        Effect::Deny
+    );
+}

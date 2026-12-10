@@ -84,6 +84,39 @@ pub struct Resource {
     pub allowed_purposes: BTreeSet<Purpose>,
 }
 
+/// The audit reason a role-only decision is recorded with (see
+/// [`Resource::role_only`]). (AMN-CRY-022)
+pub const ROLE_ONLY_REASON: &str = "role-only";
+
+impl Resource {
+    /// A resource decided on the subject's roles, the action and the rules alone: no
+    /// marking (the lattice's bottom, which every clearance dominates) and the caller's
+    /// own declared purpose. The mandatory and purpose gates cannot refuse it, so a
+    /// caller must not present the decision as a clearance check: it records
+    /// [`ROLE_ONLY_REASON`] with it, and enforces markings where the marked data is
+    /// read (the fabric's per-object check). Used by the HTTP edge for routes whose
+    /// data carries per-object markings. [NFR-SEC-2] (AMN-CRY-022)
+    pub fn role_only(id: ResourceId, purpose: Purpose) -> Self {
+        Self {
+            id,
+            marking: Marking {
+                level: ClassificationLevel::UNCLASSIFIED,
+                compartments: BTreeSet::new(),
+            },
+            allowed_purposes: [purpose].into_iter().collect(),
+        }
+    }
+
+    /// Whether this resource is [`Resource::role_only`]-shaped for `purpose`: no
+    /// marking and only that purpose. (AMN-CRY-022)
+    pub fn is_role_only(&self, purpose: &Purpose) -> bool {
+        self.marking.level == ClassificationLevel::UNCLASSIFIED
+            && self.marking.compartments.is_empty()
+            && self.allowed_purposes.len() == 1
+            && self.allowed_purposes.contains(purpose)
+    }
+}
+
 /// The effect of a rule / decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {

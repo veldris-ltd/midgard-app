@@ -37,9 +37,16 @@ build-py:
 # --- UI edges (dev) -------------------------------------------------------
 # Run the browser-facing HTTP/JSON edge for the console UIs, in development mode
 # (seeded data, the published demo logins, loopback only). Point a console at it
-# with `VITE_GATEWAY=http pnpm --filter @midgard/console-midgard dev`. [MG-SEC-06]
+# with `VITE_GATEWAY=http pnpm --filter @midgard/console-midgard dev`. The demo logins
+# exist only with the `dev-demo` feature, which no release build has. [MG-SEC-06]
+# (AMN-CRY-044)
 gateway-http addr="127.0.0.1:7710":
-    cargo run -p http-gateway -- --dev {{addr}}
+    cargo run -p http-gateway --features dev-demo -- --dev {{addr}}
+
+# The release gateway binary carries no demo password. (AMN-CRY-044)
+check-demo-credentials:
+    cargo build -p http-gateway --release --offline --locked
+    bash tools/ci/no-demo-credentials.sh target/release/http-gateway
 
 # Run the Midgard console against the real HTTP edge (start `just gateway-http` first).
 console-midgard-http:

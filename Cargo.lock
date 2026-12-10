@@ -810,6 +810,7 @@ dependencies = [
  "fabric",
  "gateway",
  "governance",
+ "http-gateway",
  "iam",
  "kms",
  "ontology-import",

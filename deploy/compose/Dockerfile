@@ -24,6 +24,7 @@ RUN --mount=type=cache,target=/src/target,id=midgard-compose-target \
     cargo build --release --offline --locked \
         -p http-gateway -p mg-admin -p mimir-server -p bifrost-fleet-server \
         -p heimdall-feed-server -p forge-worker -p mg-model --bins \
+        --features http-gateway/dev-demo \
     && cargo build --release --offline --locked \
         -p pq-mtls --features backend-fips --example pqmtls_probe \
     && mkdir -p /out \

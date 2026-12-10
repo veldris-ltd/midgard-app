@@ -21,6 +21,6 @@ pub use error::PolicyError;
 pub use lattice::{dominates, missing_compartments};
 pub use model::{
     AccessRequest, Action, ClassificationLevel, Clearance, Compartment, Effect, Marking, Purpose,
-    Resource, ResourceId, Role, Subject, SubjectId,
+    Resource, ResourceId, Role, Subject, SubjectId, ROLE_ONLY_REASON,
 };
 pub use pdp::{DefaultPdp, PolicyDecisionPoint};
