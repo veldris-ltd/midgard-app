@@ -42,14 +42,14 @@ echo "ok"
 echo "--- inference over PQ-mTLS, audited"
 first="$(compose run --rm probe)"
 echo "$first"
-grep -q 'audit_seq=0' <<<"$first"
+grep -q 'audit_seq=1' <<<"$first"  # entry 0 is the ledger's "sealed records authenticated" (AMN-CRY-001)
 
 echo "--- mimir-server restarts on its recovered ledger"
 compose restart mimir-server
 compose up -d --wait mimir-server
 second="$(compose run --rm probe)"
 echo "$second"
-grep -q 'audit_seq=2' <<<"$second"  # a served call is its decision and its Infer:COMPLETE entry
+grep -q 'audit_seq=3' <<<"$second"  # a served call is its decision and its Infer:COMPLETE entry
 
 echo "--- an installation checks in with the fleet manager"
 compose run --rm fleet-agent --channel stable --version 0.0.9

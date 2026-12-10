@@ -414,7 +414,7 @@ Make one inference call as a certified consumer:
 just compose-probe
 ```
 
-It prints the model, where it ran, the call's audit sequence number, the first-token latency and the number of tokens generated, for example `model=local-reference locality=InEnclosure audit_seq=0 first_token_ms=13 tokens=5`, followed by the completion.
+It prints the model, where it ran, the call's audit sequence number, the first-token latency and the number of tokens generated, for example `model=local-reference locality=InEnclosure audit_seq=1 first_token_ms=13 tokens=5`, followed by the completion.
 
 Check an installation in, then read the fleet as an operator:
 

@@ -50,7 +50,7 @@ out="$("${COMPOSE[@]}" run --rm probe \
     --prompt "In one sentence, what does an append-only audit ledger protect against?" \
     --max-tokens 64)"
 echo "$out"
-head -1 <<<"$out" | grep -q '^model=llama-cpp/granite-3.3-2b-instruct-q4km locality=InEnclosure audit_seq=0 ' || {
+head -1 <<<"$out" | grep -q '^model=llama-cpp/granite-3.3-2b-instruct-q4km locality=InEnclosure audit_seq=1 ' || {
     echo "granite smoke: the call was not served by Granite" >&2
     exit 1
 }
