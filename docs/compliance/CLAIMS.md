@@ -60,7 +60,7 @@ ML-KEM, ML-DSA and SLH-DSA (FIPS 203, 204, 205) with X25519, behind one algorith
   - [`crypto/pqc-agility/tests/backend_guard.rs::release_guard_is_keyed_on_the_build_script_cfg`](../../crypto/pqc-agility/tests/backend_guard.rs)
   - [`crypto/pqc-agility/tests/backend_guard.rs::build_script_registers_and_emits_the_release_cfg`](../../crypto/pqc-agility/tests/backend_guard.rs)
 - Service tests:
-  - [`deploy/compose/smoke.sh:19`](../../deploy/compose/smoke.sh)
+  - [`deploy/compose/smoke.sh:42`](../../deploy/compose/smoke.sh)
 - Stated at:
   - [`README.md:18`](../../README.md)
   - [`docs/compliance/GA_READINESS.md:64`](../../docs/compliance/GA_READINESS.md)
@@ -92,18 +92,18 @@ Services talk to each other over PQ-mTLS: a mutually authenticated handshake wit
   - [`crypto/pq-mtls/tests/security_attributes.rs::a_v1_certificate_still_verifies_and_is_unconstrained`](../../crypto/pq-mtls/tests/security_attributes.rs)
   - [`tools/mg-admin/tests/mesh.rs::mesh_issue_binds_clearance_and_purposes_into_the_certificate`](../../tools/mg-admin/tests/mesh.rs)
 - Service tests:
-  - [`deploy/compose/smoke.sh:19`](../../deploy/compose/smoke.sh)
+  - [`deploy/compose/smoke.sh:42`](../../deploy/compose/smoke.sh)
   - [`deploy/kind/smoke.sh:115`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:140`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:327`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:337`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:17`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:33`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:33`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:33`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/launch/pipeline/build-deck.js:470`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:331`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:418`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:341`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:428`](../../CHANGELOG.md)
 
 ### `mesh-certificate-lifecycle` (reference)
 
@@ -136,14 +136,14 @@ The five running services keep their state in sealed, append-only journals: AES-
   - [`services/kms/tests/file_ledger_restart.rs::tampered_on_disk_entry_is_detected_on_load`](../../services/kms/tests/file_ledger_restart.rs)
   - [`services/http-gateway/tests/state_dir_boot.rs::a_tampered_ledger_refuses_to_boot`](../../services/http-gateway/tests/state_dir_boot.rs)
 - Service tests:
-  - [`deploy/compose/smoke.sh:24`](../../deploy/compose/smoke.sh)
+  - [`deploy/compose/smoke.sh:47`](../../deploy/compose/smoke.sh)
   - [`deploy/kind/smoke.sh:80`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:105`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:375`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:385`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:471`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:379`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:466`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:389`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:476`](../../CHANGELOG.md)
 
 ### `hardware-key-custody` (reference)
 
@@ -161,14 +161,14 @@ A hardware trust root (HSM or TPM) in which the root secret never enters process
   - [`services/kms/tests/rc_28.rs::root_attestation_verifies_and_fails_closed_on_tamper`](../../services/kms/tests/rc_28.rs)
   - [`crypto/attest/tests/keystore_v2.rs::external_root_wrap_round_trips`](../../crypto/attest/tests/keystore_v2.rs)
 - Stated at:
-  - [`CHANGELOG.md:362`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:372`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:112`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:128`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:128`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:128`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/launch/pipeline/build-deck.js:483`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:366`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:453`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:376`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:463`](../../CHANGELOG.md)
 
 ## Core: fabric, identity and governance
 
@@ -183,8 +183,8 @@ Edge admission and every object-fabric call are written to one append-only ledge
   - [`crypto/audit-writer/src/checkpoint.rs:1`](../../crypto/audit-writer/src/checkpoint.rs)
   - [`services/http-gateway/src/enclosure.rs:856`](../../services/http-gateway/src/enclosure.rs)
   - [`crypto/audit-writer/src/record.rs:114`](../../crypto/audit-writer/src/record.rs)
-  - [`services/http-gateway/src/lib.rs:566`](../../services/http-gateway/src/lib.rs)
-  - [`services/http-gateway/src/lib.rs:1370`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:577`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1381`](../../services/http-gateway/src/lib.rs)
   - [`crypto/audit-writer/src/file.rs:23`](../../crypto/audit-writer/src/file.rs)
   - [`mimir/model-server/src/handler.rs:91`](../../mimir/model-server/src/handler.rs)
 - Tests:
@@ -214,12 +214,12 @@ Edge admission and every object-fabric call are written to one append-only ledge
   - [`mimir/model-server/tests/security_marking.rs::audit_failure_after_completion_is_a_refusal`](../../mimir/model-server/tests/security_marking.rs)
 - Service tests:
   - [`services/http-gateway/tests/http.rs::real_socket_round_trip`](../../services/http-gateway/tests/http.rs)
-  - [`deploy/compose/smoke.sh:24`](../../deploy/compose/smoke.sh)
+  - [`deploy/compose/smoke.sh:47`](../../deploy/compose/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:318`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:328`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:334`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:322`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:409`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:332`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:419`](../../CHANGELOG.md)
   - [`README.md:24`](../../README.md)
 
 ### `object-fabric` (operable)
@@ -233,7 +233,7 @@ The object fabric serves typed objects, links and actions through the HTTP edge.
   - [`services/http-gateway/tests/secured_edge.rs::above_clearance_query_is_denied_403_and_audited`](../../services/http-gateway/tests/secured_edge.rs)
 - Service tests:
   - [`services/http-gateway/tests/http.rs::real_socket_round_trip`](../../services/http-gateway/tests/http.rs)
-  - [`deploy/compose/smoke.sh:50`](../../deploy/compose/smoke.sh)
+  - [`deploy/compose/smoke.sh:73`](../../deploy/compose/smoke.sh)
 - Stated at:
   - [`README.md:24`](../../README.md)
   - [`docs/launch/pipeline/build-deck.js:332`](../../docs/launch/pipeline/build-deck.js)
@@ -250,7 +250,7 @@ An enclosure's object types, link types and actions come from an ontology file w
   - [`services/http-gateway/tests/contract_schemas.rs::ontology_fixtures_get_the_same_verdict_from_the_schema_and_the_parser`](../../services/http-gateway/tests/contract_schemas.rs)
   - [`services/http-gateway/tests/contract_schemas.rs::the_ontology_schema_allows_exactly_the_keys_the_parser_allows`](../../services/http-gateway/tests/contract_schemas.rs)
 - Service tests:
-  - [`deploy/compose/smoke.sh:50`](../../deploy/compose/smoke.sh)
+  - [`deploy/compose/smoke.sh:73`](../../deploy/compose/smoke.sh)
 - Stated at:
   - [`README.md:150`](../../README.md)
   - [`docs/launch/pipeline/build-deck.js:335`](../../docs/launch/pipeline/build-deck.js)
@@ -260,11 +260,11 @@ An enclosure's object types, link types and actions come from an ontology file w
 mg-admin import adds objects and links from a JSON Lines file with a published record schema. Every record is checked against the ontology and the store before anything is written, and one bad line refuses the whole file. A mesh sync may raise but never lower an object's marking, never widen its purposes, and never touch an object under a human gate.
 
 - Source:
-  - [`tools/mg-admin/src/main.rs:392`](../../tools/mg-admin/src/main.rs)
+  - [`tools/mg-admin/src/main.rs:408`](../../tools/mg-admin/src/main.rs)
   - [`services/ontology-import/src/import_file.rs:91`](../../services/ontology-import/src/import_file.rs)
   - [`contracts/schema/import-record.v1.schema.json`](../../contracts/schema/import-record.v1.schema.json)
   - [`services/http-gateway/src/mesh_sync.rs:258`](../../services/http-gateway/src/mesh_sync.rs)
-  - [`tools/mg-admin/src/main.rs:440`](../../tools/mg-admin/src/main.rs)
+  - [`tools/mg-admin/src/main.rs:456`](../../tools/mg-admin/src/main.rs)
 - Tests:
   - [`services/http-gateway/tests/import_file.rs::a_bad_line_refuses_the_whole_file_and_names_it`](../../services/http-gateway/tests/import_file.rs)
   - [`services/http-gateway/tests/contract_schemas.rs::import_fixtures_get_the_same_verdict_from_the_schema_and_the_importer`](../../services/http-gateway/tests/contract_schemas.rs)
@@ -351,18 +351,20 @@ A principal logs in at the edge with a password, and a time-based one-time code 
 
 ### `plaintext-edge-guard` (operable)
 
-The gateway edge speaks plaintext HTTP and is kept off the network by default. It binds loopback only unless --allow-non-loopback is given with a state directory; development mode with its demo logins needs --dev and is loopback only with no override. The console refuses a plaintext gateway URL off loopback when it is built and when it starts, and its static server sends the same security headers on every location.
+The gateway edge speaks plaintext HTTP and is kept off the network by default. It binds loopback only unless --allow-non-loopback is given with a state directory and --trusted-proxy naming the terminator in front of it; it then answers only that peer and records the override in its ledger at start. Development mode with its demo logins needs --dev and is loopback only with no override. The shipped compose, Helm and installer profiles keep the edge on loopback behind a TLS 1.3 terminator with HSTS in the gateway's network namespace. The console refuses a plaintext gateway URL off loopback when it is built and when it starts, and its static server sends the same security headers on every location.
 
-**Limit.** TLS termination in front of the edge is a deployment responsibility. The code enforces it only by refusing non-loopback binds and URLs; style-src keeps unsafe-inline for the design system.
+**Limit.** TLS is terminated by nginx beside the gateway, not in the gateway process, and its certificate comes from a local CA or the operator's custody. style-src keeps unsafe-inline for the design system.
 
 - Source:
   - [`services/http-gateway/src/cli.rs:1`](../../services/http-gateway/src/cli.rs)
   - [`sdk/ts/src/http/baseUrl.ts:1`](../../sdk/ts/src/http/baseUrl.ts)
   - [`deploy/installer/console.security-headers.conf:1`](../../deploy/installer/console.security-headers.conf)
+  - [`deploy/helm/midgard/files/edge-tls.nginx.conf:1`](../../deploy/helm/midgard/files/edge-tls.nginx.conf)
 - Tests:
   - [`services/http-gateway/tests/cli_modes.rs::a_bare_address_or_no_arguments_is_a_usage_error`](../../services/http-gateway/tests/cli_modes.rs)
   - [`services/http-gateway/tests/cli_modes.rs::non_loopback_binds_are_refused_unless_allowed`](../../services/http-gateway/tests/cli_modes.rs)
   - [`services/http-gateway/src/lib.rs::check_bind_refuses_non_loopback_hosts_unless_allowed`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/tests/safe_default.rs::the_parser_says_what_each_command_line_means`](../../services/http-gateway/tests/safe_default.rs)
 - Service tests:
   - [`services/http-gateway/tests/cli_modes.rs::dev_mode_serves_the_seeded_login_on_loopback`](../../services/http-gateway/tests/cli_modes.rs)
 - Stated at:
@@ -464,11 +466,11 @@ Enrolling a principal online needs two different administrators, each proving po
   - [`tools/mg-admin/tests/enrol.rs::administration_needs_the_passphrase_and_a_one_time_code`](../../tools/mg-admin/tests/enrol.rs)
   - [`tools/mg-admin/tests/enrol.rs::a_wrong_passkey_passphrase_stops_before_the_gateway`](../../tools/mg-admin/tests/enrol.rs)
 - Stated at:
-  - [`CHANGELOG.md:325`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:310`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:392`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:329`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:416`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:335`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:320`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:402`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:339`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:426`](../../CHANGELOG.md)
 
 ## Admin
 
@@ -545,15 +547,15 @@ Seven console interfaces: Midgard core, Forge, Mimir, Bifrost, Heimdall, Admin a
 - Tests:
   - [`services/http-gateway/tests/rc_37.rs::login_issues_a_pq_token_that_authorises_data_requests`](../../services/http-gateway/tests/rc_37.rs)
 - Stated at:
-  - [`CHANGELOG.md:351`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:361`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:118`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:134`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:134`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:134`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/launch/pipeline/build-deck.js:544`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:366`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:370`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:457`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:376`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:380`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:467`](../../CHANGELOG.md)
   - [`README.md:144`](../../README.md)
   - [`docs/guides/RUNNING.md:141`](../../docs/guides/RUNNING.md)
   - [`docs/guides/RUNNING.md:118`](../../docs/guides/RUNNING.md)
@@ -586,20 +588,20 @@ mimir-server answers inference requests from a real model inside the enclosure: 
   - [`mimir/model-server/src/backends/openai_compat.rs::streams_a_completion_through_the_family_template`](../../mimir/model-server/src/backends/openai_compat.rs)
   - [`mimir/mimir-server/tests/serve.rs::a_prompt_marked_above_the_model_accreditation_is_refused_and_audited`](../../mimir/mimir-server/tests/serve.rs)
 - Service tests:
-  - [`deploy/compose/smoke.sh:19`](../../deploy/compose/smoke.sh)
+  - [`deploy/compose/smoke.sh:42`](../../deploy/compose/smoke.sh)
   - [`deploy/compose/granite-smoke.sh:40`](../../deploy/compose/granite-smoke.sh)
   - [`deploy/kind/smoke.sh:73`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:98`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:326`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:336`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:22`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:38`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:38`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:38`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/launch/pipeline/build-deck.js:381`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:341`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:345`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:432`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:351`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:355`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:442`](../../CHANGELOG.md)
 
 ### `mimir-inference-gpu` (reference)
 
@@ -615,14 +617,14 @@ GPU serving through vLLM, with a first token in under 800 ms.
 - Tests:
   - [`mimir/mimir-server/tests/serve.rs::a_signed_model_is_served_through_its_sidecar_and_a_tampered_one_never_starts`](../../mimir/mimir-server/tests/serve.rs)
 - Stated at:
-  - [`CHANGELOG.md:363`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:373`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:114`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:130`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:130`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:130`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/launch/pipeline/build-deck.js:541`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:367`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:454`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:377`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:464`](../../CHANGELOG.md)
 
 ### `signed-model-manifest` (operable)
 
@@ -653,10 +655,10 @@ A model loads only from a manifest signed with ML-DSA, and its weights are check
   - [`mimir/mimir-server/tests/serve.rs::a_trust_anchor_inside_the_model_dir_is_refused_at_start`](../../mimir/mimir-server/tests/serve.rs)
   - [`deploy/compose/granite-smoke.sh:40`](../../deploy/compose/granite-smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:343`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:353`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:380`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:347`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:434`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:357`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:444`](../../CHANGELOG.md)
 
 ### `model-family-routing` (reference)
 
@@ -761,9 +763,9 @@ An evaluation suite for the AI touchpoints, recorded per evaluation and per mode
 
 ### `forge-connectors` (operable)
 
-forge-worker syncs delimited files, PostgreSQL and S3-compatible stores into sealed, versioned datasets, resuming from a checkpoint, then projects the rows onto the ontology and into the object fabric over PQ-mTLS. Each connector is held to an egress policy naming the exact host and port.
+forge-worker syncs delimited files, PostgreSQL and S3-compatible stores into sealed, versioned datasets, resuming from a checkpoint, then projects the rows onto the ontology and into the object fabric over PQ-mTLS. Each connector is held to an egress policy naming the exact host and port. The worker refuses to start when a job names a source off loopback that is not an egress broker route, unless an operator override accepts it, which is logged and audited. Source credentials are sealed under the worker's custody root and unsealed only for the run that uses them.
 
-**Limit.** The Kafka connector has been tested only against a fake broker. The PostgreSQL connector has no TLS and cannot use the egress broker before PostgreSQL 17. Connector errors carry an error class and hashed references, not hosts or secret names.
+**Limit.** The Kafka connector has been tested only against a fake broker. The connectors speak no TLS themselves: TLS is the egress broker's, which compose does not run. PostgreSQL reaches TLS only at version 17 or later, through a postgresql route, and its SCRAM exchange has no channel binding. Connector errors carry an error class and hashed references, not hosts or secret names.
 
 - Source:
   - [`forge/worker/src/lib.rs:10`](../../forge/worker/src/lib.rs)
@@ -782,19 +784,21 @@ forge-worker syncs delimited files, PostgreSQL and S3-compatible stores into sea
   - [`forge/connector-sdk/src/wire.rs::scram_boundary_counts`](../../forge/connector-sdk/src/wire.rs)
 - Service tests:
   - [`forge/worker/tests/sync.rs::the_worker_syncs_versioned_datasets_into_the_enclosure_over_the_mesh`](../../forge/worker/tests/sync.rs)
-  - [`deploy/compose/smoke.sh:50`](../../deploy/compose/smoke.sh)
+  - [`forge/worker/tests/sync.rs::the_worker_syncs_with_a_sealed_credential`](../../forge/worker/tests/sync.rs)
+  - [`forge/worker/tests/sync.rs::a_source_across_the_network_without_a_route_stops_the_worker`](../../forge/worker/tests/sync.rs)
+  - [`deploy/compose/smoke.sh:75`](../../deploy/compose/smoke.sh)
   - [`deploy/kind/smoke.sh:105`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:130`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:321`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:331`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:20`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:36`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:36`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:36`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/launch/pipeline/build-deck.js:367`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:336`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:340`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:427`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:346`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:350`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:437`](../../CHANGELOG.md)
 
 ### `forge-compute-engine` (reference)
 
@@ -810,10 +814,10 @@ A partitioned compute engine in Rust: filter, derive, join, aggregate, sort and 
   - [`forge/engine/tests/partitioned.rs::partitioned_matches_reference_with_shuffle_and_spill`](../../forge/engine/tests/partitioned.rs)
   - [`forge/engine/tests/relational.rs::inner_join_then_aggregate`](../../forge/engine/tests/relational.rs)
 - Stated at:
-  - [`CHANGELOG.md:382`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:392`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:371`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:386`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:473`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:396`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:483`](../../CHANGELOG.md)
 
 ### `forge-data-expectations` (reference)
 
@@ -861,7 +865,7 @@ bifrost-fleet records each installation's version, liveness and drift from its c
   - [`bifrost/fleet/tests/security_checkin.rs::compaction_bounds_the_journal_and_state_survives`](../../bifrost/fleet/tests/security_checkin.rs)
 - Service tests:
   - [`bifrost/fleet-server/tests/serve.rs::agents_check_in_operators_read_the_fleet_and_it_survives_a_restart`](../../bifrost/fleet-server/tests/serve.rs)
-  - [`deploy/compose/smoke.sh:31`](../../deploy/compose/smoke.sh)
+  - [`deploy/compose/smoke.sh:54`](../../deploy/compose/smoke.sh)
   - [`deploy/kind/smoke.sh:87`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:112`](../../deploy/kind/smoke.sh)
 - Stated at:
@@ -908,13 +912,13 @@ mg-bundle packs gate-verified artefacts into one signed bundle and imports it of
   - [`tools/mg-bundle/tests/cli.rs::a_bundle_from_a_sealed_keystore_imports_offline_and_refuses_everything_else`](../../tools/mg-bundle/tests/cli.rs)
   - [`tools/mg-bundle/tests/cli.rs::image_archives_and_deploy_files_pack_and_import_byte_for_byte`](../../tools/mg-bundle/tests/cli.rs)
 - Stated at:
-  - [`CHANGELOG.md:140`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:150`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:25`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:41`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:41`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:41`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/compliance/GA_READINESS.md:77`](../../docs/compliance/GA_READINESS.md)
-  - [`CHANGELOG.md:22`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:32`](../../CHANGELOG.md)
 
 ## Heimdall
 
@@ -955,7 +959,7 @@ heimdall-feed accepts an observation only over PQ-mTLS, only from the feed whose
 - Service tests:
   - [`heimdall/feed-server/tests/serve.rs::sources_feed_the_picture_analysts_read_it_and_it_survives_a_restart`](../../heimdall/feed-server/tests/serve.rs)
   - [`heimdall/feed-server/tests/serve.rs::a_source_bursting_past_its_rate_limit_is_throttled_and_the_other_is_served`](../../heimdall/feed-server/tests/serve.rs)
-  - [`deploy/compose/smoke.sh:42`](../../deploy/compose/smoke.sh)
+  - [`deploy/compose/smoke.sh:65`](../../deploy/compose/smoke.sh)
   - [`deploy/kind/smoke.sh:95`](../../deploy/kind/smoke.sh)
   - [`heimdall/feed-server/tests/serve.rs::replay_state_persists_across_requests`](../../heimdall/feed-server/tests/serve.rs)
   - [`deploy/kind/smoke.sh:120`](../../deploy/kind/smoke.sh)
@@ -1160,10 +1164,10 @@ Each service image re-verifies the ML-DSA signature, SBOM and provenance of its 
   - [`docs/releases/v0.1.0-rc.3.md:40`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:40`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/compliance/GA_READINESS.md:114`](../../docs/compliance/GA_READINESS.md)
-  - [`CHANGELOG.md:337`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:352`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:356`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:443`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:347`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:362`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:366`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:453`](../../CHANGELOG.md)
   - [`docs/guides/VERIFYING.md:80`](../../docs/guides/VERIFYING.md)
   - [`docs/guides/VERIFYING.md:72`](../../docs/guides/VERIFYING.md)
   - [`README.md:208`](../../README.md)
@@ -1202,19 +1206,19 @@ Five services (http-gateway, mimir-server, bifrost-fleet, heimdall-feed, forge-w
   - [`deploy/kind/values.yaml:4`](../../deploy/kind/values.yaml)
   - [`deploy/helm/midgard/templates/workload.yaml:18`](../../deploy/helm/midgard/templates/workload.yaml)
 - Service tests:
-  - [`deploy/compose/smoke.sh:13`](../../deploy/compose/smoke.sh)
+  - [`deploy/compose/smoke.sh:16`](../../deploy/compose/smoke.sh)
   - [`deploy/kind/smoke.sh:73`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:98`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:317`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:327`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:18`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:34`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:34`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:34`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/launch/pipeline/build-deck.js:323`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:332`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:336`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:423`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:342`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:346`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:433`](../../CHANGELOG.md)
 
 ### `high-availability` (spec)
 
@@ -1252,11 +1256,11 @@ Each service exposes liveness, readiness and Prometheus metrics, and writes stru
   - [`services/http-gateway/tests/rc_33.rs::a_poisoned_slo_lock_does_not_drop_responses`](../../services/http-gateway/tests/rc_33.rs)
   - [`services/http-gateway/tests/rc_33.rs::a_poisoned_enclosure_lock_is_recovered_logged_and_audited`](../../services/http-gateway/tests/rc_33.rs)
 - Service tests:
-  - [`deploy/compose/smoke.sh:15`](../../deploy/compose/smoke.sh)
+  - [`deploy/compose/smoke.sh:18`](../../deploy/compose/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:394`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:398`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:485`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:404`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:408`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:495`](../../CHANGELOG.md)
 
 ### `compliance-mapping` (spec)
 

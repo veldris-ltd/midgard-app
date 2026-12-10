@@ -890,6 +890,7 @@ dependencies = [
  "attest",
  "audit-writer",
  "fabric",
+ "forge-connector-sdk",
  "governance",
  "http-gateway",
  "iam",

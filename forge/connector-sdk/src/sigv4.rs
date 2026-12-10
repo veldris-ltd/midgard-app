@@ -3,6 +3,7 @@
 //! and the service, so the secret itself is never sent. [FR-F-2] [NFR-SEC-1]
 
 use pqc_agility::hash::{hmac_sha256, sha256};
+use pqc_agility::Zeroizing;
 
 use crate::wire::hex;
 
@@ -10,13 +11,24 @@ use crate::wire::hex;
 pub const EMPTY_PAYLOAD_SHA256: &str =
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-/// An access key and its secret.
-#[derive(Debug, Clone, Copy)]
+/// An access key and its secret. Its `Debug` names the access key and redacts the
+/// secret, so a request logged with its credentials does not carry the secret.
+/// (AMN-CRY-029) [NFR-SEC-1]
+#[derive(Clone, Copy)]
 pub struct Credentials<'a> {
     /// The access key id (not secret).
     pub access_key: &'a str,
     /// The secret access key.
     pub secret_key: &'a str,
+}
+
+impl std::fmt::Debug for Credentials<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credentials")
+            .field("access_key", &self.access_key)
+            .field("secret_key", &"<redacted>")
+            .finish()
+    }
 }
 
 /// A request to sign: the method, the canonical (already encoded) path, the raw query
@@ -127,14 +139,15 @@ pub fn authorization(
         "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
         hex(&sha256(canonical_request.as_bytes()))
     );
-    let k_date = hmac_sha256(
-        format!("AWS4{}", credentials.secret_key).as_bytes(),
-        date.as_bytes(),
-    );
-    let k_region = hmac_sha256(&k_date, region.as_bytes());
-    let k_service = hmac_sha256(&k_region, service.as_bytes());
-    let k_signing = hmac_sha256(&k_service, b"aws4_request");
-    let signature = hex(&hmac_sha256(&k_signing, string_to_sign.as_bytes()));
+    // The key input and every derived key are wiped when signing ends. (AMN-CRY-029)
+    let mut key_input = Zeroizing::new(Vec::with_capacity(4 + credentials.secret_key.len()));
+    key_input.extend_from_slice(b"AWS4");
+    key_input.extend_from_slice(credentials.secret_key.as_bytes());
+    let k_date = Zeroizing::new(hmac_sha256(&key_input, date.as_bytes()));
+    let k_region = Zeroizing::new(hmac_sha256(&*k_date, region.as_bytes()));
+    let k_service = Zeroizing::new(hmac_sha256(&*k_region, service.as_bytes()));
+    let k_signing = Zeroizing::new(hmac_sha256(&*k_service, b"aws4_request"));
+    let signature = hex(&hmac_sha256(&*k_signing, string_to_sign.as_bytes()));
     format!(
         "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_headers}, \
          Signature={signature}",
@@ -167,6 +180,19 @@ mod tests {
             ]),
             "list-type=2&prefix=exports%2F"
         );
+    }
+
+    // (AMN-CRY-029) [NFR-SEC-1]
+    #[test]
+    fn credentials_debug_does_not_print_the_secret() {
+        let credentials = Credentials {
+            access_key: "AKIDEXAMPLE",
+            secret_key: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+        };
+        let printed = format!("{credentials:?}");
+        assert!(printed.contains("AKIDEXAMPLE"), "{printed}");
+        assert!(!printed.contains("wJalrXUtnFEMI"), "{printed}");
+        assert!(printed.contains("redacted"), "{printed}");
     }
 
     #[test]

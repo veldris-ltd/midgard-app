@@ -5,8 +5,9 @@
 
 use forge_connector_sdk::connectors::file::DelimitedConnector;
 use forge_connector_sdk::{
-    net, sync_to_store, ApiConnector, Connector, ConnectorError, ConnectorKind, CredentialRef,
-    CredentialResolver, Fetcher, KmsCredentialResolver, NoCredentials, SandboxPolicy, SyncContext,
+    net, seal_credential, sync_to_store, unseal_credential, ApiConnector, Connector,
+    ConnectorError, ConnectorKind, CredentialRef, CredentialResolver, Fetcher,
+    KmsCredentialResolver, NoCredentials, SandboxPolicy, SyncContext,
 };
 use forge_dataset_store::{Column, ColumnType, DataValue, DatasetStore, Schema};
 use kms::{Kms, SoftwareTrustRoot};
@@ -125,9 +126,21 @@ fn kms_credential_resolver_unseals_by_reference() {
 
     // Seal a credential bound to its reference name as AAD.
     let cref = CredentialRef::new("pg://sales-ro");
-    let sealed = kms
-        .seal(cref.0.as_bytes(), b"super-secret-password", &mut SeedRng(4))
-        .unwrap();
+    let sealed = seal_credential(&kms, &cref, b"super-secret-password", &mut SeedRng(4)).unwrap();
+
+    // A blob sealed under the same root for something else — another reference, or the
+    // bare name outside the credential domain — does not unseal as this credential.
+    // (AMN-CRY-006) [NFR-SEC-1]
+    let other = seal_credential(
+        &kms,
+        &CredentialRef::new("pg://other"),
+        b"x",
+        &mut SeedRng(5),
+    )
+    .unwrap();
+    assert!(unseal_credential(&kms, &cref, &other).is_err());
+    let bare = kms.seal(cref.0.as_bytes(), b"x", &mut SeedRng(6)).unwrap();
+    assert!(unseal_credential(&kms, &cref, &bare).is_err());
 
     let mut resolver = KmsCredentialResolver::new(&kms);
     resolver.insert_sealed(cref.clone(), sealed);

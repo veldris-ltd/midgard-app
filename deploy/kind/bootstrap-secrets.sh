@@ -27,6 +27,11 @@
 #                                  those empty on first start.
 #   <client>-identity              the identities of the probe, agent, source and
 #   <client>-keystore-passphrase   analyst Jobs, and their passphrases
+#   http-gateway-edge-tls          the gateway's TLS terminator certificate and key
+#                                  (tls.crt, tls.key), minted by
+#                                  deploy/installer/edge-tls-cert under a local CA
+#                                  whose certificate is printed; clients trust it
+#                                  (AMN-CRY-003)
 # and the forge-jobs ConfigMap from deploy/compose/forge. Existing secrets are left
 # alone: the enclosure's keys are minted once. A namespace provisioned by an earlier
 # release holds keystores, certificates and an anchor this release refuses: a local
@@ -108,6 +113,13 @@ main() {
                  "again (docs/ops/UPGRADING.md)" >&2
             exit 1
         fi
+        # A namespace provisioned before the gateway had a terminator gets its
+        # certificate now; nothing else changes. (AMN-CRY-003)
+        if ! $KUBECTL -n "$NS" get secret http-gateway-edge-tls >/dev/null 2>&1; then
+            work="$(mktemp -d)"
+            trap 'rm -rf "$work"' EXIT
+            edge_tls http-gateway-edge-tls
+        fi
         echo "bootstrap: secrets already provisioned in $NS"
         exit 0
     fi
@@ -143,6 +155,8 @@ main() {
     identity heimdall-clients-identity heimdall-clients feed-source-1 picture-analyst
     passphrase heimdall-clients heimdall-clients
 
+    edge_tls http-gateway-edge-tls
+
     $KUBECTL -n "$NS" create configmap forge-jobs --from-file="$(native deploy/compose/forge)"
     echo "bootstrap: provisioned identities, passphrases, seeds and forge-jobs in $NS"
 }
@@ -168,6 +182,19 @@ identity() {
 passphrase() {
     $KUBECTL -n "$NS" create secret generic "$1-keystore-passphrase" \
         --from-file=passphrase="$(native "$work/$2-passphrase/passphrase")"
+}
+
+# edge_tls <secret>: the gateway terminator's certificate and key, for the names the
+# cluster reaches it by, under a local CA. The CA key is not kept. (AMN-CRY-003)
+edge_tls() {
+    bash deploy/installer/edge-tls-cert "$work/edge-tls" "http-gateway.$NS" \
+        "http-gateway.$NS.svc" "http-gateway.$NS.svc.cluster.local" >/dev/null
+    $KUBECTL -n "$NS" create secret generic "$1" \
+        --from-file=tls.crt="$(native "$work/edge-tls/tls.crt")" \
+        --from-file=tls.key="$(native "$work/edge-tls/tls.key")"
+    echo "bootstrap: the gateway's TLS terminator certificate is issued by this CA;"
+    echo "           trust it to reach https://<gateway>:7443:"
+    cat "$work/edge-tls/ca.crt"
 }
 
 # seed <secret> <dir>: a state directory's allowed entries as seed.tar.

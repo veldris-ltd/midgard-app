@@ -13,8 +13,12 @@
 //!
 //!       ADDR (default 127.0.0.1:7710) must be loopback unless --allow-non-loopback is
 //!       given: the edge speaks plaintext HTTP, so another interface is only for a
-//!       gateway behind PQ-mTLS or TLS 1.3 termination, as in a container. Any other
-//!       address is a usage error. [RC-24] [VLD-ANB-MIDGARD-0032]
+//!       gateway behind PQ-mTLS or TLS 1.3 termination. The override needs
+//!       --trusted-proxy naming that terminator; only it is answered, and the
+//!       override is logged and written to the audit ledger at start. The shipped
+//!       profiles keep the edge on loopback and run the terminator in the gateway's
+//!       network namespace. Any other address is a usage error. [RC-24]
+//!       [VLD-ANB-MIDGARD-0032] (AMN-CRY-003)
 //!
 //!       --keystore-passphrase-file names the file holding the passphrase the
 //!       keystores' custody roots are wrapped under (the state directory's and the
@@ -205,11 +209,34 @@ fn main() {
     if let Some(clearance) = mesh_sync_clearance {
         gateway = gateway.with_sync_clearance(clearance);
     }
+    let proxies: Vec<String> = trusted_proxies.iter().map(ToString::to_string).collect();
     let gateway = Arc::new(
         gateway
             .with_login_source_limit(login_burst, login_per_sec)
             .with_trusted_proxies(trusted_proxies),
     );
+    // The plaintext edge off loopback is a security exception: say so, and record it
+    // in the ledger before anything is served. (AMN-CRY-003) [RC-24] [NFR-SEC-1]
+    if bind_policy == http_gateway::BindPolicy::AllowNonLoopback {
+        let detail = format!(
+            "edge:{bind}:plaintext-off-loopback:trusted-proxy={}",
+            proxies.join(",")
+        );
+        eprintln!(
+            "http-gateway: WARNING --allow-non-loopback: the plaintext edge listens on {bind} \
+             and answers only {}; credentials and tokens cross that hop unencrypted unless \
+             it stays inside one host's network namespace. [RC-24]",
+            proxies.join(", ")
+        );
+        if let Err(e) = gateway.record_security_event(
+            "SECURITY allow-non-loopback",
+            &detail,
+            service_runtime::unix_seconds(),
+        ) {
+            eprintln!("http-gateway: cannot record --allow-non-loopback in the audit ledger: {e}");
+            exit(1);
+        }
+    }
 
     if let (Some(mesh_bind), Some(identity_dir)) = (mesh_bind, mesh_identity_dir) {
         match start_mesh(

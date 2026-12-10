@@ -21,6 +21,18 @@
 //!
 //! Names, hosts and file names are checked character by character, so nothing in the
 //! routes file can inject configuration into HAProxy.
+//!
+//! A PostgreSQL source goes through a route declared `"protocol": "postgresql"`: the
+//! broker then opens TLS directly, offering the ALPN protocol `postgresql`, which is
+//! what a PostgreSQL 17 or later server set to `ssl = on` accepts as a direct TLS
+//! connection (`sslnegotiation=direct`). The worker's startup message, SCRAM exchange
+//! and rows then cross the network only inside that TLS. A server before 17 needs the
+//! in-band SSLRequest first, which a TCP broker cannot answer for the worker, so it is
+//! not reachable over TLS yet (AMN-CRY-002).
+//!
+//! Without a broker, [`check_transport`] lets a network source name only a loopback
+//! address: the worker refuses to start with any other, unless the operator overrides
+//! it, which the worker logs and audits as a security event. (AMN-CRY-002) [NFR-SEC-1]
 
 use std::collections::BTreeSet;
 
@@ -47,6 +59,17 @@ pub struct Route {
     pub ca: String,
     /// The name the upstream's certificate must carry, sent as SNI.
     pub server_name: String,
+    /// The application protocol inside the TLS, when the upstream needs it named.
+    pub protocol: Protocol,
+}
+
+/// What a route carries inside its TLS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Protocol {
+    /// Any TCP protocol that expects TLS from its first byte (HTTPS, Kafka over TLS).
+    Tcp,
+    /// PostgreSQL 17 or later, direct TLS: the broker offers ALPN `postgresql`.
+    Postgresql,
 }
 
 /// Parse a routes file strictly.
@@ -84,7 +107,7 @@ fn route(at: &str, item: &Json) -> Result<Route, String> {
     only_keys(
         object(item, at)?,
         at,
-        &["name", "listen", "upstream", "ca", "serverName"],
+        &["name", "listen", "upstream", "ca", "serverName", "protocol"],
     )?;
     let name = identifier(item, at, "name")?.to_string();
     let at = format!("route {name}");
@@ -119,6 +142,18 @@ fn route(at: &str, item: &Json) -> Result<Route, String> {
         None => host.clone(),
         Some(_) => hostname(text(item, &at, "serverName")?, &at, "serverName")?,
     };
+    let protocol = match item.get("protocol") {
+        None => Protocol::Tcp,
+        Some(_) => match text(item, &at, "protocol")? {
+            "tcp" => Protocol::Tcp,
+            "postgresql" => Protocol::Postgresql,
+            other => {
+                return Err(format!(
+                    "{at}: \"protocol\" must be \"tcp\" or \"postgresql\", not \"{other}\""
+                ))
+            }
+        },
+    };
     Ok(Route {
         name,
         listen,
@@ -126,6 +161,7 @@ fn route(at: &str, item: &Json) -> Result<Route, String> {
         port,
         ca: ca.to_string(),
         server_name,
+        protocol,
     })
 }
 
@@ -194,7 +230,11 @@ pub fn render_haproxy(routes: &[Route], bind: &str, ca_dir: &str) -> String {
              \x20   default_backend {name}\n\
              \nbackend {name}\n\
              \x20   server upstream {host}:{port} ssl verify required ca-file {ca_dir}/{ca} \
-             sni str({server_name}) verifyhost {server_name}\n",
+             sni str({server_name}) verifyhost {server_name}{alpn}\n",
+            alpn = match r.protocol {
+                Protocol::Tcp => "",
+                Protocol::Postgresql => " alpn postgresql",
+            },
             name = r.name,
             listen = r.listen,
             host = r.host,
@@ -210,21 +250,60 @@ pub fn render_haproxy(routes: &[Route], bind: &str, ca_dir: &str) -> String {
 /// ports: with a broker, a connector reaches nothing else. A local port is named
 /// `127.0.0.1`, not `localhost`: a connector connects to a name only at a routable
 /// address, so `localhost` would pass here and be refused at connect.
+///
+/// A PostgreSQL source must go through a `postgresql` route, so the broker offers the
+/// ALPN a PostgreSQL server needs for direct TLS.
 pub fn check_jobs(jobs: &[Job], routes: &[Route]) -> Result<(), String> {
     for job in jobs {
-        let target = match &job.source {
-            Source::File { .. } => continue,
-            Source::Postgres { host, port, .. }
-            | Source::S3 { host, port, .. }
-            | Source::Kafka { host, port, .. } => (host, *port),
+        let Some(target) = job.network_target() else {
+            continue;
         };
         let local = target.0 == "127.0.0.1";
-        if !local || !routes.iter().any(|r| r.listen == target.1) {
+        let route = routes.iter().find(|r| r.listen == target.1);
+        let Some(route) = route.filter(|_| local) else {
             return Err(format!(
                 "job {} reaches {}:{}, which is not an egress broker route (a local port the \
                  routes file declares)",
                 job.id, target.0, target.1
             ));
+        };
+        if matches!(job.source, Source::Postgres { .. }) && route.protocol != Protocol::Postgresql {
+            return Err(format!(
+                "job {} reaches PostgreSQL through route {}, which is not declared \
+                 \"protocol\": \"postgresql\" (direct TLS with ALPN postgresql)",
+                job.id, route.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `host` is a loopback IP literal: a source there is on this machine (or, in
+/// a pod, in this network namespace), so nothing reaches it across a network.
+pub fn is_loopback(host: &str) -> bool {
+    host.parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// The check the worker makes at start, before anything connects: with the broker's
+/// `routes`, every network source must be one of them ([`check_jobs`]); without, every
+/// network source must be on loopback, since the connectors speak plaintext and a
+/// source anywhere else would be read across the network in clear. The error names
+/// the first job that fails. (AMN-CRY-002) [NFR-SEC-1]
+pub fn check_transport(jobs: &[Job], routes: Option<&[Route]>) -> Result<(), String> {
+    if let Some(routes) = routes {
+        return check_jobs(jobs, routes);
+    }
+    for job in jobs {
+        if let Some((host, port)) = job.network_target() {
+            if !is_loopback(host) {
+                return Err(format!(
+                    "job {} reaches {host}:{port} across the network, and the connectors do \
+                     not speak TLS: route it through the egress broker (--egress-routes), \
+                     or start with --allow-plaintext-egress to accept the exposure",
+                    job.id
+                ));
+            }
         }
     }
     Ok(())
@@ -245,6 +324,27 @@ mod tests {
           "serverName": "db.example.org" }
       ]
     }"#;
+
+    // A PostgreSQL route offers the ALPN direct TLS needs. (AMN-CRY-002) [NFR-SEC-1]
+    #[test]
+    fn a_postgresql_route_offers_alpn_postgresql() {
+        let text = ROUTES.replacen(
+            "\"serverName\": \"db.example.org\" }",
+            "\"serverName\": \"db.example.org\", \"protocol\": \"postgresql\" }",
+            1,
+        );
+        let routes = parse_routes(&text).unwrap();
+        assert_eq!(routes[1].protocol, Protocol::Postgresql);
+        let config = render_haproxy(&routes, "127.0.0.1", "/etc/egress/ca");
+        assert!(config.contains("verifyhost db.example.org alpn postgresql\n"));
+        assert!(config.contains("verifyhost minio.example.org\n"));
+        let bad = ROUTES.replacen(
+            "\"ca\": \"pg-ca.pem\",",
+            "\"ca\": \"pg-ca.pem\", \"protocol\": \"h2\",",
+            1,
+        );
+        assert!(parse_routes(&bad).is_err());
+    }
 
     #[test]
     fn routes_render_to_a_verifying_tls_broker() {
@@ -323,5 +423,43 @@ mod tests {
                 "accessKey": "a", "secretKey": "s" }"#,
         );
         assert!(check_jobs(&named, &routes).is_err());
+
+        // PostgreSQL only through a postgresql route. (AMN-CRY-002)
+        let pg = job(
+            r#""postgres": { "host": "127.0.0.1", "port": 15432, "database": "d",
+                "user": "u", "password": "p", "query": "select 1" }"#,
+        );
+        assert!(check_jobs(&pg, &routes).unwrap_err().contains("postgresql"));
+        let pg_routes = parse_routes(&ROUTES.replacen(
+            "\"serverName\": \"db.example.org\" }",
+            "\"serverName\": \"db.example.org\", \"protocol\": \"postgresql\" }",
+            1,
+        ))
+        .unwrap();
+        assert!(check_jobs(&pg, &pg_routes).is_ok());
+    }
+
+    // Without a broker, only loopback sources start. (AMN-CRY-002) [NFR-SEC-1]
+    #[test]
+    fn without_a_broker_only_loopback_sources_pass() {
+        let job = |host: &str| {
+            let text = format!(
+                r#"{{ "version": 1, "jobs": [ {{ "id": "j", "every": 60,
+                  "source": {{ "kafka": {{ "host": "{host}", "port": 9092, "topic": "t" }},
+                    "columns": [ {{ "name": "k", "type": "text" }} ] }},
+                  "objects": {{ "type": "t", "key": "k", "marking": "open",
+                                "purposes": ["p"] }} }} ] }}"#
+            );
+            crate::parse_jobs(&text, Path::new("/data")).unwrap()
+        };
+        for host in ["127.0.0.1", "127.3.0.9"] {
+            assert!(check_transport(&job(host), None).is_ok(), "{host}");
+        }
+        for host in ["10.0.0.5", "kafka.example.org", "localhost", "8.8.8.8"] {
+            let e = check_transport(&job(host), None).unwrap_err();
+            assert!(e.contains("--allow-plaintext-egress"), "{host}: {e}");
+        }
+        let routes = parse_routes(ROUTES).unwrap();
+        assert!(check_transport(&job("127.0.0.1"), Some(&routes)).is_err());
     }
 }

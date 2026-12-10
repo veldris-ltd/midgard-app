@@ -29,6 +29,8 @@
 //!   mg-admin audit checkpoint --state-dir <dir> --audit-pin <file> [--checkpoint-mirror <dir>]
 //!   mg-admin audit checkpoint --identity-dir <dir> --service <name> --ledger <file>
 //!                             --ledger-id <id> [--audit-pin <file>]
+//!   mg-admin forge seal-credential --identity-dir <dir> [--service <name>] --name <secret>
+//!                                  --out <dir>   (the value on standard input)
 //!   mg-admin keystore migrate --keystore <file> [--state-dir <dir>]
 //!   mg-admin keystore verify --keystore <file> [--state-dir <dir>]
 //!   mg-admin keystore rotate-root --keystore <file> [--state-dir <dir>]
@@ -49,6 +51,7 @@
 //! terminal is refused rather than let the password appear on screen.
 
 mod admin;
+mod forge;
 mod http_client;
 mod mesh;
 
@@ -122,6 +125,8 @@ USAGE:
   mg-admin audit checkpoint --state-dir <dir> --audit-pin <file> [--checkpoint-mirror <dir>]
   mg-admin audit checkpoint --identity-dir <dir> --service <name> --ledger <file> \\
                             --ledger-id <id> [--audit-pin <file>]
+  mg-admin forge seal-credential --identity-dir <dir> [--service <name>] --name <secret> \\
+                                 --out <dir>   (the credential's value on standard input)
   mg-admin keystore migrate --keystore <file> [--state-dir <dir>]
   mg-admin keystore verify --keystore <file> [--state-dir <dir>]
   mg-admin keystore rotate-root --keystore <file> [--state-dir <dir>]
@@ -213,6 +218,12 @@ COMMANDS:
              write its checkpoint to the mirror directory, adopting a ledger without
              a checkpoint at the same time. Enables a mirror for an existing ledger,
              or re-seeds a lost one; a mirror ahead of the ledger is never moved back.
+  forge seal-credential
+             seal a Forge source's credential (a password or secret key, read from
+             standard input) for one worker: writes <out>/<name>.sealed, sealed under
+             the custody root of the worker's audit keystore in --identity-dir and
+             bound to <name>. Put it in the worker's --secrets-dir; the worker unseals
+             it only for the run that needs it. Refuses to replace an existing file.
   keystore migrate
              convert a version 1 keystore, which held its custody root in the clear, or
              a version 2 keystore, whose header was not authenticated, to version 3,
@@ -401,6 +412,11 @@ fn run(argv: &[String]) -> Result<String, Failure> {
                 "ledger",
                 "ledger-id",
             ],
+            &[],
+        )?),
+        ["forge", "seal-credential", rest @ ..] => forge::seal_credential_command(&options(
+            rest,
+            &["identity-dir", "service", "name", "out"],
             &[],
         )?),
         ["keystore", "migrate", rest @ ..] => {

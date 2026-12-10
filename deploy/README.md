@@ -151,12 +151,17 @@ service is ever started on a default address, and `http-gateway` in particular n
 `--state-dir`. The gateway's development mode (`--dev`) listens on loopback only, so it
 cannot be served from an image. [MG-SEC-06]
 
-The gateway edge speaks plaintext HTTP, so TLS termination off the host (PQ-mTLS or
-TLS 1.3) is mandatory for any route to it other than an SSH tunnel to loopback. The
-gateway refuses a bind address that is not loopback unless it is given
-`--allow-non-loopback`; compose, the Helm chart, the rendered `deploy/k8s/enclosure.yaml`
-and `mg-install` pass it after `--bind 0.0.0.0:7710`, because a container must listen
-on its own interface. Compose publishes that port on the host's loopback only. The
+The gateway edge speaks plaintext HTTP, so it stays on loopback: the gateway refuses a
+bind address that is not loopback unless it is given `--allow-non-loopback` with
+`--trusted-proxy` naming the terminator, and then answers only that peer and records
+the override in its ledger. Compose, the Helm chart, the rendered
+`deploy/k8s/enclosure.yaml` and `mg-install` do not use the override: each binds
+`127.0.0.1:7710` and runs an nginx TLS terminator (`deploy/helm/midgard/files/edge-tls.nginx.conf`)
+in the gateway's network namespace, TLS 1.3 only with HSTS on 7443 and `/metrics` for
+the scraper only on 9443, so no credential or token crosses an unencrypted socket that
+leaves the namespace. Its certificate is minted by `deploy/installer/edge-tls-cert`
+(compose, mg-install, kind) or provisioned from custody as `http-gateway-edge-tls`
+(Helm). Compose publishes 7443 on the host's loopback only. (AMN-CRY-003) The
 console image (`deploy/installer/console.Dockerfile`) refuses to build against a
 `GATEWAY_URL` that is plaintext `http://` off loopback, and its nginx serves the same
 security headers on every location from `console.security-headers.conf`.

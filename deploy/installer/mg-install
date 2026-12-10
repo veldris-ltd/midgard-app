@@ -352,7 +352,7 @@ preflight() {
     fi
     if command -v ss >/dev/null 2>&1; then
         local port
-        for port in 7710 5173; do
+        for port in 7443; do
             if ss -Hltn "sport = :$port" 2>/dev/null | grep -q .; then
                 if docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | grep -q "^midgard-.*:$port->"; then
                     ok "Port $port is held by an existing Midgard install."
@@ -496,7 +496,7 @@ find_install() {
 has() { [[ " $COMPONENTS " == *" $1 "* ]]; }
 
 services_of() {
-    local s="gateway"
+    local s="gateway edge-tls"
     has forge && s+=" forge-worker"
     has mimir && s+=" mimir-server"
     has mimir && [ "$MODEL" = granite ] && s+=" mimir-llamacpp"
@@ -1137,7 +1137,7 @@ step_review() {
     fi
     label "First user"; echo "$OPERATOR, operator, $PROFILE_CLEARANCE, second factor: $OPERATOR_TOTP"
     [ -n "$ADMIN_1" ] && { label "Administrators"; echo "$ADMIN_1 and $ADMIN_2 (IAM-Admin, dual control)"; }
-    label "Listens on"; echo "127.0.0.1 only (gateway 7710$([ "$CONSOLE" = yes ] && echo ", console 5173"))"
+    label "Listens on"; echo "127.0.0.1 only (TLS 1.3 on 7443: the API$([ "$CONSOLE" = yes ] && echo " and the console"))"
     echo
     rule
     say "Confirm to install. Docker images are built, the enclosure's keys are created and"
@@ -1314,11 +1314,19 @@ write_site() {
         echo "      - $SITE/ontology.json:/etc/midgard/core-ontology.json:ro"
         echo "      - $SITE/policy.json:/etc/midgard/core-policy.json:ro"
         service_limits init
+        # The plaintext edge stays on the gateway container's loopback: edge-tls, in the
+        # same network namespace, terminates TLS 1.3 on 127.0.0.1:7443 and serves the
+        # console there too, so the browser's origin and the API's are one.
+        # (AMN-CRY-003) [VLD-ANB-MIDGARD-0032]
         echo "  gateway:"
-        echo "    entrypoint: [http-gateway, --state-dir, /state, --bind, \"0.0.0.0:7710\", --allow-non-loopback,"
+        echo "    entrypoint: [http-gateway, --state-dir, /state, --bind, \"127.0.0.1:7710\", --trusted-proxy, \"127.0.0.1\","
         echo "                 --mesh-bind, \"0.0.0.0:7711\", --mesh-identity-dir, /mesh-identity,"
-        echo "                 --allow-origin, \"http://localhost:5173\", --allow-origin, \"http://127.0.0.1:5173\"]"
+        echo "                 --allow-origin, \"https://localhost:7443\", --allow-origin, \"https://127.0.0.1:7443\"]"
         service_limits gateway
+        echo "  edge-tls:"
+        echo "    volumes:"
+        echo "      - $SITE/edge-tls:/etc/edge-tls:ro"
+        service_limits edge-tls
         if has forge; then
             echo "  forge-worker:"
             echo "    volumes:"
@@ -1344,9 +1352,8 @@ write_site() {
       NGINX_ENTRYPOINT_QUIET_LOGS: "1"
     ulimits:
       nofile: { soft: 4096, hard: 4096 }
-    networks: [edge]
-    ports:
-      - "127.0.0.1:5173:8080"
+    # In the gateway's network namespace, on its loopback: edge-tls serves it over TLS.
+    network_mode: "service:gateway"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
@@ -1638,10 +1645,10 @@ check_login() {
         totp=",\"totp\":\"$(totp_now "$LOGIN_CHECK_TOTP_KEY")\""
     fi
     body="{\"username\":\"$OPERATOR\",\"password\":\"$(json_string "$LOGIN_CHECK_PASSWORD")\"$totp}"
-    token="$(curl -fsS -X POST http://127.0.0.1:7710/api/v1/login -H 'content-type: application/json' \
-        --data-binary @- <<<"$body" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+    token="$(edge_curl -X POST -H 'content-type: application/json' \
+        --data-binary @- /api/v1/login <<<"$body" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
     [ -n "$token" ] || { echo "the gateway refused $OPERATOR's sign-in"; return 1; }
-    types="$(curl -fsS http://127.0.0.1:7710/api/v1/object-types -H "authorization: Bearer $token")"
+    types="$(edge_curl -H "authorization: Bearer $token" /api/v1/object-types)"
     # The first type that holds objects: the one the check reads.
     first="$(python3 -I -c 'import json, sys
 for t in json.load(sys.stdin):
@@ -1650,8 +1657,8 @@ for t in json.load(sys.stdin):
     [ -n "$first" ] || { echo "no object type holds any objects"; return 1; }
     echo "signed in; object types: $(grep -o '"apiName":"[^"]*"' <<<"$types" | cut -d'"' -f4 | xargs)"
     has forge || return 0
-    count="$(curl -fsS -X POST http://127.0.0.1:7710/api/v1/query -H "authorization: Bearer $token" \
-        -H 'content-type: application/json' -d "{\"objectType\":\"$first\"}" | grep -o "\"typeId\":\"$first\"" | wc -l)"
+    count="$(edge_curl -X POST -H "authorization: Bearer $token" \
+        -H 'content-type: application/json' -d "{\"objectType\":\"$first\"}" /api/v1/query | grep -o "\"typeId\":\"$first\"" | wc -l)"
     echo "$OPERATOR can read $count $first object(s)"
     [ "$count" -gt 0 ] || { echo "$OPERATOR cannot read any synced $first: check clearance and purposes"; return 1; }
 }
@@ -1660,13 +1667,15 @@ for t in json.load(sys.stdin):
 # and on a static asset: nginx drops the server block's headers in a location that
 # sets one of its own, as /assets/ does with Cache-Control. [VLD-ANB-MIDGARD-0064]
 check_console_headers() {
-    local base="${1:-http://127.0.0.1:5173}" names asset url response name absent=""
+    local base="${1:-https://127.0.0.1:7443}" names asset url response name absent="" ca=()
+    # Served through the gateway's TLS terminator, under this server's CA. (AMN-CRY-003)
+    [ -s "${SITE:-}/edge-tls/ca.crt" ] && ca=(--cacert "$SITE/edge-tls/ca.crt")
     names="$(sed -n 's/^add_header \([A-Za-z-]*\) .*/\1/p' "$SRC/deploy/installer/console.security-headers.conf")"
     [ -n "$names" ] || { echo "no header is named in console.security-headers.conf"; return 1; }
-    asset="$(curl -fsS "$base/" | { grep -o '/assets/[^"]*\.js' || true; } | sed -n 1p)"
+    asset="$(curl "${ca[@]}" -fsS "$base/" | { grep -o '/assets/[^"]*\.js' || true; } | sed -n 1p)"
     [ -n "$asset" ] || { echo "the console page names no /assets/*.js"; return 1; }
     for url in "$base/" "$base$asset"; do
-        response="$(curl -fsSI "$url")"
+        response="$(curl "${ca[@]}" -fsSI "$url")"
         for name in $names; do
             grep -qi "^$name:" <<<"$response" || absent+=" $name (${url#"$base"})"
         done
@@ -1697,6 +1706,7 @@ install_now() {
     save_state
     run "Building the Rust toolchain image (first time only)" build_toolchain
     run "Writing this server's configuration" write_site
+    run "Minting the gateway's TLS certificate" edge_cert
     run "Closing the gateway's network off from outside this server" install_edge_egress
     run "Building the Midgard services from source" dc build init
     if [ "$CONSOLE" = yes ]; then
@@ -1728,7 +1738,7 @@ install_now() {
     local count; count="$(services_of | wc -w)"
     # shellcheck disable=SC2046
     run "Starting $count service$([ "$count" = 1 ] || echo s) and waiting until each is ready" dc up -d --wait $(services_of)
-    run "Checking the gateway answers" curl -fsS http://127.0.0.1:7710/api/v1/health
+    run "Checking the gateway answers over TLS 1.3" edge_curl -o /dev/null --tlsv1.3 /api/v1/health
     has forge && run "Waiting for Forge's first sync into the fabric" wait_for_sync
     if [ -n "${LOGIN_CHECK_PASSWORD:-}" ]; then
         run "Signing in as $OPERATOR and reading the data" check_login
@@ -1746,7 +1756,7 @@ install_now() {
     if [ -n "$(feed_list)" ]; then
         run "Replaying the Heimdall feeds and checking the picture" replay_feeds
     fi
-    [ "$CONSOLE" = yes ] && run "Checking the web console is served" curl -fsS -o /dev/null http://127.0.0.1:5173/
+    [ "$CONSOLE" = yes ] && run "Checking the web console is served" edge_curl -o /dev/null /
     [ "$CONSOLE" = yes ] && run "Checking the web console sends its security headers" check_console_headers
     ln -sf "$SRC/deploy/installer/mg-install" /usr/local/bin/mg-install
     STATUS=complete
@@ -1756,11 +1766,26 @@ install_now() {
 }
 
 tunnel_command() {
-    if [ "$CONSOLE" = yes ]; then
-        echo "ssh -N -L 5173:127.0.0.1:5173 -L 7710:127.0.0.1:7710"
+    echo "ssh -N -L 7443:127.0.0.1:7443"
+}
+
+# The gateway's TLS terminator certificate, under a local CA whose certificate
+# browsers and tools trust: $SITE/edge-tls/ca.crt. Kept across runs while valid.
+# (AMN-CRY-003)
+edge_cert() {
+    local h
+    h="$(hostname -f 2>/dev/null || hostname)"
+    if [[ "$h" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
+        bash "$SRC/deploy/installer/edge-tls-cert" "$SITE/edge-tls" "$h"
     else
-        echo "ssh -N -L 7710:127.0.0.1:7710"
+        bash "$SRC/deploy/installer/edge-tls-cert" "$SITE/edge-tls"
     fi
+}
+
+# curl PATH on the terminator, trusting only its CA.
+edge_curl() {
+    local path="${*: -1}"
+    curl -fsS --cacert "$SITE/edge-tls/ca.crt" "${@:1:$#-1}" "https://127.0.0.1:7443$path"
 }
 
 host_address() {
@@ -1806,10 +1831,12 @@ write_report() {
         echo '```'
         echo
         if [ "$CONSOLE" = yes ]; then
-            echo "Then open http://localhost:5173 and sign in as \`$OPERATOR\`."
+            echo "Then open https://localhost:7443 and sign in as \`$OPERATOR\`."
         else
-            echo "Then call the API at http://localhost:7710/api/v1, signing in as \`$OPERATOR\` (no web console is installed)."
+            echo "Then call the API at https://localhost:7443/api/v1, signing in as \`$OPERATOR\` (no web console is installed)."
         fi
+        echo
+        echo "The connection is TLS 1.3 under this server's own CA: trust \`$SITE/edge-tls/ca.crt\` in your browser or tool (\`curl --cacert ca.crt\`)."
         echo
         echo "## Guidance for this use"
         echo
@@ -1856,10 +1883,11 @@ finish() {
     card_line "1. In a terminal on your computer, open the tunnel and leave it running:"
     card_line "   $(tunnel_command) you@$host"
     if [ "$CONSOLE" = yes ]; then
-        card_line "2. In your browser, open  http://localhost:5173"
+        card_line "2. In your browser, open  https://localhost:7443"
     else
-        card_line "2. The API is at  http://localhost:7710/api/v1  (no console installed)"
+        card_line "2. The API is at  https://localhost:7443/api/v1  (no console installed)"
     fi
+    card_line "   Trust this server's CA first: $SITE/edge-tls/ca.crt"
     card_line "3. Sign in as  $OPERATOR$([ "$OPERATOR_TOTP" = yes ] && echo '  with the code from your authenticator app')"
     printf '  %s└%s┘%s\n\n' "$C_FAINT" "$(printf '%*s' "$w" '' | sed 's/ /─/g')" "$R"
     if [ -n "$ADMIN_1" ]; then
@@ -1955,10 +1983,10 @@ cmd_status() {
         fi
     done
     echo
-    if curl -fsS --max-time 3 http://127.0.0.1:7710/api/v1/health >/dev/null 2>&1; then
-        ok "The gateway answers on http://127.0.0.1:7710"
+    if edge_curl --max-time 3 -o /dev/null /api/v1/health 2>/dev/null; then
+        ok "The gateway answers on https://127.0.0.1:7443"
     else
-        bad "The gateway does not answer on http://127.0.0.1:7710"
+        bad "The gateway does not answer on https://127.0.0.1:7443"
     fi
 }
 

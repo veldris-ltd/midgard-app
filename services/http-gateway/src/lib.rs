@@ -419,6 +419,17 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         self
     }
 
+    /// Record a security event the gateway itself raises — a protection the operator
+    /// turned off at start — in the same ledger as every access decision.
+    /// (AMN-CRY-003) [NFR-SEC-1] [AC-M-4]
+    pub fn record_security_event(&self, event: &str, detail: &str, now: u64) -> Result<(), String> {
+        self.lock()
+            .governance_mut()
+            .record_event("http-gateway", event, detail, now)
+            .map(|_| ())
+            .map_err(|e| format!("{e}"))
+    }
+
     /// The failed-login throttle's size: the names it tracks and the bytes their keys
     /// hold. [VLD-ANB-MIDGARD-0005]
     pub fn login_throttle_stats(&self) -> (usize, usize) {
@@ -1903,7 +1914,10 @@ where
 {
     check_bind(addr, policy)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
-    serve_listener_with(TcpListener::bind(addr)?, gw, limits)
+    // Off loopback the edge answers only the terminators it was told of: the plaintext
+    // hop is theirs alone. (AMN-CRY-003) [RC-24]
+    let peers = (policy == BindPolicy::AllowNonLoopback).then(|| gw.trusted_proxies.clone());
+    serve_edge(TcpListener::bind(addr)?, gw, limits, peers)
 }
 
 /// Connections one source address may open in a burst before it is answered 429.
@@ -1974,6 +1988,23 @@ where
     S: ObjectStore + Send + 'static,
     L: LedgerStore + Send + 'static,
 {
+    serve_edge(listener, gw, limits, None)
+}
+
+/// [`serve_listener_with`], and with `peers` only connections whose socket peer is one
+/// of them are served: any other is answered 403 on the accepting thread, gets no
+/// thread, and is counted as `http_connections_total{outcome="untrusted_peer"}`.
+/// (AMN-CRY-003) [RC-24] [NFR-SEC-1]
+fn serve_edge<S, L>(
+    listener: TcpListener,
+    gw: Arc<SecuredGateway<S, L>>,
+    limits: EdgeLimits,
+    peers: Option<BTreeSet<IpAddr>>,
+) -> std::io::Result<()>
+where
+    S: ObjectStore + Send + 'static,
+    L: LedgerStore + Send + 'static,
+{
     let local = listener.local_addr()?.to_string();
     // The operator's start-up banner stays on stderr (the README and the safe-default
     // test read it); the structured log carries the same event.
@@ -1990,10 +2021,24 @@ where
     );
     let metrics = gw.metrics_registry();
     let mut bounded = BoundedListener::new("http", limits.listener, metrics.clone());
-    if !(limits.source_burst == 0.0 && limits.source_per_sec == 0.0) {
+    let rate = !(limits.source_burst == 0.0 && limits.source_per_sec == 0.0);
+    if rate || peers.is_some() {
         let sources = RateLimiter::new(limits.source_burst, limits.source_per_sec);
         bounded = bounded.with_screen(Arc::new(move |stream, peer| {
-            if sources.allow(&peer.ip().to_string()) {
+            if let Some(peers) = &peers {
+                if !peers.contains(&peer.ip().to_canonical()) {
+                    metrics.inc("http_connections_total", &[("outcome", "untrusted_peer")]);
+                    refuse_at_once(
+                        stream,
+                        &Response::json(
+                            403,
+                            r#"{"error":"this edge answers only its TLS terminator"}"#.into(),
+                        ),
+                    );
+                    return false;
+                }
+            }
+            if !rate || sources.allow(&peer.ip().to_string()) {
                 return true;
             }
             metrics.inc("http_connections_total", &[("outcome", "rate_limited")]);

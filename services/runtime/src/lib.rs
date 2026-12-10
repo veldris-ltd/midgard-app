@@ -43,7 +43,7 @@ pub use args::Args;
 /// [VLD-ANB-MIDGARD-0007]
 pub use attest::keystore::{load_passphrase, PASSPHRASE_ENV, PASSPHRASE_FLAG};
 pub use attest::RootWrap;
-pub use health_http::spawn_health_port;
+pub use health_http::{spawn_health_port, spawn_health_port_within, HEALTH_LIMITS};
 pub use identity::{checkpoint_service_ledger, ServiceIdentity};
 pub use lock::DirLock;
 pub use mesh::mesh_context;

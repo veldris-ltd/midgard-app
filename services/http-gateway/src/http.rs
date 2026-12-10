@@ -153,7 +153,7 @@ fn read_request_by(reader: DeadlineReader<'_>) -> std::io::Result<Option<Incomin
 
     // Headers until a blank line: Content-Length, Transfer-Encoding, Authorization,
     // Origin, X-Forwarded-For.
-    let mut content_length = 0usize;
+    let mut content_length: Option<usize> = None;
     let mut authorization = None;
     let mut origin = None;
     let mut forwarded_for: Option<String> = None;
@@ -173,41 +173,54 @@ fn read_request_by(reader: DeadlineReader<'_>) -> std::io::Result<Option<Incomin
         if line.is_empty() {
             break;
         }
-        if let Some((name, value)) = line.split_once(':') {
-            let name = name.trim();
-            let value = value.trim().to_string();
-            if name.eq_ignore_ascii_case("content-length") {
-                match value.parse() {
-                    Ok(n) => content_length = n,
-                    Err(_) => fault = Some((400, "malformed Content-Length".into())),
-                }
-            } else if name.eq_ignore_ascii_case("transfer-encoding") {
+        // A field line the edge and a proxy in front of it could read differently is
+        // refused, not guessed at: no colon, whitespace in or around the field name
+        // (RFC 9112 §5.1, which also covers an obsolete folded line), and a second
+        // Content-Length (§6.3). (AMN-CRY-025) [NFR-SEC-1]
+        let Some((name, value)) = line.split_once(':') else {
+            fault.get_or_insert((400, "a header line has no colon".into()));
+            continue;
+        };
+        if name.is_empty() || name.bytes().any(|b| b.is_ascii_whitespace()) {
+            fault.get_or_insert((400, "whitespace in or around a header name".into()));
+            continue;
+        }
+        let value = value.trim().to_string();
+        if name.eq_ignore_ascii_case("content-length") {
+            if content_length.is_some() {
+                fault.get_or_insert((400, "more than one Content-Length".into()));
+            }
+            match value.parse() {
+                Ok(n) if value.bytes().all(|b| b.is_ascii_digit()) => content_length = Some(n),
+                _ => fault = Some((400, "malformed Content-Length".into())),
+            }
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            fault = Some((
+                411,
+                "chunked bodies are not accepted: send Content-Length".into(),
+            ));
+        } else if name.eq_ignore_ascii_case("authorization") {
+            authorization = Some(value);
+        } else if name.eq_ignore_ascii_case("origin") {
+            origin = Some(value);
+        } else if name.eq_ignore_ascii_case("x-forwarded-for") {
+            // Repeated lines are one list, in order (RFC 9110 §5.3).
+            let joined = match forwarded_for.take() {
+                Some(before) => format!("{before}, {value}"),
+                None => value,
+            };
+            if joined.len() > MAX_FORWARDED_FOR_BYTES {
                 fault = Some((
-                    411,
-                    "chunked bodies are not accepted: send Content-Length".into(),
+                    400,
+                    format!("X-Forwarded-For over {MAX_FORWARDED_FOR_BYTES} bytes"),
                 ));
-            } else if name.eq_ignore_ascii_case("authorization") {
-                authorization = Some(value);
-            } else if name.eq_ignore_ascii_case("origin") {
-                origin = Some(value);
-            } else if name.eq_ignore_ascii_case("x-forwarded-for") {
-                // Repeated lines are one list, in order (RFC 9110 §5.3).
-                let joined = match forwarded_for.take() {
-                    Some(before) => format!("{before}, {value}"),
-                    None => value,
-                };
-                if joined.len() > MAX_FORWARDED_FOR_BYTES {
-                    fault = Some((
-                        400,
-                        format!("X-Forwarded-For over {MAX_FORWARDED_FOR_BYTES} bytes"),
-                    ));
-                } else {
-                    forwarded_for = Some(joined);
-                }
+            } else {
+                forwarded_for = Some(joined);
             }
         }
     }
 
+    let content_length = content_length.unwrap_or(0);
     if fault.is_none() && content_length > MAX_BODY_BYTES {
         fault = Some((413, format!("request body over {MAX_BODY_BYTES} bytes")));
     }
@@ -218,7 +231,12 @@ fn read_request_by(reader: DeadlineReader<'_>) -> std::io::Result<Option<Incomin
     if content_length > 0 {
         let mut buf = vec![0u8; content_length];
         reader.read_exact(&mut buf)?;
-        body = String::from_utf8_lossy(&buf).into_owned();
+        // A body that is not UTF-8 is refused rather than repaired: the repaired text
+        // is not what was sent. (AMN-CRY-025)
+        body = match String::from_utf8(buf) {
+            Ok(text) => text,
+            Err(_) => return Ok(Some(refuse(400, "the request body is not UTF-8", origin))),
+        };
     }
 
     Ok(Some(Incoming::Request(Request {
@@ -434,6 +452,7 @@ impl Response {
              Content-Type: {}\r\n\
              Content-Length: {}\r\n\
              Cache-Control: no-store\r\n\
+             X-Content-Type-Options: nosniff\r\n\
              Connection: close\r\n",
             self.status,
             self.reason(),

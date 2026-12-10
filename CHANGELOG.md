@@ -81,6 +81,16 @@ finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
 - `mg-model keygen` creates its directory 0700 and self-tests the new key before it
   reports success (AMN-CRY-038).
 
+### Security
+- Connector secrets are zeroised when dropped and cannot be cloned; the SigV4 key input and SCRAM intermediates are wiped after use, and SigV4 credentials print redacted. (AMN-CRY-029)
+- The TypeScript SDK's `logout` refuses a plaintext gateway URL off loopback before it sends the bearer, as `login` and `whoami` do. (AMN-CRY-034)
+- forge-worker refuses to start when a job names a source off loopback without an egress broker route, unless `--allow-plaintext-egress` accepts the exposure, which is logged and written to its audit ledger; an egress route may be declared `"protocol": "postgresql"` so the broker offers PostgreSQL 17's direct TLS. (AMN-CRY-002)
+- Forge source credentials are sealed under the worker's custody root (`mg-admin forge seal-credential`) and unsealed per run; a plaintext secret file needs `--plaintext-secrets` and is refused if others can read it. (AMN-CRY-006)
+- The gateway's edge stays on loopback in every shipped profile behind an nginx TLS 1.3 terminator with HSTS in its network namespace (compose `edge-tls`, a container in the Helm pod, mg-install on port 7443 serving the console too); `--allow-non-loopback` now needs `--trusted-proxy`, answers only that peer, and is logged and audited at start. (AMN-CRY-003)
+- The health port caps its connections at 16 through the shared bounded listener, and the terminator does not forward `/metrics` on the client port. (AMN-CRY-028)
+- The edge refuses a repeated or malformed Content-Length, whitespace in a header name, a header line without a colon, a body that is not UTF-8, and a JSON body with a repeated key, all with 400, and every response says `X-Content-Type-Options: nosniff`. (AMN-CRY-025)
+- The plaintext hop from mimir-server to its engine on the shared loopback is recorded as an accepted residual with its reasoning. (AMN-CRY-032)
+
 ## [0.1.0-rc.4] — release candidate
 
 The fourth release candidate. `v0.1.0-rc.3` was published as a pre-release on

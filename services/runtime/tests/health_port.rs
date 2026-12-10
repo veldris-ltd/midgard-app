@@ -1,14 +1,15 @@
 //! The health port on a real socket: live while the process runs, ready only when every
 //! readiness check passes, metrics in Prometheus text, and nothing else served; bound
 //! to one address, it answers there only. [RC-33] [NFR-PRV-1] [AC-32.4]
-//! [VLD-ANB-MIDGARD-0027]
+//! [VLD-ANB-MIDGARD-0027] Connections past a fixed cap are refused without a thread.
+//! (AMN-CRY-028) [NFR-SEC-1]
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
-use service_runtime::spawn_health_port;
+use service_runtime::{spawn_health_port, spawn_health_port_within, ListenerLimits};
 use telemetry::{HealthRegistry, MetricsRegistry, Toggle};
 
 fn request(addr: SocketAddr, method: &str, path: &str) -> (u16, String) {
@@ -85,4 +86,42 @@ fn a_health_port_bound_to_a_specific_address_answers_only_there() {
         TcpStream::connect_timeout(&elsewhere, Duration::from_secs(2)).is_err(),
         "a port bound to {addr} must not answer on {elsewhere}"
     );
+}
+
+/// Past the cap, a connection is answered 503 at once; once a slot frees, probes are
+/// served again. (AMN-CRY-028) [NFR-SEC-1]
+#[test]
+fn the_health_port_refuses_connections_past_its_cap() {
+    let limits = ListenerLimits {
+        max_connections: 2,
+        read_timeout: Duration::from_secs(5),
+        write_timeout: Duration::from_secs(5),
+        head_deadline: Duration::from_secs(5),
+    };
+    let addr = spawn_health_port_within(
+        "127.0.0.1:0",
+        Arc::new(HealthRegistry::new()),
+        Arc::new(MetricsRegistry::new()),
+        limits,
+    )
+    .unwrap();
+    // Two idle connections hold both slots.
+    let idle: Vec<TcpStream> = (0..2).map(|_| TcpStream::connect(addr).unwrap()).collect();
+    std::thread::sleep(Duration::from_millis(300));
+    // Over the cap the refusal comes at once, before the client sends anything.
+    let mut refused = String::new();
+    TcpStream::connect(addr)
+        .unwrap()
+        .read_to_string(&mut refused)
+        .unwrap();
+    assert!(
+        refused.starts_with("HTTP/1.1 503"),
+        "over the cap: {refused}"
+    );
+    drop(idle);
+    let served = (0..50).any(|_| {
+        std::thread::sleep(Duration::from_millis(100));
+        request(addr, "GET", "/healthz").0 == 200
+    });
+    assert!(served, "a freed slot serves probes again");
 }

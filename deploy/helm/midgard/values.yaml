@@ -116,7 +116,8 @@ scraper:
 #   ports           each port, and the app names allowed to reach it. Name workloads:
 #                   "*" (any pod) refuses to render. "metrics-scraper" stands for the
 #                   scraper above, and also admits scraper.nodeCidrs.
-#   probe           the HTTP readiness/liveness endpoint
+#   probe           the HTTP readiness/liveness endpoint (scheme HTTPS for the
+#                   terminator's port)
 #   identity        mount "<name>-identity" (what `mg-admin mesh issue` wrote) at
 #                   /identity, and "<name>-keystore-passphrase" (key `passphrase`) at
 #                   /keystore-passphrase (copied owner-only into memory), both
@@ -130,15 +131,20 @@ scraper:
 # Secrets and the jobs ConfigMap are provisioned outside the chart, from key custody
 # (deploy/kind/bootstrap-secrets.sh for a local kind cluster only).
 services:
+  # The plaintext edge listens on the pod's loopback only; edgeTls's terminator, in
+  # the same pod, is the way in (https 7443), and serves /metrics to the scraper only
+  # (metrics 9443). Ports marked terminator: true are the terminator's.
+  # (AMN-CRY-003) [AC-B-1]
   - name: http-gateway
     enabled: true
     binary: http-gateway
-    args: ["--state-dir", "/state", "--bind", "0.0.0.0:7710", "--allow-non-loopback",
+    args: ["--state-dir", "/state", "--bind", "127.0.0.1:7710", "--trusted-proxy", "127.0.0.1",
            "--mesh-bind", "0.0.0.0:7711", "--mesh-identity-dir", "/identity"]
     ports:
-      - { name: http, port: 7710, from: [console-edge] }
+      - { name: https, port: 7443, from: [console-edge], terminator: true }
+      - { name: metrics, port: 9443, from: [metrics-scraper], terminator: true }
       - { name: mesh, port: 7711, from: [forge-worker] }
-    probe: { port: 7710, path: /api/v1/health }
+    probe: { port: 7443, path: /api/v1/health, scheme: HTTPS }
     identity: true
     seed: true
     storage: 256Mi
@@ -280,6 +286,20 @@ egressBroker:
   caSecret: forge-egress-ca
   image: haproxy@sha256:34cc7d1f6142464d7d2b73e2a1eef7392556dbf304160aef543e513cfd9e5162
   upstreamPorts: []
+
+# The gateway's TLS terminator: nginx in the gateway's pod, sharing its network
+# namespace, speaking TLS 1.3 only with HSTS and proxying to the edge on 127.0.0.1:7710,
+# so no credential or token crosses an unencrypted socket that leaves the pod. Its
+# configuration is files/edge-tls.nginx.conf, the same file compose and mg-install
+# mount. Its certificate and key are "<service>-edge-tls" (keys tls.crt and tls.key)
+# from secrets.provider, provisioned outside the chart like every other secret:
+# deploy/kind/bootstrap-secrets.sh mints one with deploy/installer/edge-tls-cert for a
+# local cluster; a real cluster issues one from its own CA for the names clients use.
+# (AMN-CRY-003) [NFR-SEC-1] [RC-24]
+edgeTls:
+  enabled: true
+  service: http-gateway
+  image: nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
 
 # Mesh clients that run as Jobs (probes, agents, sources): the service ports each may
 # reach. Their identities are Secrets named here.

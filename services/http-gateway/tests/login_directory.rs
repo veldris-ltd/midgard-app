@@ -351,3 +351,18 @@ fn the_last_accepted_totp_step_survives_a_restart() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A login body that names a field twice is refused as malformed, not read as its
+/// first or last value, so a filter in front of the edge cannot see one username and
+/// the edge another. (AMN-CRY-025) [NFR-SEC-1]
+#[test]
+fn a_login_body_with_a_repeated_key_is_refused() {
+    let dir = scratch("dup-key");
+    let gw = gateway(&dir);
+    let response = login(
+        &gw,
+        r#"{"username":"alice","username":"mallory","password":"x"}"#,
+    );
+    assert_eq!(response.status, 400, "{}", response.body);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -118,6 +118,8 @@ fn the_parser_says_what_each_command_line_means() {
         "--bind",
         "0.0.0.0:7710",
         "--allow-non-loopback",
+        "--trusted-proxy",
+        "10.0.0.9",
     ])) else {
         panic!("a state directory serves");
     };
@@ -127,6 +129,17 @@ fn the_parser_says_what_each_command_line_means() {
     // Without the flag, another interface is refused before anything is opened.
     // [RC-24] [VLD-ANB-MIDGARD-0032]
     assert!(parse(&argv(&["--state-dir", "/state", "--bind", "0.0.0.0:7710"])).is_err());
+    // The override names the terminator it trusts, or it is a usage error.
+    // (AMN-CRY-003) [NFR-SEC-1]
+    let e = parse(&argv(&[
+        "--state-dir",
+        "/state",
+        "--bind",
+        "0.0.0.0:7710",
+        "--allow-non-loopback",
+    ]))
+    .unwrap_err();
+    assert!(e.contains("--trusted-proxy"), "{e}");
     let Ok(Cli::Serve(serve)) = parse(&argv(&["--state-dir", "/state"])) else {
         panic!("a state directory serves on the default loopback address");
     };

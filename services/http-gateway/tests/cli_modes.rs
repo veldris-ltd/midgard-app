@@ -1,7 +1,9 @@
 //! The binary's start modes, run as a process: a bare address or nothing at all is a
 //! usage error; development mode is loopback only with no override; a state-directory
 //! gateway refuses a non-loopback bind unless `--allow-non-loopback` says a TLS
-//! terminator fronts it; and `--dev` on loopback serves the seeded login.
+//! terminator fronts it and `--trusted-proxy` names it, and then answers only that
+//! peer, warns and records the override in its ledger (AMN-CRY-003); and `--dev` on
+//! loopback serves the seeded login.
 //! [RC-24] [NFR-SEC-1] [AC-13.1] [AC-13.2] [VLD-ANB-MIDGARD-0032]
 #![cfg(feature = "backend-fips")]
 
@@ -225,20 +227,76 @@ fn non_loopback_binds_are_refused_unless_allowed() {
         &["TLS", "--allow-non-loopback"],
     );
 
-    let (_gateway, addr, seen) = start(&[
-        "--state-dir",
-        dir,
-        "--bind",
-        "0.0.0.0:0",
-        "--allow-non-loopback",
-    ]);
-    let port = addr.rsplit_once(':').expect("HOST:PORT").1;
-    assert!(
-        addr.starts_with("0.0.0.0:"),
-        "binds all interfaces: {addr}; {seen}"
+    // The override names the terminator it trusts, or it is a usage error.
+    // (AMN-CRY-003)
+    usage_error(
+        &[
+            "--state-dir",
+            dir,
+            "--bind",
+            "0.0.0.0:0",
+            "--allow-non-loopback",
+        ],
+        &["--trusted-proxy"],
     );
-    let resp = health(&format!("127.0.0.1:{port}"));
-    assert!(resp.starts_with("HTTP/1.1 200 OK"), "got: {resp}");
+
+    {
+        let (_gateway, addr, seen) = start(&[
+            "--state-dir",
+            dir,
+            "--bind",
+            "0.0.0.0:0",
+            "--allow-non-loopback",
+            "--trusted-proxy",
+            "127.0.0.1",
+        ]);
+        let port = addr.rsplit_once(':').expect("HOST:PORT").1;
+        assert!(
+            addr.starts_with("0.0.0.0:"),
+            "binds all interfaces: {addr}; {seen}"
+        );
+        assert!(seen.contains("WARNING --allow-non-loopback"), "{seen}");
+        let resp = health(&format!("127.0.0.1:{port}"));
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "got: {resp}");
+    }
+
+    // A peer that is not the named terminator is refused. (AMN-CRY-003)
+    {
+        let (_gateway, addr, _) = start(&[
+            "--state-dir",
+            dir,
+            "--bind",
+            "0.0.0.0:0",
+            "--allow-non-loopback",
+            "--trusted-proxy",
+            "127.0.0.2",
+        ]);
+        let port = addr.rsplit_once(':').expect("HOST:PORT").1;
+        let resp = health(&format!("127.0.0.1:{port}"));
+        assert!(resp.starts_with("HTTP/1.1 403"), "got: {resp}");
+    }
+
+    // Each start with the override is in the ledger. (AMN-CRY-003)
+    let state = StateDir::new(dir);
+    let audit = Keystore::read(
+        &state.audit_keystore(),
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .unwrap();
+    let ledger = audit_writer::FileLedger::open(
+        state.ledger(),
+        Box::new(KmsSealer::new(Kms::new(
+            fips_provider(),
+            audit.trust_root(),
+        ))),
+        audit_writer::LedgerId(http_gateway::state_dir::LEDGER_ID.into()),
+    )
+    .unwrap();
+    let overrides = audit_writer::LedgerStore::entries(&ledger)
+        .iter()
+        .filter(|e| e.record.action.0 == "SECURITY allow-non-loopback")
+        .count();
+    assert_eq!(overrides, 2);
 }
 
 /// [AC-13.2] `--dev` on loopback still serves the seeded demo login, which is the

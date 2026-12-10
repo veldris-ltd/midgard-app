@@ -18,6 +18,7 @@ backend-fips = [
     "iam/backend-fips",
     "governance/backend-fips",
     "http-gateway/backend-fips",
+    "forge-connector-sdk/backend-fips",
 ]
 
 [dev-dependencies]
@@ -54,3 +55,6 @@ kms = { path = "../../services/kms", features = ["key-export"] }
 service-runtime = { path = "../../services/runtime", features = ["backend-fips"] }
 policy = { path = "../../crypto/policy" }
 pqc-agility = { path = "../../crypto/pqc-agility", features = ["backend-fips"] }
+# Sealing a Forge source's credential for one worker, as the worker unseals it.
+# (AMN-CRY-006)
+forge-connector-sdk = { path = "../../forge/connector-sdk", default-features = false, features = ["backend-fips"] }

@@ -61,7 +61,9 @@ export async function login(baseUrl: string, creds: LoginCredentials): Promise<L
  * [VLD-ANB-MIDGARD-0021]
  */
 export async function logout(baseUrl: string, token: string): Promise<void> {
-  const base = baseUrl.replace(/\/$/, '');
+  // The bearer is as good as a password until it is revoked: never to a plaintext URL
+  // off loopback, like login and whoami. (AMN-CRY-034) [NFR-SEC-1]
+  const base = assertSafeBaseUrl(baseUrl).replace(/\/$/, '');
   const res = await fetch(`${base}/logout`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },

@@ -40,7 +40,8 @@ pub use connector::{
     Connector, ConnectorDescriptor, ConnectorKind, SandboxPolicy, SyncContext, SyncOutcome,
 };
 pub use credential::{
-    CredentialRef, CredentialResolver, KmsCredentialResolver, NoCredentials, Secret,
+    seal_credential, unseal_credential, CredentialRef, CredentialResolver, KmsCredentialResolver,
+    NoCredentials, Secret,
 };
 pub use error::ConnectorError;
 pub use sync::sync_to_store;

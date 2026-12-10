@@ -58,10 +58,10 @@ docker build -t midgard-acceptance:1.82.0 deploy/acceptance
 just compose-up
 ```
 
-The two builds fetch their base images the first time; compiling the services needs no network. `just compose-up` builds the services, creates the enclosure's keys and identities, starts all five services and waits until each is healthy. Check it:
+The two builds fetch their base images the first time; compiling the services needs no network. `just compose-up` builds the services, creates the enclosure's keys and identities, starts all five services and waits until each is healthy. The gateway is reached through its TLS terminator, whose certificate `just compose-up` mints on the host first (`deploy/installer/edge-tls-cert deploy/compose/edge-tls`, kept while valid). Check it:
 
 ```bash
-curl -s http://127.0.0.1:7710/api/v1/health
+curl -s --cacert deploy/compose/edge-tls/ca.crt https://127.0.0.1:7443/api/v1/health
 ```
 
 ```bash
@@ -89,13 +89,13 @@ Under compose the services are:
 
 | Service | What it does | Reach it |
 |---|---|---|
-| `gateway` | The HTTP edge over the object fabric, its audit ledger and its users | `http://127.0.0.1:7710` from the host |
+| `gateway` | The HTTP edge over the object fabric, its audit ledger and its users | `https://127.0.0.1:7443` from the host, through `edge-tls` |
 | `mimir-server` | Inference over PQ-mTLS | internal network only; `just compose-probe` |
 | `bifrost-fleet` | The fleet manager agents check in with | internal network only |
 | `heimdall-feed` | Fuses signed observations into the operating picture | internal network only |
 | `forge-worker` | Runs the jobs in `deploy/compose/forge/jobs.json` and syncs them into the fabric | internal network only |
 
-The gateway speaks plaintext HTTP and binds loopback only unless started with `--allow-non-loopback`. Reach it from another machine only through an SSH tunnel or behind TLS termination.
+The gateway speaks plaintext HTTP and binds loopback only unless started with `--allow-non-loopback` and `--trusted-proxy` naming the terminator in front of it. Compose keeps it on its container's loopback and runs `edge-tls`, an nginx TLS 1.3 terminator with HSTS, in the same network namespace, published on the host's `127.0.0.1:7443`; the Helm chart and mg-install do the same (AMN-CRY-003). Reach it from another machine only through an SSH tunnel to that port.
 
 Day-to-day commands:
 
