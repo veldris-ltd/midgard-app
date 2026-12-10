@@ -18,6 +18,12 @@
 //! - A delete is a tombstone (a register with no value), itself LWW-ordered, so a
 //!   later re-create on any replica wins over an earlier delete.
 //!
+//! A remote op whose Lamport value is more than [`DEFAULT_MAX_CLOCK_SKEW`] (or the
+//! replica's configured bound) ahead of the local clock is **refused**, never merged:
+//! ops arrive from other devices through the relay, and one stamped near `u64::MAX`
+//! would otherwise drag every replica's clock to the top, where new edits could no
+//! longer be ordered after it. `[FR-C-4]` (AMN-CRY-033)
+//!
 //! This crate is pure logic with **zero dependencies** and no crypto: ops are
 //! sealed in transit and at rest by the layers above (`midgard-client-store`,
 //! `midgard-client-enclosure`). `[KDD-1]`
@@ -28,6 +34,10 @@ use std::collections::BTreeMap;
 
 mod error;
 pub use error::SyncError;
+
+/// How far ahead of the local clock a remote op's Lamport value may be: 2^32 edits,
+/// far more than any device makes, and far below `u64::MAX`. [FR-C-4] (AMN-CRY-033)
+pub const DEFAULT_MAX_CLOCK_SKEW: u64 = 1 << 32;
 
 /// An object identifier in the local cache.
 pub type ObjectId = String;
@@ -188,6 +198,7 @@ pub struct Replica {
     lamport: u64,
     state: BTreeMap<(ObjectId, Field), Register>,
     pending: Vec<SyncOp>,
+    max_skew: u64,
 }
 
 impl Replica {
@@ -199,7 +210,32 @@ impl Replica {
             lamport: 0,
             state: BTreeMap::new(),
             pending: Vec::new(),
+            max_skew: DEFAULT_MAX_CLOCK_SKEW,
         }
+    }
+
+    /// Accept remote ops at most `skew` ahead of the local clock (default
+    /// [`DEFAULT_MAX_CLOCK_SKEW`]). (AMN-CRY-033)
+    pub fn with_max_clock_skew(mut self, skew: u64) -> Self {
+        self.max_skew = skew;
+        self
+    }
+
+    /// The highest Lamport value a remote op may carry now: the clock plus the skew,
+    /// and never `u64::MAX`, which would leave no room for a following edit.
+    fn clock_limit(&self) -> u64 {
+        self.lamport.saturating_add(self.max_skew).min(u64::MAX - 1)
+    }
+
+    fn check_clock(&self, op: &SyncOp) -> Result<(), SyncError> {
+        let limit = self.clock_limit();
+        if op.version.lamport > limit {
+            return Err(SyncError::ClockTooFarAhead {
+                got: op.version.lamport,
+                limit,
+            });
+        }
+        Ok(())
     }
 
     /// This replica's id.
@@ -245,22 +281,30 @@ impl Replica {
     /// Merge a remote op. Idempotent, commutative, and associative: applying the
     /// same op twice, or ops in any order, yields the same state. Advances the
     /// local Lamport clock so subsequent local edits causally follow what we have
-    /// seen. `[AC-C-4]`
-    pub fn merge(&mut self, op: &SyncOp) {
-        if op.version.lamport > self.lamport {
-            self.lamport = op.version.lamport;
-        }
+    /// seen. An op too far ahead of the clock is refused with
+    /// [`SyncError::ClockTooFarAhead`] and changes nothing. `[AC-C-4]` (AMN-CRY-033)
+    pub fn merge(&mut self, op: &SyncOp) -> Result<(), SyncError> {
+        self.check_clock(op)?;
+        self.lamport = self.lamport.max(op.version.lamport);
         self.apply(op);
+        Ok(())
     }
 
-    /// Merge many remote ops.
-    pub fn merge_all<'a, I>(&mut self, ops: I)
+    /// Merge many remote ops, all or none: every op is checked against the clock
+    /// before any is applied, so a refused batch changes nothing. (AMN-CRY-033)
+    pub fn merge_all<'a, I>(&mut self, ops: I) -> Result<(), SyncError>
     where
         I: IntoIterator<Item = &'a SyncOp>,
     {
-        for op in ops {
-            self.merge(op);
+        let ops: Vec<&SyncOp> = ops.into_iter().collect();
+        for op in &ops {
+            self.check_clock(op)?;
         }
+        for op in ops {
+            self.lamport = self.lamport.max(op.version.lamport);
+            self.apply(op);
+        }
+        Ok(())
     }
 
     /// The LWW resolution, shared by local edits and remote merges: an op wins iff
@@ -370,12 +414,78 @@ mod tests {
         far.observe(u64::MAX - 1);
         let op = far.set("obj:2", "t", b"y".to_vec());
         assert_eq!(op.version.lamport, u64::MAX);
-        let mut m = Replica::new("b");
-        m.merge(&op);
+        let mut m = Replica::new("b").with_max_clock_skew(u64::MAX);
+        m.observe(u64::MAX - 1);
+        m.merge(&op).unwrap_err();
+        m.observe(u64::MAX);
         assert_eq!(m.set("obj:2", "t", b"w".to_vec()).version.lamport, u64::MAX);
         let mut q = Replica::new("c");
         q.requeue(vec![op]);
         assert_eq!(q.set("obj:3", "t", b"v".to_vec()).version.lamport, u64::MAX);
+    }
+
+    /// AMN-CRY-033: an op stamped u64::MAX is refused, and the replica's state and
+    /// clock are exactly as before. [FR-C-4] [AC-C-4]
+    #[test]
+    fn a_remote_op_at_u64_max_is_refused_and_changes_nothing() {
+        let mut r = Replica::new("a");
+        r.set("obj:1", "t", b"mine".to_vec());
+        let (clock, state) = (r.lamport(), r.snapshot());
+        let hostile = SyncOp {
+            object: "obj:1".into(),
+            field: "t".into(),
+            value: Some(b"theirs".to_vec()),
+            version: Version {
+                lamport: u64::MAX,
+                replica: "z".into(),
+            },
+        };
+        assert!(matches!(
+            r.merge(&hostile),
+            Err(SyncError::ClockTooFarAhead { got: u64::MAX, .. })
+        ));
+        assert_eq!((r.lamport(), r.snapshot()), (clock, state.clone()));
+        // Even with no skew bound at all, u64::MAX itself is never accepted.
+        let mut open = Replica::new("b").with_max_clock_skew(u64::MAX);
+        assert!(open.merge(&hostile).is_err());
+        assert_eq!(open.lamport(), 0);
+        // In a batch, one such op refuses the whole batch.
+        let fine = SyncOp {
+            version: Version {
+                lamport: 2,
+                replica: "z".into(),
+            },
+            ..hostile.clone()
+        };
+        assert!(r.merge_all([&fine, &hostile]).is_err());
+        assert_eq!((r.lamport(), r.snapshot()), (clock, state));
+    }
+
+    /// AMN-CRY-033: the bound is relative to the local clock: an op just inside it
+    /// merges and advances the clock; one past it does not. [FR-C-4]
+    #[test]
+    fn the_clock_bound_follows_the_local_clock() {
+        let mut r = Replica::new("a").with_max_clock_skew(10);
+        r.observe(5);
+        let at = |lamport| SyncOp {
+            object: "o".into(),
+            field: "f".into(),
+            value: Some(vec![1]),
+            version: Version {
+                lamport,
+                replica: "z".into(),
+            },
+        };
+        assert!(matches!(
+            r.merge(&at(16)),
+            Err(SyncError::ClockTooFarAhead { got: 16, limit: 15 })
+        ));
+        r.merge(&at(15)).unwrap();
+        assert_eq!(r.lamport(), 15);
+        r.merge(&at(25)).unwrap();
+        // A local edit after the largest accepted op still follows it, and never
+        // panics: the clock cannot be pushed to the top by a remote op.
+        assert!(r.set("o", "g", vec![2]).version.lamport > 25);
     }
 
     #[test]
@@ -410,10 +520,10 @@ mod tests {
         let mut a = Replica::new("a");
         let op = a.set("obj:1", "title", b"x".to_vec());
         let mut b = Replica::new("b");
-        b.merge(&op);
+        b.merge(&op).unwrap();
         let before = b.snapshot();
-        b.merge(&op);
-        b.merge(&op);
+        b.merge(&op).unwrap();
+        b.merge(&op).unwrap();
         assert_eq!(before, b.snapshot());
     }
 
@@ -426,8 +536,8 @@ mod tests {
         let oa = a.set("obj:1", "title", b"from-a".to_vec());
         let ob = b.set("obj:1", "title", b"from-b".to_vec());
         assert_eq!(oa.version.lamport, ob.version.lamport);
-        a.merge(&ob);
-        b.merge(&oa);
+        a.merge(&ob).unwrap();
+        b.merge(&oa).unwrap();
         assert_eq!(a.snapshot(), b.snapshot());
         // "b" > "a" in the tie-break, so b's write wins on both.
         assert_eq!(a.get("obj:1", "title"), Some(&b"from-b"[..]));
@@ -486,8 +596,8 @@ mod tests {
         let mut b = Replica::new("b");
         let oa = a.set("obj:1", "title", b"t".to_vec());
         let ob = b.set("obj:1", "body", b"y".to_vec());
-        a.merge(&ob);
-        b.merge(&oa);
+        a.merge(&ob).unwrap();
+        b.merge(&oa).unwrap();
         assert_eq!(a.get("obj:1", "title"), Some(&b"t"[..]));
         assert_eq!(a.get("obj:1", "body"), Some(&b"y"[..]));
         assert_eq!(a.snapshot(), b.snapshot());

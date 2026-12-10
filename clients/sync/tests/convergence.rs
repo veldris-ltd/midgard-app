@@ -38,7 +38,7 @@ fn all_permutations_converge_and_are_idempotent() {
 
     // A reference replica sees the ops in their natural order.
     let mut reference = Replica::new("merger");
-    reference.merge_all(ops.iter());
+    reference.merge_all(ops.iter()).unwrap();
     let expected = reference.snapshot();
 
     // Several deterministic permutations: reversed, rotated by each offset.
@@ -50,11 +50,11 @@ fn all_permutations_converge_and_are_idempotent() {
 
     for (i, perm) in permutations.iter().enumerate() {
         let mut r = Replica::new("merger");
-        r.merge_all(perm.iter().copied());
+        r.merge_all(perm.iter().copied()).unwrap();
         assert_eq!(r.snapshot(), expected, "permutation {i} diverged");
 
         // Idempotence: replaying every op again changes nothing.
-        r.merge_all(perm.iter().copied());
+        r.merge_all(perm.iter().copied()).unwrap();
         assert_eq!(r.snapshot(), expected, "permutation {i} not idempotent");
     }
 }
@@ -65,7 +65,7 @@ fn all_permutations_converge_and_are_idempotent() {
 fn independent_edits_are_never_lost() {
     let ops = concurrent_ops();
     let mut r = Replica::new("merger");
-    r.merge_all(ops.iter());
+    r.merge_all(ops.iter()).unwrap();
 
     assert_eq!(r.get("case:1", "title"), Some(&b"Operation Bifrost"[..]));
     assert_eq!(r.get("case:1", "owner"), Some(&b"analyst-7"[..]));
@@ -90,8 +90,8 @@ fn bidirectional_reconnect_converges_both_sides() {
     // Reconnect: each drains its queue and the other merges it.
     let from_a = a.drain_pending();
     let from_b = b.drain_pending();
-    b.merge_all(from_a.iter());
-    a.merge_all(from_b.iter());
+    b.merge_all(from_a.iter()).unwrap();
+    a.merge_all(from_b.iter()).unwrap();
 
     assert_eq!(a.snapshot(), b.snapshot(), "replicas did not converge");
     // Independent fields survived on both.

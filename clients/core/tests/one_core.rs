@@ -139,8 +139,8 @@ fn two_cores_converge_on_reconnect() {
 
     let from_a = a.drain_pending();
     let from_b = b.drain_pending();
-    b.merge_remote(&from_a);
-    a.merge_remote(&from_b);
+    b.merge_remote(&from_a).unwrap();
+    a.merge_remote(&from_b).unwrap();
 
     assert_eq!(a.read_field("case:9", "field-a"), Some(b"1".to_vec()));
     assert_eq!(a.read_field("case:9", "field-b"), Some(b"2".to_vec()));

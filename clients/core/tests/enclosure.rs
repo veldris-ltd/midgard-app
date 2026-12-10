@@ -48,7 +48,7 @@ fn ping(client: &mut Replica, id: &str, by: &str) -> Vec<Vec<u8>> {
 
 fn merge(client: &mut Replica, back: &[Vec<u8>]) {
     let ops: Vec<SyncOp> = back.iter().map(|b| SyncOp::decode(b).unwrap()).collect();
-    client.merge_all(ops.iter());
+    client.merge_all(ops.iter()).unwrap();
 }
 
 #[test]
