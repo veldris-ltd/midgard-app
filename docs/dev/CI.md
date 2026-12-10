@@ -495,7 +495,7 @@ The forge enforces what the scripts cannot: that history on the release path is
 signed and reviewed, that a published tag stays put, and that only release managers
 create a `v*` tag, which is what starts a release on the signing runners
 (VLD-ANB-MIDGARD-0035, VLD-ANB-MIDGARD-0069). These are the repository owner's to set.
-On GitHub they are three rulesets (Settings → Rules → Rulesets), applied with a
+On GitHub they are four rulesets (Settings → Rules → Rulesets), applied with a
 repository administrator's `gh` login by
 [`tools/ci/github-rules.sh`](../../tools/ci/github-rules.sh); `--dry-run` prints them
 first, and `--export` writes what is live for review:
@@ -508,6 +508,7 @@ bash tools/ci/github-rules.sh --repo veldris-ltd/midgard-app --export docs/compl
 | Ruleset | On | Rules | Bypass |
 |---|---|---|---|
 | signed history | `refs/heads/main`, `refs/heads/dev` | `required_signatures`, `non_fast_forward`, `deletion`, `pull_request` | none |
+| ci gates | `refs/heads/main`, `refs/heads/dev` | `required_status_checks`: the five CI jobs (scripts, format and lint, build and test, reproducible build, advisory and licence scan); the air-gapped acceptance suite too with `--require-acceptance` | none |
 | release tags are immutable | `refs/tags/v*` | `required_signatures`, `deletion`, `non_fast_forward`, `update` | none |
 | release tags are created by release managers | `refs/tags/v*` | `creation` | the `release-managers` team (`Team`, `always`) |
 
@@ -516,16 +517,19 @@ with one approving review from a code owner (`.github/CODEOWNERS`), given after 
 last push and not by whoever pushed it, and merged with a merge commit: GitHub signs
 the merges it makes, and a merge commit is the one kind the CodeLab mirror's `commits`
 job can accept without asking GitHub. No one bypasses it; an emergency change goes
-through the second maintainer. Required status checks set on the repository outside
-these rulesets are left as they are.
+through the second maintainer. The `ci gates` ruleset requires the CI jobs on `dev` as
+well as `main` (AMN-SOC-002); before it, a `ci gates` ruleset set by hand covered `main`
+alone. Whether the acceptance suite is a required check is an owner decision
+([OWNER_DECISIONS.md](../compliance/isms/OWNER_DECISIONS.md)).
 
 `docs/compliance/evidence/rulesets-<date>.json` is the evidence a reviewer checks this
 section against: what `--export` read from GitHub, each ruleset in full, sorted, with
 the fields that change on every read dropped, so two exports diff cleanly. A reviewer
 confirms the branch rules are live with
 `jq -e '.[] | select(.name == "signed history") | .enforcement == "active"' docs/compliance/evidence/rulesets-*.json`.
-Until a maintainer commits an export, nothing in the repository shows that the rulesets
-are live.
+The last committed export is `rulesets-2026-11-03.json`; it predates the script's `ci
+gates` ruleset, so the next export after applying the script is what shows `dev`
+covered. Export after every change to the rules, and at least quarterly.
 
 The forge refuses a push; the `commits` job
 ([`tools/ci/verify-commits.sh`](../../tools/ci/verify-commits.sh)) checks the same

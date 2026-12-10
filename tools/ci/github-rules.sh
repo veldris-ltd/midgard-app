@@ -14,6 +14,8 @@
 #     a change only through a pull request with an approving review from a code owner
 #     (.github/CODEOWNERS), merged with a merge commit. No one may bypass it: an
 #     emergency change goes through the second maintainer (VLD-ANB-MIDGARD-0069);
+#   - "ci gates" on main and dev: the CI jobs a change must pass before it merges, the
+#     air-gapped acceptance suite among them only with --require-acceptance (AMN-SOC-002);
 #   - "release tags are immutable" on v* tags: signed, no deletion, no move, no update. No one
 #     may bypass it;
 #   - "release tags are created by release managers" on v* tags: only the
@@ -33,14 +35,15 @@
 # reviewer can diff what is enforced against docs/dev/CI.md; it needs jq.
 set -uo pipefail
 
-repo="" dry=0 export_dir="" team=release-managers
+repo="" dry=0 export_dir="" team=release-managers require_acceptance=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --repo) repo="${2:?--repo needs owner/name}"; shift 2 ;;
         --team) team="${2:?--team needs a team slug}"; shift 2 ;;
         --dry-run) dry=1; shift ;;
+        --require-acceptance) require_acceptance=1; shift ;;
         --export) export_dir="${2:?--export needs a directory}"; shift 2 ;;
-        -h | --help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "github-rules: unknown argument '$1'" >&2; exit 2 ;;
     esac
 done
@@ -95,6 +98,17 @@ pull_request='{ "type": "pull_request", "parameters": { "required_approving_revi
     "allowed_merge_methods": ["merge"] } }'
 apply "signed history" "$(ruleset "signed history" branch '"refs/heads/main", "refs/heads/dev"' \
     "{ \"type\": \"required_signatures\" }, { \"type\": \"non_fast_forward\" }, { \"type\": \"deletion\" }, $pull_request" '')"
+# The CI jobs a change must pass before it merges into main or dev, by their check
+# names in .github/workflows/ci.yml, reported by GitHub Actions (app id 15368). The
+# air-gapped acceptance suite is added with --require-acceptance, an owner decision
+# (docs/compliance/isms/OWNER_DECISIONS.md): it takes the longest of the jobs.
+# [AMN-SOC-002]
+checks='"scripts, provenance, secrets, manifests", "format and lint", "build and test", "reproducible build", "advisory and licence scan"'
+[ "$require_acceptance" = 1 ] && checks="$checks, \"acceptance suite, air-gapped\""
+status_checks="$(printf '%s\n' "$checks" | sed 's/", "/"\n"/g' |
+    sed 's/.*/{ "context": &, "integration_id": 15368 }/' | paste -sd, -)"
+apply "ci gates" "$(ruleset "ci gates" branch '"refs/heads/main", "refs/heads/dev"' \
+    "{ \"type\": \"required_status_checks\", \"parameters\": { \"strict_required_status_checks_policy\": false, \"do_not_enforce_on_create\": false, \"required_status_checks\": [$status_checks] } }" '')"
 apply "release tags are immutable" "$(ruleset "release tags are immutable" tag '"refs/tags/v*"' \
     '{ "type": "required_signatures" }, { "type": "deletion" }, { "type": "non_fast_forward" }, { "type": "update" }' '')"
 apply "release tags are created by release managers" "$(ruleset "release tags are created by release managers" tag '"refs/tags/v*"' \

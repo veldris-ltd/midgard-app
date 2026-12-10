@@ -112,16 +112,34 @@ if command -v jq >/dev/null 2>&1; then
         fail "the signed history rules are exactly the four: $history"
 fi
 
+# The CI gates cover main and dev, require the five jobs, and add the acceptance suite
+# only when asked. [AMN-SOC-002]
+gates="$(payload "ci gates")"
+grep -q '"include": \["refs/heads/main", "refs/heads/dev"\]' <<<"$gates" &&
+    grep -q '"type": "required_status_checks"' <<<"$gates" &&
+    [ "$(grep -o '"context": ' <<<"$gates" | wc -l)" -eq 5 ] &&
+    ! grep -q 'acceptance suite' <<<"$gates" &&
+    pass "the CI gates cover main and dev with the five jobs" ||
+    fail "the CI gates cover main and dev with the five jobs: $gates"
+if command -v jq >/dev/null 2>&1; then
+    jq -e . >/dev/null 2>&1 <<<"$gates" && pass "the CI gates payload is JSON" || fail "the CI gates payload is JSON: $gates"
+fi
+out="$(rules -- --repo veldris-ltd/midgard-app --dry-run --require-acceptance)"
+gates="$(payload "ci gates")"
+[ "$(grep -o '"context": ' <<<"$gates" | wc -l)" -eq 6 ] && grep -q '"context": "acceptance suite, air-gapped"' <<<"$gates" &&
+    pass "--require-acceptance adds the acceptance suite" ||
+    fail "--require-acceptance adds the acceptance suite: $gates"
+
 # --- applying ----------------------------------------------------------------------------
 out="$(rules -- --repo veldris-ltd/midgard-app)"
-[ "$(grep -c -- '-X POST repos/veldris-ltd/midgard-app/rulesets --input -' "$work/log")" = 3 ] &&
-    pass "applying creates the three rulesets" || fail "applying creates the three rulesets: $(cat "$work/log")"
+[ "$(grep -c -- '-X POST repos/veldris-ltd/midgard-app/rulesets --input -' "$work/log")" = 4 ] &&
+    pass "applying creates the four rulesets" || fail "applying creates the four rulesets: $(cat "$work/log")"
 grep -q '"actor_type": "Team"' "$work/log" && pass "the creation ruleset sent names the team" ||
     fail "the creation ruleset sent names the team: $(cat "$work/log")"
 
 out="$(rules STUB_EXISTING="release tags are created by release managers" -- --repo veldris-ltd/midgard-app)"
 grep -q -- '-X PUT repos/veldris-ltd/midgard-app/rulesets/77 ' "$work/log" &&
-    [ "$(grep -c -- '-X POST' "$work/log")" = 2 ] &&
+    [ "$(grep -c -- '-X POST' "$work/log")" = 3 ] &&
     pass "an existing ruleset is updated in place" || fail "an existing ruleset is updated in place: $(cat "$work/log")"
 
 if out="$(rules STUB_NO_TEAM=1 -- --repo veldris-ltd/midgard-app)"; then
