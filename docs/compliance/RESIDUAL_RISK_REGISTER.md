@@ -1,5 +1,27 @@
 # Residual-risk register (SAD §11/§15/§16 closure)
 
+| Document control | |
+|---|---|
+| Owner (role) | ISMS manager |
+| Approver (role) | Accountable executive |
+| Version | 0.1 |
+| Status | **Draft — awaiting approval** |
+| Approval date | — |
+| Next review | Six months after approval, and before each release candidate or release |
+
+**Method and ownership.** Risks are assessed and treated by the method in
+[`isms/RISK_METHOD.md`](isms/RISK_METHOD.md): its likelihood and impact scales, its
+acceptance criteria, and who may accept a residual. This file holds two registers.
+The rows under the SAD headings are **product risks**, graded against the
+implementation as below; their owner, proposed treatment and decision date are kept
+in [Ownership and decisions, product rows](#ownership-and-decisions-product-rows) at
+the end, keyed by section and risk name, so that the rows' own text stays as it is.
+[Organisational risks (ISMS)](#organisational-risks-isms) are Veldris's own risks in
+developing, building, signing and releasing Midgard. A decision date is filled only
+when the person entitled to decide has decided; an empty one means **no decision yet**,
+and an ACCEPTED row without a dated acceptance is a proposal to accept, not an
+acceptance. The treatment plan is [`isms/RISK_TREATMENT_PLAN.md`](isms/RISK_TREATMENT_PLAN.md).
+
 The task register (**RT-01 … RT-59**) is resolved in
 [`SAD_09_Completion_Plan.md` Appendix 5](../dev/markdown/SAD_09_Completion_Plan.md#appendix-5--task-identifiers-rt-nn-and-rc-nn),
 which records each task as closed or carried by an `RF-*` item. This register tracks
@@ -93,7 +115,7 @@ is gated by the deployment-tier suite (RT-40), in which RC-40.3 (HSM) and RC-40.
 | Service image carries a toolchain | Low | **MITIGATED** | A signed release service image runs on a distroless `cc-debian12` runtime stage pinned by digest: glibc and libgcc, no shell, package manager, compiler or network client for a compromised service to use, and none of the toolchain image's CVE surface. Verify-before-run is retained: the entrypoint is `mg-verify --run-service`, which verifies the binary against the pinned key and only then execs it (`tools/mg-verify/tests/ac_rf_sc_2.rs`, `run_service_*`; `tools/ci/tests/service-image.test.sh`). Residual: the chart's first-start `seed` init container runs in a separate, digest-pinned BusyBox image (`seedImage`), hardened the same way; no release image has been built on release infrastructure yet (VLD-ANB-MIDGARD-0068). |
 | Console build toolchain (Vite dev server) | Low | **ACCEPTED** | The seven consoles build with Vite 7 and `@vitejs/plugin-react` 5, a supported line, and `tools/ci/tests/js-toolchain.test.sh` fails the selftest job if `pnpm-lock.yaml` resolves vite, plugin-react, esbuild, postcss, nanoid, source-map-js, browserslist or baseline-browser-mapping below the version that lifts their advisories (VLD-ANB-MIDGARD-0047, 0095 to 0100). The toolchain does not ship: the bundles carry react, react-dom and react-router 7 (with its cookie and set-cookie-parser) only, and the same test holds react-router at 7.18.0 or later and fails if react-router-dom, the 6.x package with the open-redirect advisories, is resolved at all (VLD-ANB-MIDGARD-0082, 0083). CI runs `vite build`, never the dev server. Residual: `pnpm dev` serves the working tree to whatever can reach its port, so the dev-server exposure is a developer-workstation concern; Vite binds it to localhost unless told otherwise, and no console config sets `server.host`. |
 | Dependency and advisory staleness | Med | **MITIGATED** | The offline advisory scan refuses a RustSec or npm snapshot more than 45 days old (`fail_after_days = 45` in both `snapshot.toml` files; `tools/mg-scan/tests/cli.rs::snapshot_older_than_fail_after_days_fails`), and the weekly `advisory-refresh` job on both forges refreshes both snapshots, re-scans, and opens a pull or merge request with the scan diff when either moved (`tools/ci/tests/advisory-refresh.test.sh`), so the normal age is under seven days and a missed refresh fails closed at six weeks. `renovate.json` proposes weekly, reviewable updates for the pnpm workspace, `docs/launch/pipeline`, the Cargo manifests, the GitHub Actions SHAs and the GitLab image digests (`tools/ci/tests/renovate.test.sh`; docs/dev/CI.md, "Dependency updates") (VLD-ANB-MIDGARD-0076). Residual: hosted Renovate cannot run `cargo vendor`, so a Cargo update stays red in the vendor job until a maintainer vendors it on the branch; an npm update that adds a package is refused by the release gate until the npm snapshot is refreshed for it; and the schedule, the Renovate app and the GitLab project token are owner actions not yet taken. |
-| Unsigned source history | Low | **PARTIAL** | *Exists:* the `commits` CI job, in both pipelines, refuses a change set holding a commit that is neither signed by a key in `deploy/trust/commit_signers` (as the base of the change has it; release-tag keys are kept apart in `allowed_signers`) nor a two-parent forge merge that GitHub verifies or that adds nothing of its own, and names it (`tools/ci/verify-commits.sh`, `tools/ci/tests/verify-commits.test.sh`); `tools/ci/github-rules.sh` applies the `signed history` ruleset to main and dev as code (`required_signatures`, `non_fast_forward`, `deletion`, and a `pull_request` rule with code-owner review, no bypass) and exports the live rulesets to `docs/compliance/evidence/rulesets-<date>.json`; CODEOWNERS names both maintainers for the trust set, the pipelines, `supply-chain/` and `docs/compliance/` (VLD-ANB-MIDGARD-0069). *Missing:* that the rulesets are live is shown by no committed export; vigilant mode and CodeLab's push rules are owner settings. MITIGATED once a committed export shows `signed history` active with `required_signatures` on main and dev and the maintainers' keys are in `commit_signers`. Carried by the owner actions in `docs/dev/CI.md`, "Repository rules". |
+| Unsigned source history | Low | **PARTIAL** | *Exists:* the `commits` CI job, in both pipelines, refuses a change set holding a commit that is neither signed by a key in `deploy/trust/commit_signers` (as the base of the change has it; release-tag keys are kept apart in `allowed_signers`) nor a two-parent forge merge that GitHub verifies or that adds nothing of its own, and names it (`tools/ci/verify-commits.sh`, `tools/ci/tests/verify-commits.test.sh`); `tools/ci/github-rules.sh` applies the `signed history` ruleset to main and dev as code (`required_signatures`, `non_fast_forward`, `deletion`, and a `pull_request` rule with code-owner review, no bypass) and exports the live rulesets to `docs/compliance/evidence/rulesets-<date>.json`; CODEOWNERS names both maintainers for the trust set, the pipelines, `supply-chain/` and `docs/compliance/` (VLD-ANB-MIDGARD-0069). The committed export `docs/compliance/evidence/rulesets-2026-11-03.json` shows `signed history` active with `required_signatures` on main and dev, and the maintainers' keys are in `commit_signers`. *Missing:* that export is one reading on one date, with no schedule for the next; CodeLab's push rules and protected branches are not evidenced; vigilant mode is an owner setting; one listed commit key is a shared CodeLab key, which weakens attribution (organisational risk ORG-05); commits from before the signing rule (September and October 2026) stay unsigned in history. Carried by the owner actions in `docs/dev/CI.md`, "Repository rules", and by AMN-SOC-002 and AMN-SOC-011. |
 
 ## SAD_04: Heimdall
 
@@ -175,3 +197,134 @@ certification** and **deployment-tier assurance on real infrastructure**)
 complete. The first two conditions are **not** met: Appendix 5 of the completion plan
 lists RT-20, RT-21, RT-33, RT-34, RT-35, RT-38 and RT-40, among others, as carried
 by open `RF-*` items. RT-40 fails a release closed until the deployment tier runs.
+
+---
+
+## Organisational risks (ISMS)
+
+Veldris's own risks in developing, building, signing and releasing Midgard, inside the
+[ISMS scope](isms/ISMS_SCOPE.md), scored by [`isms/RISK_METHOD.md`](isms/RISK_METHOD.md):
+likelihood (L) and impact (I) from 1 to 5, rating from their product. Statuses use the
+legend above, read for an organisation: **PARTIAL** means a control exists but is
+incomplete or not yet evidenced by a record. Treatments are in
+[`isms/RISK_TREATMENT_PLAN.md`](isms/RISK_TREATMENT_PLAN.md) (RTP-nn); owner decisions
+in [`isms/OWNER_DECISIONS.md`](isms/OWNER_DECISIONS.md) (D-nn). Every score and
+treatment here is proposed, first assessed 2026-12-10, and no decision date is filled:
+none has been decided.
+
+| ID | Risk | L | I | Rating | Status | Control / treatment · residual | Owner (role) | Decision date |
+|----|------|---|---|--------|--------|--------------------------------|--------------|---------------|
+| ORG-01 | No approved management system: scope, policy, objectives, risk method, internal audit and management review are drafts | 5 | 3 | High | **OPEN** | *Exists:* the draft set in [`isms/`](isms/README.md). *Missing:* approval, one internal audit, one management review. Treatment RTP-01, RTP-03, RTP-04; decisions D-01 to D-05. | Accountable executive | |
+| ORG-02 | A maintainer is unavailable: two people approve every change, so review, merge and release stop if either is away | 3 | 4 | Medium | **PARTIAL** | *Exists:* two code owners for every path; a release can be made without the forge (`run.sh release-offline`); the deputy procedure in [`docs/dev/CHANGE_APPROVAL.md`](../dev/CHANGE_APPROVAL.md) (draft). *Missing:* a third reviewer or an agreed emergency route; the deputy procedure is not approved. RTP-10. | Accountable executive | |
+| ORG-03 | One person can sign release tags (`deploy/trust/allowed_signers` lists one key), so releases stop if that key or person is lost | 3 | 3 | Medium | **OPEN** | Treatment: a second tag signer added in a key ceremony, or the deputy procedure (D-11). RTP-10. | Release manager | |
+| ORG-04 | A maintainer's forge account or endpoint is compromised (phishing, malware, stolen session) and used to push or approve | 3 | 5 | High | **PARTIAL** | *Exists:* commits must be signed by a listed key and approved by the other maintainer; tag keys are on FIDO2 tokens. *Missing:* evidence that the forge enforces MFA for every member, an endpoint standard and its evidence (acceptable use policy, draft), branch protection applying to administrators. RTP-05, RTP-06. | Security officer | |
+| ORG-05 | A commit signing key is shared (the "CodeLab daily key" in `deploy/trust/commit_signers`), so a signed commit is not attributable to one person | 3 | 3 | Medium | **OPEN** | Treatment: one key per person, the shared key removed from `commit_signers` by a signed, reviewed change (D-12). RTP-07. | Security officer | |
+| ORG-06 | The signing runner, which holds the release keystores in software, is compromised, lost or unavailable | 2 | 5 | Medium | **PARTIAL** | *Exists:* an isolated self-hosted runner behind a protected environment; keystores wrapped under passphrases held apart; tags verified against a signer list outside the checkout. *Missing:* hardening, access and monitoring evidence for the host; hardware custody (D-14). See also the product row "Compromised signing key". RTP-08. | Security officer | |
+| ORG-07 | A supplier (forge, registries, advisory sources, model host, update bot) fails, is compromised or changes terms | 3 | 4 | Medium | **PARTIAL** | *Exists:* everything a supplier delivers is pinned by digest, commit or checksum, and dependencies are vendored; a second forge and a no-forge release path. *Missing:* supplier assurance reviews ([`isms/SUPPLIER_REGISTER.md`](isms/SUPPLIER_REGISTER.md), draft). RTP-09. | ISMS manager | |
+| ORG-08 | The forge's own security features for a public repository are not evidenced as enabled (secret scanning with push protection, private vulnerability reporting), and `SECURITY.md` names one of them as a reporting route | 3 | 3 | Medium | **OPEN** | Treatment: enable them or change `SECURITY.md`, and record the settings (D-16, AMN-SOC-015). | Security officer | |
+| ORG-09 | Personal data in published sample data without a recorded data protection decision ([`DATA_PROTECTION_SCREENING.md`](DATA_PROTECTION_SCREENING.md)) | 4 | 3 | Medium | **OPEN** | Treatment: the data protection lead records the decision with name, role and date, and the published files are made to match it (D-10, AMN-ISO-005). | Data protection lead | |
+| ORG-10 | A secret is committed to the public repository | 2 | 4 | Medium | **PARTIAL** | *Exists:* gitleaks in CI (`run.sh secrets`) and before commit (`.pre-commit-config.yaml`); release keys never leave the signing runner. *Missing:* forge push protection (ORG-08). RTP-06. | Engineering lead | |
+| ORG-11 | A developer endpoint, hardware token or backup medium is lost or stolen | 3 | 3 | Medium | **OPEN** | *Exists:* the draft acceptable use and backup policies. *Missing:* an asset register of endpoints, tokens and media with their encryption status. RTP-05. | Security officer | |
+| ORG-12 | One maintainer, acting alone or with a compromised second account, changes the release chain or a ruleset | 2 | 5 | Medium | **PARTIAL** | *Exists:* rulesets with no bypass actors on `main`, `dev` and tags; trust files owned by both maintainers; the `commits` job re-checks signatures from inside the pipeline. *Missing:* review of the forge audit log for ruleset changes; administrators are not covered by the classic branch protection. RTP-06, RTP-11. | Accountable executive | |
+| ORG-13 | An incident in the build or signing infrastructure is not detected, or a notification duty is missed | 3 | 4 | Medium | **OPEN** | *Exists:* the incident procedure with notification criteria ([`docs/ops/INCIDENT_RESPONSE.md`](../ops/INCIDENT_RESPONSE.md), part A, draft). *Missing:* monitoring of the forge audit log and the signing runner; a named rota; an exercise. RTP-11, RTP-12. | Security officer | |
+| ORG-14 | The pinned Rust toolchain (1.82.0) misses compiler and standard library fixes | 2 | 3 | Low | **PARTIAL** | *Exists:* a pinned, digest-locked toolchain image; [`docs/dev/TOOLCHAIN_POLICY.md`](../dev/TOOLCHAIN_POLICY.md) (draft) with a review cadence. *Missing:* the reviewed upgrade. RTP-13. | Engineering lead | |
+| ORG-15 | A public statement overstates what Midgard does or holds (a capability, a certification or a validation) | 2 | 4 | Medium | **MITIGATED** | The claims ledger grades every capability and CI checks it against the tree (`tools/ci/claims.sh --check --strict`); `tools/ci/validation-claims.sh` refuses a validation claim the project does not hold. Residual: prose outside those checks (slides, emails, the website) is reviewed by people only. | Engineering lead | |
+| ORG-16 | A change written with an AI assistant is merged without the scrutiny a person's change gets | 2 | 3 | Low | **PARTIAL** | *Exists:* every change needs a signed commit by a listed person and a code owner's review; the acceptable use policy (draft) makes the committer responsible. *Missing:* the policy is not approved or acknowledged. RTP-03. | Engineering lead | |
+
+### Organisational summary
+
+| Status | Rows |
+|--------|------|
+| MITIGATED | 1 |
+| PARTIAL | 8 |
+| ACCEPTED | 0 |
+| OPEN | 7 |
+| **Total** | **16** |
+
+Register totals: 65 product rows (the [Summary](#summary) above) and 16
+organisational rows, 81 in all. Both ratings by the risk method: 2 organisational rows
+High, 12 Medium, 2 Low.
+
+## Ownership and decisions, product rows
+
+One line per product row above, matched by section and risk name. The owner is a
+role from [`isms/ROLES.md`](isms/ROLES.md). "Who accepts" applies the acceptance
+criteria of the risk method to the row's severity: High, and every OPEN row, the
+accountable executive. Status is the row's status when this table was drawn up
+(2026-12-10); the row itself is authoritative. **No decision has been made on any row:
+every decision date is empty**, including the ACCEPTED rows, whose acceptance is owner
+decision D-09. Re-scoring each row by likelihood and impact is RTP-02.
+
+| Section | Risk | Sev | Status at 2026-12-10 | Owner (role) | Proposed treatment | Who accepts the residual | Decision date |
+|---------|------|-----|----------------------|--------------|--------------------|--------------------------|---------------|
+| SAD_00 | PQ hardware acceleration not ubiquitous | Med | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead, with the ISMS manager | |
+| SAD_00 | Mistral Small 3.2 weight provenance | Med | PARTIAL | Security officer | Modify: complete the missing part through the `RF-*` item the row names | Security officer, with the ISMS manager | |
+| SAD_00 | Air-gap update workflow | Low | PARTIAL | Release manager | Modify: complete the missing part through the `RF-*` item the row names | Release manager | |
+| SAD_00 | PQ performance overhead | Med | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead, with the ISMS manager | |
+| SAD_00 | Ontology sprawl | Med | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead, with the ISMS manager | |
+| SAD_00 | PQ-mTLS session resumption (VLD-ANB-MIDGARD-0046) | Med | MITIGATED | Security officer | Retain the stated residual | Security officer, with the ISMS manager | |
+| SAD_00 | Resource exhaustion and egress on a single-server enclosure (compose, `mg-install`) | Med | MITIGATED | Engineering lead | Retain the stated residual | Engineering lead, with the ISMS manager | |
+| SAD_00 | Single model plane as shared dependency | Med | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead, with the ISMS manager | |
+| SAD_00 | Insecure test backend in a release artefact | Low | MITIGATED | Release manager | Retain the stated residual | Release manager | |
+| SAD_00 | Open-core boundary drift | Low | MITIGATED | Engineering lead | Retain the stated residual | Engineering lead | |
+| SAD_00 | CI runner compromise | Med | PARTIAL | Engineering lead | Modify: complete the missing part through the `RF-*` item the row names | Engineering lead, with the ISMS manager | |
+| SAD_00 | Bearer token theft after sign-out | High | MITIGATED | Security officer | Retain the stated residual | Accountable executive | |
+| SAD_00 | Development mode and plaintext edge defaults | High | MITIGATED | Security officer | Retain the stated residual | Accountable executive | |
+| SAD_00 | Federation assertion replay | Med | PARTIAL | Security officer | Modify: complete the missing part through the `RF-*` item the row names | Security officer, with the ISMS manager | |
+| SAD_00 | Registry tag substitution | High | MITIGATED | Release manager | Retain the stated residual | Accountable executive | |
+| SAD_00 | Unauthenticated health and metrics ports | Med | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead, with the ISMS manager | |
+| SAD_00 | Password KDF | Med | MITIGATED | Security officer | Retain the stated residual | Security officer, with the ISMS manager | |
+| SAD_00 | TOTP replay | Med | MITIGATED | Security officer | Retain the stated residual | Security officer, with the ISMS manager | |
+| SAD_00 | WebAuthn verifier completeness | Low | MITIGATED | Security officer | Retain the stated residual | Security officer | |
+| SAD_00 | FIPS KAT certification before GA | n/a | OPEN | Security officer | Modify: complete the activity the row names | Accountable executive | |
+| SAD_00 | Hand-rolled JSON parsers (six copies) | Med | MITIGATED | Engineering lead | Retain the stated residual | Engineering lead, with the ISMS manager | |
+| SAD_00 | Password spraying across names from one address | Med | MITIGATED | Security officer | Retain the stated residual | Security officer, with the ISMS manager | |
+| SAD_00 | Anyone can lock an operator's login | Med | ACCEPTED | Security officer | Retain (accept) with the compensating control stated | Security officer, with the ISMS manager | |
+| SAD_00 | Administrator challenge exhaustion | Med | MITIGATED | Security officer | Retain the stated residual | Security officer, with the ISMS manager | |
+| SAD_00 | Unauthenticated `/metrics` on the edge | Low | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead | |
+| SAD_00 | Custody material and data at rest on Kubernetes | High | PARTIAL | Security officer | Modify: complete the missing part through the `RF-*` item the row names | Accountable executive | |
+| SAD_00 | Personal-data erasure and retention (residency) | Low | OPEN | Data protection lead | Modify: complete the activity the row names | Accountable executive | |
+| SAD_01 | Third-party connector trust | Med | MITIGATED | Security officer | Retain the stated residual | Security officer, with the ISMS manager | |
+| SAD_01 | Large-dataset PQ overhead | Low | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead | |
+| SAD_01 | Connector maintenance burden | Med | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead, with the ISMS manager | |
+| SAD_01 | Pipeline drift | Med | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead, with the ISMS manager | |
+| SAD_02 | Novel jailbreaks evade static guards | Med | PARTIAL | Engineering lead | Modify: complete the missing part through the `RF-*` item the row names | Engineering lead, with the ISMS manager | |
+| SAD_02 | Autonomous action blast radius | High | PARTIAL | Engineering lead | Modify: complete the missing part through the `RF-*` item the row names | Accountable executive | |
+| SAD_02 | Autonomy overreach | High | PARTIAL | Engineering lead | Modify: complete the missing part through the `RF-*` item the row names | Accountable executive | |
+| SAD_02 | Inference capacity | Med | PARTIAL | Engineering lead | Modify: complete the missing part through the `RF-*` item the row names | Engineering lead, with the ISMS manager | |
+| SAD_02 | Marked data through inference | Med | MITIGATED | Engineering lead | Retain the stated residual | Engineering lead, with the ISMS manager | |
+| SAD_02 | Feedback poisoning | Med | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead, with the ISMS manager | |
+| SAD_03 | Compromised signing key | High | PARTIAL | Security officer | Modify: complete the missing part through the `RF-*` item the row names | Accountable executive | |
+| SAD_03 | Canary blind spots | Med | ACCEPTED | Release manager | Retain (accept) with the compensating control stated | Release manager, with the ISMS manager | |
+| SAD_03 | Faulty release fan-out | High | PARTIAL | Release manager | Modify: complete the missing part through the `RF-*` item the row names | Accountable executive | |
+| SAD_03 | Service image carries a toolchain | Low | MITIGATED | Release manager | Retain the stated residual | Release manager | |
+| SAD_03 | Console build toolchain (Vite dev server) | Low | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead | |
+| SAD_03 | Dependency and advisory staleness | Med | MITIGATED | Engineering lead | Retain the stated residual | Engineering lead, with the ISMS manager | |
+| SAD_03 | Unsigned source history | Low | PARTIAL | Engineering lead | Modify: complete the missing part through the `RF-*` item the row names | Engineering lead | |
+| SAD_04 | Automation bias | High | PARTIAL | Engineering lead | Modify: complete the missing part through the `RF-*` item the row names | Accountable executive | |
+| SAD_04 | Feed spoofing | High | MITIGATED | Security officer | Retain the stated residual | Accountable executive | |
+| SAD_04 | Over-trust in AI options | High | PARTIAL | Engineering lead | Modify: complete the missing part through the `RF-*` item the row names | Accountable executive | |
+| SAD_04 | Feed integrity | High | PARTIAL | Security officer | Modify: complete the missing part through the `RF-*` item the row names | Accountable executive | |
+| SAD_04 | High-rate feed load | Med | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead, with the ISMS manager | |
+| SAD_04 | Map tile requests reveal the area being viewed, and tiles are untrusted input | Med | MITIGATED | Engineering lead | Retain the stated residual | Engineering lead, with the ISMS manager | |
+| SAD_06 | Rooted/jailbroken device weakens keystore | Med | ACCEPTED | Security officer | Retain (accept) with the compensating control stated | Security officer, with the ISMS manager | |
+| SAD_06 | Extension store review | Med | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead, with the ISMS manager | |
+| SAD_06 | On-device model tamper | Low | MITIGATED | Engineering lead | Retain the stated residual | Engineering lead | |
+| SAD_06 | Binding-layer complexity | Med | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead, with the ISMS manager | |
+| SAD_06 | Store policy divergence | Med | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead, with the ISMS manager | |
+| SAD_06 | On-device model footprint | Med | ACCEPTED | Engineering lead | Retain (accept) with the compensating control stated | Engineering lead, with the ISMS manager | |
+| SAD_06 | Data key copies across the binding | Low | ACCEPTED | Security officer | Retain (accept) with the compensating control stated | Security officer | |
+| SAD_06 | Keystore guarantee variance | Med | ACCEPTED | Security officer | Retain (accept) with the compensating control stated | Security officer, with the ISMS manager | |
+| SAD_07 | Approver collusion | Med | ACCEPTED | Security officer | Retain (accept) with the compensating control stated | Security officer, with the ISMS manager | |
+| SAD_07 | Break-glass over-use | Med | PARTIAL | Security officer | Modify: complete the missing part through the `RF-*` item the row names | Security officer, with the ISMS manager | |
+| SAD_07 | Enrolment credential provenance | High | MITIGATED | Security officer | Retain the stated residual | Accountable executive | |
+| SAD_07 | Copilot over-trust | Med | MITIGATED | Engineering lead | Retain the stated residual | Engineering lead, with the ISMS manager | |
+| SAD_07 | Privilege concentration | High | PARTIAL | Security officer | Modify: complete the missing part through the `RF-*` item the row names | Accountable executive | |
+| SAD_07 | Self-governance bypass | High | PARTIAL | Security officer | Modify: complete the missing part through the `RF-*` item the row names | Accountable executive | |
+| SAD_07 | Config drift vs subsystems ("GitOps reconciliation") | Med | PARTIAL | Engineering lead | Modify: complete the missing part through the `RF-*` item the row names | Engineering lead, with the ISMS manager | |
+
+### Review log
+
+| Date | Reviewer (role) | Scope | Outcome |
+|------|-----------------|-------|---------|
+| 2026-12-10 | Drafted for the ISMS manager; not a review by the owner | Method note, organisational rows and ownership table added | Draft; every decision pending |
