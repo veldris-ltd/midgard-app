@@ -172,6 +172,8 @@ def make_handler(w: Wizard):
                         return self.refuse(500, f"The installer could not describe this server: {e}")
                 if path == "/api/run":
                     return self.run_state(int((query.get("since") or ["0"])[0] or 0))
+                if path == "/api/logs":
+                    return self.service_log((query.get("service") or [""])[0])
                 return self.refuse(404, "Not found.")
             name = path.lstrip("/")
             if ASSET.match(name):
@@ -256,6 +258,16 @@ def make_handler(w: Wizard):
                 "next": max(0, since) + len(events), "transcript": run.transcript(),
                 "secret_waiting": run.secret_waiting(), "elapsed": int(time.time() - run.started),
             })
+
+        def service_log(self, service: str):
+            # Only a service of the install found: the name reaches a command line.
+            known = {s.get("name") for s in ((w.describe().get("install") or {}).get("services") or [])}
+            if service not in known:
+                return self.refuse(404, "Not a service of this install.")
+            try:
+                return self.json(200, {"service": service, "log": w.engine.logs(service)})
+            except (OSError, subprocess.SubprocessError) as e:
+                return self.refuse(500, f"The log could not be read: {e}")
 
         def secret(self):
             run = w.run

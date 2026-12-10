@@ -60,6 +60,12 @@ class Engine:
         except ValueError as e:
             raise EngineError(f"mg-install describe did not print JSON: {e}") from e
 
+    def logs(self, service: str, timeout: int = 60) -> str:
+        """The last lines of one service's log (mg-install logs --no-follow)."""
+        done = subprocess.run(self.command("logs", "--no-follow", service), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, check=False)
+        return strip_ansi(done.stdout.decode(errors="replace"))[-60000:]
+
     def report(self, timeout: int = 900) -> dict:
         """Every host check, the slow ones too, written where `check --report` writes it."""
         done = subprocess.run(self.command("check", "--report"), stdin=subprocess.DEVNULL,
@@ -106,6 +112,7 @@ def defaults(catalogue: dict, pid: str) -> Dict[str, str]:
         # Every hardening module that has something to do, on; the owner switches off any.
         "HARDEN": " ".join(h["id"] for h in (catalogue.get("hardening") or []) if h.get("status") == "ready"),
         "HARDEN_REBOOT_TIME": "",
+        "RESTORE_ON_FAILURE": "yes",
     }
 
 
@@ -146,7 +153,7 @@ def validate(catalogue: dict, answers: Dict[str, str], password: Optional[str]) 
             problems.append(f"{f} is not a feed family.")
     if answers.get("FEEDS", "").split() and "heimdall" not in chosen:
         problems.append("Feeds are replayed into Heimdall: add Heimdall, or choose no feeds.")
-    for key in ("CONSOLE", "OPERATOR_TOTP", "INSTALL_DOCKER", "INSTALL_PYTHON", "HOST_CHECKS_REVIEWED"):
+    for key in ("CONSOLE", "OPERATOR_TOTP", "INSTALL_DOCKER", "INSTALL_PYTHON", "HOST_CHECKS_REVIEWED", "RESTORE_ON_FAILURE"):
         if answers.get(key, "no") not in YES_NO:
             problems.append(f"{key} must be yes or no.")
     if answers.get("MODEL", "granite") not in ("granite", "reference"):
@@ -161,7 +168,7 @@ def validate(catalogue: dict, answers: Dict[str, str], password: Optional[str]) 
         problems.append("The reboot window is a time of day like 03:30.")
     if answers.get("FRESH", "") not in ("", "DELETE"):
         problems.append("FRESH is DELETE or nothing.")
-    for key in ("INSTALL_DIR", "SAMPLES_ZIP", "MODEL_FILE"):
+    for key in ("INSTALL_DIR", "SAMPLES_ZIP", "MODEL_FILE", "BACKUP_DIR"):
         value = answers.get(key, "")
         if value and (not value.startswith("/") or ".." in value.split("/")):
             problems.append(f"{key} must be an absolute path without '..'.")

@@ -65,6 +65,12 @@ INSTALL_PYTHON=no
 # A time of day when automatic updates may reboot the server, if one needs it.
 # HARDEN_REBOOT_TIME=03:30
 
+# Upgrading an install made from another release or commit: where the checked backup
+# taken first goes (default /var/backups/midgard), and whether to put the previous
+# release back from it when a step or check fails (default yes).
+# BACKUP_DIR=/var/backups/midgard
+# RESTORE_ON_FAILURE=yes
+
 # Must be yes for an unattended install to change anything.
 CONFIRM=yes
 

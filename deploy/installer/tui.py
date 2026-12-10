@@ -197,13 +197,36 @@ class App:
         out = [Item("title", "Install Midgard on this server"), Item("gap"),
                Item("text", f"{c['server']['os']} · {c['server']['arch']} · tier {c['server']['tier_name']}"),
                Item("text", f"Installs {src}.", "muted"), Item("gap")]
-        if inst.get("status"):
+        if inst.get("status") == "orphaned":
+            out += [Item("text", f"Midgard's Docker volumes are here, but {inst['dir']}/install.env is not. Installing "
+                                 "over them keeps their data only with the same use as before.", "warn"), Item("gap")]
+        elif inst.get("status"):
+            up = inst.get("upgrade_to")
             out += [Item("text", f"Midgard is already installed in {inst['dir']} ({inst['profile']}, "
-                                 f"{', '.join(inst.get('components') or []) or 'core only'}; {inst['status']}).", "warn"),
+                                 f"{', '.join(inst.get('components') or []) or 'core only'}; {inst.get('source') or ''}; "
+                                 f"{inst['status']}).", "warn"),
                     Item("gap"),
-                    Item("button", "Check and repair it, with the same choices", action=self.repair),
+                    Item("button", f"Upgrade it to {up}: a checked backup first, put back if a check fails" if up
+                         else "Check and repair it, with the same choices", style="accent", action=self.repair),
                     Item("button", "Change the choices (data is kept)", action=self.change),
                     Item("button", "Leave it as it is", action=self.leave)]
+            services = inst.get("services") or []
+            if services:
+                bad = [x["name"] for x in services if x.get("state") != "running" or x.get("health") not in ("", None, "healthy")]
+                out += [Item("gap"), Item("text", "SERVICES (each re-verifies its signed audit ledger when it starts)", "accent"),
+                        Item("text", f"All {len(services)} running and healthy." if not bad else
+                             f"Not running and healthy: {', '.join(bad)}. Read them with mg-install logs SERVICE.",
+                             "ok" if not bad else "bad")]
+            hist = inst.get("history")
+            if hist:
+                out += [Item("gap"), Item("text", "INSTALLER HISTORY", "accent"),
+                        Item("text", "Every record follows the one before it." if hist.get("ok") else
+                             "The history does NOT hold: " + " ".join(hist.get("problems") or []),
+                             "ok" if hist.get("ok") else "bad")]
+                for r in list(reversed(hist.get("records") or []))[:8]:
+                    span = f" ({r['from']} → {r['to']})" if r.get("from") and r.get("to") and r["from"] != r["to"] else ""
+                    out.append(Item("text", f"{r['seq']:>3}. {(r.get('time') or '')[:16].replace('T', ' ')}  {r['action']} "
+                                            f"by {r['user']}: {r['result']}{span}", "muted"))
             return out
         out += [Item("text", "The next screens check the server, then ask what Midgard is for, the products, "
                              "the AI model, the data and the first people. Nothing changes until Install.")]

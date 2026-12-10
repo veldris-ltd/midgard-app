@@ -141,7 +141,7 @@ step_id() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' 
 # event NAME KEY=VALUE...: append one event to MG_EVENTS. A value that is all digits
 # is written as a number.
 event() {
-    [ -n "${MG_EVENTS:-}" ] || return 0
+    [ -n "${MG_EVENTS:-}${RUN_EVENTS:-}" ] || return 0
     local line kv k v
     line="{\"time\":\"$(date -u +%FT%TZ)\",\"event\":\"$(json_text "$1")\""
     shift
@@ -150,7 +150,8 @@ event() {
         if [[ "$v" =~ ^[0-9]+$ ]]; then line+=",\"$k\":$v"
         else line+=",\"$k\":\"$(json_text "$v")\""; fi
     done
-    printf '%s}\n' "$line" >>"$MG_EVENTS"
+    [ -z "${MG_EVENTS:-}" ] || printf '%s}\n' "$line" >>"$MG_EVENTS"
+    [ -z "${RUN_EVENTS:-}" ] || printf '%s}\n' "$line" >>"$RUN_EVENTS"
 }
 
 STEP_TOTAL=9
@@ -267,7 +268,8 @@ valid_name() { [[ "$1" =~ ^[a-z][a-z0-9._-]{1,31}$ ]]; }
 
 # Answers files are read as KEY=VALUE lines, never executed.
 ANSWER_KEYS="INSTALL_PYTHON FRESH SAMPLES_ZIP FEEDS INSTALL_DIR PROFILE COMPONENTS MODEL MODEL_FILE CONSOLE OPERATOR
-  OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 INSTALL_DOCKER HOST_CHECKS_REVIEWED HARDEN HARDEN_REBOOT_TIME CONFIRM"
+  OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 INSTALL_DOCKER HOST_CHECKS_REVIEWED HARDEN HARDEN_REBOOT_TIME
+  BACKUP_DIR RESTORE_ON_FAILURE CONFIRM"
 read_answers() {
     local line key value
     [ -r "$1" ] || die "cannot read the answers file $1"
@@ -583,8 +585,32 @@ cmd_describe() {
         # shellcheck disable=SC2086
         printf ',"components":%s,"model":%s,"console":%s,"feeds":%s,"operator":%s' \
             "$(js_list $COMPONENTS)" "$(js "$MODEL")" "$(js "$CONSOLE")" "$(js_list $FEEDS)" "$(js "$OPERATOR")"
-        printf ',"operator_totp":%s,"admin_1":%s,"admin_2":%s,"samples_zip":%s}' \
+        printf ',"operator_totp":%s,"admin_1":%s,"admin_2":%s,"samples_zip":%s' \
             "$(js "$OPERATOR_TOTP")" "$(js "$ADMIN_1")" "$(js "$ADMIN_2")" "$(js "$SAMPLES_ZIP")"
+        # An upgrade: this run brings another release or commit.
+        INSTALLED_SOURCE="$SOURCE_COMMIT"
+        if upgrading; then printf ',"upgrade_to":%s' "$(js "$(new_source)")"; else printf ',"upgrade_to":null'; fi
+        # Each service as Docker sees it. A service re-verifies its signed audit ledger,
+        # certificate and revocation list when it starts and refuses to start otherwise:
+        # running and healthy is that verification's result.
+        local svc state health started first=1
+        printf ',"services":['
+        for svc in $(services_of); do
+            state="$(docker inspect -f '{{.State.Status}}' "midgard-$svc-1" 2>/dev/null || echo absent)"
+            health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "midgard-$svc-1" 2>/dev/null || true)"
+            started="$(docker inspect -f '{{.State.StartedAt}}' "midgard-$svc-1" 2>/dev/null || true)"
+            [ "$first" = 1 ] || printf ','; first=0
+            printf '{"name":%s,"state":%s,"health":%s,"started":%s}' "$(js "$svc")" "$(js "$state")" "$(js "$health")" "$(js "$started")"
+        done
+        printf ']'
+        local hist=""
+        if [ -n "$PYTHON_VERSION" ] && [ -d "$dir/history" ]; then
+            hist="$(python3 -I "$HERE/history.py" list --json --dir "$dir/history" 2>/dev/null || true)"
+        fi
+        printf ',"history":%s}' "${hist:-null}"
+    elif [ -n "$(docker volume ls -q --filter label=com.docker.compose.project=midgard 2>/dev/null)" ]; then
+        # Midgard's volumes, with no install.env to say what made them.
+        printf ',"install":{"dir":%s,"status":"orphaned","profile":"","components":[],"services":[],"history":null,"upgrade_to":null}' "$(js "$dir")"
     else
         printf ',"install":null'
     fi
@@ -1947,8 +1973,210 @@ check_console_headers() {
     echo "the console sends $(xargs <<<"$names") on / and $asset"
 }
 
+# ---- the install history (history.py) -------------------------------------------------
+# Every install, repair, upgrade and restore leaves a record in INSTALL_DIR/history when
+# it ends, whether it worked or not, chained to the one before. Its steps are this run's
+# events, collected whether or not MG_EVENTS is set. [RC-33] [NFR-AUD-1]
+HISTORY_ACTION="" HISTORY_FROM="" RUN_EVENTS="" INSTALLED_SOURCE="" TARGET_SOURCE=""
+
+# The release or commit this run installs.
+new_source() {
+    local c
+    if release_mode; then
+        echo "release-$RELEASE_VERSION"
+    elif c="$(git -C "$REPO" rev-parse --short=12 HEAD 2>/dev/null)"; then
+        git -C "$REPO" diff --quiet HEAD 2>/dev/null || c+="+local-changes"
+        echo "$c"
+    else
+        echo unknown
+    fi
+}
+
+history_begin() { # history_begin ACTION [FROM]
+    HISTORY_ACTION="$1" HISTORY_FROM="${2:-}"
+    install -d -m 0700 "$INSTALL_DIR/history"
+    RUN_EVENTS="$INSTALL_DIR/history/.run-$$.jsonl"
+    : >"$RUN_EVENTS"
+    chmod 0600 "$RUN_EVENTS"
+    trap 'history_end $?' EXIT
+}
+
+history_end() {
+    local rc="$1"
+    trap - EXIT
+    if [ -n "$HISTORY_ACTION" ] && python_ok; then
+        python3 -I "$HERE/history.py" record --dir "$INSTALL_DIR/history" --action "$HISTORY_ACTION" \
+            --result "$([ "$rc" = 0 ] && echo ok || echo failed)" --events "$RUN_EVENTS" \
+            --state "$STATE_FILE" --from "$HISTORY_FROM" --to "${TARGET_SOURCE:-${SOURCE_COMMIT:-}}" >/dev/null 2>&1 || true
+    fi
+    [ -z "$RUN_EVENTS" ] || rm -f "$RUN_EVENTS"
+    HISTORY_ACTION="" RUN_EVENTS=""
+    return "$rc"
+}
+
+cmd_history() {
+    need_root
+    find_install
+    python_ok || die "The history needs Python 3.8 or later."
+    exec python3 -I "$HERE/history.py" list --dir "$INSTALL_DIR/history" ${1:+"$1"}
+}
+
+# ---- backups, kept for an upgrade, and restore ----------------------------------------
+# A backup folder holds one archive per Docker volume, their SHA256SUMS, and install.env.
+# One taken before an upgrade also names, in ROLLBACK, the release it can go back to:
+# that release's images (tagged :rollback) and files (SRC.rollback, SITE.rollback) are
+# kept beside the new ones until the next upgrade. [RC-33] [NFR-AVA-1]
+
+backup_volumes() {
+    local v
+    for v in $(docker volume ls -q --filter label=com.docker.compose.project=midgard) \
+        midgard-models midgard-model-signing midgard-model-signing-passphrase midgard-model-trust; do
+        docker volume inspect "$v" >/dev/null 2>&1 && echo "$v"
+    done | sort -u
+}
+
+# backup_to DEST [IMAGE]: archive every volume (the services are stopped first), then check it.
+backup_to() {
+    local dest="$1" image="${2:-$DEV_IMAGE}" v n=0
+    install -d -m 0700 "$dest"
+    dc stop >/dev/null 2>&1 || true
+    for v in $(backup_volumes); do
+        docker run --rm --network none -u 0 -v "$v:/v:ro" -v "$dest:/b" "$image" \
+            tar -C /v -czf "/b/$v.tar.gz" . || { echo "archiving $v failed"; return 1; }
+        n=$((n + 1))
+    done
+    [ "$n" -gt 0 ] || { echo "there are no Midgard volumes to back up"; return 1; }
+    (cd "$dest" && sha256sum ./*.tar.gz >SHA256SUMS)
+    [ -f "$STATE_FILE" ] && cp "$STATE_FILE" "$dest/install.env"
+    chmod 0600 "$dest"/*
+    backup_verify "$dest" && echo "$n volumes archived and checked in $dest"
+}
+
+# backup_verify DIR: every archive matches SHA256SUMS and reads back whole.
+backup_verify() {
+    local dir="$1" f
+    [ -s "$dir/SHA256SUMS" ] || { echo "$dir has no SHA256SUMS"; return 1; }
+    (cd "$dir" && sha256sum --quiet -c SHA256SUMS) || { echo "an archive in $dir does not match SHA256SUMS"; return 1; }
+    for f in "$dir"/*.tar.gz; do
+        [ -e "$f" ] || { echo "$dir holds no archives"; return 1; }
+        tar -tzf "$f" >/dev/null 2>&1 || { echo "$(basename "$f") does not read back whole"; return 1; }
+    done
+}
+
+# keep_rollback BACKUP: keep this release's images and files beside the new ones.
+keep_rollback() {
+    local backup="$1"
+    docker image inspect "$DEV_IMAGE" >/dev/null 2>&1 && docker tag "$DEV_IMAGE" midgard/dev:rollback
+    docker image inspect "$CONSOLE_IMAGE" >/dev/null 2>&1 && docker tag "$CONSOLE_IMAGE" midgard/console:rollback
+    rm -rf "$SRC.rollback" "$SITE.rollback"
+    cp -a "$SRC" "$SRC.rollback"
+    [ -d "$SITE" ] && cp -a "$SITE" "$SITE.rollback"
+    echo "$INSTALLED_SOURCE" >"$backup/ROLLBACK"
+    chmod 0600 "$backup/ROLLBACK"
+}
+
+# restore_volumes DIR: every volume back to its archive, emptied first.
+restore_volumes() {
+    local dir="$1" f v image=midgard/dev:rollback
+    docker image inspect "$image" >/dev/null 2>&1 || image="$DEV_IMAGE"
+    for f in "$dir"/*.tar.gz; do
+        v="$(basename "$f" .tar.gz)"
+        docker volume create "$v" >/dev/null
+        docker run --rm --network none -u 0 -v "$v:/v" -v "$dir:/b:ro" "$image" \
+            sh -c 'find /v -mindepth 1 -delete && tar -C /v -xzf "/b/$1"' sh "$(basename "$f")" ||
+            { echo "restoring $v failed"; return 1; }
+    done
+}
+
+# restore_release: the kept images, files and choices back in place.
+restore_release() {
+    docker image inspect midgard/dev:rollback >/dev/null 2>&1 && docker tag midgard/dev:rollback "$DEV_IMAGE"
+    docker image inspect midgard/console:rollback >/dev/null 2>&1 && docker tag midgard/console:rollback "$CONSOLE_IMAGE"
+    if [ -d "$SRC.rollback" ]; then rm -rf "$SRC"; mv "$SRC.rollback" "$SRC"; fi
+    if [ -d "$SITE.rollback" ]; then rm -rf "$SITE"; mv "$SITE.rollback" "$SITE"; fi
+    echo "the images and files of $(cat "$1/ROLLBACK") are back"
+}
+
+# restore_from DIR: put a backup back. From a pre-upgrade backup, the release it was
+# taken from comes back too (its images, files and choices); from any other backup, the
+# volumes only, under the release installed now.
+restore_from() {
+    local dir="$1"
+    run "Checking the backup in $dir" backup_verify "$dir"
+    run "Stopping every service" dc down --remove-orphans
+    run "Putting back every volume from the backup" restore_volumes "$dir"
+    if [ -s "$dir/ROLLBACK" ]; then
+        run "Putting back the images and files of $(cat "$dir/ROLLBACK")" restore_release "$dir"
+        cp "$dir/install.env" "$STATE_FILE"
+        load_state
+        TARGET_SOURCE="$SOURCE_COMMIT"
+    fi
+    local count; count="$(services_of | wc -w)"
+    # shellcheck disable=SC2046
+    run "Starting $count service$([ "$count" = 1 ] || echo s) and waiting until each is ready" dc up -d --wait $(services_of)
+    run "Checking the gateway answers" curl -fsS http://127.0.0.1:7710/api/v1/health
+}
+
+cmd_restore() {
+    need_root
+    find_install
+    local dir="${1:-}"
+    [ -n "$dir" ] && [ -d "$dir" ] || die "Name the backup folder to restore: sudo mg-install restore /var/backups/midgard/<time>"
+    dir="$(readlink -f "$dir")"
+    banner
+    say "Restoring the backup in $dir."
+    [ -s "$dir/ROLLBACK" ] && say "It was taken before an upgrade: $(cat "$dir/ROLLBACK") comes back with it."
+    warn "Everything recorded since the backup is lost: ledger entries, enrolments, data."
+    yes_no CONFIRM "Restore it?" no || die "Nothing was changed."
+    touch "$LOG"
+    INSTALLED_SOURCE="$SOURCE_COMMIT"
+    history_begin restore "$SOURCE_COMMIT"
+    restore_from "$dir"
+    ok "Restored. The services are running on the restored data."
+}
+
+# Whether this run upgrades the install found: complete, from another release or commit.
+upgrading() {
+    [ "$STATUS" = complete ] && [ -n "$INSTALLED_SOURCE" ] && [ "$INSTALLED_SOURCE" != unknown ] &&
+        [ "$(new_source)" != unknown ] && [ "$INSTALLED_SOURCE" != "$(new_source)" ]
+}
+
+# The upgrade: a checked backup first, this release kept, then the same steps as an
+# install, and every check after. When a step or check fails, the backup and the kept
+# release are offered back (in an answers file: RESTORE_ON_FAILURE, yes by default).
+# UPGRADING.md: the new build rewrites the ledgers and keystores one way, so a backup is
+# the only way back. [RC-33] [NFR-AVA-1]
+upgrade_now() {
+    local backup rc
+    TARGET_SOURCE="$(new_source)"
+    install -d -m 0750 "$INSTALL_DIR"
+    touch "$LOG"; chmod 0600 "$LOG"
+    history_begin upgrade "$INSTALLED_SOURCE"
+    step 9 "UPGRADING"
+    say "From $INSTALLED_SOURCE to $TARGET_SOURCE. A backup is taken and checked first."
+    echo
+    backup="${ANSWER[BACKUP_DIR]:-/var/backups/midgard}/pre-upgrade-$(date -u +%Y%m%dT%H%M%SZ)"
+    run "Backing up every volume to $backup, and checking it" backup_to "$backup"
+    run "Keeping $INSTALLED_SOURCE's images and files to go back to" keep_rollback "$backup"
+    set +e
+    (install_now)
+    rc=$?
+    set -e
+    [ "$rc" = 0 ] && exit 0
+    echo
+    bad "The upgrade to $TARGET_SOURCE stopped. Its log: $LOG"
+    if yes_no RESTORE_ON_FAILURE "Put $INSTALLED_SOURCE back from the backup taken a moment ago?" yes; then
+        restore_from "$backup"
+        ok "$INSTALLED_SOURCE is back, on the data as it was before the upgrade."
+    else
+        note "  The backup is in $backup. To put it back later: sudo mg-install restore $backup"
+    fi
+    exit 1
+}
+
 install_now() {
     step 9 "INSTALLING"
+    [ -n "$HISTORY_ACTION" ] || history_begin "$([ -n "$INSTALLED_SOURCE" ] && echo repair || echo install)" "$INSTALLED_SOURCE"
     STATUS=in-progress
     INSTALLED_AT="$(date -u +%FT%TZ)"
     install -d -m 0750 "$INSTALL_DIR"
@@ -1964,13 +2192,7 @@ install_now() {
     if [ -n "$SAMPLES_ZIP" ]; then
         run "Unpacking the full sample datasets" extract_samples
     fi
-    if release_mode; then
-        SOURCE_COMMIT="release-$RELEASE_VERSION"
-    elif git -C "$REPO" rev-parse --short=12 HEAD >/dev/null 2>&1; then
-        SOURCE_COMMIT="$(git -C "$REPO" rev-parse --short=12 HEAD)"
-        git -C "$REPO" diff --quiet HEAD 2>/dev/null || SOURCE_COMMIT+="+local-changes"
-    fi
-    SOURCE_COMMIT="${SOURCE_COMMIT:-unknown}"
+    SOURCE_COMMIT="$(new_source)"
     save_state
     if release_mode; then
         run "Verifying the release's $(wc -w <<<"$RELEASE_BINS" | tr -d ' ') service binaries for $(release_arch)" stage_release_binaries
@@ -2213,23 +2435,33 @@ finish() {
     echo
 }
 
+# An install found from another release or commit is upgraded; anything else installs.
+install_or_upgrade() {
+    if upgrading; then upgrade_now; else install_now; fi
+}
+
 wizard() {
     need_root
     local dir="${ANSWER[INSTALL_DIR]:-${MG_INSTALL_DIR:-$DEFAULT_DIR}}"
     set_dirs "$dir"
     if load_state; then
         INSTALLED_PROFILE="$PROFILE"
+        INSTALLED_SOURCE="$SOURCE_COMMIT"
         if [ "$STATUS" = complete ] && [ "$UNATTENDED" = 0 ]; then
             banner
-            say "Midgard is already installed in $INSTALL_DIR ($PROFILE, $(services_of))."
+            say "Midgard is already installed in $INSTALL_DIR ($PROFILE, $(services_of)), from $INSTALLED_SOURCE."
             echo
-            say "  1  Check and repair it, with the same choices"
+            if upgrading; then
+                say "  1  Upgrade it to $(new_source): a checked backup first, put back if a check fails"
+            else
+                say "  1  Check and repair it, with the same choices"
+            fi
             say "  2  Change the choices and reinstall (data is kept)"
             say "  3  Leave it as it is"
             choose ACTION 1 repair change leave
             case "$REPLY" in
                 leave) exit 0 ;;
-                repair) facts; install_now; return ;;
+                repair) facts; install_or_upgrade; return ;;
             esac
         fi
     fi
@@ -2267,7 +2499,7 @@ wizard() {
         step_people
         step_review
     fi
-    install_now
+    install_or_upgrade
 }
 
 # ---- management ------------------------------------------------------------------------
@@ -2346,7 +2578,7 @@ cmd_add_user() {
 cmd_backup() {
     need_root
     find_install
-    local dest v n=0
+    local dest out
     dest="${1:-/var/backups/midgard}/$(date -u +%Y%m%dT%H%M%SZ)"
     install -d -m 0700 "$dest"
     banner
@@ -2354,19 +2586,11 @@ cmd_backup() {
     note "  The stores are encrypted at rest, but the archive of core-state holds the enclosure's"
     note "  sealed keys. Protect the backup as you would the server itself."
     echo
-    dc stop >/dev/null 2>&1
-    for v in $(docker volume ls -q --filter label=com.docker.compose.project=midgard) midgard-models midgard-model-signing midgard-model-signing-passphrase midgard-model-trust; do
-        docker volume inspect "$v" >/dev/null 2>&1 || continue
-        docker run --rm --network none -u 0 -v "$v:/v:ro" -v "$dest:/b" "$DEV_IMAGE" \
-            tar -C /v -czf "/b/$v.tar.gz" . && ok "$v" && n=$((n + 1))
-    done
-    (cd "$dest" && sha256sum ./*.tar.gz >SHA256SUMS)
-    cp "$STATE_FILE" "$dest/install.env"
-    chmod 0600 "$dest"/*
+    if out="$(backup_to "$dest" 2>&1)"; then ok "$out"; else bad "$out"; fi
     # shellcheck disable=SC2046
     dc up -d --wait $(services_of) >/dev/null 2>&1 && ok "Services restarted."
     echo
-    ok "$n volumes saved, with SHA256SUMS. Restore steps: $SRC/deploy/installer/README.md#restore"
+    note "  To put it back: sudo mg-install restore $dest"
 }
 
 cmd_uninstall() {
@@ -2435,7 +2659,10 @@ mg-install $MG_INSTALL_VERSION: install and manage the Midgard Suite on one serv
   sudo mg-install start | stop | restart
   sudo mg-install logs [SERVICE]      e.g. gateway, mimir-server, forge-worker
   sudo mg-install add-user            enrol someone who can sign in
-  sudo mg-install backup [DIR]        archive every volume (default /var/backups/midgard)
+  sudo mg-install backup [DIR]        archive every volume and check it (default /var/backups/midgard)
+  sudo mg-install restore DIR         put a backup back; one taken before an upgrade brings
+                                      back the release it was taken from
+  sudo mg-install history [--json]    every installer run, and whether the record holds
   sudo mg-install handed-over         delete administrator passkeys once handed over
   sudo mg-install uninstall [--purge] remove the services; --purge also deletes all data
   sudo mg-install harden [--plan]     what each hardening module would change; changes nothing
@@ -2503,7 +2730,13 @@ main() {
         start) need_root; find_install; start_services ;;
         stop) need_root; find_install; dc stop ;;
         restart) need_root; find_install; dc restart ;;
-        logs) need_root; find_install; dc logs --tail 200 -f ${2:+"$2"} ;;
+        logs)
+            need_root; find_install
+            if [ "${2:-}" = --no-follow ]; then dc logs --no-color --tail 300 ${3:+"$3"}
+            else dc logs --tail 200 -f ${2:+"$2"}; fi
+            ;;
+        history) cmd_history "${2:-}" ;;
+        restore) cmd_restore "${2:-}" ;;
         add-user) cmd_add_user ;;
         backup) cmd_backup "${2:-}" ;;
         handed-over) cmd_handed_over ;;
