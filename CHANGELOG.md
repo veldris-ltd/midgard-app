@@ -28,6 +28,12 @@ finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
   and chain failures, SLO breach and clock drift, and an Alertmanager route to the
   on-call role; `mg-install check` reports clock synchronisation; `docs/ops/MONITORING.md`
   sets log retention at 90 days (AMN-SOC-007).
+- **The installer builds only from a signed release.** `mg-install` refuses a checkout
+  that is not exactly a `v*` tag whose SSH signature verifies against the release signers;
+  `ALLOW_UNVERIFIED_SOURCE=yes` installs an unreleased checkout for evaluation and records
+  that it did (AMN-SOC-014).
+- **The CI gates cover `dev` as well as `main`, as code** (`tools/ci/github-rules.sh`,
+  AMN-SOC-002), and pull requests carry the contribution checklist (AMN-SOC-016).
 
 ## [0.1.0-rc.4] — release candidate
 

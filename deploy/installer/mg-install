@@ -15,8 +15,10 @@
 # anything starts, an optional web console, and checks that each chosen service
 # answers. Nothing it starts listens on anything but the server's loopback address.
 #
-# The images are built on the server from this checkout. They are not signed release
-# images: no release has been tagged yet (docs/compliance/GA_READINESS.md).
+# The images are built on the server from this checkout, which must be a signed v*
+# release tag unless ALLOW_UNVERIFIED_SOURCE=yes is given (and recorded). They are not
+# the release's verify-before-run images: for those, install from the signed air-gap
+# bundle (deploy/air-gap-bundle/). [AMN-SOC-014]
 set -Eeuo pipefail
 
 MG_INSTALL_VERSION=0.1.0
@@ -207,7 +209,7 @@ secret() {
 valid_name() { [[ "$1" =~ ^[a-z][a-z0-9._-]{1,31}$ ]]; }
 
 # Answers files are read as KEY=VALUE lines, never executed.
-ANSWER_KEYS="INSTALL_PYTHON FRESH SAMPLES_ZIP FEEDS INSTALL_DIR PROFILE COMPONENTS MODEL MODEL_FILE CONSOLE OPERATOR
+ANSWER_KEYS="ALLOW_UNVERIFIED_SOURCE INSTALL_PYTHON FRESH SAMPLES_ZIP FEEDS INSTALL_DIR PROFILE COMPONENTS MODEL MODEL_FILE CONSOLE OPERATOR
   OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 INSTALL_DOCKER CONFIRM"
 read_answers() {
     local line key value
@@ -387,8 +389,8 @@ preflight() {
 
 INSTALL_DIR="" SRC="" SITE="" LOG="" STATE_FILE=""
 PROFILE="" COMPONENTS="" MODEL=reference CONSOLE=yes SAMPLES_ZIP="" FEEDS="" OPERATOR="" OPERATOR_TOTP=yes
-ADMIN_1="" ADMIN_2="" STATUS="" SOURCE_COMMIT="" INSTALLED_AT=""
-STATE_KEYS="INSTALL_DIR PROFILE COMPONENTS MODEL CONSOLE SAMPLES_ZIP FEEDS OPERATOR OPERATOR_TOTP ADMIN_1 ADMIN_2 STATUS SOURCE_COMMIT INSTALLED_AT"
+ADMIN_1="" ADMIN_2="" STATUS="" SOURCE_COMMIT="" SOURCE_VERIFIED="" INSTALLED_AT=""
+STATE_KEYS="INSTALL_DIR PROFILE COMPONENTS MODEL CONSOLE SAMPLES_ZIP FEEDS OPERATOR OPERATOR_TOTP ADMIN_1 ADMIN_2 STATUS SOURCE_COMMIT SOURCE_VERIFIED INSTALLED_AT"
 
 # validate_install_dir DIR: whether DIR may be the install folder, which the installer
 # fills as root and `uninstall --purge` deletes. Returns 0, or prints one reason to
@@ -1147,6 +1149,48 @@ step_review() {
 
 # ---- the install -----------------------------------------------------------------------
 
+# source_verification REPO: print "verified <tag>" when REPO's checkout is exactly a v*
+# release tag whose SSH signature verifies against the release signers, and return 0;
+# otherwise print why not and return 1. The signers are MIDGARD_ALLOWED_SIGNERS_PATH,
+# a copy the operator got apart from this checkout, or else the checkout's own
+# deploy/trust/allowed_signers. The checkout's copy proves only that the tag is one the
+# checkout's signers made: get the installer and its signers from a source you trust,
+# or set MIDGARD_ALLOWED_SIGNERS_PATH. [AMN-SOC-014] [VLD-ANB-MIDGARD-0035]
+source_verification() {
+    local repo="$1" tag signers
+    git -C "$repo" rev-parse --verify -q HEAD >/dev/null 2>&1 || { echo "it is not a git checkout"; return 1; }
+    git -C "$repo" diff --quiet HEAD 2>/dev/null && [ -z "$(git -C "$repo" status --porcelain --untracked-files=no 2>/dev/null)" ] ||
+        { echo "it has local changes"; return 1; }
+    tag="$(git -C "$repo" describe --exact-match --tags --match 'v*' HEAD 2>/dev/null)" ||
+        { echo "it is not checked out at a v* release tag"; return 1; }
+    [ "$(git -C "$repo" cat-file -t "refs/tags/$tag" 2>/dev/null)" = tag ] ||
+        { echo "$tag is a lightweight tag, which carries no signature"; return 1; }
+    signers="${MIDGARD_ALLOWED_SIGNERS_PATH:-$repo/deploy/trust/allowed_signers}"
+    [ -r "$signers" ] || { echo "the release signers file $signers cannot be read"; return 1; }
+    command -v ssh-keygen >/dev/null 2>&1 || { echo "ssh-keygen is missing, so the tag's signature cannot be checked"; return 1; }
+    git -C "$repo" -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" \
+        verify-tag "$tag" >/dev/null 2>&1 || { echo "$tag's signature does not verify against $signers"; return 1; }
+    echo "verified $tag"
+}
+
+# Install only from a signed release, unless the operator says otherwise, which is
+# recorded. [AMN-SOC-014]
+check_source() {
+    local result
+    if result="$(source_verification "$REPO")"; then
+        SOURCE_VERIFIED="${result#verified }"
+        ok "The source is the signed release ${SOURCE_VERIFIED}."
+        return 0
+    fi
+    if [ "${ANSWER[ALLOW_UNVERIFIED_SOURCE]:-${MG_INSTALL_ALLOW_UNVERIFIED_SOURCE:-no}}" = yes ]; then
+        SOURCE_VERIFIED=no
+        warn "Installing from an unverified source: $result."
+        note "  Allowed by ALLOW_UNVERIFIED_SOURCE=yes, and recorded. Use this for evaluation only."
+        return 0
+    fi
+    die "This source is not a signed release: $result. Check out a release tag (git checkout v…), or install from the signed air-gap bundle (deploy/air-gap-bundle/). For evaluation from an unreleased checkout, set ALLOW_UNVERIFIED_SOURCE=yes in the answers file or MG_INSTALL_ALLOW_UNVERIFIED_SOURCE=yes."
+}
+
 # A fresh copy each time, swapped in whole, so an upgrade leaves no stale files behind.
 copy_source() {
     if [ -d "$SRC" ] && [ "$(readlink -f "$REPO")" = "$(readlink -f "$SRC")" ]; then
@@ -1640,6 +1684,7 @@ install_now() {
     touch "$LOG"; chmod 0600 "$LOG"
     note "  Progress is logged to $LOG"
     echo
+    check_source
     run "Copying the Midgard source to $SRC" copy_source
     if [ -n "$SAMPLES_ZIP" ]; then
         run "Unpacking the full sample datasets" extract_samples
@@ -1749,7 +1794,7 @@ write_report() {
         if has heimdall; then
             echo "| Heimdall feeds | $(feed_list | sed 's/ /, /g') |"
         fi
-        echo "| Source | \`$SOURCE_COMMIT\`, copied to \`$SRC\` |"
+        echo "| Source | \`$SOURCE_COMMIT\`, copied to \`$SRC\`; $([ "${SOURCE_VERIFIED:-no}" = no ] && echo "**not a verified release**" || echo "signed release $SOURCE_VERIFIED") |"
         echo "| Services | $(services_of) |"
         echo "| First user | \`$OPERATOR\` (operator, $PROFILE_CLEARANCE, purposes $PROFILE_PURPOSES, second factor $OPERATOR_TOTP) |"
         [ -n "$ADMIN_1" ] && echo "| Administrators | \`$ADMIN_1\`, \`$ADMIN_2\` (IAM-Admin) |"

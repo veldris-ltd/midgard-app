@@ -9,7 +9,7 @@ sudo deploy/installer/mg-install
 
 That is the whole install. The rest of this page explains each screen, the choices behind it and what to do afterwards.
 
-> **Status.** Midgard has no tagged release yet. The installer builds the services from the source checkout you run it from, on the server itself. The images are not signed release images. That is suitable for evaluation, pilots and training; production use waits on the release and on the items in [GA_READINESS.md](../../docs/compliance/GA_READINESS.md). What each product does today, and how far, is in the [claims ledger](../../docs/compliance/CLAIMS.md).
+> **Status.** Midgard has release candidates, not a supported release. The installer builds the services from the source checkout you run it from, on the server itself, and it refuses a checkout that is not a `v*` release tag whose signature verifies against the release signers (`deploy/trust/allowed_signers`, or a copy you got apart from the checkout, named by `MIDGARD_ALLOWED_SIGNERS_PATH`). For evaluation from an unreleased checkout, set `ALLOW_UNVERIFIED_SOURCE=yes` in the answers file or `MG_INSTALL_ALLOW_UNVERIFIED_SOURCE=yes`; the install records that its source was not verified. Either way the images it builds are not the release's verify-before-run images: for those, install from the signed air-gap bundle (`deploy/air-gap-bundle/`). This is suitable for evaluation, pilots and training; production use waits on the release and on the items in [GA_READINESS.md](../../docs/compliance/GA_READINESS.md). What each product does today, and how far, is in the [claims ledger](../../docs/compliance/CLAIMS.md).
 
 ---
 

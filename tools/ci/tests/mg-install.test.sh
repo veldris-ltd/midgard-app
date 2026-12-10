@@ -188,6 +188,35 @@ if call backup_dir_apart relative/dir /srv/x; then
     fail "a relative folder should be refused"
 else pass "a relative folder is refused"; fi
 
+# The installer builds only from a signed v* release tag. [AMN-SOC-014] [NFR-SEC-1]
+if command -v git >/dev/null 2>&1 && command -v ssh-keygen >/dev/null 2>&1; then
+    src="$work/src"
+    mkdir -p "$src/deploy/trust"
+    ssh-keygen -q -t ed25519 -N '' -C release -f "$work/release" >/dev/null
+    ssh-keygen -q -t ed25519 -N '' -C other -f "$work/other" >/dev/null
+    echo "release@midgard namespaces=\"git\" $(cut -d' ' -f1,2 "$work/release.pub")" > "$src/deploy/trust/allowed_signers"
+    g() { git -C "$src" -c user.name=t -c user.email=t@t -c gpg.format=ssh "$@"; }
+    g init -q && echo a > "$src/a" && g add -A && g commit -q -m one
+    if call source_verification "$src" >/dev/null; then fail "an untagged checkout should be refused"
+    else pass "an untagged checkout is refused: $(call source_verification "$src")"; fi
+    g tag v0.0.1 2>/dev/null
+    if call source_verification "$src" >/dev/null; then fail "a lightweight tag should be refused"
+    else pass "a lightweight tag is refused: $(call source_verification "$src")"; fi
+    g tag -d v0.0.1 >/dev/null
+    g -c user.signingkey="$work/other" tag -s -m rel v0.0.2 2>/dev/null
+    if call source_verification "$src" >/dev/null; then fail "a tag signed by a key that is not a release signer should be refused"
+    else pass "a tag signed by another key is refused: $(call source_verification "$src")"; fi
+    g tag -d v0.0.2 >/dev/null
+    g -c user.signingkey="$work/release" tag -s -m rel v0.0.3 2>/dev/null
+    if [ "$(call source_verification "$src")" = "verified v0.0.3" ]; then pass "a tag signed by a release signer is accepted"
+    else fail "a tag signed by a release signer should be accepted: $(call source_verification "$src")"; fi
+    echo b > "$src/a"
+    if call source_verification "$src" >/dev/null; then fail "a checkout with local changes should be refused"
+    else pass "local changes are refused: $(call source_verification "$src")"; fi
+else
+    echo "skip  the source verification cases: git or ssh-keygen is not installed"
+fi
+
 echo
 if [ "$failures" -ne 0 ]; then
     echo "$failures test(s) failed."
