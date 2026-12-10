@@ -18,6 +18,10 @@
 # shipped app opens the bundled dataset with `DemoEnclosure::open_pinned` alone.
 # [AC-C-13] [NFR-PQ-3]
 #
+# Nothing may depend on the `shamir` crate: an unreviewed secret-sharing
+# implementation, moved out of the crypto provider so no release build carries it
+# until quorum custody is built on a reviewed one. [AMN-CRY-019]
+#
 # The graph comes from `cargo tree`, offline, so this runs in the toolchain image
 # after `just build-rust`. MIDGARD_CARGO_TREE names a file to read instead, for the
 # self-test (tools/ci/tests/no-test-backend.test.sh).
@@ -56,6 +60,13 @@ if [ -n "$unpinned" ]; then
         echo "  $line — see what enables it with:" >&2
         echo "    cargo tree --workspace -e normal,build,features -i $crate" >&2
     done
+    exit 1
+fi
+shamir_users="$(grep -rlE '^[[:space:]]*shamir[[:space:]]*=' --include=Cargo.toml --exclude-dir=node_modules --exclude-dir=vendor --exclude-dir=target --exclude-dir=.git . 2>/dev/null \
+    | grep -vE '^\./(crypto/shamir|vendor|target)/' | sort -u)"
+if [ -n "$shamir_users" ]; then
+    ci_error "no-test-backend: a crate depends on the unreviewed shamir crate"
+    printf '  %s\n' $shamir_users >&2
     exit 1
 fi
 if ! printf '%s\n' "$tree" | grep -qE '^pqc-agility feature "backend-fips"'; then

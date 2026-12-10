@@ -134,6 +134,7 @@ fmt-check:
 # below mirror `test`'s.
 lint:
     cargo clippy -p pqc-agility -p pq-mtls -p audit-writer --features test-backend --all-targets -- -D warnings
+    cargo clippy -p shamir --all-targets -- -D warnings
     cargo clippy -p pqc-agility -p pq-mtls -p audit-writer --features backend-fips --all-targets -- -D warnings
     cargo clippy -p policy -p iam -p gateway -p http-gateway -p service-runtime -p kms -p governance -p fabric -p scheduler --all-targets -- -D warnings
     cargo clippy -p attest -p mg-sign -p mg-verify -p mg-sbom -p mg-scan -p mg-repro -p mg-bundle -p mg-register -p mg-admin --all-targets -- -D warnings
@@ -218,6 +219,7 @@ check-backends:
 # invocations. Do NOT use `--all-features`.
 test:
     cargo test -p pqc-agility -p pq-mtls -p audit-writer --features test-backend
+    cargo test -p shamir
     # Every crypto test that can run on the production backend does, whole crates
     # rather than chosen files: the NIST ACVP vectors (offline), tamper, truncation
     # and downgrade detection, the record layer and resumption. [MG-SEC-15]

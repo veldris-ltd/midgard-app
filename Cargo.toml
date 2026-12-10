@@ -19,6 +19,7 @@ members = [
     "crypto/audit-writer",
     "crypto/policy",
     "crypto/attest",
+    "crypto/shamir",
     "services/iam",
     "services/gateway",
     "services/http-gateway",
