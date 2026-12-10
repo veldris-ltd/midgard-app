@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
 use midgard_client_ffi::*;
-use pqc_agility::{Aes256GcmAead, OsRng, Rng, GCM_NONCE_LEN};
+use pqc_agility::{Aes256GcmAead, GCM_NONCE_LEN};
 
 /// How the test key root answers `unseal`.
 #[derive(Clone, Copy, PartialEq)]
@@ -58,10 +58,8 @@ impl KeyRoot for TestKeyRoot {
         if self.mode == Mode::Plaintext {
             return Ok([data_key.clone(), vec![0; 16]].concat());
         }
-        let mut nonce = [0u8; GCM_NONCE_LEN];
-        OsRng.fill(&mut nonce);
-        let ct = Aes256GcmAead::new(&self.key)
-            .seal(&nonce, b"test-key-root", &data_key)
+        let (nonce, ct) = Aes256GcmAead::new(&self.key)
+            .seal_random(b"test-key-root", &data_key)
             .map_err(|e| KeyRootError::PlatformUnavailable {
                 detail: e.to_string(),
             })?;

@@ -13,6 +13,12 @@ Remediation of Veldris's AMUN readiness assessment VLD-ASR-AMN-MIDGARD-20261204;
 finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
 
 ### Security
+- **AES-GCM IVs are generated inside the crypto module.** `pqc-agility` no longer has
+  an encrypt call that takes an IV: `Aes256GcmAead::seal_random` draws a 96-bit IV and
+  refuses a key's 2^32+1th seal, and `Aes256GcmCounter` owns a fixed-field-and-counter IV
+  that cannot be rewound, skipped or wrapped. The KMS envelope, keystore wraps, resumption
+  tickets and the PQ-mTLS record layer use them; stored formats and the wire are unchanged
+  (AMN-FMV-008).
 - **No claim of a validation that does not exist.** The crypto backend was called
   validated by ACVP in five places, which it is not; no CAVP or FIPS 140-3 certificate is held. The wording
   is corrected and `tools/ci/validation-claims.sh` fails the claims job on any such claim

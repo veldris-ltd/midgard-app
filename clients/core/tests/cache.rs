@@ -18,20 +18,17 @@ use midgard_client_core::source::{action, DataSource, Delivered, Grant};
 use midgard_client_core::sync::SyncOp;
 use midgard_client_core::{ClientCore, CoreError, DEMO_RELEASE, PENDING_OBJECT};
 use pqc_agility::backend::fips::provider;
-use pqc_agility::{Aes256GcmAead, OsRng, Rng, SecretBytes, GCM_NONCE_LEN};
+use pqc_agility::{Aes256GcmAead, OsRng, SecretBytes, GCM_NONCE_LEN};
 
 /// A software stand-in for the Secure Enclave key root.
 struct TestSealer([u8; 32]);
 impl RootSealer for TestSealer {
     fn seal(&self, data_key: &SecretBytes) -> Result<Vec<u8>, KeystoreError> {
-        let mut nonce = [0u8; GCM_NONCE_LEN];
-        OsRng.fill(&mut nonce);
+        let (nonce, ct) = Aes256GcmAead::new(&self.0)
+            .seal_random(b"", data_key.expose())
+            .unwrap();
         let mut out = nonce.to_vec();
-        out.extend(
-            Aes256GcmAead::new(&self.0)
-                .seal(&nonce, b"", data_key.expose())
-                .unwrap(),
-        );
+        out.extend(ct);
         Ok(out)
     }
     fn unseal(&self, sealed: &[u8]) -> Result<SecretBytes, KeystoreError> {

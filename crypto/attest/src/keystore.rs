@@ -580,11 +580,10 @@ impl Keystore {
             RootWrap::Passphrase(passphrase) => {
                 let mut salt = [0u8; KDF_SALT_LEN];
                 rng.fill(&mut salt);
-                let mut nonce = [0u8; GCM_NONCE_LEN];
-                rng.fill(&mut nonce);
                 let kek = derive_kek(passphrase, &salt, iterations);
-                let cipher = Aes256GcmAead::new(kek.expose())
-                    .seal(&nonce, &aad, self.root_secret.expose())
+                // The IV is drawn inside pqc-agility, never here. (AMN-FMV-008)
+                let (nonce, cipher) = Aes256GcmAead::new(kek.expose())
+                    .seal_random(&aad, self.root_secret.expose())
                     .map_err(|e| SignError::Custodian(format!("cannot wrap the root: {e}")))?;
                 o.push(WRAP_PASSPHRASE);
                 o.extend_from_slice(&salt);

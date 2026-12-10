@@ -277,10 +277,10 @@ pub fn seal_to_root(
         .encapsulate(root.public_key(), rng)
         .map_err(|e| KmsError::Kem(e.to_string()))?;
     let dek = derive_dek(&ss);
-    let mut nonce = [0u8; GCM_NONCE_LEN];
-    rng.fill(&mut nonce);
-    let ciphertext = Aes256GcmAead::new(&dek)
-        .seal(&nonce, aad, plaintext)
+    // The DEK is fresh per blob and the IV is drawn inside pqc-agility, never here
+    // (AMN-FMV-008). [NFR-PQ-2]
+    let (nonce, ciphertext) = Aes256GcmAead::new(&dek)
+        .seal_random(aad, plaintext)
         .map_err(|_| KmsError::Aead)?;
     Ok(SealedBlob {
         root_key_id: root.key_id().to_string(),

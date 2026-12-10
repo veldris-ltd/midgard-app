@@ -9,19 +9,16 @@ use midgard_client_keystore::{KeystoreError, SecurityFloor};
 use midgard_client_store::{LocalStore, StoreError};
 use policy::{ClassificationLevel as L, Clearance, Compartment, Marking};
 use pqc_agility::backend::fips::provider;
-use pqc_agility::{Aes256GcmAead, OsRng, Rng, SecretBytes, GCM_NONCE_LEN};
+use pqc_agility::{Aes256GcmAead, OsRng, SecretBytes, GCM_NONCE_LEN};
 
 struct TestSealer([u8; 32]);
 impl RootSealer for TestSealer {
     fn seal(&self, data_key: &SecretBytes) -> Result<Vec<u8>, KeystoreError> {
-        let mut nonce = [0u8; GCM_NONCE_LEN];
-        OsRng.fill(&mut nonce);
+        let (nonce, ct) = Aes256GcmAead::new(&self.0)
+            .seal_random(b"", data_key.expose())
+            .unwrap();
         let mut out = nonce.to_vec();
-        out.extend(
-            Aes256GcmAead::new(&self.0)
-                .seal(&nonce, b"", data_key.expose())
-                .unwrap(),
-        );
+        out.extend(ct);
         Ok(out)
     }
     fn unseal(&self, sealed: &[u8]) -> Result<SecretBytes, KeystoreError> {

@@ -50,4 +50,7 @@ pub use rng::SeedRng;
 pub use rng::OsRng;
 
 #[cfg(feature = "backend-fips")]
-pub use aead::{Aes256GcmAead, AES256_KEY_LEN, GCM_NONCE_LEN, GCM_TAG_LEN};
+pub use aead::{
+    Aes256GcmAead, Aes256GcmCounter, AES256_KEY_LEN, GCM_FIXED_FIELD_LEN, GCM_NONCE_LEN,
+    GCM_RANDOM_IV_LIMIT, GCM_TAG_LEN,
+};

@@ -29,14 +29,11 @@ fn sealer(byte: u8) -> TestSealer {
 
 impl RootSealer for TestSealer {
     fn seal(&self, data_key: &SecretBytes) -> Result<Vec<u8>, KeystoreError> {
-        let mut nonce = [0u8; GCM_NONCE_LEN];
-        OsRng.fill(&mut nonce);
+        let (nonce, ct) = Aes256GcmAead::new(&self.device)
+            .seal_random(b"test-sealer", data_key.expose())
+            .unwrap();
         let mut out = nonce.to_vec();
-        out.extend(
-            Aes256GcmAead::new(&self.device)
-                .seal(&nonce, b"test-sealer", data_key.expose())
-                .unwrap(),
-        );
+        out.extend(ct);
         Ok(out)
     }
     fn unseal(&self, sealed: &[u8]) -> Result<SecretBytes, KeystoreError> {

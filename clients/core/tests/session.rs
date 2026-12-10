@@ -28,7 +28,7 @@ use midgard_client_core::source::{
 use midgard_client_core::sync::{Replica, SyncOp};
 use midgard_client_core::{CoreError, DEMO_RELEASE};
 use pqc_agility::backend::fips::provider;
-use pqc_agility::{Aes256GcmAead, OsRng, Rng, SecretBytes, GCM_NONCE_LEN};
+use pqc_agility::{Aes256GcmAead, OsRng, SecretBytes, GCM_NONCE_LEN};
 
 const BODY: &str = include_str!("fixtures/session_body.json");
 
@@ -227,14 +227,11 @@ fn a_switch_to_an_unknown_persona_keeps_the_session() {
 struct TestSealer([u8; 32]);
 impl RootSealer for TestSealer {
     fn seal(&self, data_key: &SecretBytes) -> Result<Vec<u8>, KeystoreError> {
-        let mut nonce = [0u8; GCM_NONCE_LEN];
-        OsRng.fill(&mut nonce);
+        let (nonce, ct) = Aes256GcmAead::new(&self.0)
+            .seal_random(b"", data_key.expose())
+            .unwrap();
         let mut out = nonce.to_vec();
-        out.extend(
-            Aes256GcmAead::new(&self.0)
-                .seal(&nonce, b"", data_key.expose())
-                .unwrap(),
-        );
+        out.extend(ct);
         Ok(out)
     }
     fn unseal(&self, sealed: &[u8]) -> Result<SecretBytes, KeystoreError> {

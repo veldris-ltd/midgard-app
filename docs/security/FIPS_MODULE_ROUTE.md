@@ -69,7 +69,7 @@ but no post-quantum CMVP certificate yet; watch it).
 | ML-KEM-768/1024 (`fips203`) | AWS-LC ML-KEM | Yes |
 | ML-DSA-65/87 (`fips204`) | AWS-LC ML-DSA | Yes |
 | SLH-DSA (`fips205`) | Not in the module. Keep it outside the boundary, marked non-approved by the indicator, or route that one function to the OpenSSL provider | No (or via OpenSSL) |
-| AES-256-GCM with a caller IV | AWS-LC AEAD with internally generated IVs (IG C.H) | Yes, once FMV-008's API change lands |
+| AES-256-GCM with IVs generated inside `pqc-agility` (FMV-008, §7) | AWS-LC AEAD with internally generated IVs (IG C.H) | Yes: the services map one to one (§7) |
 | SHA-2, SHA-3, HMAC, HKDF | AWS-LC | Yes |
 | `OsRng` | The module's CTR_DRBG, seeded as its security policy states | Yes |
 | PBKDF2 (keystore wrap) | AWS-LC PBKDF2, at least 14-character passwords, 128-bit salt, 1,000 iterations, for storage only | Yes, within those limits |
@@ -115,7 +115,24 @@ but no post-quantum CMVP certificate yet; watch it).
 5. Move the transports (AMN-CRY-002, AMN-CRY-003) onto `rustls` in FIPS mode.
 6. Write the security statement; re-run AMUN's FMV workstream against the new boundary.
 
-## 6. Sources
+## 7. AES-GCM IV generation: which IG C.H scenario each service follows (AMN-FMV-008)
+
+No encrypt service in `crypto/pqc-agility/src/aead.rs` accepts an IV from its caller; the
+old `seal(nonce, aad, plaintext)` is gone, and a `compile_fail` doctest and a source test
+(`tests/aead_kat.rs`) keep it gone. Decryption still takes the stored IV, so every blob
+written before the change opens.
+
+| Service | Construction | IG C.H scenario (proposed) | Callers |
+|---|---|---|---|
+| `Aes256GcmAead::seal_random` | SP 800-38D §8.2.2: a 96-bit IV drawn inside the module from the OS CSPRNG (the module's DRBG under Route B); the key refuses its 2^32+1th seal (§8.3) | 2 (random IV generated internally) | KMS envelope DEKs (`services/kms`, fresh DEK per blob), keystore root wrap (`crypto/attest`), client sealed-root keystore (`clients/keystore`), PQ-mTLS resumption tickets (one AEAD object per ticket key, so the limit is counted across tickets) |
+| `Aes256GcmCounter::seal_next` / `seal_at` | SP 800-38D §8.2.1: IV = 32-bit fixed field ‖ 64-bit invocation counter owned by the key object; it starts at zero, moves one step per seal, refuses a value already used (`AeadIvRewound`) or skipped to (`AeadIvOutOfSequence`), and refuses to wrap (`AeadIvExhausted`) | 3 (deterministic IV generated internally) | PQ-mTLS record layer: one key per direction and epoch, derived from the session's traffic secret and never stored, so the counter never needs to survive a restart; its limit is the rekey bound, 2^24 records |
+
+What remains is outside the repository: the laboratory must agree the scenario for each
+service (the record layer is a Midgard protocol, not TLS 1.2 or 1.3, which is why it is
+proposed under scenario 3 rather than 1), and under Route B the same two services must be
+re-pointed at the bound module's internally generated IV API.
+
+## 8. Sources
 
 - AWS-LC 4: [CMVP #5595](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5595), [#5596](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5596), [security policy](https://csrc.nist.gov/CSRC/media/projects/cryptographic-module-validation-program/documents/security-policies/140sp5595.pdf)
 - AWS-LC 3 (ML-KEM only): [#5298](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5298), [#5314](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5314)
