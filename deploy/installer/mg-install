@@ -5,6 +5,8 @@
 #
 #   sudo deploy/installer/mg-install                  the guided installer
 #   sudo deploy/installer/mg-install --answers FILE   the same, unattended
+#   sudo bash get.sh                                  a signed release, verified and installed
+#                                                     (mg-install --release DIR; see get.sh.in)
 #   deploy/installer/mg-install check                 check this server, change nothing
 #   deploy/installer/mg-install check --report [DIR]  every host check, and the report
 #   sudo mg-install status | start | stop | restart | logs [SERVICE]
@@ -27,6 +29,18 @@ DEFAULT_DIR=/opt/midgard
 TOOLCHAIN_IMAGE=midgard-acceptance:1.82.0
 DEV_IMAGE=midgard/dev:local
 CONSOLE_IMAGE=midgard/console:local
+# Installing a signed release (mg-install --release DIR, run by the release's get.sh):
+# the folder get.sh verified mg-verify and the kit into, the release it is, and where
+# the rest of its files are downloaded from (unset: they must already be in the folder).
+RELEASE_DIR="" RELEASE_VERSION="${MIDGARD_RELEASE_VERSION:-}" RELEASE_URL="${MIDGARD_RELEASE_URL:-}"
+# The binaries the services' image carries, each a release artefact <bin>-linux-<arch>.
+# (pqmtls-probe, which the source build adds, is the Kubernetes acceptance probe's;
+# nothing in the compose deployment runs it.)
+RELEASE_BINS="http-gateway mg-admin mimir-server mimir-probe bifrost-fleet bifrost-agent heimdall-feed heimdall-source forge-worker forge-egress mg-model"
+# The console the release signed: the HTTP-gateway console, built for this server's
+# loopback gateway.
+RELEASE_CONSOLE=midgard-console-midgard.ui.tar
+RELEASE_CONSOLE_GATEWAY=http://127.0.0.1:7710/api/v1
 GRANITE_GGUF=granite-3.3-2b-instruct-Q4_K_M.gguf
 GRANITE_URL="https://huggingface.co/ibm-granite/granite-3.3-2b-instruct-GGUF/resolve/7cdf86ccd1f1bb3491c9b7017b033f2e51367397/$GRANITE_GGUF"
 PROFILES=(legal medical military utilities)
@@ -1306,6 +1320,81 @@ convert() { python3 -I "$SRC/samples/convert.py" "$@"; }
 
 feed_list() { has heimdall && [ -n "$FEEDS" ] && convert feeds --samples "$(samples_dir)" --families "$FEEDS"; true; }
 
+# --- Installing from a signed release ---------------------------------------------------
+# Nothing is compiled: every binary and the console are the release's own, each verified
+# by mg-verify (its signature, provenance and bill of materials, against the release key
+# get.sh wrote) before it is used. get.sh has already checked mg-verify itself against
+# the SHA-256 the release wrote into it. [RC-33] [NFR-SEC-1]
+release_mode() { [ -n "$RELEASE_DIR" ]; }
+
+release_arch() {
+    case "$(uname -m)" in
+        x86_64 | amd64) echo x86_64 ;;
+        aarch64 | arm64) echo aarch64 ;;
+        *) return 1 ;;
+    esac
+}
+
+# release_fetch FILE: into the release folder, unless it is already there.
+release_fetch() {
+    [ -s "$RELEASE_DIR/$1" ] && return 0
+    [ -n "$RELEASE_URL" ] || { echo "$1 is not in $RELEASE_DIR, and there is no release URL to download it from" >&2; return 1; }
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$RELEASE_DIR/$1.part" "$RELEASE_URL/$1" || { echo "could not download $1 from $RELEASE_URL" >&2; return 1; }
+    mv "$RELEASE_DIR/$1.part" "$RELEASE_DIR/$1"
+}
+
+# release_verify FILE: fetch it with its signature, provenance and SBOM, and verify it.
+release_verify() {
+    local f
+    for f in "$1" "$1.sig" "$1.att" "$1.sbom.cdx.json"; do release_fetch "$f" || return 1; done
+    "$RELEASE_DIR/mg-verify-linux-$(release_arch)" "$RELEASE_DIR/$1" \
+        --trust-anchor "$RELEASE_DIR/release-trust.pub" || { echo "$1 does not verify against the release key" >&2; return 1; }
+}
+
+# Before anything is installed: the folder holds what get.sh verified.
+check_release() {
+    local arch
+    arch="$(release_arch)" || die "Midgard releases are for x86_64 and aarch64, not $(uname -m)."
+    [ -d "$RELEASE_DIR" ] || die "$RELEASE_DIR is not a folder."
+    [ -x "$RELEASE_DIR/mg-verify-linux-$arch" ] && [ -s "$RELEASE_DIR/release-trust.pub" ] ||
+        die "$RELEASE_DIR holds no mg-verify and release key. Install a release with its get.sh, which checks them."
+    [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
+        die "Which release this is is unknown (MIDGARD_RELEASE_VERSION). Install a release with its get.sh."
+}
+
+# The services' binaries into $SRC/bin, where the image build takes them from.
+stage_release_binaries() {
+    local arch bin
+    arch="$(release_arch)"
+    rm -rf "$SRC/bin"
+    install -d -m 0755 "$SRC/bin"
+    for bin in $RELEASE_BINS; do
+        release_verify "$bin-linux-$arch" || return 1
+        install -m 0755 "$RELEASE_DIR/$bin-linux-$arch" "$SRC/bin/$bin"
+    done
+}
+
+# The console image from the release's signed bundle: unpacked, its headers written for
+# its inline scripts, and served as console.Dockerfile serves a built one.
+build_release_console() {
+    local ctx="$INSTALL_DIR/console-release"
+    release_verify "$RELEASE_CONSOLE" || return 1
+    if tar -tf "$RELEASE_DIR/$RELEASE_CONSOLE" | grep -qv '^dist\(/\|$\)'; then
+        echo "$RELEASE_CONSOLE holds something other than dist/" >&2
+        return 1
+    fi
+    rm -rf "$ctx"
+    install -d -m 0755 "$ctx"
+    tar -xf "$RELEASE_DIR/$RELEASE_CONSOLE" -C "$ctx" --no-same-owner --no-same-permissions
+    chmod -R a+rX "$ctx"
+    cp "$SRC/deploy/installer/console.nginx.conf" "$ctx/"
+    python3 -I "$SRC/deploy/installer/console-csp.py" "$ctx/dist/index.html" \
+        "$SRC/deploy/installer/console.security-headers.conf" "$RELEASE_CONSOLE_GATEWAY" \
+        > "$ctx/console.security-headers.conf" || return 1
+    docker build -f "$SRC/deploy/installer/console.release.Dockerfile" \
+        --label "org.midgard.source=$SOURCE_COMMIT" -t "$CONSOLE_IMAGE" "$ctx"
+}
+
 build_toolchain() {
     if docker image inspect "$TOOLCHAIN_IMAGE" >/dev/null 2>&1; then
         echo "the toolchain image is already built"
@@ -1745,24 +1834,40 @@ install_now() {
     keep_host_report
     note "  Progress is logged to $LOG"
     echo
-    run "Copying the Midgard source to $SRC" copy_source
+    if release_mode; then
+        run "Copying the installer kit of release $RELEASE_VERSION to $SRC" copy_source
+    else
+        run "Copying the Midgard source to $SRC" copy_source
+    fi
     if [ -n "$SAMPLES_ZIP" ]; then
         run "Unpacking the full sample datasets" extract_samples
     fi
-    if git -C "$REPO" rev-parse --short=12 HEAD >/dev/null 2>&1; then
+    if release_mode; then
+        SOURCE_COMMIT="release-$RELEASE_VERSION"
+    elif git -C "$REPO" rev-parse --short=12 HEAD >/dev/null 2>&1; then
         SOURCE_COMMIT="$(git -C "$REPO" rev-parse --short=12 HEAD)"
         git -C "$REPO" diff --quiet HEAD 2>/dev/null || SOURCE_COMMIT+="+local-changes"
     fi
     SOURCE_COMMIT="${SOURCE_COMMIT:-unknown}"
     save_state
-    run "Building the Rust toolchain image (first time only)" build_toolchain
+    if release_mode; then
+        run "Verifying the release's $(wc -w <<<"$RELEASE_BINS" | tr -d ' ') service binaries for $(release_arch)" stage_release_binaries
+    else
+        run "Building the Rust toolchain image (first time only)" build_toolchain
+    fi
     run "Writing this server's configuration" write_site
     run "Closing the gateway's network off from outside this server" install_edge_egress
-    run "Building the Midgard services from source" dc build init
+    if release_mode; then
+        run "Building the services' image from the verified binaries" dc build --build-arg BINARIES=release init
+    else
+        run "Building the Midgard services from source" dc build init
+    fi
     if [ "$CONSOLE" = yes ]; then
         if [ "$(docker image inspect -f '{{index .Config.Labels "org.midgard.source"}}' "$CONSOLE_IMAGE" 2>/dev/null)" = "$SOURCE_COMMIT" ] &&
             [[ "$SOURCE_COMMIT" != unknown && "$SOURCE_COMMIT" != *+local-changes ]]; then
             ok "The web console is already built from $SOURCE_COMMIT."
+        elif release_mode; then
+            run "Verifying the release's web console and building its image" build_release_console
         else
             run "Building the web console" docker build -f "$SRC/deploy/installer/console.Dockerfile" \
                 --label "org.midgard.source=$SOURCE_COMMIT" -t "$CONSOLE_IMAGE" "$SRC"
@@ -2147,6 +2252,8 @@ mg-install $MG_INSTALL_VERSION: install and manage the Midgard Suite on one serv
 
   sudo mg-install                     guided install (or resume, repair, change)
   sudo mg-install --answers FILE      unattended install; see deploy/installer/answers.example
+  sudo bash get.sh [--answers FILE]   install a signed release: get.sh, from the release's
+                                      assets, verifies it and runs mg-install --release
   mg-install check                    check this server and its host; changes nothing
   mg-install check --report [DIR]     every host check, the slow ones too, and a written report
   sudo mg-install status              what is running, and is it healthy
@@ -2167,6 +2274,17 @@ main() {
         --version) echo "mg-install $MG_INSTALL_VERSION" ;;
         install) wizard ;;
         --answers) [ -n "${2:-}" ] || die "--answers needs a file"; read_answers "$2"; wizard ;;
+        --release)
+            [ -n "${2:-}" ] || die "--release needs the folder get.sh verified the release into"
+            RELEASE_DIR="$(readlink -f "$2")"
+            check_release
+            case "${3:-}" in
+                "") ;;
+                --answers) [ -n "${4:-}" ] || die "--answers needs a file"; read_answers "$4" ;;
+                *) usage; exit 2 ;;
+            esac
+            wizard
+            ;;
         check) cmd_check "${2:-}" "${3:-}" ;;
         status) cmd_status ;;
         start) need_root; find_install; start_services ;;

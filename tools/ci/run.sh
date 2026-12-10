@@ -930,6 +930,7 @@ job_release_publish() {
         find "$out" -maxdepth 2 -type f \
             \( -name '*.sig' -o -name '*.att' -o -name '*.sbom.cdx.json' -o -name '*.repro.json' \
                -o -name '*.mgbundle' -o -name 'images.lock' -o -name 'release-manifest.txt' \
+               -o -name 'get.sh' \
                -o -path "$out/chart/*.yaml" \) | sort
         awk 'NF { print $4 }' "$out/artefacts.txt" | while read -r file; do echo "$out/$file"; done
     )

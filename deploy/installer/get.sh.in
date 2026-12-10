@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Install Midgard @VERSION@ on this Linux server, from the signed release.
+#
+#   curl -fsSLO https://github.com/@REPO@/releases/download/@TAG@/get.sh
+#   sudo bash get.sh
+#
+# What this does, and why it can be trusted:
+#   1. it downloads this release's mg-verify for this machine and refuses it unless its
+#      SHA-256 is the one written into this file when the release was made;
+#   2. with that mg-verify and the release's public key (below, ML-DSA-87), it verifies
+#      the installer kit's signature, provenance and bill of materials, and refuses
+#      anything that does not verify;
+#   3. it unpacks the kit and runs its installer, `mg-install --release`, which verifies
+#      every binary and the console the same way before it uses any of them, and builds
+#      nothing from source.
+# This file reached you over HTTPS from the repository's releases; everything after it
+# is checked against what it holds. Any arguments are passed to mg-install (for
+# example `--answers FILE`).
+#
+# Written by the release (tools/ci/release.sh) from deploy/installer/get.sh.in.
+# [RC-33] [NFR-SEC-1]
+set -euo pipefail
+
+TAG=@TAG@
+VERSION=@VERSION@
+REPO=@REPO@
+SHA256_X86_64=@SHA256_X86_64@
+SHA256_AARCH64=@SHA256_AARCH64@
+BASE="${MIDGARD_RELEASE_URL:-https://github.com/$REPO/releases/download/$TAG}"
+
+say() { printf '  %s\n' "$*"; }
+die() { printf '  ✗ %s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" = 0 ] || die "Run it as root: sudo bash $0"
+case "$(uname -s)" in Linux) ;; *) die "Midgard installs on Linux servers only." ;; esac
+case "$(uname -m)" in
+    x86_64 | amd64) arch=x86_64; want="$SHA256_X86_64" ;;
+    aarch64 | arm64) arch=aarch64; want="$SHA256_AARCH64" ;;
+    *) die "Midgard releases are for x86_64 and aarch64, not $(uname -m)." ;;
+esac
+for tool in curl sha256sum tar; do
+    command -v "$tool" >/dev/null 2>&1 || die "$tool is needed: install it with the server's package manager."
+done
+
+# The release's files land in a folder of their own, root's only, kept for mg-install
+# (MIDGARD_RELEASE_DIR names another; a folder already holding the files is used as is,
+# for a server that cannot reach GitHub).
+dir="${MIDGARD_RELEASE_DIR:-/var/lib/midgard-release/$VERSION}"
+install -d -m 0700 "$dir"
+fetch() { # fetch FILE: from the release, unless it is already in the folder
+    [ -s "$dir/$1" ] && return 0
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$dir/$1.part" "$BASE/$1" || die "Could not download $1 from $BASE."
+    mv "$dir/$1.part" "$dir/$1"
+}
+
+say "Midgard $VERSION for $arch, into $dir"
+verify="mg-verify-linux-$arch"
+fetch "$verify"
+got="$(sha256sum "$dir/$verify" | awk '{print $1}')"
+[ "$got" = "$want" ] || die "$verify does not match this release (SHA-256 $got, not $want). Nothing was installed."
+chmod 0755 "$dir/$verify"
+say "✓ $verify matches this release"
+
+# The release's public key: what every signature below must verify against.
+cat > "$dir/release-trust.pub" <<'MIDGARD_RELEASE_KEY'
+@TRUST_ANCHOR@
+MIDGARD_RELEASE_KEY
+
+kit=midgard-installer-kit.tar.gz
+for f in "$kit" "$kit.sig" "$kit.att" "$kit.sbom.cdx.json"; do fetch "$f"; done
+"$dir/$verify" "$dir/$kit" --trust-anchor "$dir/release-trust.pub" >/dev/null \
+    || die "The installer kit does not verify against this release's key. Nothing was installed."
+say "✓ the installer kit is signed by this release"
+
+rm -rf "$dir/kit"
+install -d -m 0700 "$dir/kit"
+tar -xzf "$dir/$kit" -C "$dir/kit" --no-same-owner
+export MIDGARD_RELEASE_VERSION="$VERSION" MIDGARD_RELEASE_URL="$BASE"
+exec bash "$dir/kit/deploy/installer/mg-install" --release "$dir" "$@"
