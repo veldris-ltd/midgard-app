@@ -7,8 +7,8 @@
 #![cfg(feature = "backend-fips")]
 
 use admin_identity::{
-    AdminAuthenticator, AdminChallenge, AdminId, IdentityError, RegisteredPasskey,
-    SoftwareAdminAuthenticator, WebAuthnAssertion, PASSKEY_SIG_ALG,
+    AdminAuthenticator, AdminChallenge, AdminId, IdentityError, KeySignatureAssertion,
+    RegisteredPasskey, SoftwareAdminAuthenticator, PASSKEY_SIG_ALG,
 };
 use pqc_agility::backend::fips::provider as fips_provider;
 use pqc_agility::{Rng, Signature};
@@ -48,7 +48,7 @@ fn a_genuine_user_verified_assertion_authenticates() {
         .sign_in(&AdminId("alice".into()), &ch, &asr, 1000)
         .expect("real assertion → authenticated session");
     assert_eq!(session.admin(), &AdminId("alice".into()));
-    assert_eq!(session.factor_names(), vec!["webauthn"]);
+    assert_eq!(session.factor_names(), vec!["key-signature"]);
     assert!(!session.has_mfa(), "a passkey alone is one factor");
 }
 
@@ -63,7 +63,7 @@ fn a_forged_signature_is_denied() {
         authr
             .sign_in(&AdminId("alice".into()), &ch, &asr, 1000)
             .unwrap_err(),
-        IdentityError::WebAuthnRejected
+        IdentityError::AssertionRejected
     );
 }
 
@@ -81,7 +81,7 @@ fn an_assertion_from_a_different_key_is_denied() {
         authr
             .sign_in(&AdminId("alice".into()), &ch, &asr, 1000)
             .unwrap_err(),
-        IdentityError::WebAuthnRejected
+        IdentityError::AssertionRejected
     );
 }
 
@@ -96,7 +96,7 @@ fn a_replayed_assertion_for_a_different_challenge_is_denied() {
         authr
             .sign_in(&AdminId("alice".into()), &other, &asr, 1000)
             .unwrap_err(),
-        IdentityError::WebAuthnRejected
+        IdentityError::AssertionRejected
     );
 }
 
@@ -110,7 +110,7 @@ fn a_wrong_credential_id_is_denied() {
         authr
             .sign_in(&AdminId("alice".into()), &ch, &asr, 1000)
             .unwrap_err(),
-        IdentityError::WebAuthnRejected
+        IdentityError::AssertionRejected
     );
 }
 
@@ -124,7 +124,7 @@ fn direct_verification_against_a_registered_passkey_also_fails_closed() {
     admin_identity::verify_admin_assertion(&cred, &ch, &genuine, &fips_provider())
         .expect("genuine verifies");
 
-    let forged = WebAuthnAssertion {
+    let forged = KeySignatureAssertion {
         credential_id: "k".into(),
         user_verified: true,
         signature: Signature::new(
@@ -136,4 +136,33 @@ fn direct_verification_against_a_registered_passkey_also_fails_closed() {
         admin_identity::verify_admin_assertion(&cred, &ch, &forged, &fips_provider()).is_err(),
         "forged signature must fail closed"
     );
+}
+
+/// (AMN-CRY-027) [RC-30] An assertion signed for one verifier (gateway identity) is
+/// refused by another, and by a challenge naming none; one naming none is refused by a
+/// verifier-bound challenge too.
+#[test]
+fn an_assertion_for_one_verifier_is_refused_by_another() {
+    let provider = pqc_agility::backend::fips::provider();
+    let device = admin_identity::SoftwareAdminAuthenticator::enrol(
+        &provider,
+        "cred-1",
+        &mut pqc_agility::OsRng,
+    )
+    .unwrap();
+    let nonce = [7u8; 32];
+    let for_a = admin_identity::AdminChallenge::new(nonce)
+        .for_purpose("list")
+        .for_verifier("gateway-a");
+    let for_b = for_a.clone().for_verifier("gateway-b");
+    let unbound = admin_identity::AdminChallenge::new(nonce).for_purpose("list");
+    let assertion = device.authenticate(&provider, &for_a, true).unwrap();
+    let check = |c: &admin_identity::AdminChallenge, a| {
+        admin_identity::verify_admin_assertion(device.credential(), c, a, &provider)
+    };
+    assert!(check(&for_a, &assertion).is_ok());
+    assert!(check(&for_b, &assertion).is_err());
+    assert!(check(&unbound, &assertion).is_err());
+    let unbound_assertion = device.authenticate(&provider, &unbound, true).unwrap();
+    assert!(check(&for_a, &unbound_assertion).is_err());
 }

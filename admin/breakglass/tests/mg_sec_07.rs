@@ -116,7 +116,7 @@ fn a_typed_approver_name_is_not_an_approval() {
         admins
             .try_sign_in("secoff", "mallory", true, NOW)
             .unwrap_err(),
-        IdentityError::WebAuthnRejected
+        IdentityError::AssertionRejected
     );
 
     // Nor can the requester ask for elevation in someone else's name.
