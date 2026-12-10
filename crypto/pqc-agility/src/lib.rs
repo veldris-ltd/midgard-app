@@ -8,8 +8,9 @@
 //! The vetted lattice crypto lives behind a trait; concrete backends are
 //! feature-gated:
 //! - `test-backend` — a deterministic, **INSECURE** backend for tests only.
-//! - `backend-fips` — the production backend (Phase 1): pure-Rust, ACVP-validated
-//!   FIPS 203/204/205 + X25519; mutually exclusive with `test-backend`.
+//! - `backend-fips` — the production backend (Phase 1): pure-Rust implementations
+//!   of FIPS 203/204/205 + X25519, holding no CAVP or FIPS 140-3 certificate
+//!   (AMN-CAV-003); mutually exclusive with `test-backend`.
 //!
 //! With no features the traits, algorithm ids, negotiation, registry, hash, and
 //! hybrid combiner all still compile — only the concrete algorithms are gated.

@@ -6425,7 +6425,7 @@ Add analysis depth to the pipeline.
 
 **Severity:** High · **Area:** Security · **Depends on:** RF-RT-5
 
-**Evidence.** `pqc-agility` uses ACVP-validated FIPS 203/204/205 implementations and has KAT tests (`fips_backend`, `aead_kat`, `agility_fips`), which is a strong base. What is missing is the assurance wrapper: no documented cryptographic inventory, no side-channel consideration, no formal review, and no statement of what "FIPS-validated" does and does not mean for this deployment.
+**Evidence.** `pqc-agility` uses pure-Rust FIPS 203/204/205 implementations, tested against NIST sample vectors but holding no CAVP certificate (AMN-CAV-003), and has KAT tests (`fips_backend`, `aead_kat`, `agility_fips`), which is a strong base. What is missing is the assurance wrapper: no documented cryptographic inventory, no side-channel consideration, no formal review, and no statement of what "FIPS-validated" does and does not mean for this deployment. <!-- validation-claim: denied -->
 
 **Prompt**
 
@@ -6435,8 +6435,8 @@ Document and evidence the cryptographic posture.
 1. Cryptographic inventory: every algorithm, parameter set, key type, key
    lifetime, protocol and their purposes, in one document, with the standard each
    conforms to and the validation status of the implementation used.
-2. Be precise about validation claims: using an ACVP-validated implementation is
-   not the same as holding a FIPS 140-3 module certificate. State exactly what is
+2. Be precise about validation claims: passing ACVP sample vectors is not a CAVP
+   certificate, and neither is a FIPS 140-3 module certificate. State exactly what is
    claimed and what is not, so no deployment is misled.
 3. Side channels: document the timing, cache and power considerations for each
    primitive as used here; ensure constant-time comparison everywhere it matters

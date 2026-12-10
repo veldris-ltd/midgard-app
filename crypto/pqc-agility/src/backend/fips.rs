@@ -1,10 +1,12 @@
-//! Production backend: pure-Rust, ACVP-validated **FIPS 203 / 204 / 205**
+//! Production backend: pure-Rust implementations of **FIPS 203 / 204 / 205**
 //! (ML-KEM, ML-DSA, SLH-DSA) plus **X25519** for the hybrid transit suites.
+//! No implementation here holds a CAVP certificate and no FIPS 140-3 module
+//! contains them (AMN-CAV-003): do not describe this backend as validated.
 //!
 //! Chosen over liboqs in Phase 1 because it is dependency-light pure Rust: no C
 //! toolchain, trivially vendored for offline builds, and deterministic enough for
-//! bit-reproducible releases (AC-M-6). The upstream crates carry the NIST ACVP
-//! known-answer-test suites; this module's own tests exercise the *integration*
+//! bit-reproducible releases (AC-M-6). The upstream crates are tested against
+//! NIST's sample known-answer vectors; this module's own tests exercise the *integration*
 //! (round-trips, hybrid mixing, tamper/wrong-key rejection, determinism).
 //!
 //! ## Artefact layout (stable, tagged by [`KemSuiteId`])

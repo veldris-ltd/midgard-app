@@ -134,7 +134,12 @@ job_commits() { bash tools/ci/verify-commits.sh "$@"; }
 
 job_vendor() { bash tools/ci/vendor-check.sh; }
 
-job_claims() { bash tools/ci/claims.sh --check --strict; }
+# The claims ledger, and no claim of a CAVP or FIPS 140-3 validation the project does
+# not hold. [AMN-CAV-003]
+job_claims() {
+    bash tools/ci/claims.sh --check --strict
+    bash tools/ci/validation-claims.sh
+}
 
 # `gate-record --release` is the release's form: the record must also be of the commit
 # being released, apart from the record itself and the prose generated from it.

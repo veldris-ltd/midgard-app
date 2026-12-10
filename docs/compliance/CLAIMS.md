@@ -39,7 +39,7 @@ No document is listed as wording a capability above its status.
 
 ### `pq-crypto-core` (operable)
 
-ML-KEM, ML-DSA and SLH-DSA (FIPS 203, 204, 205) with X25519, behind one algorithm-agility layer. The FIPS backend passes the ACVP known-answer tests held in the repository, and the test backend cannot be compiled together with it or into a release build.
+ML-KEM, ML-DSA and SLH-DSA (FIPS 203, 204, 205) with X25519, behind one algorithm-agility layer. The FIPS backend passes NIST sample known-answer vectors held in the repository (ML-KEM and ML-DSA; no CAVP certificate is held), and the test backend cannot be compiled together with it or into a release build.
 
 **Limit.** The module has no FIPS 140-3 certificate; that is an external laboratory activity and a GA blocker.
 

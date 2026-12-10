@@ -2,8 +2,13 @@
 
 The primitives every phase reuses, built **before** any product code so no
 product re-implements cryptography (KDD-1). Rust crates over a vetted PQC
-backend — pure-Rust, ACVP-validated **FIPS 203/204/205 + X25519** (chosen over
+backend — pure-Rust implementations of **FIPS 203/204/205 + X25519** (chosen over
 liboqs in Phase 1 to keep builds C-free, offline-vendorable, and bit-reproducible).
+They are tested against NIST's published sample vectors, but **no implementation
+holds a CAVP algorithm certificate and no module holds a FIPS 140-3 certificate**
+(AMN-CAV-001, AMN-FMV-001). Until a certificate number exists, nothing in this
+repository may call them validated; `tools/ci/validation-claims.sh` enforces that.
+The route to a certified module is [`docs/security/FIPS_MODULE_ROUTE.md`](../docs/security/FIPS_MODULE_ROUTE.md).
 
 | Crate | Responsibility | Provenance |
 |---|---|---|

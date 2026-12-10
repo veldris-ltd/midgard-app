@@ -10,8 +10,9 @@ description = "Crypto-agility shim: negotiated, versioned, hot-swappable PQC (ML
 # The deterministic, INSECURE reference backend used by tests and by downstream
 # crates' tests. Never enable in production.
 test-backend = []
-# The production backend: pure-Rust, ACVP-validated FIPS 203/204/205 (ML-KEM,
-# ML-DSA, SLH-DSA) plus X25519 for the hybrid transit suites. Pure Rust means no
+# The production backend: pure-Rust implementations of FIPS 203/204/205 (ML-KEM,
+# ML-DSA, SLH-DSA), holding no CAVP or CMVP certificate (AMN-CAV-003),
+# plus X25519 for the hybrid transit suites. Pure Rust means no
 # C toolchain, trivial offline vendoring, and deterministic (bit-reproducible)
 # builds — the reasons it was chosen over liboqs in Phase 1. [NFR-PQ-1..4]
 # [AC-M-6] [NFR-PRV-1]
