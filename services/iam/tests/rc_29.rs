@@ -452,8 +452,9 @@ fn the_directory_reads_v1_records_and_writes_v2() {
     assert_ne!(records[0][0], 0xFF, "the earlier record is untagged");
     assert_eq!(
         &records[1][..3],
-        &[0xFF, 5, 0],
-        "the new record is tagged v5 (AMN-CRY-004)"
+        &[0xFF, 6, 4],
+        "the new record is a v5 enrolment sealed under the principal's data key, tagged \
+         v6 kind 4 (AMN-SOC-009) [VLD-ANB-MIDGARD-0070]"
     );
 
     let dir = DurableDirectory::open(&dir_path, sealer(5)).unwrap();
@@ -593,13 +594,18 @@ fn the_directory_reads_v2_records_and_replays_totp_steps() {
         assert!(dir.record_totp_step("erin", NOW / 30 - 1).unwrap());
         assert!(!dir.record_totp_step("nobody", NOW / 30).unwrap());
     }
+    // A principal an earlier build enrolled is first resealed under a data key of
+    // their own, then the step is written under it; an older step writes nothing.
+    // (AMN-SOC-009) [VLD-ANB-MIDGARD-0070]
     let written = records();
-    assert_eq!(written.len(), 2, "an older step writes nothing");
-    assert_eq!(
-        &written[1][..3],
-        &[0xFF, 3, 1],
-        "a step record is tagged v3 kind 1"
-    );
+    assert_eq!(written.len(), 3, "an older step writes nothing");
+    for record in &written[1..] {
+        assert_eq!(
+            &record[..3],
+            &[0xFF, 6, 4],
+            "the full record and the step record are sealed, tagged v6 kind 4"
+        );
+    }
 
     {
         let mut dir = DurableDirectory::open(&dir_path, sealer(6)).unwrap();
@@ -614,11 +620,11 @@ fn the_directory_reads_v2_records_and_replays_totp_steps() {
         );
     }
     let written = records();
-    assert_eq!(written.len(), 3);
+    assert_eq!(written.len(), 4);
     assert_eq!(
-        &written[2][..3],
-        &[0xFF, 5, 0],
-        "a full record is tagged v5 (AMN-CRY-004)"
+        &written[3][..3],
+        &[0xFF, 6, 4],
+        "a full record is sealed, tagged v6 kind 4 (AMN-SOC-009)"
     );
 
     let dir = DurableDirectory::open(&dir_path, sealer(6)).unwrap();
@@ -740,13 +746,17 @@ fn a_passkey_sign_count_survives_a_restart() {
         assert!(!dir.record_passkey_count("grace", b"other-key", 9).unwrap());
         assert!(!dir.record_passkey_count("nobody", b"grace-key", 9).unwrap());
     }
+    // As for a step: the principal is resealed under a data key first, then the
+    // counter written under it; a lower counter writes nothing. (AMN-SOC-009)
     let written = records();
-    assert_eq!(written.len(), 2, "a lower counter writes nothing");
-    assert_eq!(
-        &written[1][..3],
-        &[0xFF, 4, 2],
-        "a counter record is tagged v4 kind 2"
-    );
+    assert_eq!(written.len(), 3, "a lower counter writes nothing");
+    for record in &written[1..] {
+        assert_eq!(
+            &record[..3],
+            &[0xFF, 6, 4],
+            "the full record and the counter record are sealed, tagged v6 kind 4"
+        );
+    }
 
     {
         let mut dir = DurableDirectory::open(&dir_path, sealer(9)).unwrap();
@@ -765,9 +775,9 @@ fn a_passkey_sign_count_survives_a_restart() {
     }
     let written = records();
     assert_eq!(
-        &written[2][..3],
-        &[0xFF, 5, 0],
-        "a full record is tagged v5 (AMN-CRY-004)"
+        &written[3][..3],
+        &[0xFF, 6, 4],
+        "a full record is sealed, tagged v6 kind 4 (AMN-SOC-009)"
     );
 
     let dir = DurableDirectory::open(&dir_path, sealer(9)).unwrap();

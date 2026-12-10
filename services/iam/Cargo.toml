@@ -9,7 +9,9 @@ description = "Identity & Access: self-contained, offline OIDC-style IdP issuing
 [features]
 # The IdP's identity and token crypto is real PQ (ML-DSA) — production only.
 default = ["backend-fips"]
-backend-fips = ["pqc-agility/backend-fips", "pq-mtls/backend-fips"]
+# The directory seals each principal under its own data key (audit-writer's
+# crypto-shredding vault), which needs the FIPS backend's AEAD. (AMN-SOC-009)
+backend-fips = ["pqc-agility/backend-fips", "pq-mtls/backend-fips", "audit-writer/backend-fips"]
 
 [dependencies]
 pqc-agility = { path = "../../crypto/pqc-agility" }
