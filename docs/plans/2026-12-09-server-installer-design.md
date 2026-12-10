@@ -233,6 +233,50 @@ verifying Midgard's signed audit ledgers. No record holds a secret.
 
 Each phase is one or more PRs to `dev`, with the usual signed commits and checks.
 
+*I3 plan.* The engine already has the seam the faces need: an answers file drives the
+whole install, and `MG_EVENTS` streams each step. So the faces gather answers and the
+engine installs; neither face reimplements a step.
+
+- `mg-install describe` prints, as JSON, everything the screens show: the server's facts
+  and the verdict of each server check (the same `ok`/`warn`/`bad` lines, captured as
+  events), the quick host checks (`hostcheck.py`'s report), an existing install, the
+  profiles with their recommendations and guidance, the products, the feed families with
+  how many feeds each has, and the answer keys.
+- `deploy/installer/engine.py` (standard library), shared by both faces: reads the
+  description, checks a set of answers against it, writes the answers and the first
+  user's password to files only root can read in a private folder, runs
+  `mg-install --answers` with `MG_EVENTS`, and follows its events. The authenticator key
+  is picked out of the engine's output in memory, offered once, and never written down.
+- `mg-install wizard`: `wizard.py` serves on `127.0.0.1` on a random port, prints the
+  one-time link (a 256-bit token in the fragment, so it never reaches a log) and the SSH
+  tunnel command. Every API call carries the token; the server also refuses a `Host`
+  that is not its own loopback address (DNS rebinding) and a cross-origin write. It runs
+  one install and stops 30 minutes after the last request. The pages, in
+  `deploy/installer/wizard/`, are static HTML, CSS and JavaScript with no build step,
+  styled by the design system's own tokens and fonts (`ui/design-system/src/tokens` and
+  `fonts`, added to the installer kit), under a CSP that allows nothing but this origin.
+  That replaces the separate `midgard-installer.ui.tar` artefact: the pages work from a
+  checkout and from the kit alike, with no Node on the server.
+- `mg-install tui`: `tui.py`, the same screens full screen with `curses`.
+- `mg-install` in a terminal asks which face to use; the line-by-line screens stay as the
+  third.
+
+*I3 as built.* As planned above. `describe` takes 2.5 s on Ubuntu 24.04 (WSL, aarch64),
+with seven server checks and 26 host checks. `deploy/installer/test_wizard.py` (21 tests,
+run by the installer's test) covers:
+
+- every validation rule;
+- the run's private files and their removal;
+- the authenticator key taken out of the output and offered once;
+- the server's token, loopback-`Host`, JSON-only and same-origin guards, paths outside
+  the pages refused, one install per wizard, and the idle stop;
+- the pages holding no inline script, style or HTML sink;
+- the terminal UI driven by keystrokes in a pseudo-terminal from Welcome to Installed.
+
+The wizard was walked screen by screen in a browser against the real `describe`, up to
+the server refusing an invalid Install. A real install from either face waits for the
+VM matrix (section 8): neither was run on the signing runner.
+
 ## 8. Testing
 
 Each phase runs on clean virtual machines of every supported distribution (Ubuntu 22.04

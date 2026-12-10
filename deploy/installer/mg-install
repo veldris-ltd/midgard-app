@@ -168,9 +168,12 @@ step() {
 
 say()  { printf '  %s%s%s\n' "$C_BODY" "$*" "$R"; }
 note() { printf '  %s%s%s\n' "$C_MUTED" "$*" "$R"; }
-ok()   { printf '  %s✓%s %s\n' "$C_SECURE" "$R" "$*"; }
-warn() { printf '  %s!%s %s\n' "$C_WARN" "$R" "$*"; }
-bad()  { printf '  %s✗%s %s\n' "$C_DANGER" "$R" "$*"; }
+# With MG_CHECK_EVENTS=1 (mg-install describe), each verdict is also a `check` event, so
+# the wizard and the terminal UI show the server check's own words. [RC-33]
+verdict() { [ "${MG_CHECK_EVENTS:-0}" = 1 ] && event check "level=$1" "text=$2"; return 0; }
+ok()   { verdict ok "$*"; printf '  %s✓%s %s\n' "$C_SECURE" "$R" "$*"; }
+warn() { verdict warn "$*"; printf '  %s!%s %s\n' "$C_WARN" "$R" "$*"; }
+bad()  { verdict bad "$*"; printf '  %s✗%s %s\n' "$C_DANGER" "$R" "$*"; }
 die()  { echo; bad "$*"; echo; exit 1; }
 label() { printf '  %s%s%-22s%s' "$C_MUTED" "$B" "$1" "$R"; }
 wrap() { fold -s -w "$(( $(cols) - 6 ))" | sed 's/^/    /'; }
@@ -411,7 +414,15 @@ preflight() {
         note "    GPU found. Today the installer serves the AI model on the CPU: Midgard's GPU serving path is wired in"
         note "    its Kubernetes chart but has not yet been run end to end, so it is not offered here. The GPU is left untouched."
     fi
-    if reachable https://registry-1.docker.io/v2/ && reachable https://static.rust-lang.org/; then
+    if release_mode; then
+        # From a release, only the base images come from outside: nothing is compiled.
+        if reachable https://registry-1.docker.io/v2/; then
+            ok "Docker Hub is reachable, for the images' pinned base layers."
+        else
+            bad "Cannot reach Docker Hub. The install needs it once, for the images' base layers."
+            blocking=1
+        fi
+    elif reachable https://registry-1.docker.io/v2/ && reachable https://static.rust-lang.org/; then
         ok "The internet is reachable for the build (Docker Hub and the Rust toolchain)."
     else
         bad "Cannot reach Docker Hub or static.rust-lang.org. The build needs them once, during installation."
@@ -490,6 +501,110 @@ cmd_check() {
     echo
     if [ "$blocking" = 0 ]; then ok "This server can run Midgard."
     else bad "Look at the items marked ✗ first."; return 1; fi
+}
+
+# ---- describe: what the screens show, as JSON ------------------------------------------
+# The browser wizard and the terminal UI (engine.py) read this instead of asking the
+# questions themselves: the server's facts and the server check's verdicts in its own
+# words, the quick host checks, an existing install, the profiles and their guidance, the
+# products, the feed families and the answer keys. It only reads. [RC-33]
+
+js() { printf '"%s"' "$(json_text "$1")"; }
+js_list() { # js_list WORD...: a JSON array of strings
+    local first=1 w
+    printf '['
+    for w in "$@"; do [ "$first" = 1 ] || printf ','; first=0; js "$w"; done
+    printf ']'
+}
+
+describe_profile() { # describe_profile ID: one profile as a JSON object
+    (
+        # shellcheck disable=SC1090
+        . "$HERE/profiles/$1/profile.env"
+        printf '{"id":%s,"title":%s,"summary":%s' "$(js "$1")" "$(js "$PROFILE_TITLE")" "$(js "$PROFILE_SUMMARY")"
+        # shellcheck disable=SC2086
+        printf ',"components":%s' "$(js_list $PROFILE_COMPONENTS)"
+        printf ',"model":%s,"totp":%s,"admins":%s' "$(js "$PROFILE_MODEL")" "$(js "$PROFILE_TOTP")" "${PROFILE_ADMINS:-0}"
+        printf ',"clearance":%s,"tier":%s,"tier_name":%s' "$(js "$PROFILE_CLEARANCE")" "$(js "$PROFILE_TIER")" "$(js "$(tier_name "$PROFILE_TIER")")"
+        # shellcheck disable=SC2086
+        printf ',"samples":%s,"feeds":%s' "$(js_list $PROFILE_SAMPLES)" "$(js_list $PROFILE_FEEDS)"
+        printf ',"notes":%s}' "$(js_list "${PROFILE_NOTES[@]}")"
+    )
+}
+
+cmd_describe() {
+    local scratch rc blocking=false first p c line family present total
+    scratch="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$scratch'" RETURN
+    : >"$scratch/checks.jsonl"
+    MG_EVENTS="$scratch/checks.jsonl" MG_CHECK_EVENTS=1 preflight >/dev/null 2>&1 || blocking=true
+    HOSTCHECK_DIR="$scratch"
+    if [ -n "$PYTHON_VERSION" ]; then
+        python3 -I "$HERE/hostcheck.py" --quiet --json "$scratch/host-report.json" >/dev/null 2>&1 || true
+    fi
+    printf '{"installer":%s' "$(js "$MG_INSTALL_VERSION")"
+    if release_mode; then
+        printf ',"release":{"version":%s,"dir":%s}' "$(js "$RELEASE_VERSION")" "$(js "$RELEASE_DIR")"
+    else
+        printf ',"release":null'
+    fi
+    printf ',"server":{"os":%s,"os_id":%s,"arch":%s,"cpus":%s,"cpu_model":%s,"ram_gb":%s' \
+        "$(js "$OS_NAME")" "$(js "$OS_ID")" "$(js "$ARCH")" "${CPUS:-0}" "$(js "$CPU_MODEL")" "$(( ${RAM_MB:-0} / 1024 ))"
+    printf ',"disk_free_gb":%s,"gpu":%s,"gpu_mem":%s,"docker":%s,"compose":%s,"python":%s' \
+        "${DISK_FREE_GB:-0}" "$(js "$GPU")" "$(js "$GPU_MEM")" "$(js "$DOCKER_VERSION")" "$(js "$COMPOSE_VERSION")" "$(js "$PYTHON_VERSION")"
+    printf ',"tier":%s,"tier_name":%s,"plesk":%s,"hostname":%s}' \
+        "$(js "$TIER")" "$(js "$(tier_name "$TIER")")" "$(js "$PLESK")" "$(js "$(hostname 2>/dev/null || true)")"
+    printf ',"blocking":%s,"checks":[' "$blocking"
+    first=1
+    while IFS= read -r line; do
+        [ "$first" = 1 ] || printf ','; first=0
+        printf '%s' "$line"
+    done <"$scratch/checks.jsonl"
+    printf ']'
+    if [ -s "$scratch/host-report.json" ]; then
+        printf ',"host":'; tr -d '\n' <"$scratch/host-report.json"
+    else
+        printf ',"host":null'
+    fi
+    # An existing install, from its install.env (choices only, never a secret).
+    local dir="${MG_INSTALL_DIR:-$DEFAULT_DIR}"
+    printf ',"default_dir":%s' "$(js "$dir")"
+    if [ -z "$(validate_install_dir "$dir" 2>&1)" ] && STATE_FILE="$dir/install.env" load_state 2>/dev/null; then
+        printf ',"install":{"dir":%s,"status":%s,"profile":%s,"installed_at":%s,"source":%s' \
+            "$(js "$dir")" "$(js "$STATUS")" "$(js "$PROFILE")" "$(js "$INSTALLED_AT")" "$(js "$SOURCE_COMMIT")"
+        # shellcheck disable=SC2086
+        printf ',"components":%s,"model":%s,"console":%s,"feeds":%s,"operator":%s' \
+            "$(js_list $COMPONENTS)" "$(js "$MODEL")" "$(js "$CONSOLE")" "$(js_list $FEEDS)" "$(js "$OPERATOR")"
+        printf ',"operator_totp":%s,"admin_1":%s,"admin_2":%s,"samples_zip":%s}' \
+            "$(js "$OPERATOR_TOTP")" "$(js "$ADMIN_1")" "$(js "$ADMIN_2")" "$(js "$SAMPLES_ZIP")"
+    else
+        printf ',"install":null'
+    fi
+    printf ',"profiles":['
+    first=1
+    for p in "${PROFILES[@]}"; do
+        [ "$first" = 1 ] || printf ','; first=0
+        describe_profile "$p"
+    done
+    printf '],"components":['
+    first=1
+    for c in "${COMPONENTS_ALL[@]}"; do
+        [ "$first" = 1 ] || printf ','; first=0
+        line="$(component_line "$c" "" | sed 's/^ *//')"
+        printf '{"id":%s,"title":%s,"description":%s}' "$(js "$c")" "$(js "${line%% *}")" "$(js "$(sed 's/^[^ ]* *//' <<<"$line")")"
+    done
+    printf '],"feed_families":['
+    first=1
+    if [ -n "$PYTHON_VERSION" ]; then
+        while read -r family present total _; do
+            [ -n "$family" ] || continue
+            [ "$first" = 1 ] || printf ','; first=0
+            printf '{"id":%s,"present":%s,"total":%s}' "$(js "$family")" "$present" "$total"
+        done < <(feed_families 2>/dev/null || true)
+    fi
+    # shellcheck disable=SC2086
+    printf '],"answer_keys":%s}\n' "$(js_list $ANSWER_KEYS)"
 }
 
 # ---- install state ---------------------------------------------------------------------
@@ -2250,11 +2365,16 @@ usage() {
     cat <<EOF
 mg-install $MG_INSTALL_VERSION: install and manage the Midgard Suite on one server.
 
-  sudo mg-install                     guided install (or resume, repair, change)
+  sudo mg-install                     guided install (or resume, repair, change): asks
+                                      which of the three ways below to use
+  sudo mg-install wizard [--port N]   in your browser, through an SSH tunnel
+  sudo mg-install tui                 full screen in this terminal
+  sudo mg-install lines               line by line in this terminal
   sudo mg-install --answers FILE      unattended install; see deploy/installer/answers.example
   sudo bash get.sh [--answers FILE]   install a signed release: get.sh, from the release's
                                       assets, verifies it and runs mg-install --release
   mg-install check                    check this server and its host; changes nothing
+  mg-install describe                 what the screens show, as JSON; changes nothing
   mg-install check --report [DIR]     every host check, the slow ones too, and a written report
   sudo mg-install status              what is running, and is it healthy
   sudo mg-install start | stop | restart
@@ -2268,22 +2388,54 @@ The install folder is $DEFAULT_DIR; set MG_INSTALL_DIR to use another.
 EOF
 }
 
+# The two faces over this engine (docs/plans/2026-12-09-server-installer-design.md,
+# section 1): each gathers answers, then runs `mg-install --answers` and follows its
+# events. They need Python 3.8 or later, as the host checks do. [RC-33]
+python_ok() { python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; }
+
+face() { # face SCRIPT [ARG...]: run wizard.py or tui.py with this installer
+    need_root
+    python_ok || die "The $1 needs Python 3.8 or later. Install it, or use the line-by-line screens (mg-install lines)."
+    local args=(--installer "$HERE/mg-install" --design "$REPO/ui/design-system/src")
+    release_mode && args+=(--release "$RELEASE_DIR")
+    exec python3 -I "$HERE/$1" "${args[@]}" "${@:2}"
+}
+
+# In a terminal with Python: which face to use. Anything else: the line-by-line screens.
+choose_face() {
+    if [ ! -t 0 ] || ! python_ok; then wizard; return; fi
+    banner
+    say "How would you like to install Midgard?"
+    echo
+    say "  1  In your browser, through an SSH tunnel (recommended)"
+    say "  2  Full screen, in this terminal"
+    say "  3  Line by line, in this terminal"
+    choose FACE 1 browser terminal lines
+    case "$REPLY" in
+        browser) face wizard.py ;;
+        terminal) face tui.py ;;
+        *) wizard ;;
+    esac
+}
+
 main() {
     case "${1:-install}" in
         -h | --help | help) usage ;;
         --version) echo "mg-install $MG_INSTALL_VERSION" ;;
-        install) wizard ;;
+        install) choose_face ;;
+        lines) wizard ;;
+        wizard) face wizard.py "${@:2}" ;;
+        tui) face tui.py ;;
+        describe) cmd_describe ;;
         --answers) [ -n "${2:-}" ] || die "--answers needs a file"; read_answers "$2"; wizard ;;
         --release)
             [ -n "${2:-}" ] || die "--release needs the folder get.sh verified the release into"
             RELEASE_DIR="$(readlink -f "$2")"
             check_release
             case "${3:-}" in
-                "") ;;
-                --answers) [ -n "${4:-}" ] || die "--answers needs a file"; read_answers "$4" ;;
+                "" | install | lines | wizard | tui | describe | --answers) main "${@:3}" ;;
                 *) usage; exit 2 ;;
             esac
-            wizard
             ;;
         check) cmd_check "${2:-}" "${3:-}" ;;
         status) cmd_status ;;
