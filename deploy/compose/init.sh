@@ -85,8 +85,27 @@ fi
 # a service's ledger needs only its audit keystore, which an upgrade keeps. [MG-SEC-05]
 #
 # The gateway's ledgers (governance and dual-control), under the audit key pinned in
-# the state directory. A deployment that keeps the pin outside it passes that copy.
-mg-admin audit checkpoint --state-dir "$CORE" --audit-pin "$CORE/trust/audit.pub"
+# the state directory, with each checkpoint also written to the checkpoint mirror the
+# gateway checks at boot (core-checkpoints): this seeds the mirror on a first start or
+# an upgrade, and never moves one back. (AMN-CRY-039) [MG-SEC-05]
+mg-admin audit checkpoint --state-dir "$CORE" --audit-pin "$CORE/trust/audit.pub" \
+    --checkpoint-mirror /vol/core-checkpoints
+
+# The gateway runs under --profile production, which refuses a pin inside the state
+# directory: it reads its pin from core-anchors, a volume of its own that it mounts
+# read-only. The pin is copied there once; a later run refuses one that has changed,
+# because replacing the pin with the keystore is what the separate copy defends
+# against. (AMN-CRY-039) [MG-SEC-05]
+if [ -f /vol/core-anchors/audit.pub ]; then
+    cmp -s /vol/core-anchors/audit.pub "$CORE/trust/audit.pub" || {
+        echo "init: the audit key in the state directory is not the pinned one in core-anchors; refusing" >&2
+        exit 1
+    }
+else
+    cp "$CORE/trust/audit.pub" /vol/core-anchors/audit.pub
+    chmod 0444 /vol/core-anchors/audit.pub
+    echo "init: pinned the audit key in core-anchors"
+fi
 
 # adopt <identity-dir> <service> <ledger> <ledger-id> <holder>: a mesh service's own
 # ledger, under its audit keystore, unlocked with the holder's passphrase.

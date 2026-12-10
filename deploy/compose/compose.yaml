@@ -83,6 +83,8 @@ services:
       - forge-identity:/vol/forge-identity
       - forge-state:/vol/forge-state
       - core-passphrase:/vol/core-passphrase
+      - core-anchors:/vol/core-anchors
+      - core-checkpoints:/vol/core-checkpoints
       - mimir-passphrase:/vol/mimir-passphrase
       - probe-passphrase:/vol/probe-passphrase
       - fleet-passphrase:/vol/fleet-passphrase
@@ -117,6 +119,17 @@ services:
       - 0.0.0.0:7711
       - --mesh-identity-dir
       - /mesh-identity
+      # The production ledger profile: the audit key is pinned from a volume apart from
+      # the state directory, and every checkpoint is mirrored to another. On one host
+      # both are other volumes on the same disk; point core-checkpoints at storage off
+      # the server (an NFS or object-store mount) for a mirror that survives it.
+      # (AMN-CRY-039) [MG-SEC-05]
+      - --profile
+      - production
+      - --audit-pin
+      - /anchors/audit.pub
+      - --checkpoint-mirror
+      - /checkpoints
     depends_on:
       init:
         condition: service_completed_successfully
@@ -124,6 +137,8 @@ services:
       - core-state:/state
       - gateway-identity:/mesh-identity:ro
       - core-passphrase:/keystore-passphrase:ro
+      - core-anchors:/anchors:ro
+      - core-checkpoints:/checkpoints
     networks: [edge, mesh]
     # edge-tls's TLS 1.3 port, which it serves in this container's network namespace.
     ports:
@@ -432,6 +447,8 @@ volumes:
   forge-identity: {}
   forge-state: {}
   core-passphrase: {}
+  core-anchors: {}
+  core-checkpoints: {}
   mimir-passphrase: {}
   probe-passphrase: {}
   fleet-passphrase: {}

@@ -174,6 +174,9 @@ finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
 - **`--profile production` refuses weak ledger anchors**: no external `--audit-pin`,
   or neither `--checkpoint-mirror` nor `--no-checkpoint-mirror`; under the default
   profile each weaker choice is printed and recorded as `CONFIG ...`. (AMN-CRY-039)
+  The compose deployment (and mg-install, which uses it) starts the gateway under
+  `--profile production`, with the audit pin and the checkpoint mirror in volumes of
+  their own, apart from the state volume; init seeds the mirror.
 - **The keys and identities views are real**: `GET /api/v1/keys` lists the state
   directory's key files and `GET /api/v1/identities` the enrolled principals; the
   development gateway's keys view is labelled sample data. (AMN-CRY-040)
