@@ -12,6 +12,8 @@
 #   <service>-identity             the service's identity and audit keystores,
 #                                  certificate, the mesh trust anchor and the signed
 #                                  revocation list (mesh.crl)
+#   http-gateway-audit-keystore-passphrase  the gateway state directory's audit keystore
+#                                  passphrase, apart from the other (AMN-CRY-035)
 #   <service>-keystore-passphrase  the passphrase its keystores are wrapped under
 #                                  (keystore format version 3), as key `passphrase`, a
 #                                  Secret of its own, never beside the keystores
@@ -113,6 +115,13 @@ main() {
                  "again (docs/ops/UPGRADING.md)" >&2
             exit 1
         fi
+        # The gateway's state directory has had an audit keystore passphrase of its own
+        # since AMN-CRY-035; its seed is in the namespace already, under one passphrase.
+        if ! $KUBECTL -n "$NS" get secret http-gateway-audit-keystore-passphrase >/dev/null 2>&1; then
+            echo "bootstrap: $NS was provisioned before the audit keystore had a passphrase" \
+                 "of its own; delete the namespace and run deploy/kind/up.sh again" >&2
+            exit 1
+        fi
         # A namespace provisioned before the gateway had a terminator gets its
         # certificate now; nothing else changes. (AMN-CRY-003)
         if ! $KUBECTL -n "$NS" get secret http-gateway-edge-tls >/dev/null 2>&1; then
@@ -135,6 +144,7 @@ main() {
 
     identity http-gateway-identity gateway-identity http-gateway
     passphrase http-gateway core
+    audit_passphrase http-gateway core-audit
     seed http-gateway-seed core-state
     identity mimir-server-identity mimir-identity mimir-server
     passphrase mimir-server mimir
@@ -187,6 +197,14 @@ identity() {
 # Secret "<name>-keystore-passphrase". [VLD-ANB-MIDGARD-0007]
 passphrase() {
     $KUBECTL -n "$NS" create secret generic "$1-keystore-passphrase" \
+        --from-file=passphrase="$(native "$work/$2-passphrase/passphrase")"
+}
+
+# audit_passphrase <name> <holder>: the state directory's audit keystore passphrase
+# init generated, apart from the keystore passphrase, as Secret
+# "<name>-audit-keystore-passphrase". (AMN-CRY-035)
+audit_passphrase() {
+    $KUBECTL -n "$NS" create secret generic "$1-audit-keystore-passphrase" \
         --from-file=passphrase="$(native "$work/$2-passphrase/passphrase")"
 }
 

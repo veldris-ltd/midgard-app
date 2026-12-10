@@ -123,6 +123,7 @@ fn main() {
     let ServeArgs {
         state_dir,
         keystore_passphrase_file,
+        audit_keystore_passphrase_file,
         audit_pin,
         checkpoint_mirror,
         mirror_waived,
@@ -153,7 +154,26 @@ fn main() {
             exit(2);
         }
     };
-    let wrap = RootWrap::Passphrase(&passphrase);
+    // The audit keystore's own passphrase, apart from the issuer's (AMN-CRY-035).
+    let audit_passphrase = match attest::keystore::load_audit_passphrase(
+        audit_keystore_passphrase_file.as_deref(),
+        std::env::var(attest::keystore::AUDIT_PASSPHRASE_ENV).ok(),
+        &passphrase,
+    ) {
+        Ok(audit) => audit,
+        Err(e) => {
+            eprintln!("http-gateway: cannot serve {state_dir}: {e}");
+            exit(2);
+        }
+    };
+    let wrap = match &audit_passphrase {
+        Some(audit) => RootWrap::Keyed {
+            default: &passphrase,
+            key_id: http_gateway::state_dir::AUDIT_KEY_ID,
+            passphrase: audit,
+        },
+        None => RootWrap::Passphrase(&passphrase),
+    };
 
     let state = StateDir::new(&state_dir);
     // The ledger's anchors, as a deliberate choice: refused under --profile
@@ -164,7 +184,14 @@ fn main() {
         audit_pin.as_deref().map(std::path::Path::new),
         checkpoint_mirror.as_deref().map(std::path::Path::new),
         mirror_waived,
-    ) {
+    )
+    .and_then(|mut weaker| {
+        weaker.extend(http_gateway::ledger_policy::check_passphrases(
+            profile,
+            audit_passphrase.is_some(),
+        )?);
+        Ok(weaker)
+    }) {
         Ok(weaker) => weaker,
         Err(e) => {
             eprintln!("http-gateway: cannot serve {state_dir}: {e}");

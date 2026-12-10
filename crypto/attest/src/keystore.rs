@@ -117,6 +117,13 @@ pub const MIN_PASSPHRASE_LEN: usize = 16;
 pub const PASSPHRASE_ENV: &str = "MIDGARD_KEYSTORE_PASSPHRASE_FILE";
 /// The command-line option that names the passphrase file.
 pub const PASSPHRASE_FLAG: &str = "keystore-passphrase-file";
+/// The environment variable that names a state directory's **audit** keystore
+/// passphrase file, for binaries, when the audit keystore has a passphrase of its own.
+/// (AMN-CRY-035)
+pub const AUDIT_PASSPHRASE_ENV: &str = "MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE";
+/// The command-line option that names the audit keystore's passphrase file.
+/// (AMN-CRY-035)
+pub const AUDIT_PASSPHRASE_FLAG: &str = "audit-keystore-passphrase-file";
 
 const KDF_SALT_LEN: usize = 32;
 const WRAP_PASSPHRASE: u8 = 1;
@@ -138,9 +145,35 @@ pub enum RootWrap<'a> {
     Passphrase(&'a SecretBytes),
     /// Sealed to an external trust root, an HSM or TPM (kind 2).
     External(&'a dyn TrustRoot),
+    /// Under a passphrase chosen by the keystore's key id (kind 1): `passphrase` for
+    /// the keystore whose key id is `key_id`, `default` for every other. A state
+    /// directory's audit keystore and its issuer keystore are in different trust
+    /// domains, so each has its own passphrase, and one reader opens both. (AMN-CRY-035)
+    Keyed {
+        /// The passphrase of every keystore but `key_id`'s.
+        default: &'a SecretBytes,
+        /// The key id that has a passphrase of its own.
+        key_id: &'a str,
+        /// That keystore's passphrase.
+        passphrase: &'a SecretBytes,
+    },
 }
 
-impl RootWrap<'_> {
+impl<'a> RootWrap<'a> {
+    /// The passphrase that wraps the keystore whose key id is `key_id`, if this is a
+    /// passphrase wrap. (AMN-CRY-035)
+    pub fn passphrase_for(&self, key_id: &str) -> Option<&'a SecretBytes> {
+        match *self {
+            RootWrap::Passphrase(p) => Some(p),
+            RootWrap::Keyed {
+                default,
+                key_id: own,
+                passphrase,
+            } => Some(if own == key_id { passphrase } else { default }),
+            RootWrap::External(_) => None,
+        }
+    }
+
     /// Read a keystore passphrase from `path`: one trailing newline is stripped; an
     /// empty or shorter than [`MIN_PASSPHRASE_LEN`]-byte passphrase is refused, and on
     /// Unix so is a file any group or other user can read or write (wider than 0600).
@@ -205,15 +238,48 @@ pub fn load_passphrase(flag: Option<&str>, env: Option<String>) -> Result<Secret
     RootWrap::passphrase_from_file(&path).map_err(|e| e.to_string())
 }
 
+/// The audit keystore's own passphrase, if one is configured: `flag` (the value of
+/// `--audit-keystore-passphrase-file`) if given, else `env` (the value of
+/// [`AUDIT_PASSPHRASE_ENV`]), read with [`RootWrap::passphrase_from_file`]. `None`
+/// when neither names a file: the audit keystore then shares the default passphrase,
+/// as directories made before AMN-CRY-035 do. A passphrase equal to `default` is
+/// refused: two names for one secret are not two trust domains. (AMN-CRY-035)
+pub fn load_audit_passphrase(
+    flag: Option<&str>,
+    env: Option<String>,
+    default: &SecretBytes,
+) -> Result<Option<SecretBytes>, String> {
+    let path = match (flag, env) {
+        (Some(path), _) => PathBuf::from(path),
+        (None, Some(path)) if !path.is_empty() => PathBuf::from(path),
+        _ => return Ok(None),
+    };
+    let audit = RootWrap::passphrase_from_file(&path).map_err(|e| e.to_string())?;
+    if pqc_agility::ct_eq(audit.expose(), default.expose()) {
+        return Err(format!(
+            "the audit keystore passphrase ({}) is the same as the keystore passphrase; the \
+             issuer and audit keystores need different passphrases",
+            path.display()
+        ));
+    }
+    Ok(Some(audit))
+}
+
 /// A trust root reconstructed from stored ML-KEM key material.
 ///
 /// `kms::SoftwareTrustRoot` can only be generated fresh, so this is the loading
 /// counterpart. It implements the same public [`kms::TrustRoot`] trait, which is
 /// the whole point of that trait being public.
+///
+/// It also carries the keystore's **retired** roots (see [`Keystore::read`]): new
+/// data is sealed to the current root only, and data sealed under a retired one still
+/// unseals, so a data-sealing root can be rotated without re-sealing everything at
+/// once. (AMN-CRY-013) [RC-28]
 pub struct KeystoreRoot {
     key_id: String,
     public_key: KemPublicKey,
     secret_key: KemSecretKey,
+    retired: Vec<KeystoreRoot>,
 }
 
 impl TrustRoot for KeystoreRoot {
@@ -227,6 +293,43 @@ impl TrustRoot for KeystoreRoot {
         kem.decapsulate(&self.secret_key, wrapped)
             .map_err(|e| kms::KmsError::Kem(e.to_string()))
     }
+    fn retired_key_ids(&self) -> Vec<String> {
+        self.retired.iter().map(|r| r.key_id.clone()).collect()
+    }
+    fn unwrap_for(
+        &self,
+        key_id: &str,
+        kem: &dyn Kem,
+        wrapped: &Ciphertext,
+    ) -> Result<SharedSecret, kms::KmsError> {
+        if key_id == self.key_id {
+            return self.unwrap(kem, wrapped);
+        }
+        self.retired
+            .iter()
+            .find(|r| r.key_id == key_id)
+            .ok_or(kms::KmsError::WrongTrustRoot)?
+            .unwrap(kem, wrapped)
+    }
+}
+
+/// A retired custody root a keystore still unseals with: the root of an earlier copy
+/// of the keystore, kept in [`retired_dir`]. (AMN-CRY-013)
+struct RetiredRoot {
+    key_id: String,
+    suite: KemSuiteId,
+    public: Vec<u8>,
+    secret: SecretBytes,
+}
+
+/// Where the retired copies of the keystore at `path` are kept: `<path>.retired/`,
+/// one `<root id>.keystore` per retired root, each wrapped like the keystore itself.
+/// [`Keystore::read`] loads them; `mg-admin keystore rotate-root` writes them.
+/// (AMN-CRY-013)
+pub fn retired_dir(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".retired");
+    PathBuf::from(name)
 }
 
 fn put(o: &mut Vec<u8>, b: &[u8]) {
@@ -411,6 +514,8 @@ pub struct Keystore {
     /// Zeroised on drop and mlocked; never written out except wrapped.
     root_secret: SecretBytes,
     sealed: SealedBlob,
+    /// Earlier roots, read from [`retired_dir`]; never written into this file.
+    retired: Vec<RetiredRoot>,
 }
 
 impl Keystore {
@@ -458,6 +563,7 @@ impl Keystore {
             root_suite: WRAP_SUITE,
             root_public: root_public.as_bytes().to_vec(),
             root_secret: SecretBytes::new(root_secret.expose().to_vec()),
+            retired: Vec::new(),
             sealed: SealedBlob {
                 root_key_id: String::new(),
                 suite: WRAP_SUITE,
@@ -488,19 +594,84 @@ impl Keystore {
     /// anchors stay valid; nothing sealed under the old root opens under the new one,
     /// so only a keystore whose root seals nothing but its own signing key may be
     /// rotated (`mg-admin keystore rotate-root` decides which). `[VLD-ANB-MIDGARD-0007]`
+    ///
+    /// The returned keystore keeps this one's root, and its retired roots, as retired
+    /// roots in memory, so what this root sealed still unseals through
+    /// [`Keystore::trust_root`]; for a data-sealing keystore the caller must also write
+    /// this keystore into [`retired_dir`] so the next [`Keystore::read`] finds it.
+    /// (AMN-CRY-013)
     pub fn rotate_root(&self, rng: &mut dyn Rng) -> Result<Self, SignError> {
         let signing = self.signing_root()?;
         let root = new_root(rng)?;
         let mut tag = [0u8; 8];
         rng.fill(&mut tag);
-        Self::sealed_under(
+        let mut rotated = Self::sealed_under(
             &self.key_id,
             format!("{}-root-{}", self.key_id, crate::hex::hex(&tag)),
             root,
             self.verifying_key.clone(),
             KeyToSeal::Custodian(&signing),
             rng,
-        )
+        )?;
+        rotated.retired = self.retired_copies();
+        rotated.retired.push(self.current_as_retired());
+        Ok(rotated)
+    }
+
+    /// A new signing key of the same algorithm and key id, sealed under the **same**
+    /// custody root, which keeps every retired root: what the root seals stays
+    /// readable, and only the signing key changes. This is the audit-key roll: the
+    /// old key signs a ledger record naming the new one (`audit_writer`'s key roll),
+    /// then the new key signs from there. (AMN-CRY-013)
+    pub fn with_new_signing_key(&self, rng: &mut dyn Rng) -> Result<Self, SignError> {
+        let (verifying_key, signing_key) = pqc_agility::backend::fips::provider()
+            .sig_for(self.alg)
+            .map_err(|e| SignError::Custodian(e.to_string()))?
+            .keypair(rng)
+            .map_err(|e| SignError::Custodian(e.to_string()))?;
+        let root = (
+            KemPublicKey::new(self.root_suite, self.root_public.clone()),
+            KemSecretKey::new(
+                self.root_suite,
+                SecretBytes::new(self.root_secret.expose().to_vec()),
+            ),
+        );
+        let mut rolled = Self::sealed_under(
+            &self.key_id,
+            self.root_key_id.clone(),
+            root,
+            verifying_key,
+            KeyToSeal::Key(&signing_key),
+            rng,
+        )?;
+        rolled.retired = self.retired_copies();
+        Ok(rolled)
+    }
+
+    fn current_as_retired(&self) -> RetiredRoot {
+        RetiredRoot {
+            key_id: self.root_key_id.clone(),
+            suite: self.root_suite,
+            public: self.root_public.clone(),
+            secret: SecretBytes::new(self.root_secret.expose().to_vec()),
+        }
+    }
+
+    fn retired_copies(&self) -> Vec<RetiredRoot> {
+        self.retired
+            .iter()
+            .map(|r| RetiredRoot {
+                key_id: r.key_id.clone(),
+                suite: r.suite,
+                public: r.public.clone(),
+                secret: SecretBytes::new(r.secret.expose().to_vec()),
+            })
+            .collect()
+    }
+
+    /// The ids of the retired roots this keystore still unseals with. (AMN-CRY-013)
+    pub fn retired_root_ids(&self) -> Vec<&str> {
+        self.retired.iter().map(|r| r.key_id.as_str()).collect()
     }
 
     /// Refuse a root public key that does not belong to the root secret: a probe
@@ -577,14 +748,16 @@ impl Keystore {
         put_header(&mut o, version, &self.header());
         let aad = root_aad(version, &o, &self.key_id);
         match wrap {
-            RootWrap::Passphrase(passphrase) => {
+            RootWrap::Passphrase(_) | RootWrap::Keyed { .. } => {
+                let passphrase = wrap
+                    .passphrase_for(&self.key_id)
+                    .expect("a passphrase wrap has a passphrase");
                 let mut salt = [0u8; KDF_SALT_LEN];
                 rng.fill(&mut salt);
-                let mut nonce = [0u8; GCM_NONCE_LEN];
-                rng.fill(&mut nonce);
                 let kek = derive_kek(passphrase, &salt, iterations);
-                let cipher = Aes256GcmAead::new(kek.expose())
-                    .seal(&nonce, &aad, self.root_secret.expose())
+                // The IV is drawn inside pqc-agility, never here. (AMN-FMV-008)
+                let (nonce, cipher) = Aes256GcmAead::new(kek.expose())
+                    .seal_random(&aad, self.root_secret.expose())
                     .map_err(|e| SignError::Custodian(format!("cannot wrap the root: {e}")))?;
                 o.push(WRAP_PASSPHRASE);
                 o.extend_from_slice(&salt);
@@ -658,7 +831,7 @@ impl Keystore {
                 let cipher = c.lp("wrapped root").map_err(malformed)?;
                 let sealed = take_sealed(&mut c).map_err(malformed)?;
                 c.end().map_err(malformed)?;
-                let RootWrap::Passphrase(passphrase) = wrap else {
+                let Some(passphrase) = wrap.passphrase_for(&header.key_id) else {
                     return Err(SignError::KeystoreLocked(
                         "the root is wrapped under a passphrase, and none was given".into(),
                     ));
@@ -716,6 +889,7 @@ impl Keystore {
             root_public: header.root_public,
             root_secret,
             sealed,
+            retired: Vec::new(),
         })
     }
 
@@ -751,23 +925,79 @@ impl Keystore {
     /// identity directory — through `kms::KmsSealer`. The root is copied once, into
     /// the returned value's zeroised buffer.
     pub fn trust_root(&self) -> KeystoreRoot {
-        KeystoreRoot {
-            key_id: self.root_key_id.clone(),
-            public_key: KemPublicKey::new(self.root_suite, self.root_public.clone()),
-            secret_key: KemSecretKey::new(
-                self.root_suite,
-                SecretBytes::new(self.root_secret.expose().to_vec()),
-            ),
-        }
+        let root =
+            |key_id: &str, suite: KemSuiteId, public: &[u8], secret: &SecretBytes| KeystoreRoot {
+                key_id: key_id.to_string(),
+                public_key: KemPublicKey::new(suite, public.to_vec()),
+                secret_key: KemSecretKey::new(suite, SecretBytes::new(secret.expose().to_vec())),
+                retired: Vec::new(),
+            };
+        let mut current = root(
+            &self.root_key_id,
+            self.root_suite,
+            &self.root_public,
+            &self.root_secret,
+        );
+        current.retired = self
+            .retired
+            .iter()
+            .map(|r| root(&r.key_id, r.suite, &r.public, &r.secret))
+            .collect();
+        current
     }
 
     /// Read a keystore from disk and unwrap its root under `wrap`.
+    ///
+    /// The retired copies in [`retired_dir`] are read too, under the same `wrap`, and
+    /// their roots kept as retired roots: each must be a keystore for the same key id.
+    /// One that does not open, holds another key id, or repeats a retired root is an
+    /// error, never skipped; a copy of the current root (a rotation staged but not yet
+    /// in place) adds nothing. (AMN-CRY-013)
     pub fn read(path: &Path, wrap: &RootWrap) -> Result<Self, SignError> {
         let bytes = std::fs::read(path).map_err(|e| SignError::KeyUnreadable {
             path: path.to_path_buf(),
             reason: e.to_string(),
         })?;
-        Self::decode(&bytes, wrap).map_err(|e| at_path(e, path))
+        let mut keystore = Self::decode(&bytes, wrap).map_err(|e| at_path(e, path))?;
+        let dir = retired_dir(path);
+        if dir.is_dir() {
+            let unreadable = |p: &Path, reason: String| SignError::KeyUnreadable {
+                path: p.to_path_buf(),
+                reason,
+            };
+            let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+                .map_err(|e| unreadable(&dir, e.to_string()))?
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().is_some_and(|x| x == "keystore"))
+                .collect();
+            files.sort();
+            for file in files {
+                let bytes = std::fs::read(&file).map_err(|e| unreadable(&file, e.to_string()))?;
+                let old = Self::decode(&bytes, wrap).map_err(|e| at_path(e, &file))?;
+                if old.key_id != keystore.key_id {
+                    return Err(unreadable(
+                        &file,
+                        format!(
+                            "a retired copy of '{}' holds key '{}'",
+                            keystore.key_id, old.key_id
+                        ),
+                    ));
+                }
+                // A copy of the current root is what a rotation writes before it puts
+                // the new root in place: nothing to add until it does.
+                if old.root_key_id == keystore.root_key_id {
+                    continue;
+                }
+                if keystore.retired.iter().any(|r| r.key_id == old.root_key_id) {
+                    return Err(unreadable(
+                        &file,
+                        format!("root '{}' is retired twice", old.root_key_id),
+                    ));
+                }
+                keystore.retired.push(old.current_as_retired());
+            }
+        }
+        Ok(keystore)
     }
 
     /// Write a keystore to disk, its root wrapped under `wrap`: created owner-only
@@ -835,6 +1065,7 @@ fn decode_v1(bytes: &[u8]) -> Result<Keystore, String> {
         root_public: header.root_public,
         root_secret,
         sealed,
+        retired: Vec::new(),
     })
 }
 

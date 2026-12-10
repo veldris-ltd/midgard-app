@@ -13,6 +13,25 @@ Remediation of Veldris's AMUN readiness assessment VLD-ASR-AMN-MIDGARD-20261204;
 finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
 
 ### Security
+- **A state directory's audit keystore has a passphrase of its own.**
+  `--audit-keystore-passphrase-file` / `MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE` opens the
+  audit keystore apart from the issuer keystore; `mg-admin init` refuses one passphrase
+  named twice, compose, the chart and the kind bootstrap provision two (compose re-wraps
+  an existing audit keystore once on upgrade), and `http-gateway --profile production`
+  refuses to start on one passphrase, which the standard profile records (AMN-CRY-035).
+- **The audit signing key and the data-sealing roots can be replaced.** `mg-admin audit
+  roll-key` has the old audit key sign a key-roll record naming the new one in each
+  ledger, and the pin becomes a pin set (`until-roll`), so earlier entries still verify;
+  `mg-admin keystore rotate-data-root` gives a keystore whose root seals data a new root
+  and keeps the old one as a retired root every reader loads, so old data stays readable
+  and new data is sealed under the new root. `docs/ops/PKI.md` describes both
+  (AMN-CRY-013).
+- **AES-GCM IVs are generated inside the crypto module.** `pqc-agility` no longer has
+  an encrypt call that takes an IV: `Aes256GcmAead::seal_random` draws a 96-bit IV and
+  refuses a key's 2^32+1th seal, and `Aes256GcmCounter` owns a fixed-field-and-counter IV
+  that cannot be rewound, skipped or wrapped. The KMS envelope, keystore wraps, resumption
+  tickets and the PQ-mTLS record layer use them; stored formats and the wire are unchanged
+  (AMN-FMV-008).
 - **No claim of a validation that does not exist.** The crypto backend was called
   validated by ACVP in five places, which it is not; no CAVP or FIPS 140-3 certificate is held. The wording
   is corrected and `tools/ci/validation-claims.sh` fails the claims job on any such claim

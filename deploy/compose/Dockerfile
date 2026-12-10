@@ -53,6 +53,7 @@ RUN useradd --system -K SYS_UID_MAX=10001 --uid 10001 --no-create-home --shell /
                 /vol/heimdall-passphrase /vol/heimdall-clients-passphrase \
                 /vol/forge-passphrase /keystore-passphrase \
                 /vol/core-anchors /vol/core-checkpoints /anchors /checkpoints \
+                /vol/core-audit-passphrase /audit-keystore-passphrase \
     && chown 10001:10001 /state /identity /vol/core-state /vol/mimir-identity \
                          /vol/mimir-state /vol/probe-identity /vol/fleet-identity \
                          /vol/fleet-state /vol/fleet-clients /vol/heimdall-identity \
@@ -64,10 +65,12 @@ RUN useradd --system -K SYS_UID_MAX=10001 --uid 10001 --no-create-home --shell /
                          /vol/heimdall-clients-passphrase /vol/forge-passphrase \
                          /keystore-passphrase \
                          /vol/core-anchors /vol/core-checkpoints /anchors /checkpoints \
+                         /vol/core-audit-passphrase /audit-keystore-passphrase \
     && chmod 0700 /vol/core-passphrase /vol/mimir-passphrase /vol/probe-passphrase \
                   /vol/fleet-passphrase /vol/fleet-clients-passphrase \
                   /vol/heimdall-passphrase /vol/heimdall-clients-passphrase \
                   /vol/forge-passphrase /keystore-passphrase \
+                  /vol/core-audit-passphrase /audit-keystore-passphrase \
     && chmod 0755 /serve
 
 COPY --from=build /out/ /usr/local/bin/

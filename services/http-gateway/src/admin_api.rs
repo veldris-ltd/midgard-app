@@ -1352,6 +1352,16 @@ impl Sealer for SharedSealer {
         self.0.authenticate(label, msg)
     }
 
+    // A rotated custody root still verifies its predecessors' tags (AMN-CRY-013).
+    fn verify_authenticated(
+        &self,
+        label: &[u8],
+        msg: &[u8],
+        tag: &[u8; 32],
+    ) -> Result<bool, AuditError> {
+        self.0.verify_authenticated(label, msg, tag)
+    }
+
     fn accepts_legacy(&self) -> bool {
         self.0.accepts_legacy()
     }

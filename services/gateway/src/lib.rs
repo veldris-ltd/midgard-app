@@ -750,7 +750,7 @@ impl Gateway {
             if let Some(keys) = &self.ticket {
                 let now = (self.clock)();
                 let (key, _, ttl) = Self::ticket_keys(keys, now);
-                let ticket = issue_ticket(&key, &session, now, ttl, &mut rng)?;
+                let ticket = issue_ticket(&key, &session, now, ttl)?;
                 write_frame(&mut stream, &sealer.seal(NEW_TICKET_AAD, &ticket)?)
                     .map_err(MtlsError::Transport)?;
             }

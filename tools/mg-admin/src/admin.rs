@@ -41,7 +41,7 @@ use pqc_agility::{OsRng, Rng};
 
 use crate::http_client::post_json;
 use crate::{
-    list, passphrase, passphrase_or_default, record_admin_event, Failure, Options, TOTP_ISSUER,
+    list, passphrase_or_default, record_admin_event, Failure, Options, Passphrases, TOTP_ISSUER,
     TOTP_SECRET_LEN,
 };
 
@@ -123,8 +123,8 @@ pub(crate) fn admin_add(o: &Options) -> Result<String, Failure> {
         )));
     }
 
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     let passkey_passphrase = passphrase_or_default(o, PASSKEY_PASSPHRASE)?;
 
     let _lock = StateLock::acquire(&state, "mg-admin admin add").map_err(Failure::Run)?;
@@ -212,8 +212,8 @@ pub(crate) fn admin_totp_reset(o: &Options) -> Result<String, Failure> {
     let state = StateDir::new(o.require("state-dir")?);
     let admin = o.require("admin")?;
 
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
 
     let _lock = StateLock::acquire(&state, "mg-admin admin totp-reset").map_err(Failure::Run)?;
     let idp = Keystore::read(&state.idp_keystore(), &wrap).map_err(|e| {

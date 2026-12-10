@@ -44,7 +44,8 @@ pub const DEFAULT_BIND: &str = "127.0.0.1:7710";
 /// The usage text.
 pub const USAGE: &str = "\
 usage:
-  http-gateway --state-dir DIR [--keystore-passphrase-file FILE] [--audit-pin FILE]
+  http-gateway --state-dir DIR [--keystore-passphrase-file FILE]
+               [--audit-keystore-passphrase-file FILE] [--audit-pin FILE]
                [--checkpoint-mirror DIR | --no-checkpoint-mirror]
                [--profile standard|production] [--bind ADDR]
                [--allow-non-loopback] [--allow-origin URL]...
@@ -74,7 +75,11 @@ usage:
 
   The keystores' custody roots are wrapped under a passphrase read from
   --keystore-passphrase-file, or the file MIDGARD_KEYSTORE_PASSPHRASE_FILE names;
-  with neither the gateway refuses to start.";
+  with neither the gateway refuses to start. The audit keystore's own passphrase is
+  read from --audit-keystore-passphrase-file, or the file
+  MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE names; it must differ from the other.
+  Without one the issuer and audit keystores share a passphrase: --profile production
+  refuses that, and the standard profile records it in the audit ledger at start.";
 
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,6 +100,10 @@ pub struct ServeArgs {
     /// The file holding the keystores' passphrase. `None` falls back to
     /// `MIDGARD_KEYSTORE_PASSPHRASE_FILE`, read by `main`. [VLD-ANB-MIDGARD-0007]
     pub keystore_passphrase_file: Option<String>,
+    /// The file holding the audit keystore's own passphrase. `None` falls back to
+    /// `MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE`, read by `main`; with neither, the
+    /// audit keystore shares the keystore passphrase. (AMN-CRY-035)
+    pub audit_keystore_passphrase_file: Option<String>,
     /// The audit verifying key the ledger is checked under, kept outside the state
     /// directory. `None` pins the copy inside it. [MG-SEC-05]
     pub audit_pin: Option<String>,
@@ -192,6 +201,7 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
     let mut serve = ServeArgs {
         state_dir: String::new(),
         keystore_passphrase_file: None,
+        audit_keystore_passphrase_file: None,
         audit_pin: None,
         checkpoint_mirror: None,
         mirror_waived: false,
@@ -233,6 +243,14 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
             }
             "--keystore-passphrase-file" => {
                 return Err("--keystore-passphrase-file given twice".into())
+            }
+            "--audit-keystore-passphrase-file"
+                if serve.audit_keystore_passphrase_file.is_none() =>
+            {
+                serve.audit_keystore_passphrase_file = Some(value.clone())
+            }
+            "--audit-keystore-passphrase-file" => {
+                return Err("--audit-keystore-passphrase-file given twice".into())
             }
             "--audit-pin" if serve.audit_pin.is_none() => serve.audit_pin = Some(value.clone()),
             "--audit-pin" => return Err("--audit-pin given twice".into()),

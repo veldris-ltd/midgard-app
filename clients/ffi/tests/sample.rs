@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use midgard_client_ffi::*;
-use pqc_agility::{Aes256GcmAead, OsRng, Rng, GCM_NONCE_LEN};
+use pqc_agility::{Aes256GcmAead, GCM_NONCE_LEN};
 
 /// A software platform key: AES-256-GCM under a fixed key.
 struct TestKeyRoot;
@@ -15,10 +15,8 @@ const KEY: [u8; 32] = [9; 32];
 
 impl KeyRoot for TestKeyRoot {
     fn seal(&self, data_key: Vec<u8>) -> Result<Vec<u8>, KeyRootError> {
-        let mut nonce = [0u8; GCM_NONCE_LEN];
-        OsRng.fill(&mut nonce);
-        let ct = Aes256GcmAead::new(&KEY)
-            .seal(&nonce, b"sample-test", &data_key)
+        let (nonce, ct) = Aes256GcmAead::new(&KEY)
+            .seal_random(b"sample-test", &data_key)
             .map_err(|e| KeyRootError::PlatformUnavailable {
                 detail: e.to_string(),
             })?;

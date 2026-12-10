@@ -38,6 +38,16 @@ pub enum CryptoError {
     /// The backend is in its error state (a pair-wise consistency test failed) and
     /// refuses every operation. [AMN-FMV-005]
     ModuleErrorState,
+    /// An AES-GCM key reached its encryption limit: 2^32 random-IV seals
+    /// (SP 800-38D §8.3), or the last value of its deterministic invocation counter.
+    /// The key must be replaced. [AMN-FMV-008]
+    AeadIvExhausted,
+    /// A deterministic-IV seal named a counter value below the key's next one: the
+    /// counter cannot be rewound, so no IV is used twice. [AMN-FMV-008]
+    AeadIvRewound { next: u64, requested: u64 },
+    /// A deterministic-IV seal named a counter value above the key's next one; the
+    /// counter only advances one step per seal. [AMN-FMV-008]
+    AeadIvOutOfSequence { next: u64, requested: u64 },
 }
 
 impl fmt::Display for CryptoError {
@@ -67,6 +77,17 @@ impl fmt::Display for CryptoError {
             CryptoError::ModuleErrorState => {
                 write!(f, "crypto backend is in its error state")
             }
+            CryptoError::AeadIvExhausted => {
+                write!(f, "AES-GCM key has reached its encryption limit")
+            }
+            CryptoError::AeadIvRewound { next, requested } => write!(
+                f,
+                "AES-GCM IV counter cannot be rewound: next is {next}, asked for {requested}"
+            ),
+            CryptoError::AeadIvOutOfSequence { next, requested } => write!(
+                f,
+                "AES-GCM IV counter out of sequence: next is {next}, asked for {requested}"
+            ),
         }
     }
 }

@@ -208,6 +208,12 @@ k_s2c = HKDF("server-to-client", traffic, "midgard-pqmtls-record-v2")
 record = AEAD.Seal(k_dir, nonce = 0x00000000 ‖ u64be(seq), aad, type ‖ data)
 ```
 
+The nonce is built inside `pqc-agility` by its deterministic GCM construction
+(`Aes256GcmCounter`, SP 800-38D §8.2.1): the record layer passes the `seq` it expects and
+the module refuses one it has already used, one it would skip to, or one at the rekey
+bound, so a nonce cannot repeat under a key even if the layer's own count went wrong
+(AMN-FMV-008). The bytes on the wire are unchanged.
+
 `type` is `0x00` data or `0x01` end of stream (with no data; nothing may follow it). Each
 direction keeps `seq`, `bytes` and `epoch`. After each record `seq += 1`,
 `bytes += len(data)`; when `seq ≥ 2²⁴` or `bytes ≥ 2³⁴` the direction rekeys:

@@ -135,10 +135,9 @@ impl SealedRootKeystore {
             ));
         }
         let mut blob = header(key_id, &public_key, &sealed_key);
-        let mut nonce = [0u8; GCM_NONCE_LEN];
-        rng.fill(&mut nonce);
-        let ct = Aes256GcmAead::new(&kek(&data_key))
-            .seal(&nonce, &blob, secret.expose())
+        // The IV is drawn inside pqc-agility, never here. (AMN-FMV-008)
+        let (nonce, ct) = Aes256GcmAead::new(&kek(&data_key))
+            .seal_random(&blob, secret.expose())
             .map_err(|e| KeystoreError::RootGeneration(e.to_string()))?;
         blob.extend_from_slice(&nonce);
         put(&mut blob, &ct);

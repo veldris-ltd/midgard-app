@@ -38,7 +38,7 @@
 //! upgrade` uses once, reads them so they can be resealed. [NFR-PQ-2] [AC-M-4]
 
 use audit_writer::{AuditError, Sealer};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use pqc_agility::hash::{ct_eq, hkdf_sha256_32, hmac_sha256, sha256};
 use pqc_agility::{
@@ -90,6 +90,35 @@ pub trait TrustRoot {
     fn public_key(&self) -> &KemPublicKey;
     /// Unwrap a KEM ciphertext to its shared secret using the sealed root key.
     fn unwrap(&self, kem: &dyn Kem, wrapped: &Ciphertext) -> Result<SharedSecret, KmsError>;
+
+    /// The ids of earlier roots this root still unwraps for: a data-sealing root that
+    /// was rotated keeps its predecessors so that data sealed under them stays readable
+    /// while new data is sealed under the current one. Empty by default.
+    /// (AMN-CRY-013) [RC-28]
+    fn retired_key_ids(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Unwrap `wrapped` with the root called `key_id`: this root, or one of its
+    /// [`retired_key_ids`](TrustRoot::retired_key_ids). Any other id is
+    /// [`KmsError::WrongTrustRoot`]. (AMN-CRY-013) [RC-28]
+    fn unwrap_for(
+        &self,
+        key_id: &str,
+        kem: &dyn Kem,
+        wrapped: &Ciphertext,
+    ) -> Result<SharedSecret, KmsError> {
+        if key_id == self.key_id() {
+            self.unwrap(kem, wrapped)
+        } else {
+            Err(KmsError::WrongTrustRoot)
+        }
+    }
+}
+
+/// Whether `root` can unseal a blob sealed to the root called `key_id`.
+fn holds_root(root: &dyn TrustRoot, key_id: &str) -> bool {
+    key_id == root.key_id() || root.retired_key_ids().iter().any(|id| id == key_id)
 }
 
 /// A software-sealed trust root: the root ML-KEM-1024 keypair held in process.
@@ -245,9 +274,10 @@ impl<R: TrustRoot> Kms<R> {
     }
 
     /// Unseal a blob. Fails closed on the wrong root, a suite mismatch, a tampered
-    /// wrapped key, or a tampered ciphertext.
+    /// wrapped key, or a tampered ciphertext. A blob sealed under one of the root's
+    /// retired predecessors still opens (AMN-CRY-013).
     pub fn unseal(&self, aad: &[u8], blob: &SealedBlob) -> Result<Vec<u8>, KmsError> {
-        if blob.root_key_id != self.root.key_id() {
+        if !holds_root(&self.root, &blob.root_key_id) {
             return Err(KmsError::WrongTrustRoot);
         }
         unseal_from_root(&self.provider, &self.root, aad, blob)
@@ -277,10 +307,10 @@ pub fn seal_to_root(
         .encapsulate(root.public_key(), rng)
         .map_err(|e| KmsError::Kem(e.to_string()))?;
     let dek = derive_dek(&ss);
-    let mut nonce = [0u8; GCM_NONCE_LEN];
-    rng.fill(&mut nonce);
-    let ciphertext = Aes256GcmAead::new(&dek)
-        .seal(&nonce, aad, plaintext)
+    // The DEK is fresh per blob and the IV is drawn inside pqc-agility, never here
+    // (AMN-FMV-008). [NFR-PQ-2]
+    let (nonce, ciphertext) = Aes256GcmAead::new(&dek)
+        .seal_random(aad, plaintext)
         .map_err(|_| KmsError::Aead)?;
     Ok(SealedBlob {
         root_key_id: root.key_id().to_string(),
@@ -306,7 +336,7 @@ pub fn unseal_from_root(
     let kem = provider
         .kem_for(WRAP_SUITE)
         .map_err(|_| KmsError::SuiteUnavailable)?;
-    let ss = root.unwrap(kem, &blob.wrapped_key)?;
+    let ss = root.unwrap_for(&blob.root_key_id, kem, &blob.wrapped_key)?;
     let dek = derive_dek(&ss);
     Aes256GcmAead::new(&dek)
         .open(&blob.nonce, aad, &blob.ciphertext)
@@ -337,12 +367,23 @@ pub fn origin_key(
     provider: &pqc_agility::CryptoProvider,
     root: &dyn TrustRoot,
 ) -> Result<Zeroizing<[u8; 32]>, KmsError> {
+    origin_key_for(provider, root, root.key_id())
+}
+
+/// The origin key of the root called `key_id`: `root` itself or one of its retired
+/// predecessors, so records and heads tagged before a rotation still verify.
+/// (AMN-CRY-013)
+fn origin_key_for(
+    provider: &pqc_agility::CryptoProvider,
+    root: &dyn TrustRoot,
+    key_id: &str,
+) -> Result<Zeroizing<[u8; 32]>, KmsError> {
     let kem = provider
         .kem_for(WRAP_SUITE)
         .map_err(|_| KmsError::SuiteUnavailable)?;
-    let ss = root.unwrap(kem, &origin_ciphertext(kem.sizes().ciphertext))?;
+    let ss = root.unwrap_for(key_id, kem, &origin_ciphertext(kem.sizes().ciphertext))?;
     let mut info = ORIGIN_HKDF_INFO.to_vec();
-    info.extend_from_slice(root.key_id().as_bytes());
+    info.extend_from_slice(key_id.as_bytes());
     Ok(Zeroizing::new(hkdf_sha256_32(
         ORIGIN_HKDF_SALT,
         ss.expose(),
@@ -371,6 +412,9 @@ pub struct KmsSealer<R: TrustRoot> {
     kms: Kms<R>,
     /// Derived on first use: one decapsulation per sealer.
     origin: OnceLock<Result<Zeroizing<[u8; 32]>, String>>,
+    /// The origin keys of the root's retired predecessors, by root id, derived on
+    /// first use. (AMN-CRY-013)
+    retired_origins: Mutex<Vec<(String, Zeroizing<[u8; 32]>)>>,
     /// Read version 1 (untagged) records too. Only [`KmsSealer::upgrading`] sets it.
     legacy: bool,
 }
@@ -381,6 +425,7 @@ impl<R: TrustRoot> KmsSealer<R> {
         Self {
             kms,
             origin: OnceLock::new(),
+            retired_origins: Mutex::new(Vec::new()),
             legacy: false,
         }
     }
@@ -410,6 +455,30 @@ impl<R: TrustRoot> KmsSealer<R> {
             .map(|k| &**k)
             .map_err(|e| AuditError::Store(format!("kms origin key: {e}")))
     }
+
+    /// The origin key of the root called `key_id`: the current root's, or a retired
+    /// predecessor's. (AMN-CRY-013)
+    fn origin_key_of(&self, key_id: &str) -> Result<Zeroizing<[u8; 32]>, AuditError> {
+        if key_id == self.kms.root.key_id() {
+            return Ok(Zeroizing::new(*self.origin_key()?));
+        }
+        if !holds_root(&self.kms.root, key_id) {
+            return Err(AuditError::Unauthenticated(format!(
+                "the record is sealed under root '{key_id}', which this custody root does not hold"
+            )));
+        }
+        let mut cache = self
+            .retired_origins
+            .lock()
+            .map_err(|_| AuditError::Store("kms origin key cache poisoned".into()))?;
+        if let Some((_, key)) = cache.iter().find(|(id, _)| id == key_id) {
+            return Ok(key.clone());
+        }
+        let key = origin_key_for(&self.kms.provider, &self.kms.root, key_id)
+            .map_err(|e| AuditError::Store(format!("kms origin key: {e}")))?;
+        cache.push((key_id.to_string(), key.clone()));
+        Ok(key)
+    }
 }
 
 impl<R: TrustRoot + Send + Sync> Sealer for KmsSealer<R> {
@@ -437,10 +506,16 @@ impl<R: TrustRoot + Send + Sync> Sealer for KmsSealer<R> {
                     return Err(AuditError::Store("kms decode: truncated origin tag".into()));
                 }
                 let (tag, blob) = rest.split_at(TAG_LEN);
-                let key = self.origin_key()?;
+                // The tag is under the origin key of the root the blob names: the
+                // current root, or a retired one whose data is still readable
+                // (AMN-CRY-013). Only the root id is read before the tag is checked.
+                let root_id = SealedBlob::decode(blob)
+                    .map_err(|e| AuditError::Store(format!("kms decode: {e}")))?
+                    .root_key_id;
+                let key = self.origin_key_of(&root_id)?;
                 // Checked before anything is decapsulated: an untrusted record costs
                 // one HMAC. (AMN-CRY-001)
-                if !ct_eq(tag, &origin_mac(key, RECORD_MAC_LABEL, &[aad, blob])) {
+                if !ct_eq(tag, &origin_mac(&key, RECORD_MAC_LABEL, &[aad, blob])) {
                     return Err(AuditError::Unauthenticated(
                         "the record's origin tag does not verify under the custody root".into(),
                     ));
@@ -466,6 +541,27 @@ impl<R: TrustRoot + Send + Sync> Sealer for KmsSealer<R> {
 
     fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], AuditError> {
         Ok(origin_mac(self.origin_key()?, label, &[msg]))
+    }
+
+    /// A tag made under the current root, or under a retired predecessor before the
+    /// root was rotated, verifies; new tags are always made under the current root.
+    /// (AMN-CRY-013)
+    fn verify_authenticated(
+        &self,
+        label: &[u8],
+        msg: &[u8],
+        tag: &[u8; 32],
+    ) -> Result<bool, AuditError> {
+        if ct_eq(tag, &origin_mac(self.origin_key()?, label, &[msg])) {
+            return Ok(true);
+        }
+        for id in self.kms.root.retired_key_ids() {
+            let key = self.origin_key_of(&id)?;
+            if ct_eq(tag, &origin_mac(&key, label, &[msg])) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn accepts_legacy(&self) -> bool {

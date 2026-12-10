@@ -10,6 +10,12 @@
 //! hardware ([`HardwareTrustRoot`](crate::hardware::HardwareTrustRoot)); the keyring
 //! is uniform over the [`TrustRoot`](crate::TrustRoot) trait, so rotating from a
 //! software root to a hardware root is just an `add_root` + `set_current`.
+//!
+//! The services' data path rotates through the same seam without this type: a keystore
+//! read with its retired copies (`attest::Keystore::read`) gives a root whose
+//! [`TrustRoot::retired_key_ids`](crate::TrustRoot::retired_key_ids) are its
+//! predecessors, and `Kms`/`KmsSealer` open what they sealed (`mg-admin keystore
+//! rotate-data-root`, AMN-CRY-013).
 
 use pqc_agility::{CryptoProvider, Rng};
 

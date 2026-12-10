@@ -127,6 +127,29 @@ pub fn check(
     Ok(weaker)
 }
 
+/// Check the keystore passphrases against `profile`: whether the audit keystore has a
+/// passphrase of its own, apart from the issuer keystore's. `Err` refuses to start
+/// (`--profile production`); `Ok(Some(_))` is a weaker choice to print and record.
+/// (AMN-CRY-035)
+pub fn check_passphrases(
+    profile: LedgerProfile,
+    audit_passphrase_separate: bool,
+) -> Result<Option<String>, String> {
+    if audit_passphrase_separate {
+        return Ok(None);
+    }
+    let shared = "the issuer and audit keystores share one passphrase (no \
+                  --audit-keystore-passphrase-file)";
+    if profile == LedgerProfile::Production {
+        return Err(format!(
+            "--profile production refuses: {shared}. Re-wrap keys/audit.keystore under a \
+             passphrase of its own with `mg-admin keystore rewrap` and give it with \
+             --audit-keystore-passphrase-file or MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE"
+        ));
+    }
+    Ok(Some(shared.to_string()))
+}
+
 impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// Record a configuration choice in the governance ledger as `CONFIG <choice>`,
     /// by `http-gateway`. (AMN-CRY-039)
@@ -182,5 +205,16 @@ mod tests {
         let standard = check(LedgerProfile::Standard, &state, None, None, false).unwrap();
         assert_eq!(standard.len(), 2, "{standard:?}");
         let _ = std::fs::remove_dir_all(&state);
+    }
+
+    /// (AMN-CRY-035) [NFR-SEC-1] Production refuses issuer and audit keystores under one
+    /// passphrase; the standard profile starts and names it, to be recorded.
+    #[test]
+    fn production_refuses_one_passphrase_for_both_keystores() {
+        assert!(check_passphrases(LedgerProfile::Production, false).is_err());
+        assert_eq!(check_passphrases(LedgerProfile::Production, true), Ok(None));
+        let standard = check_passphrases(LedgerProfile::Standard, false).unwrap();
+        assert!(standard.unwrap().contains("share one passphrase"));
+        assert_eq!(check_passphrases(LedgerProfile::Standard, true), Ok(None));
     }
 }

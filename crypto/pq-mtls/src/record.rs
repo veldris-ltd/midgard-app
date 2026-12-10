@@ -24,7 +24,7 @@
 //! Requires the production AEAD, so this module is gated on `backend-fips`.
 
 use pqc_agility::hash::hkdf_sha256_32;
-use pqc_agility::{Aes256GcmAead, SecretArray, GCM_NONCE_LEN};
+use pqc_agility::{Aes256GcmCounter, SecretArray};
 
 use crate::error::MtlsError;
 use crate::session::Session;
@@ -81,17 +81,22 @@ fn dir_key(traffic: &[u8; 32], label: &[u8]) -> SecretArray<32> {
     SecretArray::new(hkdf_sha256_32(label, traffic, RECORD_INFO))
 }
 
-/// The GCM nonce for a record: 4 zero bytes then the big-endian sequence number.
-fn nonce_for(seq: u64) -> [u8; GCM_NONCE_LEN] {
-    let mut n = [0u8; GCM_NONCE_LEN];
-    n[4..].copy_from_slice(&seq.to_be_bytes());
-    n
+/// The GCM IV's fixed field. The IV is these 4 zero bytes then the big-endian
+/// sequence number, built inside `pqc-agility`'s deterministic construction: the
+/// record layer names the sequence it expects and the module refuses one it has
+/// already used or one past the rekey limit (AMN-FMV-008). Each direction and epoch
+/// has its own key, so one fixed field serves them all. [NFR-SEC-1]
+const IV_FIXED: [u8; 4] = [0; 4];
+
+fn aead_for(key: &SecretArray<32>, limits: RekeyLimits) -> Aes256GcmCounter {
+    // The record layer rekeys at `limits.records`; the module enforces the same bound.
+    Aes256GcmCounter::with_limit(key.expose(), IV_FIXED, limits.records.max(1))
 }
 
 /// One direction's key, sequence and usage counters.
 struct Direction {
     key: SecretArray<32>,
-    aead: Aes256GcmAead,
+    aead: Aes256GcmCounter,
     seq: u64,
     bytes: u64,
     epoch: u64,
@@ -100,7 +105,7 @@ struct Direction {
 
 impl Direction {
     fn new(key: SecretArray<32>, limits: RekeyLimits) -> Self {
-        let aead = Aes256GcmAead::new(key.expose());
+        let aead = aead_for(&key, limits);
         Self {
             key,
             aead,
@@ -126,7 +131,7 @@ impl Direction {
                 self.key.expose(),
                 REKEY_INFO,
             ));
-            self.aead = Aes256GcmAead::new(next.expose());
+            self.aead = aead_for(&next, self.limits);
             self.key = next;
             self.seq = 0;
             self.bytes = 0;
@@ -169,7 +174,7 @@ impl RecordSealer {
         let ct = self
             .dir
             .aead
-            .seal(&nonce_for(self.dir.seq), aad, &plaintext)
+            .seal_at(self.dir.seq, aad, &plaintext)
             .map_err(MtlsError::Crypto)?;
         self.dir.advance(data.len())?;
         Ok(ct)
@@ -193,7 +198,7 @@ impl RecordOpener {
         let mut pt = self
             .dir
             .aead
-            .open(&nonce_for(self.dir.seq), aad, ciphertext)
+            .open_at(self.dir.seq, aad, ciphertext)
             .map_err(MtlsError::Crypto)?;
         let record = match pt.first() {
             Some(&TYPE_DATA) => {

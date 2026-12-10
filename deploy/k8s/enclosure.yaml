@@ -616,7 +616,7 @@ spec:
         - name: keystore-passphrase
           image: gcr.io/distroless/base-debian12@sha256:9162795c8ec16d4f83921e4c173d07ce366a5d6eef9c461e707dbef4f81146b9
           imagePullPolicy: IfNotPresent
-          command: ["sh", "-c", "umask 077 && rm -f /keystore-passphrase/passphrase /keystore-passphrase/.passphrase && cat /keystore-passphrase-source/passphrase > /keystore-passphrase/.passphrase && chmod 0400 /keystore-passphrase/.passphrase && mv /keystore-passphrase/.passphrase /keystore-passphrase/passphrase"]
+          command: ["sh", "-c", "umask 077 && rm -f /keystore-passphrase/passphrase /keystore-passphrase/.passphrase && cat /keystore-passphrase-source/passphrase > /keystore-passphrase/.passphrase && chmod 0400 /keystore-passphrase/.passphrase && mv /keystore-passphrase/.passphrase /keystore-passphrase/passphrase && rm -f /keystore-passphrase/audit-passphrase /keystore-passphrase/.audit-passphrase && cat /audit-keystore-passphrase-source/passphrase > /keystore-passphrase/.audit-passphrase && chmod 0400 /keystore-passphrase/.audit-passphrase && mv /keystore-passphrase/.audit-passphrase /keystore-passphrase/audit-passphrase"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -631,6 +631,7 @@ spec:
               memory: 64Mi
           volumeMounts:
             - { name: keystore-passphrase-source, mountPath: /keystore-passphrase-source, readOnly: true }
+            - { name: audit-keystore-passphrase-source, mountPath: /audit-keystore-passphrase-source, readOnly: true }
             - { name: keystore-passphrase, mountPath: /keystore-passphrase }
       containers:
         - name: http-gateway
@@ -646,6 +647,8 @@ spec:
                 fieldRef: { fieldPath: status.podIP }
             - name: MIDGARD_KEYSTORE_PASSPHRASE_FILE
               value: /keystore-passphrase/passphrase
+            - name: MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE
+              value: /keystore-passphrase/audit-passphrase
           args: ["--state-dir","/state","--bind","127.0.0.1:7710","--trusted-proxy","127.0.0.1","--mesh-bind","0.0.0.0:7711","--mesh-identity-dir","/identity"]
           ports:
             - name: mesh
@@ -721,6 +724,8 @@ spec:
           csi: { driver: secrets-store.csi.k8s.io, readOnly: true, volumeAttributes: { secretProviderClass: http-gateway-identity } }
         - name: keystore-passphrase-source
           csi: { driver: secrets-store.csi.k8s.io, readOnly: true, volumeAttributes: { secretProviderClass: http-gateway-keystore-passphrase } }
+        - name: audit-keystore-passphrase-source
+          csi: { driver: secrets-store.csi.k8s.io, readOnly: true, volumeAttributes: { secretProviderClass: http-gateway-audit-keystore-passphrase } }
         # Memory only, and only the passphrase init container writes it.
         - name: keystore-passphrase
           emptyDir: { medium: Memory, sizeLimit: 1Mi }

@@ -86,24 +86,30 @@ pub const MODE_RESUME: u8 = 0x02;
 /// opaque sealed bytes.
 pub struct TicketKey {
     id: u8,
-    key: SecretArray<32>,
+    /// The key, held as one AEAD object for its whole life so the module counts its
+    /// random-IV seals against the SP 800-38D limit (AMN-FMV-008).
+    aead: Aes256GcmAead,
 }
 
 impl TicketKey {
     /// Wrap raw key bytes (e.g. from the KMS / a rotated ticket-key schedule), with
     /// key id 0.
     pub fn new(key: [u8; 32]) -> Self {
+        let key = SecretArray::new(key);
         Self {
             id: 0,
-            key: SecretArray::new(key),
+            aead: Aes256GcmAead::new(key.expose()),
         }
     }
 
     /// Generate a fresh random ticket key, with key id 0.
     pub fn generate(rng: &mut dyn Rng) -> Self {
-        let mut key = SecretArray::zeroed();
+        let mut key = SecretArray::<32>::zeroed();
         rng.fill(key.expose_mut());
-        Self { id: 0, key }
+        Self {
+            id: 0,
+            aead: Aes256GcmAead::new(key.expose()),
+        }
     }
 
     /// The same key under another id. A responder rotating its keys gives each new
@@ -118,8 +124,8 @@ impl TicketKey {
         self.id
     }
 
-    fn aead(&self) -> Aes256GcmAead {
-        Aes256GcmAead::new(self.key.expose())
+    fn aead(&self) -> &Aes256GcmAead {
+        &self.aead
     }
 }
 
@@ -315,7 +321,6 @@ pub fn issue_ticket(
     session: &Session,
     now: u64,
     ttl: u64,
-    rng: &mut dyn Rng,
 ) -> Result<Vec<u8>, MtlsError> {
     let not_responder = || MtlsError::Protocol("tickets are issued by the responder".into());
     let Authorization {
@@ -335,11 +340,10 @@ pub fn issue_ticket(
         rms: session.resumption_secret(),
     };
     let plaintext = encode_ticket_body(&body);
-    let mut nonce = [0u8; GCM_NONCE_LEN];
-    rng.fill(&mut nonce);
-    let sealed = key
+    // The IV is drawn inside pqc-agility, never here. (AMN-FMV-008)
+    let (nonce, sealed) = key
         .aead()
-        .seal(&nonce, &ticket_aad(key.id), plaintext.expose())
+        .seal_random(&ticket_aad(key.id), plaintext.expose())
         .map_err(MtlsError::Crypto)?;
     let mut out = Vec::with_capacity(1 + GCM_NONCE_LEN + sealed.len());
     out.push(key.id);
@@ -859,7 +863,7 @@ mod tests {
 
     fn issued(key: &TicketKey, now: u64, ttl: u64) -> ClientTicket {
         let (initiator, responder) = sessions();
-        let bytes = issue_ticket(key, &responder, now, ttl, &mut SeedRng(1)).unwrap();
+        let bytes = issue_ticket(key, &responder, now, ttl).unwrap();
         ClientTicket::new(&initiator, bytes)
     }
 
@@ -886,8 +890,7 @@ mod tests {
     fn a_ticket_never_outlives_the_client_certificate() {
         let key = TicketKey::generate(&mut SeedRng(1));
         let (_, responder) = sessions();
-        let bytes =
-            issue_ticket(&key, &responder, NOT_AFTER - 100, 3_600, &mut SeedRng(4)).unwrap();
+        let bytes = issue_ticket(&key, &responder, NOT_AFTER - 100, 3_600).unwrap();
         let body = open_ticket(&[&key], &bytes).unwrap();
         assert_eq!(body.ttl, 100, "TTL is cut at the certificate expiry");
     }
@@ -947,7 +950,7 @@ mod tests {
     fn a_tampered_ticket_fails_to_open() {
         let key = TicketKey::generate(&mut SeedRng(5));
         let (_, responder) = sessions();
-        let mut ticket = issue_ticket(&key, &responder, 1_000, 3_600, &mut SeedRng(6)).unwrap();
+        let mut ticket = issue_ticket(&key, &responder, 1_000, 3_600).unwrap();
         let last = ticket.len() - 1;
         ticket[last] ^= 0x01;
         assert!(
@@ -962,7 +965,7 @@ mod tests {
     fn a_ticket_opens_only_under_the_key_it_names() {
         let (_, responder) = sessions();
         let current = TicketKey::new([7; 32]).with_id(1);
-        let ticket = issue_ticket(&current, &responder, 1_000, 3_600, &mut SeedRng(6)).unwrap();
+        let ticket = issue_ticket(&current, &responder, 1_000, 3_600).unwrap();
         assert_eq!(ticket[0], 1, "the first byte is the key id");
 
         let previous = TicketKey::new([8; 32]);
@@ -985,6 +988,6 @@ mod tests {
     fn only_the_responder_issues_tickets() {
         let key = TicketKey::generate(&mut SeedRng(5));
         let (initiator, _) = sessions();
-        assert!(issue_ticket(&key, &initiator, 1_000, 3_600, &mut SeedRng(6)).is_err());
+        assert!(issue_ticket(&key, &initiator, 1_000, 3_600).is_err());
     }
 }

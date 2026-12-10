@@ -22,6 +22,10 @@
 //! the root's public key alone is refused (AMN-CRY-001), and a [`SealedJournal`]
 //! commits its length and running hash in a tagged head, optionally mirrored off the
 //! server, so it cannot be cut short or put back to an earlier copy (AMN-CRY-010).
+//!
+//! The audit key can be replaced with earlier entries still verifying: the old key
+//! signs a key-roll record naming the new one, and the pin becomes a pin set
+//! ([`roll`], [`PinnedKey`]). (AMN-CRY-013)
 
 pub mod adopt;
 pub mod canonical;
@@ -36,6 +40,7 @@ pub mod mirror;
 pub mod pin;
 pub mod pinned;
 pub mod record;
+pub mod roll;
 pub mod verify;
 
 pub use adopt::{adopt_ledger, Adoption, AdoptionKeys};
@@ -57,4 +62,5 @@ pub use record::{
     Action, Actor, AuditContext, AuditRecord, LedgerId, Outcome, RecordId, Resource, SealedEntry,
     Timestamp,
 };
+pub use roll::{roll_record, roll_resource, verify_pinned_chain, AUDIT_KEY_ROLL};
 pub use verify::{verify_chain, verify_ledger};

@@ -63,7 +63,7 @@ fn fixture() -> Fixture {
     );
     let (cs, ss) = mutual_handshake(&mut init, &mut resp).unwrap();
     let key = TicketKey::generate(&mut SeedRng(3));
-    let bytes = issue_ticket(&key, &ss, NOW, 3_600, &mut SeedRng(4)).unwrap();
+    let bytes = issue_ticket(&key, &ss, NOW, 3_600).unwrap();
     let ticket = ClientTicket::new(&cs, bytes);
     Fixture { ca, key, ticket }
 }
