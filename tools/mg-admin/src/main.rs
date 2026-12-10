@@ -709,7 +709,7 @@ fn audit_checkpoint(o: &Options) -> Result<String, Failure> {
         let entries =
             mirror_audit_ledger(&state, &pin, Path::new(mirror), &wrap).map_err(Failure::Run)?;
         return Ok(format!(
-            "the audit ledger verifies under the pinned key; its checkpoint, mirrored to              {mirror}, vouches for {entries} entries"
+            "the audit ledger verifies under the pinned key; its checkpoint, mirrored to {mirror}, vouches for {entries} entries"
         ));
     }
     let done = checkpoint_legacy_ledger(&state, &pin, &wrap).map_err(Failure::Run)?;
@@ -717,10 +717,7 @@ fn audit_checkpoint(o: &Options) -> Result<String, Failure> {
         .iter()
         .map(|(name, adoption)| adoption_line(name, adoption))
         .collect::<Vec<_>>()
-        .join(
-            "
-",
-        ))
+        .join("\n"))
 }
 
 /// `policy approve --state-dir DIR`: vouch for `policy.json` and `ontology.json` (and
@@ -777,7 +774,7 @@ fn service_ledger_checkpoint(o: &Options) -> Result<String, Failure> {
     let ledger_id = o.require("ledger-id")?;
     if o.get("state-dir").is_some() || o.get("checkpoint-mirror").is_some() {
         return Err(Failure::Usage(
-            "--identity-dir adopts one service's ledger; it takes no --state-dir or              --checkpoint-mirror"
+            "--identity-dir adopts one service's ledger; it takes no --state-dir or --checkpoint-mirror"
                 .into(),
         ));
     }

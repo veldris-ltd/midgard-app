@@ -91,7 +91,7 @@ impl std::fmt::Display for FeedError {
             }
             FeedError::SequenceNotMonotonic { feed, got, last } => write!(
                 f,
-                "observation sequence {got} from feed '{}' is not after the last admitted                  sequence {last}",
+                "observation sequence {got} from feed '{}' is not after the last admitted sequence {last}",
                 feed.as_str()
             ),
             FeedError::Stale {
@@ -100,7 +100,7 @@ impl std::fmt::Display for FeedError {
                 now,
             } => write!(
                 f,
-                "observation from feed '{}' dated {observed_at} is outside the freshness                  window at {now}",
+                "observation from feed '{}' dated {observed_at} is outside the freshness window at {now}",
                 feed.as_str()
             ),
             FeedError::Replayed { feed, id } => write!(

@@ -605,7 +605,7 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
                     now,
                     "Ingest refused: picture full",
                     &feed,
-                    "picture-full: the picture holds as many entities as it may and none                      is stale enough to evict",
+                    "picture-full: the picture holds as many entities as it may and none is stale enough to evict",
                     refusal("picture-full", &entity_key),
                 )
             }
