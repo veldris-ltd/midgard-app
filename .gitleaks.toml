@@ -95,3 +95,16 @@ key. It names an algorithm, not a key. The literal and the file must both match.
 condition = "AND"
 paths = ['''^tools/mg-bundle/tests/cli\.rs$''']
 regexes = ['''^alg=ML-DSA-65$''']
+
+[[allowlists]]
+description = """
+crypto/attest/tests/vectors/keystore_v3.txt: `verifying_key`, the ML-DSA-65 PUBLIC key
+(1,952 bytes, 3,904 hex digits) of the golden keystore that tests/keystore_vectors.rs
+generates from fixed test inputs. A public key is not a secret; the line name is what the
+keyword-proximity `generic-api-key` rule reacts to. The entry pins the key's first 32
+bytes and its last 32, in that one file, so a regenerated key or any other value
+still fails the scan and is read before it is added here.
+"""
+condition = "AND"
+paths = ['''^crypto/attest/tests/vectors/keystore_v3\.txt$''']
+regexes = ['''^95ede7257dae2554f13b1b69aab0289f7c019c5faa14e9d2c12b3b5bc2cb521e[0-9a-f]+2c735e55b8a673036c01a5abb66c4e91da23f752dd3217c64368e20ff7783aae$''']
