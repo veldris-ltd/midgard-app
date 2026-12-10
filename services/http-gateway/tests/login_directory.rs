@@ -228,9 +228,11 @@ fn a_durable_principal_needs_both_factors_and_survives_a_restart() {
 
 /// MG-SEC-11: a principal stored with a legacy PBKDF2 hash signs in once more and
 /// leaves an Argon2id hash in the durable directory; a refused attempt changes nothing.
+/// Every principal holds a second factor (AMN-CRY-005). [AC-RF-IAM-1e]
 #[test]
 fn a_legacy_password_hash_is_upgraded_at_the_next_sign_in() {
     let dir = scratch("rehash");
+    let secret = TotpSecret::new(b"midgard-test-totp-secret".to_vec());
     let legacy = Pbkdf2Hasher::new(1_000).hash(PASSWORD.as_bytes());
     assert!(legacy.starts_with("pbkdf2-sha256$"));
     open_directory(&dir)
@@ -240,6 +242,7 @@ fn a_legacy_password_hash_is_upgraded_at_the_next_sign_in() {
                 user: demo_operator(),
                 credentials: Credentials {
                     password_hash: legacy.clone(),
+                    totp: Some(secret.clone()),
                     ..Credentials::default()
                 },
             },
@@ -253,24 +256,28 @@ fn a_legacy_password_hash_is_upgraded_at_the_next_sign_in() {
             .password_hash
             .clone()
     };
+    let at = |t: u64, password: &str| {
+        let code = secret.code_at(t);
+        (credentials("bob", password, Some(&code)), t)
+    };
 
     let gw = gateway(&dir);
-    assert_eq!(
-        login(&gw, &credentials("bob", "tr0ub4dor", None)).status,
-        401
-    );
+    let (body, t) = at(NOW, "tr0ub4dor");
+    assert_eq!(login_at(&gw, &body, t).status, 401);
     drop(gw);
     assert_eq!(stored(&dir), legacy, "a refused sign-in writes nothing");
 
     let gw = gateway(&dir);
-    assert_eq!(login(&gw, &credentials("bob", PASSWORD, None)).status, 200);
+    let (body, t) = at(NOW, PASSWORD);
+    assert_eq!(login_at(&gw, &body, t).status, 200);
     drop(gw);
     let upgraded = stored(&dir);
     assert!(upgraded.starts_with("$argon2id$"), "{upgraded}");
 
     // The upgraded hash survives a restart and still signs bob in.
     let gw = gateway(&dir);
-    assert_eq!(login(&gw, &credentials("bob", PASSWORD, None)).status, 200);
+    let (body, t) = at(NOW + 30, PASSWORD);
+    assert_eq!(login_at(&gw, &body, t).status, 200);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

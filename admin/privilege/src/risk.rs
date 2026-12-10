@@ -59,6 +59,10 @@ pub enum ActionClass {
     /// creates access, so a second, distinct IAM administrator must approve it.
     /// [RC-29]
     PrincipalEnroll,
+    /// Disable, re-activate or remove a principal, or end all their sessions.
+    /// **High-risk**: it removes or restores access, so a second, distinct IAM
+    /// administrator must approve it. (AMN-CRY-004) [AC-RF-IAM-1c]
+    PrincipalLifecycle,
 }
 
 impl ActionClass {
@@ -76,6 +80,7 @@ impl ActionClass {
             ActionClass::BreakGlass => 5,
             ActionClass::PanelPrivilegeChange => 5,
             ActionClass::PrincipalEnroll => 4,
+            ActionClass::PrincipalLifecycle => 4,
         };
         RiskLevel(l)
     }
@@ -94,6 +99,7 @@ impl ActionClass {
             ActionClass::BreakGlass => "breakglass.request",
             ActionClass::PanelPrivilegeChange => "panel.privilege.write",
             ActionClass::PrincipalEnroll => "iam.user.write",
+            ActionClass::PrincipalLifecycle => "iam.user.write",
         }
     }
 
@@ -111,6 +117,7 @@ impl ActionClass {
             ActionClass::BreakGlass => "break-glass",
             ActionClass::PanelPrivilegeChange => "panel-privilege-change",
             ActionClass::PrincipalEnroll => "principal-enroll",
+            ActionClass::PrincipalLifecycle => "principal-lifecycle",
         }
     }
 

@@ -24,7 +24,8 @@ pub mod store;
 pub mod token;
 
 pub use auth::{
-    AuthError, AuthOutcome, Authenticator, Login, MfaProof, PasswordUpgrade, UpgradingAuthenticator,
+    AuthError, AuthOutcome, Authenticator, Login, MfaProof, PasswordUpgrade,
+    UpgradingAuthenticator, Verified,
 };
 pub use directory::{
     Activation, Credentials, Directory, DurableDirectory, Enrollment, InMemoryDirectory,
@@ -35,14 +36,17 @@ pub use federation::{
 pub use idp::{Idp, IssueError, IDP_SIG_ALG};
 pub use mesh_ca::{CaError, CertStatus, IssuedCert, MeshCa};
 pub use mfa::{
-    AuthAssertion, ClientData, ClientDataParser, TotpSecret, WebAuthnCredential, WebAuthnError,
-    WebAuthnPolicy, PASSKEY_SIG_ALG,
+    valid_subject, AuthAssertion, ClientData, ClientDataParser, TotpSecret, WebAuthnCredential,
+    WebAuthnError, WebAuthnPolicy, PASSKEY_SIG_ALG,
 };
 pub use oidc::jwks_json;
 pub use password::{
-    check_enrolment_hash, Argon2idHasher, PasswordHasher, Pbkdf2Hasher, DEFAULT_ITERATIONS,
-    MIN_PBKDF2_ITERATIONS,
+    check_enrolment_hash, check_new_password, Argon2idHasher, DenyList, PasswordHasher,
+    Pbkdf2Hasher, DEFAULT_ITERATIONS, MIN_PASSWORD_CHARS, MIN_PBKDF2_ITERATIONS,
 };
 pub use revocation::RevocationList;
 pub use store::{IdentityStore, UserRecord};
-pub use token::{sign_token, verify_token, TokenClaims, TokenError};
+pub use token::{
+    key_id, sign_token, verify_token, verify_token_for, TokenClaims, TokenError, TokenExpectations,
+    GATEWAY_AUDIENCE,
+};

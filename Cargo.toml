@@ -105,6 +105,12 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.block-buffer]
 opt-level = 3
+# Argon2id at the production cost (64 MiB, 3 passes) is too slow unoptimised for the
+# tests that run it. (AMN-CRY-026)
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
 
 [profile.release]
 # Deterministic release profile — no incremental artefacts, stable codegen.

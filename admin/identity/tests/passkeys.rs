@@ -94,7 +94,7 @@ fn a_registered_passkey_signs_in_after_a_restart() {
         .authenticator()
         .sign_in(&AdminId("alice".into()), &challenge, &assertion, NOW)
         .expect("a restarted registry still authenticates the admin");
-    assert_eq!(session.factor_names(), vec!["webauthn"]);
+    assert_eq!(session.factor_names(), vec!["key-signature"]);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -132,7 +132,7 @@ fn a_wrong_or_repeated_credential_is_refused() {
                 public_key: vk_87,
             },
         ),
-        Err(IdentityError::WebAuthnRejected)
+        Err(IdentityError::AssertionRejected)
     );
 
     let passkey = RegisteredPasskey {
@@ -174,7 +174,7 @@ fn an_assertion_for_one_purpose_does_not_verify_for_another() {
     ] {
         assert_eq!(
             verify_admin_assertion(device.credential(), &other, &assertion, &provider),
-            Err(IdentityError::WebAuthnRejected),
+            Err(IdentityError::AssertionRejected),
             "{:?}",
             other.purpose
         );

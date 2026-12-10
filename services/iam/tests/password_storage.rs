@@ -77,6 +77,8 @@ fn analyst(password_hash: String, totp: Option<TotpSecret>) -> Enrollment {
             passkeys: vec![],
             activation: None,
             totp_last_step: None,
+            disabled: false,
+            generation: 0,
         },
     }
 }
@@ -167,14 +169,15 @@ fn new_passwords_are_argon2id_and_a_weakened_entry_is_refused() {
     let hasher = Pbkdf2Hasher::production();
     let stored = hasher.hash(PASSWORD);
     assert!(
-        stored.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
+        // The current cost, above OWASP's minimum floor. (AMN-CRY-026)
+        stored.starts_with("$argon2id$v=19$m=65536,t=3,p=1$"),
         "{stored}"
     );
     assert!(hasher.verify(PASSWORD, &stored));
     assert_eq!(check_enrolment_hash(&stored), Ok(()));
 
     // Rewrite the cost in the stored string: the right password no longer verifies.
-    for (from, to) in [("m=19456", "m=64"), ("t=2", "t=1")] {
+    for (from, to) in [("m=65536", "m=64"), ("t=3", "t=1")] {
         let tampered = stored.replacen(from, to, 1);
         assert!(!hasher.verify(PASSWORD, &tampered), "{tampered}");
         assert!(check_enrolment_hash(&tampered).is_err());
@@ -197,15 +200,20 @@ fn a_legacy_entry_is_upgraded_to_argon2id_on_sign_in_and_survives_a_restart() {
     let idp = Idp::generate("enclave-idp", &mut SeedRng(1)).unwrap();
     let hasher = Pbkdf2Hasher::production();
     let legacy = legacy_pbkdf2(PASSWORD, MIN_PBKDF2_ITERATIONS);
+    // Every principal holds a second factor (AMN-CRY-005); the directory alone does
+    // not record a spent step, so the one code serves each sign-in here.
+    let totp = TotpSecret::new(b"a-shared-totp-secret-32-bytes-xx".to_vec());
+    let code = || MfaProof::Totp(totp.code_at(NOW));
     {
         let mut dir = DurableDirectory::open(&path, sealer()).unwrap();
-        dir.enroll("alice", analyst(legacy.clone(), None)).unwrap();
+        dir.enroll("alice", analyst(legacy.clone(), Some(totp.clone())))
+            .unwrap();
 
         // A wrong password changes nothing.
         let wrong = UpgradingAuthenticator::new(&idp, &mut dir, &hasher).authenticate(
             "alice",
             b"wrong",
-            MfaProof::None,
+            code(),
             purpose(),
             NOW,
             TTL,
@@ -215,7 +223,7 @@ fn a_legacy_entry_is_upgraded_to_argon2id_on_sign_in_and_survives_a_restart() {
 
         // The right one signs in and replaces the legacy hash with Argon2id.
         let login = UpgradingAuthenticator::new(&idp, &mut dir, &hasher)
-            .authenticate("alice", PASSWORD, MfaProof::None, purpose(), NOW, TTL)
+            .authenticate("alice", PASSWORD, code(), purpose(), NOW, TTL)
             .expect("legacy credential still signs in");
         assert!(!login.token.is_empty());
         assert_eq!(login.upgrade, PasswordUpgrade::Upgraded);
@@ -229,7 +237,7 @@ fn a_legacy_entry_is_upgraded_to_argon2id_on_sign_in_and_survives_a_restart() {
     assert!(stored.starts_with("$argon2id$"), "{stored}");
     assert!(!hasher.needs_rehash(&stored));
     let again = UpgradingAuthenticator::new(&idp, &mut dir, &hasher)
-        .authenticate("alice", PASSWORD, MfaProof::None, purpose(), NOW, TTL)
+        .authenticate("alice", PASSWORD, code(), purpose(), NOW, TTL)
         .expect("the upgraded credential signs in");
     assert_eq!(again.upgrade, PasswordUpgrade::Current);
     assert_eq!(dir.get("alice").unwrap().credentials.password_hash, stored);

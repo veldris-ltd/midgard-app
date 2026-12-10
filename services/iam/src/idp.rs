@@ -1,7 +1,17 @@
 //! The Identity & Access provider: a self-contained, offline IdP that (1) is the
 //! mesh certificate authority — it certifies workload identities so PQ-mTLS peers
 //! can authenticate each other — and (2) issues PQ-signed access tokens for
-//! authenticated principals. One ML-DSA issuer key roots both. [NFR-SEC-2] [NFR-PRV-1]
+//! authenticated principals. [NFR-SEC-2] [NFR-PRV-1]
+//!
+//! The two jobs use **two keys** (AMN-CRY-020): the issuer (CA) key signs mesh
+//! certificates and revocation lists, and a separate token key signs access tokens, so
+//! a token-key compromise is not a mesh CA compromise and the token key can be rotated
+//! on its own. Each token names its key by [`key_id`]; a verifier keeps the previous
+//! token key beside the current one until the last token it signed has expired. An IdP
+//! rebuilt from a single persisted key ([`Idp::from_key`]) still uses it for both, as a
+//! state directory written before the split does, and says so in
+//! [`Idp::token_key_is_separate`]. Every purpose is also domain-separated in what it
+//! signs (`midgard-token-v3`, the certificate and CRL body tags).
 
 use std::collections::BTreeSet;
 
@@ -11,7 +21,7 @@ use pqc_agility::backend::fips::provider as fips_provider;
 use pqc_agility::{CryptoError, CryptoProvider, OsRng, Rng, SigId, SigningKey, VerifyingKey};
 
 use crate::store::IdentityStore;
-use crate::token::{sign_token, TokenClaims, TokenError};
+use crate::token::{key_id, sign_token, TokenClaims, TokenError, GATEWAY_AUDIENCE};
 
 /// The IdP's signature algorithm (real ML-DSA-65 / FIPS 204).
 pub const IDP_SIG_ALG: SigId = SigId::MlDsa65;
@@ -43,8 +53,14 @@ impl std::error::Error for IssueError {}
 pub struct Idp {
     issuer_id: String,
     provider: CryptoProvider,
+    /// The issuer (mesh CA) key: certificates and revocation lists.
     signing_key: SigningKey,
     verifying_key: VerifyingKey,
+    /// The token key: access tokens only; `None` for an IdP rebuilt from a single
+    /// key, whose issuer key then signs tokens too. (AMN-CRY-020)
+    token_key: Option<(VerifyingKey, SigningKey)>,
+    /// The audience minted tokens name. (AMN-CRY-020)
+    audience: String,
     store: IdentityStore,
 }
 
@@ -56,13 +72,35 @@ impl Idp {
     pub fn generate(issuer_id: &str, rng: &mut dyn Rng) -> Result<Self, CryptoError> {
         let provider = fips_provider();
         let (verifying_key, signing_key) = provider.sig_for(IDP_SIG_ALG)?.keypair(rng)?;
+        let token_key = provider.sig_for(IDP_SIG_ALG)?.keypair(rng)?;
         Ok(Self {
             issuer_id: issuer_id.to_string(),
             provider,
             signing_key,
             verifying_key,
+            token_key: Some(token_key),
+            audience: GATEWAY_AUDIENCE.to_string(),
             store: IdentityStore::new(),
         })
+    }
+
+    /// Rebuild an IdP from its persisted issuer (CA) keypair and its separate token
+    /// keypair. Each pair is checked as [`Self::from_key`] checks one, and the two must
+    /// differ. (AMN-CRY-020) [RC-29] [NFR-SEC-2]
+    pub fn from_keys(
+        issuer_id: &str,
+        verifying_key: VerifyingKey,
+        signing_key: SigningKey,
+        token_verifying_key: VerifyingKey,
+        token_signing_key: SigningKey,
+    ) -> Result<Self, CryptoError> {
+        if token_verifying_key == verifying_key {
+            return Err(CryptoError::InvalidKey);
+        }
+        let mut idp = Self::from_key(issuer_id, verifying_key, signing_key)?;
+        check_pair(&idp.provider, &token_verifying_key, &token_signing_key)?;
+        idp.token_key = Some((token_verifying_key, token_signing_key));
+        Ok(idp)
     }
 
     /// Rebuild an IdP from a persisted issuer keypair — the restart path, so a token
@@ -77,28 +115,46 @@ impl Idp {
         verifying_key: VerifyingKey,
         signing_key: SigningKey,
     ) -> Result<Self, CryptoError> {
-        for alg in [verifying_key.alg(), signing_key.alg()] {
-            if alg != IDP_SIG_ALG {
-                return Err(CryptoError::AlgorithmMismatch {
-                    expected: IDP_SIG_ALG.as_str(),
-                    got: alg.as_str(),
-                });
-            }
-        }
         let provider = fips_provider();
-        let scheme = provider.sig_for(IDP_SIG_ALG)?;
-        let probe = b"midgard-idp/issuer-key-probe/v1";
-        let signature = scheme.sign(&signing_key, probe)?;
-        scheme
-            .verify(&verifying_key, probe, &signature)
-            .map_err(|_| CryptoError::InvalidKey)?;
+        check_pair(&provider, &verifying_key, &signing_key)?;
         Ok(Self {
             issuer_id: issuer_id.to_string(),
             provider,
+            token_key: None,
             signing_key,
             verifying_key,
+            audience: GATEWAY_AUDIENCE.to_string(),
             store: IdentityStore::new(),
         })
+    }
+
+    /// Mint tokens for `audience` instead of [`GATEWAY_AUDIENCE`]. (AMN-CRY-020)
+    pub fn with_audience(mut self, audience: &str) -> Self {
+        self.audience = audience.to_string();
+        self
+    }
+
+    /// The audience minted tokens name. (AMN-CRY-020)
+    pub fn audience(&self) -> &str {
+        &self.audience
+    }
+
+    /// Whether tokens are signed by a key of their own rather than the issuer (CA)
+    /// key: false only for an IdP rebuilt from a single key. (AMN-CRY-020)
+    pub fn token_key_is_separate(&self) -> bool {
+        self.token_key.is_some()
+    }
+
+    /// The id minted tokens name their signing key by. (AMN-CRY-020)
+    pub fn token_key_id(&self) -> String {
+        key_id(self.verifying_key())
+    }
+
+    /// The token signing key: its own, or the issuer key for a single-key IdP.
+    fn token_signing_key(&self) -> &SigningKey {
+        self.token_key
+            .as_ref()
+            .map_or(&self.signing_key, |(_, sk)| sk)
     }
 
     /// The IdP's issuer id.
@@ -111,9 +167,19 @@ impl Idp {
         &self.provider
     }
 
-    /// The issuer verifying key — distribute this to token/cert verifiers (the
-    /// offline analogue of a JWKS endpoint).
+    /// The token verifying key — distribute this to token verifiers (the offline
+    /// analogue of a JWKS endpoint). Mesh certificates verify under
+    /// [`Self::trust_anchor`], a different key unless the IdP was rebuilt from a single
+    /// one. (AMN-CRY-020)
     pub fn verifying_key(&self) -> &VerifyingKey {
+        self.token_key
+            .as_ref()
+            .map_or(&self.verifying_key, |(vk, _)| vk)
+    }
+
+    /// The issuer (mesh CA) verifying key, which certificates and revocation lists
+    /// verify under. (AMN-CRY-020)
+    pub fn ca_verifying_key(&self) -> &VerifyingKey {
         &self.verifying_key
     }
 
@@ -198,6 +264,21 @@ impl Idp {
         now: u64,
         ttl_secs: u64,
     ) -> Result<Vec<u8>, IssueError> {
+        self.mint_session_token(subject, user, purpose, now, ttl_secs, 0)
+    }
+
+    /// [`Self::mint_token`] carrying the subject's session `generation` from the
+    /// directory, so the token is refused once a password change or a revoke-all
+    /// raises it. (AMN-CRY-004) [RC-29]
+    pub fn mint_session_token(
+        &self,
+        subject: &str,
+        user: &crate::store::UserRecord,
+        purpose: Purpose,
+        now: u64,
+        ttl_secs: u64,
+        generation: u64,
+    ) -> Result<Vec<u8>, IssueError> {
         if !user.purposes.contains(&purpose) {
             return Err(IssueError::PurposeNotAuthorised);
         }
@@ -207,6 +288,8 @@ impl Idp {
         OsRng.fill(&mut token_id);
         let claims = TokenClaims {
             issuer: self.issuer_id.clone(),
+            audience: self.audience.clone(),
+            key_id: self.token_key_id(),
             subject: subject.to_string(),
             roles: user.roles.clone(),
             level: user.clearance.level,
@@ -215,8 +298,38 @@ impl Idp {
             issued_at: now,
             expires_at: now.saturating_add(ttl_secs),
             token_id,
+            generation,
         };
-        sign_token(&self.provider, IDP_SIG_ALG, &self.signing_key, &claims)
-            .map_err(IssueError::Token)
+        sign_token(
+            &self.provider,
+            IDP_SIG_ALG,
+            self.token_signing_key(),
+            &claims,
+        )
+        .map_err(IssueError::Token)
     }
+}
+
+/// Refuse a keypair that is not the IdP's algorithm or whose halves do not belong
+/// together: a probe signature made with `signing_key` must verify under
+/// `verifying_key`. [RC-29] [NFR-SEC-2]
+fn check_pair(
+    provider: &CryptoProvider,
+    verifying_key: &VerifyingKey,
+    signing_key: &SigningKey,
+) -> Result<(), CryptoError> {
+    for alg in [verifying_key.alg(), signing_key.alg()] {
+        if alg != IDP_SIG_ALG {
+            return Err(CryptoError::AlgorithmMismatch {
+                expected: IDP_SIG_ALG.as_str(),
+                got: alg.as_str(),
+            });
+        }
+    }
+    let scheme = provider.sig_for(IDP_SIG_ALG)?;
+    let probe = b"midgard-idp/issuer-key-probe/v1";
+    let signature = scheme.sign(signing_key, probe)?;
+    scheme
+        .verify(verifying_key, probe, &signature)
+        .map_err(|_| CryptoError::InvalidKey)
 }

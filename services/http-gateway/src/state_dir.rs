@@ -8,6 +8,13 @@
 //!   keys/idp.keystore      ML-DSA-65 issuer key; its custody root seals the directory
 //!   keys/audit.keystore    ML-DSA-65 audit key; its custody root seals ledger and store
 //!   keys/actor-hash.key    HMAC key unenrolled usernames are hashed under (0600)
+//!   keys/token.keystore    ML-DSA-65 token key, apart from the issuer (CA) key; absent in
+//!                          a directory made before it, whose issuer key then signs tokens
+//!   keys/token.previous.keystore  the token key rotated out, trusted until its tokens
+//!                          expire (optional)
+//!   keys/password-pepper.key  Argon2id pepper, 32 to 64 bytes (optional, 0600)
+//!   password-denylist.txt  known-compromised passwords, one per line (optional)
+//!   login-locks.journal    names locked by failed logins, kept across a restart (sealed)
 //!   trust/idp.pub          issuer verifying key, `<alg> <key-id> <hex>`
 //!   trust/audit.pub        audit verifying key, same format
 //!   policy.json            the discretionary rules the PDP enforces
@@ -88,6 +95,33 @@ impl StateDir {
     /// The IdP issuer keystore.
     pub fn idp_keystore(&self) -> PathBuf {
         self.keys().join("idp.keystore")
+    }
+
+    /// The token keystore: access tokens are signed with it, not the issuer key.
+    /// (AMN-CRY-020) [NFR-SEC-2]
+    pub fn token_keystore(&self) -> PathBuf {
+        self.keys().join("token.keystore")
+    }
+
+    /// The token key rotated out, whose tokens are still accepted until they expire.
+    /// (AMN-CRY-020)
+    pub fn previous_token_keystore(&self) -> PathBuf {
+        self.keys().join("token.previous.keystore")
+    }
+
+    /// The Argon2id pepper, if the operator has provisioned one. (AMN-CRY-026)
+    pub fn password_pepper(&self) -> PathBuf {
+        self.keys().join("password-pepper.key")
+    }
+
+    /// Names locked by failed logins, kept across a restart. (AMN-CRY-024)
+    pub fn login_locks(&self) -> PathBuf {
+        self.root.join("login-locks.journal")
+    }
+
+    /// The operator's list of known-compromised passwords, if any. (AMN-CRY-026)
+    pub fn password_denylist(&self) -> PathBuf {
+        self.root.join("password-denylist.txt")
     }
 
     /// The governance audit keystore.

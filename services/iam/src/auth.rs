@@ -4,6 +4,15 @@
 //! the IdP to mint the ML-DSA token. No factor check can be skipped — an unknown
 //! subject, a bad password, a missing or bad second factor each fail closed before
 //! any token is signed. This is the RC-29 gate. [RC-29]
+//!
+//! The second factor is **mandatory** (AMN-CRY-005): a principal with no second factor
+//! enrolled is refused after their password, whatever their clearance or role, as
+//! [`AuthError::MfaRequired`]. Such an entry is moved onto a second factor by
+//! re-activation (a new activation code and TOTP secret). The one exception is
+//! [`Authenticator::allow_password_only_for_development`], which the development
+//! gateway's in-memory directory of published demo logins uses and nothing serving a
+//! durable directory does. A disabled principal is refused like a wrong password
+//! (AMN-CRY-004). [AC-RF-IAM-1a] [AC-RF-IAM-1c]
 
 use policy::Purpose;
 
@@ -26,7 +35,8 @@ pub enum MfaProof<'a> {
         /// runs on the signed bytes. [VLD-ANB-MIDGARD-0084]
         parse_client_data: &'a ClientDataParser<'a>,
     },
-    /// No second factor presented (only valid if the user has none enrolled).
+    /// No second factor presented: refused unless password-only logins are allowed
+    /// for development. (AMN-CRY-005)
     None,
 }
 
@@ -42,6 +52,8 @@ pub enum AuthError {
     MfaRequired,
     /// The presented second factor did not verify.
     BadMfa,
+    /// The principal is disabled. (AMN-CRY-004)
+    Disabled,
     /// Credentials verified, but token issuance was refused (e.g. purpose).
     Issue(IssueError),
 }
@@ -53,6 +65,7 @@ impl std::fmt::Display for AuthError {
             AuthError::BadPassword => write!(f, "password verification failed"),
             AuthError::MfaRequired => write!(f, "a second factor is required"),
             AuthError::BadMfa => write!(f, "second factor verification failed"),
+            AuthError::Disabled => write!(f, "the principal is disabled"),
             AuthError::Issue(e) => write!(f, "token issuance refused: {e}"),
         }
     }
@@ -89,6 +102,20 @@ pub struct Authenticator<'a, H: PasswordHasher + ?Sized, D: Directory + ?Sized =
     directory: &'a D,
     hasher: &'a H,
     webauthn: WebAuthnPolicy,
+    password_only: bool,
+}
+
+/// The factors a presentation proved, before any token is minted: the TOTP step and
+/// passkey counter to persist, and the stored hash if it wants replacing.
+/// (AMN-CRY-004)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verified {
+    /// The TOTP step accepted, if the second factor was a TOTP code.
+    pub totp_step: Option<u64>,
+    /// The passkey accepted and its counter, if the second factor was a passkey.
+    pub passkey_count: Option<(Vec<u8>, u32)>,
+    /// The principal's session generation, which a token minted now carries.
+    pub generation: u64,
 }
 
 impl<'a, H: PasswordHasher + ?Sized, D: Directory + ?Sized> Authenticator<'a, H, D> {
@@ -99,6 +126,7 @@ impl<'a, H: PasswordHasher + ?Sized, D: Directory + ?Sized> Authenticator<'a, H,
             directory,
             hasher,
             webauthn: WebAuthnPolicy::default(),
+            password_only: false,
         }
     }
 
@@ -106,6 +134,14 @@ impl<'a, H: PasswordHasher + ?Sized, D: Directory + ?Sized> Authenticator<'a, H,
     /// user verification is required. [VLD-ANB-MIDGARD-0084]
     pub fn with_webauthn_policy(mut self, policy: WebAuthnPolicy) -> Self {
         self.webauthn = policy;
+        self
+    }
+
+    /// Let a principal with **no** second factor enrolled log in with their password
+    /// alone. For the development gateway's in-memory demo logins only; a gateway
+    /// serving a durable directory never sets it. (AMN-CRY-005)
+    pub fn allow_password_only_for_development(mut self, allow: bool) -> Self {
+        self.password_only = allow;
         self
     }
 
@@ -146,17 +182,16 @@ impl<'a, H: PasswordHasher + ?Sized, D: Directory + ?Sized> Authenticator<'a, H,
             .map(|(outcome, _)| outcome)
     }
 
-    /// The whole check. On success, also the stored password hash when the hasher
-    /// wants it replaced (legacy or below current parameters). [MG-SEC-11]
-    fn check(
+    /// Verify `subject`'s password and second factor at `now` without minting
+    /// anything: what a password change checks before it replaces the hash. Every
+    /// failure is the same as at login. (AMN-CRY-004) [RC-29]
+    pub fn verify_factors(
         &self,
         subject: &str,
         password: &[u8],
         mfa: MfaProof,
-        purpose: Purpose,
         now: u64,
-        ttl_secs: u64,
-    ) -> Result<(AuthOutcome, Option<String>), AuthError> {
+    ) -> Result<Verified, AuthError> {
         let Some(entry) = self.directory.enrollment(subject) else {
             // Do the password work anyway: an unknown principal must not be refused
             // measurably faster than a known one with a wrong password.
@@ -167,10 +202,15 @@ impl<'a, H: PasswordHasher + ?Sized, D: Directory + ?Sized> Authenticator<'a, H,
         // 0. An account approved but not yet activated has no password of its owner's
         // choosing, and its second factor is not yet theirs: it cannot log in. The
         // password work is spent so the refusal looks like any wrong password.
-        // [VLD-ANB-MIDGARD-0002]
+        // [VLD-ANB-MIDGARD-0002] A disabled principal is refused the same way.
+        // (AMN-CRY-004)
         if entry.credentials.password_hash.is_empty() || entry.credentials.activation.is_some() {
             self.hasher.spend_verification(password);
             return Err(AuthError::BadPassword);
+        }
+        if entry.credentials.disabled {
+            self.hasher.spend_verification(password);
+            return Err(AuthError::Disabled);
         }
 
         // 1. Password (constant-time verify against the stored hash).
@@ -181,13 +221,17 @@ impl<'a, H: PasswordHasher + ?Sized, D: Directory + ?Sized> Authenticator<'a, H,
             return Err(AuthError::BadPassword);
         }
 
-        // 2. MFA — mandatory whenever the principal has a factor enrolled. A TOTP code
+        // 2. MFA — mandatory: a principal with none enrolled is refused, unless
+        // password-only logins are allowed for development. (AMN-CRY-005) A TOTP code
         // is accepted once: its step must be later than the last one accepted.
         // [VLD-ANB-MIDGARD-0026] A passkey assertion is checked against the policy,
         // and its signature counter must be later than the last one accepted.
         // [VLD-ANB-MIDGARD-0084]
         let mut totp_step = None;
         let mut passkey_count = None;
+        if !entry.credentials.has_mfa() && !self.password_only {
+            return Err(AuthError::MfaRequired);
+        }
         if entry.credentials.has_mfa() {
             match mfa {
                 MfaProof::Totp(code) => {
@@ -226,19 +270,50 @@ impl<'a, H: PasswordHasher + ?Sized, D: Directory + ?Sized> Authenticator<'a, H,
                 MfaProof::None => return Err(AuthError::MfaRequired),
             }
         }
+        Ok(Verified {
+            totp_step,
+            passkey_count,
+            generation: entry.credentials.generation,
+        })
+    }
 
-        // 3. Only now mint the token, from the directory's attributes.
+    /// The whole check. On success, also the stored password hash when the hasher
+    /// wants it replaced (legacy or below current parameters). [MG-SEC-11]
+    fn check(
+        &self,
+        subject: &str,
+        password: &[u8],
+        mfa: MfaProof,
+        purpose: Purpose,
+        now: u64,
+        ttl_secs: u64,
+    ) -> Result<(AuthOutcome, Option<String>), AuthError> {
+        let verified = self.verify_factors(subject, password, mfa, now)?;
+        let entry = self
+            .directory
+            .enrollment(subject)
+            .ok_or(AuthError::UnknownSubject)?;
+
+        // 3. Only now mint the token, from the directory's attributes, at the
+        // principal's session generation. (AMN-CRY-004)
         let token = self
             .idp
-            .mint_token(subject, &entry.user, purpose, now, ttl_secs)
+            .mint_session_token(
+                subject,
+                &entry.user,
+                purpose,
+                now,
+                ttl_secs,
+                verified.generation,
+            )
             .map_err(AuthError::Issue)?;
         let stale = &entry.credentials.password_hash;
         let stale = self.hasher.needs_rehash(stale).then(|| stale.clone());
         Ok((
             AuthOutcome {
                 token,
-                totp_step,
-                passkey_count,
+                totp_step: verified.totp_step,
+                passkey_count: verified.passkey_count,
             },
             stale,
         ))
@@ -291,6 +366,7 @@ pub struct UpgradingAuthenticator<'a, H: PasswordHasher + ?Sized, D: Directory +
     directory: &'a mut D,
     hasher: &'a H,
     webauthn: WebAuthnPolicy,
+    password_only: bool,
 }
 
 impl<'a, H: PasswordHasher + ?Sized, D: Directory + ?Sized> UpgradingAuthenticator<'a, H, D> {
@@ -302,6 +378,7 @@ impl<'a, H: PasswordHasher + ?Sized, D: Directory + ?Sized> UpgradingAuthenticat
             directory,
             hasher,
             webauthn: WebAuthnPolicy::default(),
+            password_only: false,
         }
     }
 
@@ -309,6 +386,12 @@ impl<'a, H: PasswordHasher + ?Sized, D: Directory + ?Sized> UpgradingAuthenticat
     /// [`Authenticator::with_webauthn_policy`] does. [VLD-ANB-MIDGARD-0084]
     pub fn with_webauthn_policy(mut self, policy: WebAuthnPolicy) -> Self {
         self.webauthn = policy;
+        self
+    }
+
+    /// As [`Authenticator::allow_password_only_for_development`]. (AMN-CRY-005)
+    pub fn allow_password_only_for_development(mut self, allow: bool) -> Self {
+        self.password_only = allow;
         self
     }
 
@@ -326,6 +409,7 @@ impl<'a, H: PasswordHasher + ?Sized, D: Directory + ?Sized> UpgradingAuthenticat
     ) -> Result<Login, AuthError> {
         let (outcome, stale) = Authenticator::new(self.idp, &*self.directory, self.hasher)
             .with_webauthn_policy(self.webauthn.clone())
+            .allow_password_only_for_development(self.password_only)
             .check(subject, password, mfa, purpose, now, ttl_secs)?;
         let upgrade = match stale {
             None => PasswordUpgrade::Current,

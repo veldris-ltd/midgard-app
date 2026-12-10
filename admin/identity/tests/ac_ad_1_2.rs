@@ -10,7 +10,7 @@
 
 use admin_identity::{
     AdminAuthenticator, AdminChallenge, AdminId, AuthFactor, IdentityDirectory, IdentityError,
-    ResourceScope, RoleBinding, RoleCatalog, SoftwareAdminAuthenticator, WebAuthnAssertion,
+    KeySignatureAssertion, ResourceScope, RoleBinding, RoleCatalog, SoftwareAdminAuthenticator,
     ROLE_AUDITOR, ROLE_SECURITY_OFFICER,
 };
 use pqc_agility::backend::fips::provider as fips_provider;
@@ -124,7 +124,7 @@ fn assert_for(
     device: &SoftwareAdminAuthenticator,
     ch: &AdminChallenge,
     user_verified: bool,
-) -> WebAuthnAssertion {
+) -> KeySignatureAssertion {
     device
         .authenticate(authr.provider(), ch, user_verified)
         .expect("device signs")
@@ -141,7 +141,7 @@ fn ac_ad_1_an_unknown_admin_or_a_wrong_signature_gets_no_session() {
         authr
             .sign_in(&AdminId("alice".into()), &ch, &other, 1000)
             .unwrap_err(),
-        IdentityError::WebAuthnRejected
+        IdentityError::AssertionRejected
     );
 
     // An unregistered admin cannot sign in at all.
@@ -167,7 +167,7 @@ fn ac_ad_1_a_passkey_alone_does_not_satisfy_mfa() {
         .sign_in(&AdminId("alice".into()), &ch, &uv, 1000)
         .expect("a verified assertion signs in");
     assert!(s.uv_claimed(), "the claim is recorded for audit");
-    assert_eq!(s.factor_names(), vec!["webauthn"]);
+    assert_eq!(s.factor_names(), vec!["key-signature"]);
     assert!(!s.has_mfa(), "a passkey alone is one factor");
 
     let ch2 = challenge(21);
@@ -202,9 +202,9 @@ fn ac_ad_1_a_second_factor_not_the_uv_flag_grants_mfa() {
     assert!(s.has_mfa());
     assert_eq!(
         s.factors().iter().copied().collect::<Vec<_>>(),
-        vec![AuthFactor::Totp, AuthFactor::WebAuthn]
+        vec![AuthFactor::Totp, AuthFactor::KeySignature]
     );
-    assert_eq!(s.factor_names(), vec!["totp", "webauthn"]);
+    assert_eq!(s.factor_names(), vec!["totp", "key-signature"]);
 
     // A second non-phishing-resistant factor alone would not do either.
     let ch2 = challenge(31);
@@ -212,7 +212,7 @@ fn ac_ad_1_a_second_factor_not_the_uv_flag_grants_mfa() {
     let mut other = authr
         .sign_in(&AdminId("alice".into()), &ch2, &asr, 1000)
         .unwrap();
-    other.record_factor(AuthFactor::WebAuthn);
+    other.record_factor(AuthFactor::KeySignature);
     assert!(!other.has_mfa(), "the same factor twice is one factor");
 }
 
@@ -245,7 +245,7 @@ fn ac_ad_1_mfa_sign_in_then_step_up_required_to_enter_scope() {
     let stale = assert_for(&authr, &device, &challenge(1), true);
     assert_eq!(
         authr.step_up(&mut s, kms.clone(), &ch2, &stale, 1000),
-        Err(IdentityError::WebAuthnRejected)
+        Err(IdentityError::AssertionRejected)
     );
 
     // A fresh step-up succeeds; the scope is now authorised.

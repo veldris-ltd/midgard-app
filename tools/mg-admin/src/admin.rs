@@ -283,6 +283,8 @@ struct Signer {
     device: SoftwareAdminAuthenticator,
     user_verified: bool,
     totp: String,
+    /// The gateway identity `--gateway-id` pins, if given. (AMN-CRY-027)
+    gateway_id: Option<String>,
 }
 
 /// The administrator named by `--admin`, their passkey from `--keystore` and their
@@ -312,6 +314,7 @@ fn device(o: &Options) -> Result<Signer, Failure> {
         device,
         user_verified: PASSKEY_OPENS_UNDER_A_PASSPHRASE,
         totp,
+        gateway_id: o.get("gateway-id").map(str::to_string),
     })
 }
 
@@ -367,12 +370,26 @@ fn signed(
     let nonce: [u8; 32] = unhex(challenge)
         .and_then(|b| b.try_into().ok())
         .ok_or_else(|| Failure::Run("the gateway sent a malformed challenge".into()))?;
+    // The gateway's identity is signed with the nonce, so the answer is refused by any
+    // other gateway; --gateway-id pins it, so a gateway that is not the one expected
+    // gets nothing to relay. (AMN-CRY-027)
+    let verifier = reply.str_field("verifier").unwrap_or_default();
+    if let Some(expected) = &signer.gateway_id {
+        if verifier != expected {
+            return Err(Failure::Run(format!(
+                "the gateway at {gateway} identifies as '{verifier}', not '{expected}' \
+                 (--gateway-id); nothing was signed"
+            )));
+        }
+    }
     // The flag is signed with the nonce, and says only what opening the passkey proved.
     let assertion = signer
         .device
         .authenticate(
             &fips_provider(),
-            &AdminChallenge::new(nonce).for_purpose(purpose),
+            &AdminChallenge::new(nonce)
+                .for_purpose(purpose)
+                .for_verifier(verifier),
             signer.user_verified,
         )
         .map_err(|e| Failure::Run(format!("the passkey could not sign the challenge: {e}")))?;
@@ -438,6 +455,30 @@ pub(crate) fn enrol_request(o: &Options) -> Result<String, Failure> {
     ))
 }
 
+/// `principal disable|reactivate|remove|revoke-sessions`: ask the gateway for a
+/// lifecycle change to an enrolled principal, parked for a second administrator.
+/// (AMN-CRY-004) [AC-RF-IAM-1c]
+pub(crate) fn principal_request(op: &str, o: &Options) -> Result<String, Failure> {
+    let gateway = o.require("gateway")?;
+    let subject = o.require("subject")?;
+    let justification = o.require("justification")?;
+    let signer = device(o)?;
+    let mut body = signed(gateway, &signer, "principal")?;
+    body.push(("justification", Json::s(justification)));
+    body.push(("subject", Json::s(subject)));
+    body.push(("operation", Json::s(op)));
+    let reply = post_json(
+        gateway,
+        "/api/v1/admin/principals",
+        &Json::obj(body).encode(),
+    )?;
+    let id = reply.str_field("id").unwrap_or_default();
+    Ok(format!(
+        "{op} of '{subject}' is request {id}, waiting for a second administrator to run \
+         `enrol approve --id {id} --subject {subject}`"
+    ))
+}
+
 pub(crate) fn enrol_approve(o: &Options) -> Result<String, Failure> {
     let gateway = o.require("gateway")?;
     let id = o.require("id")?;
@@ -451,21 +492,36 @@ pub(crate) fn enrol_approve(o: &Options) -> Result<String, Failure> {
         "/api/v1/admin/enrolments/approve",
         &Json::obj(body).encode(),
     )?;
-    let code = reply
-        .str_field("activationCode")
-        .ok_or_else(|| Failure::Run("the gateway sent no activation code".into()))?;
     let expires = match reply.get("activationExpiresAt") {
         Some(Json::Int(at)) => format!(" (unix time {at})"),
         _ => String::new(),
     };
+    let activation = |code: &str| {
+        format!(
+            "activation code — hand it to '{subject}' yourself, out of band, then discard \
+             it; it is shown once, works once and expires in 72 hours{expires}:\n  {code}\n\
+             '{subject}' activates with POST /api/v1/activate \
+             {{\"username\",\"activationCode\",\"password\"}}, which returns their TOTP \
+             second factor, then sends the same request again with \"totp\", a code from \
+             their authenticator, to complete it."
+        )
+    };
+    // A lifecycle change (AMN-CRY-004).
+    if let Some(op) = reply.str_field("operation") {
+        let mut message = format!("approved {id}: {op} of '{subject}' is done");
+        if let Some(code) = reply.str_field("activationCode") {
+            message.push('\n');
+            message.push_str(&activation(code));
+        }
+        return Ok(message);
+    }
+    let code = reply
+        .str_field("activationCode")
+        .ok_or_else(|| Failure::Run("the gateway sent no activation code".into()))?;
     Ok(format!(
-        "approved {id}: '{}' is enrolled and must activate before logging in\n\
-         activation code — hand it to '{subject}' yourself, out of band, then discard it; \
-         it is shown once, works once and expires in 72 hours{expires}:\n  {code}\n\
-         '{subject}' activates with POST /api/v1/activate \
-         {{\"username\",\"activationCode\",\"password\"}} and receives their TOTP second \
-         factor there.",
-        reply.str_field("enrolled").unwrap_or_default()
+        "approved {id}: '{}' is enrolled and must activate before logging in\n{}",
+        reply.str_field("enrolled").unwrap_or_default(),
+        activation(code)
     ))
 }
 
@@ -501,9 +557,24 @@ pub(crate) fn enrol_list(o: &Options) -> Result<String, Failure> {
         Some(Json::Arr(rows)) => rows.as_slice(),
         _ => &[],
     };
-    let mut message = format!("{} enrolment(s) waiting for approval", rows.len());
+    let mut message = format!("{} request(s) waiting for approval", rows.len());
     for row in rows {
         let field = |key: &str| row.str_field(key).unwrap_or_default().to_string();
+        // A lifecycle change. (AMN-CRY-004)
+        if row.str_field("operation").is_some() {
+            let _ = write!(
+                message,
+                "\n  {}  subject={}  operation={}  requested-by={}  justification={:?}  \
+                 state={}",
+                field("id"),
+                field("subject"),
+                field("operation"),
+                field("requestedBy"),
+                field("justification"),
+                field("state"),
+            );
+            continue;
+        }
         let names = |key: &str| match row.get(key) {
             Some(Json::Arr(items)) => items
                 .iter()

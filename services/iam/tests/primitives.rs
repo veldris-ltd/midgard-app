@@ -47,13 +47,14 @@ fn pbkdf2_hash_verifies_and_rejects_wrong_password() {
     assert!(!h.verify(b"s3cret-pass", "not-a-hash"));
 }
 
-/// AC-56.1: the production hasher writes Argon2id at the OWASP minimum, with a fresh
-/// salt each time, and fails closed on a wrong password or a malformed entry.
+/// AC-56.1: the production hasher writes Argon2id, now at 64 MiB and 3 passes, above
+/// the OWASP minimum (AMN-CRY-026), with a fresh salt each time, and fails closed on a
+/// wrong password or a malformed entry. [AC-RF-IAM-1e]
 #[test]
 fn argon2id_hashes_verify_and_fail_closed() {
     let h = Argon2idHasher::production();
     let enc = h.hash(b"s3cret-pass");
-    assert!(enc.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"), "{enc}");
+    assert!(enc.starts_with("$argon2id$v=19$m=65536,t=3,p=1$"), "{enc}");
     assert!(h.verify(b"s3cret-pass", &enc));
     assert!(!h.verify(b"s3cret-Pass", &enc));
     assert!(!h.verify(b"", &enc));

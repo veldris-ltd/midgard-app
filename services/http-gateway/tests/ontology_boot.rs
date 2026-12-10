@@ -171,6 +171,9 @@ fn login(gw: &DurableGateway) -> String {
 }
 
 fn login_as(gw: &DurableGateway, username: &str) -> String {
+    // A password-only principal: this test is about the state directory, not the
+    // second factor (AMN-CRY-005).
+    gw.allow_password_only_logins_for_tests();
     let body = format!(r#"{{"username":"{username}","password":"{PASSWORD}"}}"#);
     let r = call(gw, "POST", "/api/v1/login", &body, "");
     assert_eq!(r.status, 200, "{}", r.body);

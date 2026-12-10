@@ -43,20 +43,34 @@ use http_gateway::json::parse;
 use http_gateway::policy_file::render_policy;
 use http_gateway::state_dir::{StateDir, AUDIT_KEY_ID, IDP_KEY_ID, PRIVILEGE_LEDGER_ID};
 use http_gateway::SecuredGateway;
-use iam::{DurableDirectory, Enrollment, Pbkdf2Hasher, TotpSecret};
+use iam::{DurableDirectory, Enrollment, PasswordHasher, Pbkdf2Hasher, TotpSecret};
 use kms::{Kms, KmsSealer};
 use policy::{Action, Effect, PolicySet, ResourceId, Role, Rule, RuleId, Selector};
 use pqc_agility::backend::fips::{provider as fips_provider, FipsSig};
 use pqc_agility::{OsRng, Rng};
 
 const NOW: u64 = 1_800_000_000;
-const PASSWORD: &str = "correct horse battery staple";
+// Not on the deny list of known-compromised passwords, as "correct horse battery
+// staple" is. (AMN-CRY-026)
+const PASSWORD: &str = "plum tractor anvil sky 7";
 /// The TOTP time step, in seconds.
 const STEP: u64 = 30;
 
 thread_local! {
     /// This test's clock: it starts at [`NOW`] and only moves forward.
     static CLOCK: Cell<u64> = const { Cell::new(NOW) };
+    /// The verifier the last challenge named, which its answer signs. (AMN-CRY-027)
+    static VERIFIER: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Note the verifier a challenge reply names, for its answer to sign. (AMN-CRY-027)
+fn note_verifier(reply: &str) {
+    let verifier = parse(reply)
+        .unwrap()
+        .str_field("verifier")
+        .unwrap_or_default()
+        .to_string();
+    VERIFIER.with(|v| *v.borrow_mut() = verifier);
 }
 
 /// The time on this test's clock.
@@ -240,7 +254,9 @@ fn answer(admin: &Admin, challenge: String, user_verified: bool, purpose: &str) 
         .device
         .authenticate(
             &fips_provider(),
-            &AdminChallenge::new(nonce).for_purpose(purpose),
+            &AdminChallenge::new(nonce)
+                .for_purpose(purpose)
+                .for_verifier(&VERIFIER.with(|v| v.borrow().clone())),
             user_verified,
         )
         .unwrap();
@@ -283,6 +299,7 @@ fn fetch_challenge(gw: &DurableGateway, admin: &str, purpose: &str) -> String {
         None,
     );
     assert_eq!(r.status, 200, "{}", r.body);
+    note_verifier(&r.body);
     parse(&r.body)
         .unwrap()
         .str_field("challenge")
@@ -356,6 +373,8 @@ fn login(gw: &DurableGateway) -> Response {
     login_as(gw, "olivia", None)
 }
 
+/// The first activation step: the code and the password, answered with the TOTP
+/// provisioning URI (`202`) and nothing changed. (AMN-CRY-045)
 fn activate_at(gw: &DurableGateway, subject: &str, code: &str, now: u64) -> Response {
     post_at(
         gw,
@@ -364,6 +383,36 @@ fn activate_at(gw: &DurableGateway, subject: &str, code: &str, now: u64) -> Resp
         None,
         now,
     )
+}
+
+/// The second step: the same with a first code from the factor, which completes it.
+/// (AMN-CRY-045)
+fn confirm_at(gw: &DurableGateway, subject: &str, code: &str, totp: &str, now: u64) -> Response {
+    post_at(
+        gw,
+        "/api/v1/activate",
+        &format!(
+            r#"{{"username":"{subject}","activationCode":"{code}","password":"{PASSWORD}","totp":"{totp}"}}"#
+        ),
+        None,
+        now,
+    )
+}
+
+/// Both steps; the completed response and the provisioning URI. The confirming code's
+/// step is spent, so a first login uses the next one. (AMN-CRY-045)
+fn activate_fully(gw: &DurableGateway, subject: &str, code: &str) -> (Response, String) {
+    let provisioned = activate_at(gw, subject, code, now());
+    assert_eq!(provisioned.status, 202, "{}", provisioned.body);
+    let uri = field(&provisioned, "otpauth");
+    let first = totp_of(&uri).code_at(now());
+    (confirm_at(gw, subject, code, &first, now()), uri)
+}
+
+/// A code for the step after the one activation spent: the edge accepts one step of
+/// skew. (AMN-CRY-045)
+fn next_code(uri: &str) -> String {
+    totp_of(uri).code_at(now() + 30)
 }
 
 fn field(r: &Response, key: &str) -> String {
@@ -506,12 +555,9 @@ fn admin_control(state: &StateDir) -> AdminControl {
 /// answered by `admin`.
 fn direct_proof(control: &mut AdminControl, name: &str, admin: &Admin, purpose: &str) -> Proof {
     let body = parse(&format!(r#"{{"admin":"{name}","purpose":"{purpose}"}}"#)).unwrap();
-    let challenge = control
-        .challenge(&body, next_step())
-        .expect("a challenge")
-        .str_field("challenge")
-        .unwrap()
-        .to_string();
+    let reply = control.challenge(&body, next_step()).expect("a challenge");
+    note_verifier(&reply.encode());
+    let challenge = reply.str_field("challenge").unwrap().to_string();
     answer(admin, challenge, true, purpose)
 }
 
@@ -621,9 +667,9 @@ fn an_enrolment_needs_a_second_administrator_and_survives_a_restart() {
     );
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(login(gw).status, 401, "not until olivia activates");
-    let activated = activate_at(gw, "olivia", &field(&r, "activationCode"), now());
+    let (activated, uri) = activate_fully(gw, "olivia", &field(&r, "activationCode"));
     assert_eq!(activated.status, 200, "{}", activated.body);
-    let totp = totp_of(&field(&activated, "otpauth")).code_at(now());
+    let totp = next_code(&uri);
     let ok = login_as(gw, "olivia", Some(&totp));
     assert_eq!(ok.status, 200, "olivia logs in once activated: {}", ok.body);
 
@@ -826,16 +872,31 @@ fn activation_is_single_use_and_first_login_needs_both_factors() {
     let wrong = activate_at(gw, "olivia", &"0".repeat(32), now());
     assert_eq!(wrong.status, 401, "{}", wrong.body);
 
+    // The first step hands over the factor and changes nothing: it can be repeated.
+    // (AMN-CRY-045)
     let first = activate_at(gw, "olivia", &code, now());
-    assert_eq!(first.status, 200, "{}", first.body);
+    assert_eq!(first.status, 202, "{}", first.body);
     let uri = field(&first, "otpauth");
     assert!(uri.starts_with("otpauth://totp/Midgard:olivia?"), "{uri}");
-    let again = activate_at(gw, "olivia", &code, now());
+    assert_eq!(activate_at(gw, "olivia", &code, now()).status, 202);
+    assert_eq!(
+        login(gw).status,
+        401,
+        "not active until the factor is confirmed"
+    );
+    // A wrong first code completes nothing.
+    let good = totp_of(&uri).code_at(now());
+    let bad = format!("{:06}", (good.parse::<u32>().unwrap() + 1) % 1_000_000);
+    let wrong_first = confirm_at(gw, "olivia", &code, &bad, now());
+    assert_eq!(wrong_first.status, 401, "{}", wrong_first.body);
+    let done = confirm_at(gw, "olivia", &code, &good, now());
+    assert_eq!(done.status, 200, "{}", done.body);
+    let again = confirm_at(gw, "olivia", &code, &good, now());
     assert_eq!(again.status, 401, "single use: {}", again.body);
     assert!(again.body.contains("invalid activation"), "{}", again.body);
 
     assert_eq!(login(gw).status, 401, "the password alone is not enough");
-    let totp = totp_of(&uri).code_at(now());
+    let totp = next_code(&uri);
     let ok = login_as(gw, "olivia", Some(&totp));
     assert_eq!(ok.status, 200, "{}", ok.body);
 
@@ -977,6 +1038,8 @@ fn a_failed_approval_can_be_retried_and_a_parked_enrolment_can_be_rejected() {
             written.push((subject.to_string(), enrollment));
             Ok(())
         };
+        // No lifecycle change is parked here. (AMN-CRY-004)
+        let mut change = |_: &str, _| -> Result<bool, String> { unreachable!() };
         let approve = |control: &mut AdminControl, admin: &str| {
             let proof = direct_proof(control, admin, device(&devices, admin), "approve");
             parse(&approve_body(admin, &proof, &id, "olivia")).unwrap()
@@ -984,7 +1047,7 @@ fn a_failed_approval_can_be_retried_and_a_parked_enrolment_can_be_rejected() {
 
         let body = approve(&mut control, "bob");
         let failed = control
-            .approve_enrolment(&body, &hasher, &mut enrol, now())
+            .approve_enrolment(&body, &hasher, &mut enrol, &mut change, now())
             .expect_err("the write failed");
         assert_eq!(failed.status, 500, "{failed:?}");
         assert_eq!(control.parked(), 1, "the enrolment stays parked");
@@ -1001,13 +1064,13 @@ fn a_failed_approval_can_be_retried_and_a_parked_enrolment_can_be_rejected() {
         // Only the administrator who approved it may complete it.
         let body = approve(&mut control, "audra");
         let other = control
-            .approve_enrolment(&body, &hasher, &mut enrol, now())
+            .approve_enrolment(&body, &hasher, &mut enrol, &mut change, now())
             .expect_err("not the approver");
         assert_eq!(other.status, 403, "{other:?}");
 
         let body = approve(&mut control, "bob");
-        let (retried, _, subject) = control
-            .approve_enrolment(&body, &hasher, &mut enrol, now())
+        let (retried, _, subject, _) = control
+            .approve_enrolment(&body, &hasher, &mut enrol, &mut change, now())
             .expect("the retry completes it");
         assert_eq!(subject, "olivia");
         assert!(retried.str_field("activationCode").is_some());
@@ -1078,8 +1141,8 @@ fn a_failed_approval_can_be_retried_and_a_parked_enrolment_can_be_rejected() {
 
         let ok = {
             let code = field(&enrol(gw, &devices, "olivia2"), "activationCode");
-            let a = activate_at(gw, "olivia2", &code, now());
-            let totp = totp_of(&field(&a, "otpauth")).code_at(now());
+            let (_, uri) = activate_fully(gw, "olivia2", &code);
+            let totp = next_code(&uri);
             login_as(gw, "olivia2", Some(&totp))
         };
         assert_eq!(ok.status, 200, "{}", ok.body);
@@ -1227,8 +1290,8 @@ fn a_passkey_without_a_second_factor_is_refused() {
     );
     assert_eq!(r.status, 200, "{}", r.body);
 
-    let activated = activate_at(gw, "olivia", &field(&r, "activationCode"), now());
-    let totp = totp_of(&field(&activated, "otpauth")).code_at(now());
+    let (_, uri) = activate_fully(gw, "olivia", &field(&r, "activationCode"));
+    let totp = next_code(&uri);
     let ok = login_as(gw, "olivia", Some(&totp));
     assert_eq!(ok.status, 200, "{}", ok.body);
     let audit = post(gw, "/api/v1/audit", "", Some(&field(&ok, "token")));
@@ -1243,8 +1306,8 @@ fn a_passkey_without_a_second_factor_is_refused() {
         );
     }
     for evidence in [
-        "principal:olivia factors=totp+webauthn uv-claimed=true",
-        "principal:olivia factors=totp+webauthn uv-claimed=false",
+        "principal:olivia factors=totp+key-signature uv-claimed=true",
+        "principal:olivia factors=totp+key-signature uv-claimed=false",
     ] {
         assert!(audit.body.contains(evidence), "{evidence}: {}", audit.body);
     }
@@ -1713,4 +1776,413 @@ fn pin(state: &StateDir) -> audit_writer::PinnedKey {
         .unwrap()
         .verifying_key,
     )
+}
+
+// ---- the rest of a principal's life (AMN-CRY-004, AMN-CRY-005, AMN-CRY-020) ----------
+
+fn get(gw: &DurableGateway, path: &str, token: &str) -> Response {
+    gw.handle(
+        &Request {
+            method: "GET".into(),
+            path: path.into(),
+            query: String::new(),
+            body: String::new(),
+            authorization: Some(format!("Bearer {token}")),
+            origin: None,
+            forwarded_for: None,
+        },
+        now(),
+    )
+}
+
+/// alice asks for `op` on `subject`: the response.
+fn change_request(gw: &DurableGateway, devices: &Devices, subject: &str, op: &str) -> Response {
+    let p = proof(gw, "alice", device(devices, "alice"), "principal");
+    post(
+        gw,
+        "/api/v1/admin/principals",
+        &format!(
+            r#"{{"admin":"alice","challenge":"{}","assertion":{}{},"justification":"incident 7","subject":"{subject}","operation":"{op}"}}"#,
+            p.0, p.1, p.2
+        ),
+        None,
+    )
+}
+
+/// `approver` approves request `id` for `subject`: the response.
+fn change_approve(
+    gw: &DurableGateway,
+    devices: &Devices,
+    approver: &str,
+    id: &str,
+    subject: &str,
+) -> Response {
+    post(
+        gw,
+        "/api/v1/admin/enrolments/approve",
+        &approve_body(
+            approver,
+            &proof(gw, approver, device(devices, approver), "approve"),
+            id,
+            subject,
+        ),
+        None,
+    )
+}
+
+/// alice asks for `op` on `subject` and bob approves it: the approval response.
+fn change(gw: &DurableGateway, devices: &Devices, subject: &str, op: &str) -> Response {
+    let r = change_request(gw, devices, subject, op);
+    assert_eq!(r.status, 200, "{}", r.body);
+    let approved = change_approve(gw, devices, "bob", &field(&r, "id"), subject);
+    assert_eq!(approved.status, 200, "{}", approved.body);
+    approved
+}
+
+/// `subject` enrolled, activated and logged in: their provisioning URI and token.
+fn enrolled_and_signed_in(
+    gw: &DurableGateway,
+    devices: &Devices,
+    subject: &str,
+) -> (String, String) {
+    let code = field(&enrol(gw, devices, subject), "activationCode");
+    let (done, uri) = activate_fully(gw, subject, &code);
+    assert_eq!(done.status, 200, "{}", done.body);
+    let ok = login_as(gw, subject, Some(&next_code(&uri)));
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    (uri, field(&ok, "token"))
+}
+
+/// (AMN-CRY-004) [AC-RF-IAM-1c] Disabling, re-activating, ending the sessions of and
+/// removing a principal each need a second administrator; once approved, the
+/// principal cannot log in where they should not and every earlier token is refused
+/// on its next request; each step is in the audit ledger.
+#[test]
+fn lifecycle_changes_need_a_second_administrator_and_end_sessions() {
+    let dir = scratch("lifecycle");
+    let (state, devices) = provision(&dir);
+    let served = open_state_dir(
+        &state,
+        Vec::new(),
+        &pin(&state),
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .expect("boots");
+    let gw = &served.gateway;
+    let (_, auditor) = enrolled_and_signed_in(gw, &devices, "oscar");
+    let (uri, token) = enrolled_and_signed_in(gw, &devices, "olivia");
+    assert_eq!(get(gw, "/api/v1/whoami", &token).status, 200);
+
+    // Disable: parked, and nothing changes until a *second* administrator approves.
+    let r = change_request(gw, &devices, "olivia", "disable");
+    assert_eq!(r.status, 200, "{}", r.body);
+    let id = field(&r, "id");
+    assert_eq!(
+        get(gw, "/api/v1/whoami", &token).status,
+        200,
+        "not yet approved"
+    );
+    let own = change_approve(gw, &devices, "alice", &id, "olivia");
+    assert_eq!(own.status, 403, "no self-approval: {}", own.body);
+    let approved = change_approve(gw, &devices, "bob", &id, "olivia");
+    assert_eq!(approved.status, 200, "{}", approved.body);
+    let refused = get(gw, "/api/v1/whoami", &token);
+    assert_eq!(
+        refused.status, 401,
+        "the disabled principal's token: {}",
+        refused.body
+    );
+    assert_eq!(login_as(gw, "olivia", Some(&next_code(&uri))).status, 401);
+
+    // Re-activate: a new code and a new factor; the old token stays refused.
+    let reactivated = change(gw, &devices, "olivia", "reactivate");
+    let code = field(&reactivated, "activationCode");
+    let (done, new_uri) = activate_fully(gw, "olivia", &code);
+    assert_eq!(done.status, 200, "{}", done.body);
+    assert_ne!(
+        totp_of(&new_uri).secret(),
+        totp_of(&uri).secret(),
+        "a new TOTP seed"
+    );
+    assert_eq!(get(gw, "/api/v1/whoami", &token).status, 401);
+    let again = login_as(gw, "olivia", Some(&next_code(&new_uri)));
+    assert_eq!(again.status, 200, "{}", again.body);
+    let token = field(&again, "token");
+
+    // Revoke all sessions: every token so far refused; a new login works.
+    change(gw, &devices, "olivia", "revoke-sessions");
+    assert_eq!(get(gw, "/api/v1/whoami", &token).status, 401);
+    next_step();
+    let fresh = login_as(gw, "olivia", Some(&next_code(&new_uri)));
+    assert_eq!(fresh.status, 200, "{}", fresh.body);
+    let token = field(&fresh, "token");
+
+    // Remove: gone, and their token with them.
+    change(gw, &devices, "olivia", "remove");
+    assert_eq!(get(gw, "/api/v1/whoami", &token).status, 401);
+    next_step();
+    assert_eq!(
+        login_as(gw, "olivia", Some(&next_code(&new_uri))).status,
+        401
+    );
+    let unknown = change_request(gw, &devices, "olivia", "disable");
+    assert_eq!(unknown.status, 404, "{}", unknown.body);
+
+    let audit = post(gw, "/api/v1/audit", "", Some(&auditor));
+    assert_eq!(audit.status, 200, "{}", audit.body);
+    for (actor, action) in [
+        ("alice", "PRINCIPAL disable requested"),
+        ("bob", "PRINCIPAL disable approved"),
+        ("bob", "PRINCIPAL reactivate approved"),
+        ("bob", "PRINCIPAL revoke-sessions approved"),
+        ("bob", "PRINCIPAL remove approved"),
+    ] {
+        assert!(
+            audit
+                .body
+                .contains(&format!(r#""actor":"{actor}","action":"{action}""#)),
+            "{action} is audited: {}",
+            audit.body
+        );
+    }
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (AMN-CRY-004) [AC-RF-IAM-1c] A password change needs the current password and a
+/// second factor; it replaces the hash and every earlier token is refused. A
+/// known-compromised new password is refused (AMN-CRY-026).
+#[test]
+fn a_password_change_needs_both_factors_and_ends_earlier_sessions() {
+    let dir = scratch("password-change");
+    let (state, devices) = provision(&dir);
+    let served = open_state_dir(
+        &state,
+        Vec::new(),
+        &pin(&state),
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .expect("boots");
+    let gw = &served.gateway;
+    let (uri, token) = enrolled_and_signed_in(gw, &devices, "olivia");
+    next_step();
+    let second = login_as(gw, "olivia", Some(&next_code(&uri)));
+    assert_eq!(second.status, 200, "{}", second.body);
+    let other_session = field(&second, "token");
+    const NEW: &str = "a different long passphrase 42";
+    let body = |current: &str, new: &str, totp: &str| {
+        format!(r#"{{"currentPassword":"{current}","newPassword":"{new}","totp":"{totp}"}}"#)
+    };
+    next_step();
+    next_step();
+    next_step();
+
+    let listed = post(
+        gw,
+        "/api/v1/password",
+        &body(PASSWORD, "Password1234", &totp_of(&uri).code_at(now())),
+        Some(&token),
+    );
+    assert_eq!(listed.status, 400, "{}", listed.body);
+    assert!(listed.body.contains("known-compromised"), "{}", listed.body);
+    let wrong = post(
+        gw,
+        "/api/v1/password",
+        &body("not the password!", NEW, &totp_of(&uri).code_at(now())),
+        Some(&token),
+    );
+    assert_eq!(wrong.status, 401, "{}", wrong.body);
+    let no_code = post(
+        gw,
+        "/api/v1/password",
+        &body(PASSWORD, NEW, "000000"),
+        Some(&token),
+    );
+    assert_eq!(no_code.status, 401, "{}", no_code.body);
+
+    let changed = post(
+        gw,
+        "/api/v1/password",
+        &body(PASSWORD, NEW, &totp_of(&uri).code_at(now())),
+        Some(&token),
+    );
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    assert_eq!(
+        get(gw, "/api/v1/whoami", &token).status,
+        401,
+        "this session ended"
+    );
+    assert_eq!(
+        get(gw, "/api/v1/whoami", &other_session).status,
+        401,
+        "every earlier session ended"
+    );
+    next_step();
+    let code = totp_of(&uri).code_at(now());
+    assert_eq!(
+        login_as(gw, "olivia", Some(&code)).status,
+        401,
+        "old password"
+    );
+    let new_login = post(
+        gw,
+        "/api/v1/login",
+        &format!(r#"{{"username":"olivia","password":"{NEW}","totp":"{code}"}}"#),
+        None,
+    );
+    assert_eq!(new_login.status, 200, "{}", new_login.body);
+    let audit = post(gw, "/api/v1/audit", "", Some(&field(&new_login, "token")));
+    assert!(
+        audit
+            .body
+            .contains(r#""actor":"olivia","action":"PASSWORD changed, sessions ended""#),
+        "{}",
+        audit.body
+    );
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (AMN-CRY-005) [AC-RF-IAM-1a] A password-only entry in the durable directory is
+/// refused at login with the right password; re-activation moves it onto a second
+/// factor, after which it logs in.
+#[test]
+fn a_password_only_principal_is_refused_until_reactivated() {
+    let dir = scratch("password-only");
+    let (state, devices) = provision(&dir);
+    {
+        let mut directory =
+            DurableDirectory::open(state.directory(), sealer(&state.idp_keystore())).unwrap();
+        directory
+            .enroll(
+                "pat",
+                Enrollment {
+                    user: http_gateway::demo_operator(),
+                    credentials: iam::Credentials {
+                        password_hash: Pbkdf2Hasher::new(1_000).hash(PASSWORD.as_bytes()),
+                        ..iam::Credentials::default()
+                    },
+                },
+            )
+            .unwrap();
+    }
+    let served = open_state_dir(
+        &state,
+        Vec::new(),
+        &pin(&state),
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .expect("boots");
+    let gw = &served.gateway;
+    assert_eq!(login_as(gw, "pat", None).status, 401);
+    assert_eq!(login_as(gw, "pat", Some("123456")).status, 401);
+
+    let code = field(&change(gw, &devices, "pat", "reactivate"), "activationCode");
+    let (done, uri) = activate_fully(gw, "pat", &code);
+    assert_eq!(done.status, 200, "{}", done.body);
+    let ok = login_as(gw, "pat", Some(&next_code(&uri)));
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (AMN-CRY-020) [NFR-SEC-2] A token signed with the gateway's own key but minted for
+/// another audience, or naming another issuer, is refused at the edge.
+#[test]
+fn a_token_for_another_audience_or_issuer_is_refused_at_the_edge() {
+    let dir = scratch("audience");
+    let (state, devices) = provision(&dir);
+    let served = open_state_dir(
+        &state,
+        Vec::new(),
+        &pin(&state),
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .expect("boots");
+    let gw = &served.gateway;
+    let (_, token) = enrolled_and_signed_in(gw, &devices, "olivia");
+    assert_eq!(get(gw, "/api/v1/whoami", &token).status, 200);
+
+    let keystore = Keystore::read(
+        &state.idp_keystore(),
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .unwrap();
+    let forge = |issuer: &str, audience: &str| {
+        let root = keystore.signing_root().unwrap();
+        let sk = SigningKey::new(
+            keystore.alg,
+            SecretBytes::new(root.expose_signing_key().expose().to_vec()),
+        );
+        let idp = iam::Idp::from_key(issuer, keystore.verifying_key.clone(), sk)
+            .unwrap()
+            .with_audience(audience);
+        let token = idp
+            .mint_token(
+                "olivia",
+                &http_gateway::demo_operator(),
+                policy::Purpose("operations".into()),
+                now(),
+                600,
+            )
+            .unwrap();
+        hex(&token)
+    };
+    let control = forge(IDP_KEY_ID, iam::GATEWAY_AUDIENCE);
+    assert_eq!(
+        get(gw, "/api/v1/whoami", &control).status,
+        200,
+        "the control verifies"
+    );
+    for (issuer, audience) in [
+        (IDP_KEY_ID, "another-service"),
+        ("another-enclosure", iam::GATEWAY_AUDIENCE),
+    ] {
+        let r = get(gw, "/api/v1/whoami", &forge(issuer, audience));
+        assert_eq!(r.status, 401, "{issuer} / {audience}: {}", r.body);
+    }
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// (AMN-CRY-027) [RC-30] An administrator's assertion names the gateway that issued
+/// the challenge: signed for another gateway's identity it is refused, signed for this
+/// one it is accepted.
+#[test]
+fn an_assertion_signed_for_another_gateway_is_refused() {
+    let dir = scratch("verifier");
+    let (state, devices) = provision(&dir);
+    let served = open_state_dir(
+        &state,
+        Vec::new(),
+        &pin(&state),
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .expect("boots");
+    let gw = &served.gateway;
+    let bob = device(&devices, "bob");
+    next_step();
+    let challenge = fetch_challenge(gw, "bob", "list");
+    let ours = VERIFIER.with(|v| v.borrow().clone());
+    assert_eq!(ours.len(), 16, "the gateway names itself: {ours:?}");
+    VERIFIER.with(|v| *v.borrow_mut() = "0123456789abcdef".into());
+    let elsewhere = answer(bob, challenge, true, "list");
+    let r = post(
+        gw,
+        "/api/v1/admin/enrolments/list",
+        &list_body("bob", &elsewhere),
+        None,
+    );
+    assert_eq!(r.status, 401, "{}", r.body);
+
+    let ok = proof(gw, "bob", bob, "list");
+    let r = post(
+        gw,
+        "/api/v1/admin/enrolments/list",
+        &list_body("bob", &ok),
+        None,
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
 }

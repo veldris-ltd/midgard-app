@@ -77,6 +77,8 @@ fn credentials_and_mfa_are_verified_before_a_token_is_minted() {
                 passkeys: vec![],
                 activation: None,
                 totp_last_step: None,
+                disabled: false,
+                generation: 0,
             },
         },
     )
@@ -172,6 +174,8 @@ fn the_directory_survives_a_restart() {
                     passkeys: vec![],
                     activation: None,
                     totp_last_step: None,
+                    disabled: false,
+                    generation: 0,
                 },
             },
         )
@@ -185,9 +189,22 @@ fn the_directory_survives_a_restart() {
     assert_eq!(entry.user, analyst_user());
     assert!(hasher.verify(b"pw", &entry.credentials.password_hash));
 
-    // The recovered password still authenticates (no MFA enrolled → no factor needed).
+    // The recovered password still authenticates. Bob has no second factor, so only
+    // the development allowance lets him in; without it he is refused. (AMN-CRY-005)
     let idp = Idp::generate("enclave-idp", &mut SeedRng(1)).unwrap();
     let auth = Authenticator::new(&idp, &dir2, &hasher);
+    assert_eq!(
+        auth.authenticate(
+            "bob",
+            b"pw",
+            MfaProof::None,
+            Purpose("investigation".into()),
+            NOW,
+            TTL,
+        ),
+        Err(AuthError::MfaRequired)
+    );
+    let auth = auth.allow_password_only_for_development(true);
     let token = auth
         .authenticate(
             "bob",
@@ -305,6 +322,8 @@ fn unactivated(hasher: &Pbkdf2Hasher) -> Enrollment {
                 totp_confirmed: false,
             }),
             totp_last_step: None,
+            disabled: false,
+            generation: 0,
         },
     }
 }
@@ -402,6 +421,8 @@ fn the_directory_reads_v1_records_and_writes_v2() {
             passkeys: vec![],
             activation: None,
             totp_last_step: None,
+            disabled: false,
+            generation: 0,
         },
     };
     {
@@ -431,8 +452,8 @@ fn the_directory_reads_v1_records_and_writes_v2() {
     assert_ne!(records[0][0], 0xFF, "the earlier record is untagged");
     assert_eq!(
         &records[1][..3],
-        &[0xFF, 4, 0],
-        "the new record is tagged v4"
+        &[0xFF, 5, 0],
+        "the new record is tagged v5 (AMN-CRY-004)"
     );
 
     let dir = DurableDirectory::open(&dir_path, sealer(5)).unwrap();
@@ -596,8 +617,8 @@ fn the_directory_reads_v2_records_and_replays_totp_steps() {
     assert_eq!(written.len(), 3);
     assert_eq!(
         &written[2][..3],
-        &[0xFF, 4, 0],
-        "a full record is tagged v4 (WP-58)"
+        &[0xFF, 5, 0],
+        "a full record is tagged v5 (AMN-CRY-004)"
     );
 
     let dir = DurableDirectory::open(&dir_path, sealer(6)).unwrap();
@@ -745,8 +766,8 @@ fn a_passkey_sign_count_survives_a_restart() {
     let written = records();
     assert_eq!(
         &written[2][..3],
-        &[0xFF, 4, 0],
-        "a full record is tagged v4"
+        &[0xFF, 5, 0],
+        "a full record is tagged v5 (AMN-CRY-004)"
     );
 
     let dir = DurableDirectory::open(&dir_path, sealer(9)).unwrap();

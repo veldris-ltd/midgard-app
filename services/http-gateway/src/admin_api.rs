@@ -30,6 +30,18 @@
 //!
 //! A parked enrolment is sealed at rest, so it survives a restart until it is settled.
 //!
+//! ## The rest of a principal's life
+//! The same dual control governs every later change to a principal (AMN-CRY-004):
+//! `POST /api/v1/admin/principals` asks to **disable**, **re-activate**, **remove** a
+//! principal or **revoke all their sessions**, with a justification. The request is
+//! parked like an enrolment, under its own action class, and takes effect only when a
+//! second, distinct administrator qualified for it approves it at
+//! `/api/v1/admin/enrolments/approve`; it can be rejected, and is listed, there too.
+//! Re-activation mints a new TOTP secret and a new single-use activation code, clears
+//! the password, ends every session and lifts a disablement; it is also how a principal
+//! enrolled with a password alone is moved onto a second factor (AMN-CRY-005). Each
+//! request, approval and rejection is in the audit ledger. [AC-RF-IAM-1c]
+//!
 //! ## Two factors, both verified here
 //! A passkey assertion is one factor, possession of the administrator's keystore, and
 //! its `userVerified` flag is whatever the client signed: it is recorded for audit and
@@ -53,7 +65,7 @@ use std::sync::Arc;
 
 use admin_identity::{
     AdminChallenge, AdminId, AdminSession, AuthFactor, DurableAdminPasskeys,
-    DurableIdentityDirectory, ResourceScope, WebAuthnAssertion, PASSKEY_SIG_ALG,
+    DurableIdentityDirectory, KeySignatureAssertion, ResourceScope, PASSKEY_SIG_ALG,
 };
 use admin_privilege::{
     ActionClass, ActionState, AdminActionRequest, Disposition, DurablePrivilege,
@@ -103,6 +115,8 @@ const PENDING_DOMAIN: &[u8] = b"midgard-admin-pending-enrolments-v2";
 const PENDING_DOMAIN_V1: &[u8] = b"midgard-admin-pending-enrolments-v1";
 const OP_PARKED: u8 = 0;
 const OP_SETTLED: u8 = 1;
+/// A parked lifecycle change: the subject and the operation. (AMN-CRY-004)
+const OP_PARKED_LIFECYCLE: u8 = 2;
 /// The longest compartment name a request may give.
 const MAX_COMPARTMENT_LEN: usize = 32;
 /// The one refusal for a missing, malformed, wrong or reused one-time code: it does
@@ -122,11 +136,20 @@ pub enum AdminPurpose {
     Reject,
     /// `POST /api/v1/admin/enrolments/list`.
     List,
+    /// `POST /api/v1/admin/principals`: a lifecycle change to an enrolled principal.
+    /// (AMN-CRY-004)
+    Principal,
 }
 
 impl AdminPurpose {
     /// Every purpose, in the order the refusal names them.
-    pub const ALL: [AdminPurpose; 4] = [Self::Request, Self::Approve, Self::Reject, Self::List];
+    pub const ALL: [AdminPurpose; 5] = [
+        Self::Request,
+        Self::Approve,
+        Self::Reject,
+        Self::List,
+        Self::Principal,
+    ];
 
     /// The name a challenge request gives, and the passkey signs.
     pub fn as_str(self) -> &'static str {
@@ -135,6 +158,7 @@ impl AdminPurpose {
             Self::Approve => "approve",
             Self::Reject => "reject",
             Self::List => "list",
+            Self::Principal => "principal",
         }
     }
 
@@ -182,7 +206,7 @@ impl AdminActor {
         }
     }
 
-    /// The evidence an audit record carries: `factors=totp+webauthn uv-claimed=false`.
+    /// The evidence an audit record carries: `factors=totp+key-signature uv-claimed=false`.
     pub fn evidence(&self) -> String {
         format!("factors={} uv-claimed={}", self.factors, self.uv_claimed)
     }
@@ -238,11 +262,7 @@ impl ParkedEnrolment {
     /// password, and a pending activation. Returns the entry and the activation code,
     /// whose hash alone the entry keeps. [VLD-ANB-MIDGARD-0002]
     fn mint(self, hasher: &dyn PasswordHasher, now: u64) -> (Enrollment, String) {
-        let mut code = [0u8; ACTIVATION_CODE_LEN];
-        OsRng.fill(&mut code);
-        let code = hex_encode(&code);
-        let mut secret = vec![0u8; TOTP_SECRET_LEN];
-        OsRng.fill(&mut secret);
+        let (credentials, code) = fresh_credentials(hasher, now);
         let enrollment = Enrollment {
             user: UserRecord {
                 roles: self.roles.into_iter().map(Role).collect(),
@@ -252,19 +272,118 @@ impl ParkedEnrolment {
                 },
                 purposes: self.purposes.into_iter().map(Purpose).collect(),
             },
-            credentials: Credentials {
-                password_hash: String::new(),
-                totp: Some(TotpSecret::new(secret)),
-                passkeys: Vec::new(),
-                activation: Some(Activation {
-                    code_hash: hasher.hash(code.as_bytes()),
-                    expires_at: now.saturating_add(ACTIVATION_TTL),
-                    totp_confirmed: false,
-                }),
-                totp_last_step: None,
-            },
+            credentials,
         };
         (enrollment, code)
+    }
+}
+
+/// A change to an enrolled principal, made only under dual control. (AMN-CRY-004)
+/// [AC-RF-IAM-1c]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LifecycleOp {
+    /// No login succeeds and every token is refused until re-activation.
+    Disable,
+    /// New activation code and TOTP secret; password cleared; sessions ended;
+    /// disablement lifted.
+    Reactivate,
+    /// The principal is removed from the directory.
+    Remove,
+    /// Every token issued so far is refused.
+    RevokeSessions,
+}
+
+impl LifecycleOp {
+    /// Every operation, in the order the refusal names them.
+    pub const ALL: [LifecycleOp; 4] = [
+        Self::Disable,
+        Self::Reactivate,
+        Self::Remove,
+        Self::RevokeSessions,
+    ];
+
+    /// The name a request gives and the audit records.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Disable => "disable",
+            Self::Reactivate => "reactivate",
+            Self::Remove => "remove",
+            Self::RevokeSessions => "revoke-sessions",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|op| op.as_str() == name)
+    }
+
+    fn code(self) -> u8 {
+        match self {
+            Self::Disable => 0,
+            Self::Reactivate => 1,
+            Self::Remove => 2,
+            Self::RevokeSessions => 3,
+        }
+    }
+
+    fn from_code(code: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|op| op.code() == code)
+    }
+}
+
+/// What approving a lifecycle request asks the directory to do. (AMN-CRY-004)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrincipalChange {
+    /// Disable the principal.
+    Disable,
+    /// Replace the principal's credentials with these freshly minted ones (no
+    /// password, a new TOTP secret, a pending activation), end their sessions and lift
+    /// any disablement.
+    Reactivate(Credentials),
+    /// Remove the principal.
+    Remove,
+    /// End every session of the principal.
+    RevokeSessions,
+}
+
+/// Fresh credentials for a principal who is to activate: a new TOTP secret, no
+/// password, and a pending activation whose code is returned and whose hash alone is
+/// kept. [VLD-ANB-MIDGARD-0002] (AMN-CRY-004)
+fn fresh_credentials(hasher: &dyn PasswordHasher, now: u64) -> (Credentials, String) {
+    let mut code = [0u8; ACTIVATION_CODE_LEN];
+    OsRng.fill(&mut code);
+    let code = hex_encode(&code);
+    let mut secret = vec![0u8; TOTP_SECRET_LEN];
+    OsRng.fill(&mut secret);
+    let credentials = Credentials {
+        password_hash: String::new(),
+        totp: Some(TotpSecret::new(secret)),
+        passkeys: Vec::new(),
+        activation: Some(Activation {
+            code_hash: hasher.hash(code.as_bytes()),
+            expires_at: now.saturating_add(ACTIVATION_TTL),
+            totp_confirmed: false,
+        }),
+        totp_last_step: None,
+        disabled: false,
+        generation: 0,
+    };
+    (credentials, code)
+}
+
+/// A request waiting for a second administrator: an enrolment, or a lifecycle change
+/// to an enrolled principal. (AMN-CRY-004)
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Parked {
+    Enrol(ParkedEnrolment),
+    Lifecycle { subject: String, op: LifecycleOp },
+}
+
+impl Parked {
+    fn subject(&self) -> &str {
+        match self {
+            Parked::Enrol(p) => &p.subject,
+            Parked::Lifecycle { subject, .. } => subject,
+        }
     }
 }
 
@@ -285,11 +404,14 @@ pub struct AdminControl {
     roles: DurableIdentityDirectory,
     privilege: DurablePrivilege,
     journal: SealedJournal,
-    parked: BTreeMap<String, ParkedEnrolment>,
+    parked: BTreeMap<String, Parked>,
     challenges: BTreeMap<[u8; 32], Challenge>,
     challenge_ceiling: usize,
     /// When a refusal at the ceiling was last recorded, and how many since.
     ceiling_refusals: (Option<u64>, u64),
+    /// This gateway's identity, which every challenge names and every assertion must
+    /// sign; empty for none. (AMN-CRY-027)
+    verifier: String,
 }
 
 impl AdminControl {
@@ -316,7 +438,20 @@ impl AdminControl {
             challenges: BTreeMap::new(),
             challenge_ceiling: MAX_CHALLENGES,
             ceiling_refusals: (None, 0),
+            verifier: String::new(),
         })
+    }
+
+    /// Name `verifier`, this gateway's identity (its issuer key id), in every
+    /// challenge, and accept only assertions that sign it: an assertion an
+    /// administrator made for another gateway is refused here. (AMN-CRY-027)
+    pub fn set_verifier(&mut self, verifier: &str) {
+        self.verifier = verifier.to_string();
+    }
+
+    /// The identity challenges name. (AMN-CRY-027)
+    pub fn verifier(&self) -> &str {
+        &self.verifier
     }
 
     /// Administrators with a registered passkey.
@@ -378,8 +513,12 @@ impl AdminControl {
                 .to_string(),
         );
         let named = text(body, at, "purpose").map_err(|e| refuse(400, e))?;
-        let purpose = AdminPurpose::from_name(named)
-            .ok_or_else(|| refuse(400, "\"purpose\" must be request, approve, reject or list"))?;
+        let purpose = AdminPurpose::from_name(named).ok_or_else(|| {
+            refuse(
+                400,
+                "\"purpose\" must be request, approve, reject, list or principal",
+            )
+        })?;
 
         self.challenges.retain(|_, c| c.expires > now);
         let challenge = AdminChallenge::sample(&mut OsRng);
@@ -414,6 +553,8 @@ impl AdminControl {
         Ok(Json::obj(vec![
             ("challenge", Json::s(&hex_encode(&challenge.nonce))),
             ("purpose", Json::s(purpose.as_str())),
+            // Signed with the nonce; a client may pin it. (AMN-CRY-027)
+            ("verifier", Json::s(&self.verifier)),
             ("expiresIn", Json::Int(CHALLENGE_TTL as i64)),
         ]))
     }
@@ -484,7 +625,11 @@ impl AdminControl {
                 format!("{} is already enrolled", principal.subject),
             ));
         }
-        if self.parked.values().any(|p| p.subject == principal.subject) {
+        if self
+            .parked
+            .values()
+            .any(|p| p.subject() == principal.subject)
+        {
             return Err(refuse(
                 409,
                 format!(
@@ -528,11 +673,12 @@ impl AdminControl {
                 "principal enrolment was not parked for approval",
             ));
         }
+        let subject = principal.subject.clone();
+        let clearance = band(policy::ClassificationLevel(principal.level));
+        let principal = Parked::Enrol(principal);
         self.journal
             .append(&encode(&id, Some(&principal)))
             .map_err(|e| refuse(500, format!("cannot record the parked enrolment: {e}")))?;
-        let subject = principal.subject.clone();
-        let clearance = band(policy::ClassificationLevel(principal.level));
         self.parked.insert(id.clone(), principal);
         let actor = AdminActor::of(&session);
 
@@ -556,13 +702,21 @@ impl AdminControl {
     /// waiting is told only to an administrator who has re-authenticated and is
     /// qualified to approve. Returns the response, the approver and the subject, for
     /// the gateway's own audit record. [VLD-ANB-MIDGARD-0002] [VLD-ANB-MIDGARD-0066]
+    ///
+    /// A parked lifecycle request (AMN-CRY-004) is approved the same way and applied
+    /// through `change`: `Ok(false)` from it means the principal is no longer enrolled,
+    /// which settles the request with a 409. Re-activation's response carries the new
+    /// activation code, once. Returns the response, the approver, the subject and the
+    /// audit action (`ENROLL approved`, `PRINCIPAL disable approved`, ...).
+    /// [AC-RF-IAM-1c]
     pub fn approve_enrolment(
         &mut self,
         body: &Json,
         hasher: &dyn PasswordHasher,
         enrol: &mut dyn FnMut(&str, Enrollment) -> Result<(), String>,
+        change: &mut dyn FnMut(&str, PrincipalChange) -> Result<bool, String>,
         now: u64,
-    ) -> Result<(Json, AdminActor, String), AdminError> {
+    ) -> Result<(Json, AdminActor, String, String), AdminError> {
         let at = "the approval";
         only_keys(
             object(body, at).map_err(|e| refuse(400, e))?,
@@ -579,10 +733,14 @@ impl AdminControl {
 
         let (admin, session) = self.reauthenticated(body, AdminPurpose::Approve, now)?;
         self.require_enrolment_capability(&admin, now)?;
-        let enrolment = self.waiting(&id)?.clone();
-        let subject = enrolment.subject.clone();
+        let parked = self.waiting(&id)?.clone();
+        let subject = parked.subject().to_string();
         if named != subject {
-            return Err(refuse(409, format!("{id} enrols {subject}, not {named}")));
+            let what = match &parked {
+                Parked::Enrol(_) => "enrols",
+                Parked::Lifecycle { .. } => "changes",
+            };
+            return Err(refuse(409, format!("{id} {what} {subject}, not {named}")));
         }
 
         match self.privilege.service().state_of(&id) {
@@ -615,32 +773,197 @@ impl AdminControl {
                 .map_err(|e| refuse(403, format!("{e:?}")))?,
         }
 
-        let (enrollment, code) = enrolment.mint(hasher, now);
-        enrol(&subject, enrollment).map_err(|e| {
+        let op = match parked {
+            Parked::Enrol(enrolment) => {
+                let (enrollment, code) = enrolment.mint(hasher, now);
+                enrol(&subject, enrollment).map_err(|e| {
+                    refuse(
+                        500,
+                        format!(
+                            "approved, but the enrolment was not written: {e}; {} may approve it again",
+                            admin.0
+                        ),
+                    )
+                })?;
+                self.settle(&id)
+                    .map_err(|e| refuse(500, format!("enrolled, but not marked settled: {e}")))?;
+                return Ok((
+                    Json::obj(vec![
+                        ("id", Json::s(&id)),
+                        ("enrolled", Json::s(&subject)),
+                        ("approvedBy", Json::s(&admin.0)),
+                        ("activationCode", Json::s(&code)),
+                        (
+                            "activationExpiresAt",
+                            Json::Int(now.saturating_add(ACTIVATION_TTL) as i64),
+                        ),
+                    ]),
+                    AdminActor::of(&session),
+                    subject,
+                    "ENROLL approved".to_string(),
+                ));
+            }
+            Parked::Lifecycle { op, .. } => op,
+        };
+
+        // A lifecycle change (AMN-CRY-004): applied, then settled.
+        let (request, code) = match op {
+            LifecycleOp::Disable => (PrincipalChange::Disable, None),
+            LifecycleOp::Remove => (PrincipalChange::Remove, None),
+            LifecycleOp::RevokeSessions => (PrincipalChange::RevokeSessions, None),
+            LifecycleOp::Reactivate => {
+                let (credentials, code) = fresh_credentials(hasher, now);
+                (PrincipalChange::Reactivate(credentials), Some(code))
+            }
+        };
+        let applied = change(&subject, request).map_err(|e| {
             refuse(
                 500,
                 format!(
-                    "approved, but the enrolment was not written: {e}; {} may approve it again",
+                    "approved, but the change was not written: {e}; {} may approve it again",
                     admin.0
                 ),
             )
         })?;
         self.settle(&id)
-            .map_err(|e| refuse(500, format!("enrolled, but not marked settled: {e}")))?;
+            .map_err(|e| refuse(500, format!("changed, but not marked settled: {e}")))?;
+        if !applied {
+            return Err(refuse(
+                409,
+                format!("{subject} is no longer enrolled; {id} is settled unchanged"),
+            ));
+        }
+        let mut reply = vec![
+            ("id", Json::s(&id)),
+            ("subject", Json::s(&subject)),
+            ("operation", Json::s(op.as_str())),
+            ("approvedBy", Json::s(&admin.0)),
+        ];
+        if let Some(code) = &code {
+            reply.push(("activationCode", Json::s(code)));
+            reply.push((
+                "activationExpiresAt",
+                Json::Int(now.saturating_add(ACTIVATION_TTL) as i64),
+            ));
+        }
+        Ok((
+            Json::obj(reply),
+            AdminActor::of(&session),
+            subject,
+            format!("PRINCIPAL {} approved", op.as_str()),
+        ))
+    }
 
+    /// `POST /api/v1/admin/principals` — request a lifecycle change to an enrolled
+    /// principal: `{"subject", "operation", "justification"}` with the usual proof,
+    /// `operation` one of `disable`, `reactivate`, `remove` or `revoke-sessions`. It
+    /// is parked for a second administrator under [`ActionClass::PrincipalLifecycle`],
+    /// as an enrolment is; `enrolled` says whether the subject exists, consulted only
+    /// after the step-up. Returns the response, the requester, the subject and the
+    /// audit action. (AMN-CRY-004) [AC-RF-IAM-1c] [FR-AD-5]
+    pub fn request_lifecycle(
+        &mut self,
+        body: &Json,
+        enrolled: &dyn Fn(&str) -> bool,
+        now: u64,
+    ) -> Result<(Json, AdminActor, String, String), AdminError> {
+        let at = "the request";
+        only_keys(
+            object(body, at).map_err(|e| refuse(400, e))?,
+            at,
+            &[
+                "admin",
+                "challenge",
+                "assertion",
+                "totp",
+                "justification",
+                "subject",
+                "operation",
+            ],
+        )
+        .map_err(|e| refuse(400, e))?;
+        let subject = text(body, at, "subject")
+            .map_err(|e| refuse(400, e))?
+            .to_string();
+        let named = text(body, at, "operation").map_err(|e| refuse(400, e))?;
+        let op = LifecycleOp::from_name(named).ok_or_else(|| {
+            refuse(
+                400,
+                "\"operation\" must be disable, reactivate, remove or revoke-sessions",
+            )
+        })?;
+        let justification = text(body, at, "justification")
+            .map_err(|e| refuse(400, e))?
+            .trim()
+            .to_string();
+        if justification.is_empty() {
+            return Err(refuse(400, "\"justification\" must say why"));
+        }
+
+        let scope = ResourceScope::all(IAM_SCOPE);
+        let (admin, challenge, assertion) = self.proof(body, AdminPurpose::Principal, now)?;
+        let mut session = self.sign_in(body, &admin, &challenge, &assertion, now)?;
+        self.passkeys
+            .authenticator()
+            .step_up(&mut session, scope.clone(), &challenge, &assertion, now)
+            .map_err(|e| refuse(401, e.to_string()))?;
+
+        if !enrolled(&subject) {
+            return Err(refuse(404, format!("{subject} is not enrolled")));
+        }
+        if self.parked.values().any(|p| p.subject() == subject) {
+            return Err(refuse(
+                409,
+                format!("a request for {subject} is already waiting for approval"),
+            ));
+        }
+
+        let base = format!("{}-{subject}-{now}", op.as_str());
+        let id = (1..)
+            .map(|n| match n {
+                1 => base.clone(),
+                n => format!("{base}-{n}"),
+            })
+            .find(|id| self.privilege.service().record(id).is_none())
+            .expect("an unused id");
+        let disposition = self
+            .privilege
+            .submit(
+                self.roles.directory(),
+                &session,
+                AdminActionRequest {
+                    id: id.clone(),
+                    requester: admin.clone(),
+                    action_class: ActionClass::PrincipalLifecycle,
+                    scope,
+                    justification,
+                },
+                now,
+                STEP_UP_MAX_AGE,
+                &now.to_string(),
+            )
+            .map_err(|e| refuse(403, format!("{e:?}")))?;
+        if disposition != Disposition::NeedsApproval {
+            return Err(refuse(500, "the change was not parked for approval"));
+        }
+        let parked = Parked::Lifecycle {
+            subject: subject.clone(),
+            op,
+        };
+        self.journal
+            .append(&encode(&id, Some(&parked)))
+            .map_err(|e| refuse(500, format!("cannot record the parked request: {e}")))?;
+        self.parked.insert(id.clone(), parked);
         Ok((
             Json::obj(vec![
                 ("id", Json::s(&id)),
-                ("enrolled", Json::s(&subject)),
-                ("approvedBy", Json::s(&admin.0)),
-                ("activationCode", Json::s(&code)),
-                (
-                    "activationExpiresAt",
-                    Json::Int(now.saturating_add(ACTIVATION_TTL) as i64),
-                ),
+                ("subject", Json::s(&subject)),
+                ("operation", Json::s(op.as_str())),
+                ("state", Json::s("waiting for a second administrator")),
             ]),
             AdminActor::of(&session),
             subject,
+            format!("PRINCIPAL {} requested", op.as_str()),
         ))
     }
 
@@ -654,7 +977,7 @@ impl AdminControl {
         &mut self,
         body: &Json,
         now: u64,
-    ) -> Result<(Json, AdminActor, String), AdminError> {
+    ) -> Result<(Json, AdminActor, String, String), AdminError> {
         let at = "the rejection";
         only_keys(
             object(body, at).map_err(|e| refuse(400, e))?,
@@ -675,7 +998,12 @@ impl AdminControl {
 
         let (admin, session) = self.reauthenticated(body, AdminPurpose::Reject, now)?;
         self.require_enrolment_capability(&admin, now)?;
-        let subject = self.waiting(&id)?.subject.clone();
+        let parked = self.waiting(&id)?;
+        let subject = parked.subject().to_string();
+        let action = match parked {
+            Parked::Enrol(_) => "ENROLL rejected".to_string(),
+            Parked::Lifecycle { op, .. } => format!("PRINCIPAL {} rejected", op.as_str()),
+        };
         match self.privilege.service().state_of(&id) {
             // Rejected before, but the settlement was not recorded: settle it now.
             Some(ActionState::Rejected { .. }) => {}
@@ -696,6 +1024,7 @@ impl AdminControl {
             ]),
             AdminActor::of(&session),
             subject,
+            action,
         ))
     }
 
@@ -716,7 +1045,7 @@ impl AdminControl {
         let rows = self
             .parked
             .iter()
-            .map(|(id, p)| {
+            .map(|(id, parked)| {
                 let record = self.privilege.service().record(id);
                 let requester = record
                     .map(|r| r.request.requester.0.clone())
@@ -733,6 +1062,19 @@ impl AdminControl {
                     ),
                     Some(ActionState::Rejected { .. }) => "rejected".to_string(),
                     _ => "waiting for a second administrator".to_string(),
+                };
+                let p = match parked {
+                    Parked::Enrol(p) => p,
+                    Parked::Lifecycle { subject, op } => {
+                        return Json::obj(vec![
+                            ("id", Json::s(id)),
+                            ("subject", Json::s(subject)),
+                            ("operation", Json::s(op.as_str())),
+                            ("requestedBy", Json::s(&requester)),
+                            ("justification", Json::s(&justification)),
+                            ("state", Json::s(&state)),
+                        ])
+                    }
                 };
                 Json::obj(vec![
                     ("id", Json::s(id)),
@@ -793,10 +1135,10 @@ impl AdminControl {
 
     /// The enrolment `id` parked, or a 404. Asked only once the caller has proved
     /// themselves and is qualified, so the answer is no oracle. [VLD-ANB-MIDGARD-0066]
-    fn waiting(&self, id: &str) -> Result<&ParkedEnrolment, AdminError> {
+    fn waiting(&self, id: &str) -> Result<&Parked, AdminError> {
         self.parked
             .get(id)
-            .ok_or_else(|| refuse(404, format!("no enrolment {id} is waiting")))
+            .ok_or_else(|| refuse(404, format!("no request {id} is waiting")))
     }
 
     /// Record `id` settled, then forget it.
@@ -816,7 +1158,7 @@ impl AdminControl {
         body: &Json,
         purpose: AdminPurpose,
         now: u64,
-    ) -> Result<(AdminId, AdminChallenge, WebAuthnAssertion), AdminError> {
+    ) -> Result<(AdminId, AdminChallenge, KeySignatureAssertion), AdminError> {
         let admin = AdminId(
             text(body, "the request", "admin")
                 .map_err(|e| refuse(400, e))?
@@ -844,7 +1186,7 @@ impl AdminControl {
         .map_err(|e| refuse(400, e))?;
         let signature = hex_decode(text(item, at, "signature").map_err(|e| refuse(400, e))?)
             .map_err(|()| refuse(400, "\"signature\" must be hex"))?;
-        let assertion = WebAuthnAssertion {
+        let assertion = KeySignatureAssertion {
             credential_id: text(item, at, "credentialId")
                 .map_err(|e| refuse(400, e))?
                 .to_string(),
@@ -854,7 +1196,9 @@ impl AdminControl {
         };
         Ok((
             admin,
-            AdminChallenge::new(nonce).for_purpose(purpose.as_str()),
+            AdminChallenge::new(nonce)
+                .for_purpose(purpose.as_str())
+                .for_verifier(&self.verifier),
             assertion,
         ))
     }
@@ -869,7 +1213,7 @@ impl AdminControl {
         body: &Json,
         admin: &AdminId,
         challenge: &AdminChallenge,
-        assertion: &WebAuthnAssertion,
+        assertion: &KeySignatureAssertion,
         now: u64,
     ) -> Result<AdminSession, AdminError> {
         let mut session = self
@@ -1013,13 +1357,10 @@ impl Sealer for SharedSealer {
     }
 }
 
-type Decoder = fn(&[u8]) -> Result<(String, Option<ParkedEnrolment>), String>;
+type Decoder = fn(&[u8]) -> Result<(String, Option<Parked>), String>;
 
-/// The parked enrolments a journal's records leave waiting.
-fn replay(
-    records: &[Vec<u8>],
-    decode: Decoder,
-) -> Result<BTreeMap<String, ParkedEnrolment>, String> {
+/// The parked requests a journal's records leave waiting.
+fn replay(records: &[Vec<u8>], decode: Decoder) -> Result<BTreeMap<String, Parked>, String> {
     let mut parked = BTreeMap::new();
     for record in records {
         match decode(record)? {
@@ -1042,7 +1383,7 @@ fn replay(
 fn open_pending(
     path: &Path,
     sealer: Box<dyn Sealer>,
-) -> Result<(SealedJournal, BTreeMap<String, ParkedEnrolment>), String> {
+) -> Result<(SealedJournal, BTreeMap<String, Parked>), String> {
     let sealer: Arc<dyn Sealer> = Arc::from(sealer);
     let shared = || -> Box<dyn Sealer> { Box::new(SharedSealer(Arc::clone(&sealer))) };
     let refused = |e: AuditError| format!("the pending enrolments do not open: {e}");
@@ -1095,15 +1436,21 @@ fn put_list(o: &mut Vec<u8>, items: &[String]) {
     }
 }
 
-/// One journal record: an enrolment parked under `id`, or `id` settled.
-fn encode(id: &str, parked: Option<&ParkedEnrolment>) -> Vec<u8> {
+/// One journal record: a request parked under `id`, or `id` settled.
+fn encode(id: &str, parked: Option<&Parked>) -> Vec<u8> {
     let mut o = Vec::new();
     match parked {
         None => {
             o.push(OP_SETTLED);
             put(&mut o, id.as_bytes());
         }
-        Some(p) => {
+        Some(Parked::Lifecycle { subject, op }) => {
+            o.push(OP_PARKED_LIFECYCLE);
+            put(&mut o, id.as_bytes());
+            put(&mut o, subject.as_bytes());
+            o.push(op.code());
+        }
+        Some(Parked::Enrol(p)) => {
             o.push(OP_PARKED);
             put(&mut o, id.as_bytes());
             put(&mut o, p.subject.as_bytes());
@@ -1175,13 +1522,19 @@ impl<'a> Cursor<'a> {
     }
 }
 
-fn decode(b: &[u8]) -> Result<(String, Option<ParkedEnrolment>), String> {
+fn decode(b: &[u8]) -> Result<(String, Option<Parked>), String> {
     let mut c = Cursor { b, at: 0 };
     let op = c.u8()?;
     let id = c.text()?;
     let parked = match op {
         OP_SETTLED => None,
-        OP_PARKED => Some(c.enrolment()?),
+        OP_PARKED => Some(Parked::Enrol(c.enrolment()?)),
+        OP_PARKED_LIFECYCLE => {
+            let subject = c.text()?;
+            let op = LifecycleOp::from_code(c.u8()?)
+                .ok_or("pending request record: unknown lifecycle operation")?;
+            Some(Parked::Lifecycle { subject, op })
+        }
         _ => return Err("pending enrolment record: unknown operation".into()),
     };
     c.end()?;
@@ -1190,7 +1543,7 @@ fn decode(b: &[u8]) -> Result<(String, Option<ParkedEnrolment>), String> {
 
 /// A version-1 record: as version 2, then the requester's password hash and any TOTP
 /// secret, which are read past and discarded. [VLD-ANB-MIDGARD-0002]
-fn decode_v1(b: &[u8]) -> Result<(String, Option<ParkedEnrolment>), String> {
+fn decode_v1(b: &[u8]) -> Result<(String, Option<Parked>), String> {
     let mut c = Cursor { b, at: 0 };
     let op = c.u8()?;
     let id = c.text()?;
@@ -1206,7 +1559,7 @@ fn decode_v1(b: &[u8]) -> Result<(String, Option<ParkedEnrolment>), String> {
                 }
                 _ => return Err("pending enrolment record: bad TOTP tag".into()),
             }
-            Some(enrolment)
+            Some(Parked::Enrol(enrolment))
         }
         _ => return Err("pending enrolment record: unknown operation".into()),
     };
@@ -1243,13 +1596,13 @@ mod tests {
     fn v1_parked(id: &str, subject: &str) -> Vec<u8> {
         let mut o = encode(
             id,
-            Some(&ParkedEnrolment {
+            Some(&Parked::Enrol(ParkedEnrolment {
                 subject: subject.into(),
                 roles: vec!["operator".into()],
                 level: 1,
                 compartments: vec![],
                 purposes: vec!["operations".into()],
-            }),
+            })),
         );
         put(&mut o, b"$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA");
         o.push(1);
@@ -1277,7 +1630,7 @@ mod tests {
 
         let (_, parked) = open_pending(&path, sealer()).expect("a v1 journal opens");
         assert_eq!(parked.keys().collect::<Vec<_>>(), ["enrol-olivia-1"]);
-        assert_eq!(parked["enrol-olivia-1"].subject, "olivia");
+        assert_eq!(parked["enrol-olivia-1"].subject(), "olivia");
 
         let (_, records) = SealedJournal::open(&path, sealer(), PENDING_DOMAIN)
             .expect("the journal is now version 2");

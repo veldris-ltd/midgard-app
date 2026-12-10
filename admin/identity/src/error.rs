@@ -18,12 +18,12 @@ pub enum IdentityError {
         /// The scope whose step-up went stale.
         scope: String,
     },
-    /// The presented factor is not strong enough for step-up (a phishing-resistant
-    /// factor is required). `[STD:OWASP ASVS V2]`
+    /// The presented factors are not enough for step-up: the key signature and a
+    /// second factor are required. `[STD:OWASP ASVS V2]` (AMN-CRY-027)
     WeakStepUpFactor,
-    /// The WebAuthn assertion failed verification — wrong credential, forged/absent
+    /// The key-signature assertion failed verification — wrong credential, forged/absent
     /// signature, or wrong challenge. No session is authenticated. [RC-30]
-    WebAuthnRejected,
+    AssertionRejected,
     /// No such registered admin. [RC-30]
     UnknownAdmin,
 }
@@ -40,9 +40,12 @@ impl std::fmt::Display for IdentityError {
                 write!(f, "step-up for scope {scope} is stale; re-authenticate")
             }
             IdentityError::WeakStepUpFactor => {
-                write!(f, "step-up requires a phishing-resistant factor")
+                write!(
+                    f,
+                    "step-up requires the key-signature factor and a second one"
+                )
             }
-            IdentityError::WebAuthnRejected => write!(f, "WebAuthn assertion rejected"),
+            IdentityError::AssertionRejected => write!(f, "key-signature assertion rejected"),
             IdentityError::UnknownAdmin => write!(f, "unknown admin"),
         }
     }

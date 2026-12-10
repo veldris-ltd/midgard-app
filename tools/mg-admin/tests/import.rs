@@ -20,7 +20,9 @@ use kms::{Kms, KmsSealer};
 use pqc_agility::backend::fips::provider as fips_provider;
 use pqc_agility::{SigId, VerifyingKey};
 
-const PASSWORD: &str = "correct horse battery staple";
+// Not on the deny list of known-compromised passwords, as "correct horse battery
+// staple" is. (AMN-CRY-026)
+const PASSWORD: &str = "plum tractor anvil sky 7";
 
 const ONTOLOGY: &str = r#"{
   "version": 1,
@@ -160,6 +162,12 @@ fn an_import_fills_a_real_enclosure_that_a_gateway_then_serves() {
         &format!("{PASSWORD}\n"),
     );
     assert!(enrol.status.success(), "{}", stderr(&enrol));
+    // Every principal gets a TOTP factor (AMN-CRY-005); its URI is printed once.
+    let uri = stdout(&enrol)
+        .split_whitespace()
+        .find(|w| w.starts_with("otpauth://"))
+        .expect("a provisioning URI")
+        .to_string();
 
     // The ledger records the one import that happened and the enrolment, and verifies.
     {
@@ -226,7 +234,10 @@ fn an_import_fills_a_real_enclosure_that_a_gateway_then_serves() {
     let login = request(
         "POST",
         "/api/v1/login",
-        &format!(r#"{{"username":"olivia","password":"{PASSWORD}"}}"#),
+        &format!(
+            r#"{{"username":"olivia","password":"{PASSWORD}","totp":"{}"}}"#,
+            totp_of(&uri).code_at(1_800_000_000)
+        ),
         None,
     );
     assert_eq!(login.status, 200, "{}", login.body);
@@ -264,4 +275,26 @@ fn an_import_fills_a_real_enclosure_that_a_gateway_then_serves() {
 /// [MG-SEC-05]
 fn pin(state: &StateDir) -> audit_writer::PinnedKey {
     http_gateway::boot::read_audit_pin(&state.audit_trust_anchor()).unwrap()
+}
+
+/// The TOTP secret in an `otpauth://` URI (RFC 4648 base32, unpadded).
+fn totp_of(uri: &str) -> iam::TotpSecret {
+    let encoded = uri
+        .split(['?', '&'])
+        .find_map(|part| part.strip_prefix("secret="))
+        .expect("a secret parameter");
+    let (mut bits, mut acc, mut out) = (0u32, 0u32, Vec::new());
+    for c in encoded.chars() {
+        let v = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+            .find(c.to_ascii_uppercase())
+            .expect("base32") as u32;
+        acc = (acc << 5) | v;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    iam::TotpSecret::new(out)
 }

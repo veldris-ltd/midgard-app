@@ -17,13 +17,15 @@ use http_gateway::ontology_file::parse_ontology;
 use http_gateway::policy_file::parse_policy;
 use http_gateway::state_dir::{StateDir, LEDGER_ID};
 use http_gateway::SecuredGateway;
-use iam::{DurableDirectory, Idp, Pbkdf2Hasher};
+use iam::{DurableDirectory, Idp, TotpSecret};
 use kms::{Kms, KmsSealer};
 use policy::DefaultPdp;
 use pqc_agility::backend::fips::provider as fips_provider;
 use pqc_agility::{OsRng, SigId, VerifyingKey};
 
-const PASSWORD: &str = "correct horse battery staple";
+// Not on the deny list of known-compromised passwords, as "correct horse battery
+// staple" is. (AMN-CRY-026)
+const PASSWORD: &str = "plum tractor anvil sky 7";
 
 fn scratch(tag: &str) -> PathBuf {
     let uniq = Box::into_raw(Box::new(0u8)) as usize;
@@ -141,10 +143,12 @@ fn user_add_enrols_and_refuses_what_it_should() {
     init(&dir);
     let dir_arg = dir.display().to_string();
 
+    // Every principal gets a second factor, asked for or not. (AMN-CRY-005)
+    // [AC-RF-IAM-1a]
     let plain = add_user(&dir, "alice", &[], PASSWORD);
     assert!(plain.status.success(), "{}", stderr(&plain));
     assert!(stdout(&plain).contains("enrolled 'alice'"));
-    assert!(!stdout(&plain).contains("otpauth://"));
+    assert!(stdout(&plain).contains("otpauth://totp/Midgard:alice?secret="));
 
     let with_totp = add_user(&dir, "bob", &["--totp"], PASSWORD);
     assert!(with_totp.status.success(), "{}", stderr(&with_totp));
@@ -156,6 +160,13 @@ fn user_add_enrols_and_refuses_what_it_should() {
 
     let short = add_user(&dir, "carol", &[], "short");
     assert_eq!(short.status.code(), Some(2));
+    // A known-compromised password is refused (AMN-CRY-026), and so is a subject
+    // outside the enrolment alphabet (AMN-CRY-045). [AC-RF-IAM-1e]
+    let listed_password = add_user(&dir, "carol", &[], "Password1234");
+    assert_eq!(listed_password.status.code(), Some(2));
+    assert!(stderr(&listed_password).contains("known-compromised"));
+    let reserved = add_user(&dir, "carol?secret=AAAA", &[], PASSWORD);
+    assert_eq!(reserved.status.code(), Some(2));
 
     let bad_band = mg_admin(
         &[
@@ -188,7 +199,8 @@ fn user_add_enrols_and_refuses_what_it_should() {
     let text = stdout(&listed);
     assert!(text.starts_with("2 principal(s)"), "{text}");
     assert!(text.contains(
-        "alice  roles=operator  clearance=internal  purposes=operations  second-factor=no"
+        "alice  roles=operator  clearance=internal  purposes=operations  second-factor=yes  \
+         state=active"
     ));
     assert!(text.contains(
         "bob  roles=operator  clearance=internal  purposes=operations  second-factor=yes"
@@ -259,6 +271,12 @@ fn a_principal_enrolled_by_mg_admin_logs_in_through_the_gateway() {
     init(&dir);
     let added = add_user(&dir, "alice", &[], PASSWORD);
     assert!(added.status.success(), "{}", stderr(&added));
+    let uri = stdout(&added)
+        .split_whitespace()
+        .find(|w| w.starts_with("otpauth://"))
+        .expect("a provisioning URI")
+        .to_string();
+    let totp = totp_of(&uri);
 
     // Open the directory the way a gateway serving this state directory does.
     let state = StateDir::new(&dir);
@@ -279,27 +297,35 @@ fn a_principal_enrolled_by_mg_admin_logs_in_through_the_gateway() {
     )
     .expect("governance");
     let gateway = SecuredGateway::new(fips_provider(), issuer_vk, governance, Vec::new())
-        .with_idp(idp, Pbkdf2Hasher::production())
+        // The state directory's hasher, with the pepper init wrote. (AMN-CRY-026)
+        .with_idp(
+            idp,
+            http_gateway::credentials::password_hasher(&state).expect("the pepper reads"),
+        )
         .with_directory(directory);
 
-    let login = |password: &str| {
+    let now = 1_800_000_000;
+    let login = |password: &str, code: Option<&str>| {
+        let code = code.map_or(String::new(), |c| format!(r#","totp":"{c}""#));
         gateway
             .handle(
                 &Request {
                     method: "POST".into(),
                     path: "/api/v1/login".into(),
                     query: String::new(),
-                    body: format!(r#"{{"username":"alice","password":"{password}"}}"#),
+                    body: format!(r#"{{"username":"alice","password":"{password}"{code}}}"#),
                     authorization: None,
                     origin: None,
                     forwarded_for: None,
                 },
-                1_800_000_000,
+                now,
             )
             .status
     };
-    assert_eq!(login(PASSWORD), 200);
-    assert_eq!(login("not the password"), 401);
+    // The second factor is required. (AMN-CRY-005)
+    assert_eq!(login(PASSWORD, None), 401);
+    assert_eq!(login("not the password", Some(&totp.code_at(now))), 401);
+    assert_eq!(login(PASSWORD, Some(&totp.code_at(now))), 200);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -481,4 +507,26 @@ fn init_and_audit_checkpoint_keep_a_checkpoint_mirror() {
     assert_eq!(mirrored(), Some(2));
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The TOTP secret in an `otpauth://` URI (RFC 4648 base32, unpadded).
+fn totp_of(uri: &str) -> TotpSecret {
+    let encoded = uri
+        .split(['?', '&'])
+        .find_map(|part| part.strip_prefix("secret="))
+        .expect("a secret parameter");
+    let (mut bits, mut acc, mut out) = (0u32, 0u32, Vec::new());
+    for c in encoded.chars() {
+        let v = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+            .find(c.to_ascii_uppercase())
+            .expect("base32") as u32;
+        acc = (acc << 5) | v;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    TotpSecret::new(out)
 }

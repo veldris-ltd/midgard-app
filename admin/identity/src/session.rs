@@ -1,17 +1,25 @@
-//! Admin sessions: **WebAuthn-gated** sign-in and per-scope step-up re-authentication.
+//! Admin sessions: sign-in gated by a **key-signature assertion** and per-scope step-up
+//! re-authentication.
 //!
 //! An [`AdminSession`] is only obtainable from [`AdminAuthenticator::sign_in`], which
-//! verifies a real WebAuthn assertion (see [`crate::webauthn`]) before the session
-//! exists. There is no other constructor — a session **cannot** be built
-//! "authenticated" without a verified assertion. Entering an admin scope, and a fresh
-//! re-auth at the moment of a high-risk approval, likewise require a freshly-verified
-//! phishing-resistant assertion. The clock is injected (Unix seconds) so the state
-//! machine is deterministic. [AC-AD-1] [RC-30] [STD:OWASP ASVS V2] [STD:FIDO2]
+//! verifies the administrator's signature over a challenge (see [`crate::webauthn`])
+//! before the session exists. There is no other constructor — a session **cannot** be
+//! built "authenticated" without a verified assertion. Entering an admin scope, and a
+//! fresh re-auth at the moment of a high-risk approval, likewise require a freshly
+//! verified assertion. The clock is injected (Unix seconds) so the state machine is
+//! deterministic. [AC-AD-1] [RC-30] [STD:OWASP ASVS V2]
+//!
+//! The assertion is **not WebAuthn** and not phishing resistant: it is a signature,
+//! from a key held in a passphrase-wrapped file, over the nonce, the purpose and the
+//! identity of the gateway that issued the challenge. Binding the gateway identity
+//! stops one gateway's assertion being replayed at another, but nothing binds a
+//! browser origin, and a copied keystore with its passphrase signs as well as the
+//! original. (AMN-CRY-027)
 //!
 //! ## What counts as MFA
 //! The assertion's `user_verified` flag is chosen and signed by the client, so it is an
 //! audit hint ([`AdminSession::uv_claimed`]), never a factor. A session satisfies MFA
-//! only with two distinct factors, one of them phishing-resistant: the passkey, plus a
+//! only with two distinct factors, one of them the key signature: the passkey, plus a
 //! second factor the relying party verified itself and recorded with
 //! [`AdminSession::record_factor`] (the gateway checks a one-time code). A passkey
 //! alone, whatever it claims, is one factor: possession of one keystore file.
@@ -24,7 +32,7 @@ use pqc_agility::CryptoProvider;
 use crate::binding::{AdminId, ResourceScope};
 use crate::error::IdentityError;
 use crate::webauthn::{
-    verify_admin_assertion, AdminChallenge, RegisteredPasskey, WebAuthnAssertion,
+    verify_admin_assertion, AdminChallenge, KeySignatureAssertion, RegisteredPasskey,
 };
 
 /// An authentication factor recorded on a session.
@@ -34,24 +42,26 @@ pub enum AuthFactor {
     Password,
     /// A time-based one-time code.
     Totp,
-    /// A phishing-resistant WebAuthn / passkey assertion: possession of the passkey.
-    /// Its user-verification flag is client-asserted, so it is one factor, not two.
-    /// [VLD-ANB-MIDGARD-0008]
-    WebAuthn,
+    /// A signature over a challenge with the administrator's key: possession of the
+    /// key file and its passphrase. Not WebAuthn and not phishing resistant; its
+    /// user-verification flag is client-asserted, so it is one factor, not two.
+    /// [VLD-ANB-MIDGARD-0008] (AMN-CRY-027)
+    KeySignature,
 }
 
 impl AuthFactor {
-    /// Whether the factor is phishing-resistant (WebAuthn / passkeys).
-    pub fn is_phishing_resistant(&self) -> bool {
-        matches!(self, AuthFactor::WebAuthn)
+    /// Whether the factor is the administrator's key signature, the one an MFA
+    /// session must include. (AMN-CRY-027)
+    pub fn is_key_signature(&self) -> bool {
+        matches!(self, AuthFactor::KeySignature)
     }
 
-    /// The factor's name in an audit record: `password`, `totp` or `webauthn`.
+    /// The factor's name in an audit record: `password`, `totp` or `key-signature`.
     pub fn name(&self) -> &'static str {
         match self {
             AuthFactor::Password => "password",
             AuthFactor::Totp => "totp",
-            AuthFactor::WebAuthn => "webauthn",
+            AuthFactor::KeySignature => "key-signature",
         }
     }
 }
@@ -65,7 +75,7 @@ pub struct AdminCredential {
     pub passkey: RegisteredPasskey,
 }
 
-/// Verifies WebAuthn assertions and issues/steps-up [`AdminSession`]s. Holds the
+/// Verifies key-signature assertions and issues/steps-up [`AdminSession`]s. Holds the
 /// admin passkey registry and the crypto provider; it is the **only** source of an
 /// authenticated session. [RC-30]
 pub struct AdminAuthenticator {
@@ -96,9 +106,9 @@ impl AdminAuthenticator {
         self.admins.get(admin).ok_or(IdentityError::UnknownAdmin)
     }
 
-    /// Sign in by presenting a WebAuthn assertion that answers `challenge`. The
+    /// Sign in by presenting a key-signature assertion that answers `challenge`. The
     /// assertion must verify; only then does an [`AdminSession`] come into existence,
-    /// holding the one factor [`AuthFactor::WebAuthn`], which is not MFA. The signed
+    /// holding the one factor [`AuthFactor::KeySignature`], which is not MFA. The signed
     /// `user_verified` flag is recorded as [`AdminSession::uv_claimed`] for the audit
     /// record and gates nothing: the client sets it. [AC-AD-1] [RC-30]
     /// [VLD-ANB-MIDGARD-0008]
@@ -106,14 +116,14 @@ impl AdminAuthenticator {
         &self,
         admin: &AdminId,
         challenge: &AdminChallenge,
-        assertion: &WebAuthnAssertion,
+        assertion: &KeySignatureAssertion,
         now: u64,
     ) -> Result<AdminSession, IdentityError> {
         let cred = self.credential(admin)?;
-        // The WebAuthn assertion is mandatory: verify it before anything else.
+        // The key-signature assertion is mandatory: verify it before anything else.
         verify_admin_assertion(&cred.passkey, challenge, assertion, &self.provider)?;
         let mut factors = BTreeSet::new();
-        factors.insert(AuthFactor::WebAuthn);
+        factors.insert(AuthFactor::KeySignature);
         Ok(AdminSession {
             admin: admin.clone(),
             factors,
@@ -133,7 +143,7 @@ impl AdminAuthenticator {
         session: &mut AdminSession,
         scope: ResourceScope,
         challenge: &AdminChallenge,
-        assertion: &WebAuthnAssertion,
+        assertion: &KeySignatureAssertion,
         now: u64,
     ) -> Result<(), IdentityError> {
         let cred = self.credential(&session.admin)?;
@@ -153,7 +163,7 @@ impl AdminAuthenticator {
         &self,
         session: &mut AdminSession,
         challenge: &AdminChallenge,
-        assertion: &WebAuthnAssertion,
+        assertion: &KeySignatureAssertion,
         now: u64,
     ) -> Result<(), IdentityError> {
         let cred = self.credential(&session.admin)?;
@@ -219,7 +229,7 @@ impl AdminSession {
     /// of them phishing-resistant. A passkey alone never does, whatever its
     /// `user_verified` flag says. [VLD-ANB-MIDGARD-0008] [STD:OWASP ASVS V6]
     pub fn has_mfa(&self) -> bool {
-        self.factors.len() >= 2 && self.factors.iter().any(AuthFactor::is_phishing_resistant)
+        self.factors.len() >= 2 && self.factors.iter().any(AuthFactor::is_key_signature)
     }
 
     /// Assert the session has a fresh step-up for `scope`. Fails closed if the scope

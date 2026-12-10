@@ -55,7 +55,7 @@ impl DurableAdminPasskeys {
         passkey: RegisteredPasskey,
     ) -> Result<(), IdentityError> {
         if passkey.public_key.alg() != PASSKEY_SIG_ALG {
-            return Err(IdentityError::WebAuthnRejected);
+            return Err(IdentityError::AssertionRejected);
         }
         if self.admins.contains(&admin) {
             return Err(IdentityError::Io(format!(

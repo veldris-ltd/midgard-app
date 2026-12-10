@@ -24,7 +24,9 @@ use attest::RootWrap;
 use http_gateway::boot::open_state_dir;
 use http_gateway::state_dir::StateDir;
 
-const PASSWORD: &str = "correct horse battery staple";
+// Not on the deny list of known-compromised passwords, as "correct horse battery
+// staple" is. (AMN-CRY-026)
+const PASSWORD: &str = "plum tractor anvil sky 7";
 
 fn scratch(tag: &str) -> PathBuf {
     let uniq = Box::into_raw(Box::new(0u8)) as usize;
@@ -352,28 +354,39 @@ fn two_administrators_enrol_a_principal_through_a_running_gateway() {
         .find(|w| w.len() == 32 && w.chars().all(|c| c.is_ascii_hexdigit()))
         .unwrap_or_else(|| panic!("an activation code in: {text}"))
         .to_string();
-    assert!(stdout(&run(&["enrol", "list"], "bob", &[])).starts_with("0 enrolment(s)"));
+    assert!(stdout(&run(&["enrol", "list"], "bob", &[])).starts_with("0 request(s)"));
     assert_eq!(
         login_status(&gateway, None),
         401,
         "not until olivia activates"
     );
 
-    // Olivia activates with the code bob handed her, and takes her second factor.
+    // Olivia activates with the code bob handed her, takes her second factor, and
+    // confirms it with a first code before the activation completes. (AMN-CRY-045)
     let (status, body) = post(
         &gateway,
         "/api/v1/activate",
         &format!(r#"{{"username":"olivia","activationCode":"{code}","password":"{PASSWORD}"}}"#),
     );
-    assert_eq!(status, 200, "{body}");
+    assert_eq!(status, 202, "{body}");
     let totp = totp_of(&body);
+    let (status, body) = post(
+        &gateway,
+        "/api/v1/activate",
+        &format!(
+            r#"{{"username":"olivia","activationCode":"{code}","password":"{PASSWORD}","totp":"{}"}}"#,
+            totp.code_at(now())
+        ),
+    );
+    assert_eq!(status, 200, "{body}");
     assert_eq!(
         login_status(&gateway, None),
         401,
         "the password alone is not enough"
     );
     assert_eq!(
-        login_status(&gateway, Some(&totp.code_at(now()))),
+        // The confirming code's step is spent; the next step's code is accepted.
+        login_status(&gateway, Some(&totp.code_at(now() + 30))),
         200,
         "olivia logs in with both factors once activated"
     );
@@ -435,7 +448,7 @@ fn enrol_reject_removes_a_parked_enrolment() {
         "{}",
         stdout(&rejected)
     );
-    assert!(stdout(&run(&["enrol", "list"], "bob", &[])).starts_with("0 enrolment(s)"));
+    assert!(stdout(&run(&["enrol", "list"], "bob", &[])).starts_with("0 request(s)"));
     assert_eq!(login_status(&gateway, None), 401);
 
     // Nothing is left behind: olivia may be requested again.
@@ -522,6 +535,13 @@ fn administration_needs_the_passphrase_and_a_one_time_code() {
         &format!("{PASSWORD}\n"),
     );
     assert!(reader.status.success(), "{}", stderr(&reader));
+    // Every principal holds a second factor (AMN-CRY-005); its URI is printed once.
+    let reader_totp = totp_of(
+        stdout(&reader)
+            .split_whitespace()
+            .find(|w| w.starts_with("otpauth://"))
+            .expect("a provisioning URI"),
+    );
 
     let gateway = serve(&dir);
     let list = |code: Option<&str>| {
@@ -576,7 +596,7 @@ fn administration_needs_the_passphrase_and_a_one_time_code() {
     let listed = list(Some(&codes.code("alice")));
     assert!(listed.status.success(), "{}", stderr(&listed));
     assert!(
-        stdout(&listed).starts_with("1 enrolment(s)"),
+        stdout(&listed).starts_with("1 request(s)"),
         "{}",
         stdout(&listed)
     );
@@ -585,7 +605,10 @@ fn administration_needs_the_passphrase_and_a_one_time_code() {
     let (status, body) = post(
         &gateway,
         "/api/v1/login",
-        &format!(r#"{{"username":"reader","password":"{PASSWORD}"}}"#),
+        &format!(
+            r#"{{"username":"reader","password":"{PASSWORD}","totp":"{}"}}"#,
+            reader_totp.code_at(now())
+        ),
     );
     assert_eq!(status, 200, "{body}");
     let token = body
@@ -596,7 +619,7 @@ fn administration_needs_the_passphrase_and_a_one_time_code() {
     let trail = audit_trail(&gateway, token);
     for shown in [
         // The passkey opened under its passphrase, so the flag is signed true.
-        "principal:olivia factors=totp+webauthn uv-claimed=true",
+        "principal:olivia factors=totp+key-signature uv-claimed=true",
         r#""actor":"alice","action":"ADMIN refused (401)""#,
         r#""action":"ROTATE administrator totp""#,
     ] {

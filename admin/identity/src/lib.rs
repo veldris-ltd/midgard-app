@@ -13,8 +13,9 @@
 //! - **Scoped, expiring bindings.** A [`RoleBinding`] grants a role to an admin
 //!   only within a [`ResourceScope`] and a half-open validity window. `[FR-AD-2]`
 //! - **MFA + step-up.** An [`AdminSession`] requires multi-factor sign-in, and
-//!   entering an admin scope requires a fresh, phishing-resistant step-up
-//!   re-authentication. `[AC-AD-1]` `[STD:OWASP ASVS V2]`
+//!   entering an admin scope requires a fresh key-signature step-up
+//!   re-authentication, bound to the gateway that asked (not WebAuthn, and not
+//!   phishing resistant; see [`webauthn`]). `[AC-AD-1]` `[STD:OWASP ASVS V2]`
 //!
 //! The privilege / dual-control service (`admin-privilege`) composes this crate:
 //! it reads capabilities and roles from the [`IdentityDirectory`] and checks
@@ -42,6 +43,6 @@ pub use role::{
 };
 pub use session::{AdminAuthenticator, AdminCredential, AdminSession, AuthFactor};
 pub use webauthn::{
-    verify_admin_assertion, AdminChallenge, RegisteredPasskey, SoftwareAdminAuthenticator,
-    WebAuthnAssertion, PASSKEY_SIG_ALG,
+    verify_admin_assertion, AdminChallenge, KeySignatureAssertion, RegisteredPasskey,
+    SoftwareAdminAuthenticator, PASSKEY_SIG_ALG,
 };

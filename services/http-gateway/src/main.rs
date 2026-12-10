@@ -125,6 +125,8 @@ fn main() {
         keystore_passphrase_file,
         audit_pin,
         checkpoint_mirror,
+        mirror_waived,
+        profile,
         bind,
         bind_policy,
         origins,
@@ -154,6 +156,24 @@ fn main() {
     let wrap = RootWrap::Passphrase(&passphrase);
 
     let state = StateDir::new(&state_dir);
+    // The ledger's anchors, as a deliberate choice: refused under --profile
+    // production when weak, printed and recorded otherwise. (AMN-CRY-039)
+    let weaker = match http_gateway::ledger_policy::check(
+        profile,
+        state.root(),
+        audit_pin.as_deref().map(std::path::Path::new),
+        checkpoint_mirror.as_deref().map(std::path::Path::new),
+        mirror_waived,
+    ) {
+        Ok(weaker) => weaker,
+        Err(e) => {
+            eprintln!("http-gateway: cannot serve {state_dir}: {e}");
+            exit(2);
+        }
+    };
+    for choice in &weaker {
+        eprintln!("http-gateway: {choice}");
+    }
     let pin_path = match audit_pin {
         Some(path) => std::path::PathBuf::from(path),
         None => {
@@ -184,6 +204,12 @@ fn main() {
             exit(1);
         }
     };
+    for choice in &weaker {
+        if let Err(e) = served.gateway.record_configuration(choice, now_unix()) {
+            eprintln!("http-gateway: cannot serve {state_dir}: cannot record \"{choice}\": {e}");
+            exit(1);
+        }
+    }
     eprintln!(
         "http-gateway: serving the enclosure in {state_dir} — {} principal(s) enrolled, {} \
          administrator(s) ({} with a one-time-code secret), {} object type(s) and {} \
@@ -305,4 +331,12 @@ fn start_mesh(
 fn fail_usage(message: &str) -> ! {
     eprintln!("http-gateway: {message}\n{USAGE}");
     exit(2);
+}
+
+/// The unix time now, for the configuration records. (AMN-CRY-039)
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }

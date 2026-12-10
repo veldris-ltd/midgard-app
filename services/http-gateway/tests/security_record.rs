@@ -183,7 +183,8 @@ fn a_rejected_token_is_uniform_counted_logged_and_audited_once_per_minute() {
         .collect();
     let classes: BTreeSet<&str> = rejected.iter().filter_map(|r| field(r, "class")).collect();
     assert_eq!(rejected.len(), 3);
-    assert_eq!(classes, ["malformed", "missing", "signature"].into());
+    // A token from another IdP names a key this edge does not hold. (AMN-CRY-020)
+    assert_eq!(classes, ["key", "malformed", "missing"].into());
     for r in &rejected {
         assert_eq!(field(r, "source"), Some("127.0.0.1"), "{r:?}");
         assert!(is_reference(field(r, "request_id").unwrap_or("")), "{r:?}");
