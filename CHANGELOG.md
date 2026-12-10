@@ -13,6 +13,16 @@ Remediation of Veldris's AMUN readiness assessment VLD-ASR-AMN-MIDGARD-20261204;
 finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
 
 ### Security
+- **Personal data is erased by crypto-shredding, and object retention is enforced.**
+  The identity directory and the object fabric store seal each principal, object and
+  link under its own data key in a vault under the custody root; erasure destroys the
+  key, leaves an authenticated tombstone and compacts the store (`SealedJournal::compact`,
+  whose head never moves back), so the record is unreadable in every copy, backups
+  included once the vault's own older backups expire. `mg-admin principal erase` (dual
+  control, audited under a pseudonym), `mg-admin erase object`, and a retention sweep
+  over `retention.json` at every boot or by `mg-admin retention sweep`; a password
+  change destroys the previous hash's key. Other stores have documented procedures in
+  `docs/compliance/RETENTION.md` (AMN-SOC-009).
 - **No claim of a validation that does not exist.** The crypto backend was called
   validated by ACVP in five places, which it is not; no CAVP or FIPS 140-3 certificate is held. The wording
   is corrected and `tools/ci/validation-claims.sh` fails the claims job on any such claim

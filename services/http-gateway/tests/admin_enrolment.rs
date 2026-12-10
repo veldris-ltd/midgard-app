@@ -1949,6 +1949,60 @@ fn lifecycle_changes_need_a_second_administrator_and_end_sessions() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// (AMN-SOC-009) [VLD-ANB-MIDGARD-0070] [AC-RF-IAM-1c] Erasing a principal at their
+/// request needs a second administrator like any lifecycle change; once approved the
+/// principal and their token are gone, and neither the request's id, which the
+/// dual-control ledger keeps, nor the audit records of the erasure name them: those
+/// carry only their pseudonym.
+#[test]
+fn an_erasure_needs_a_second_administrator_and_is_recorded_under_a_pseudonym() {
+    let dir = scratch("erasure");
+    let (state, devices) = provision(&dir);
+    let served = open_state_dir(
+        &state,
+        Vec::new(),
+        &pin(&state),
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .expect("boots");
+    let gw = &served.gateway;
+    let (_, auditor) = enrolled_and_signed_in(gw, &devices, "oscar");
+    let (uri, token) = enrolled_and_signed_in(gw, &devices, "olivia");
+
+    let r = change_request(gw, &devices, "olivia", "erase");
+    assert_eq!(r.status, 200, "{}", r.body);
+    let id = field(&r, "id");
+    assert!(
+        id.starts_with("erase-") && !id.contains("olivia"),
+        "the request id does not name the subject: {id}"
+    );
+    assert_eq!(get(gw, "/api/v1/whoami", &token).status, 200, "not yet");
+    let own = change_approve(gw, &devices, "alice", &id, "olivia");
+    assert_eq!(own.status, 403, "no self-approval: {}", own.body);
+    let approved = change_approve(gw, &devices, "bob", &id, "olivia");
+    assert_eq!(approved.status, 200, "{}", approved.body);
+
+    assert_eq!(get(gw, "/api/v1/whoami", &token).status, 401);
+    next_step();
+    assert_eq!(login_as(gw, "olivia", Some(&next_code(&uri))).status, 401);
+    let gone = change_request(gw, &devices, "olivia", "disable");
+    assert_eq!(gone.status, 404, "{}", gone.body);
+
+    let audit = post(gw, "/api/v1/audit", "", Some(&auditor));
+    assert_eq!(audit.status, 200, "{}", audit.body);
+    for action in ["PRINCIPAL erase requested", "PRINCIPAL erase approved"] {
+        assert!(
+            audit.body.contains(&format!(
+                r#""action":"{action}","resource":"principal:erased:"#
+            )),
+            "{action} is audited under a pseudonym: {}",
+            audit.body
+        );
+    }
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// (AMN-CRY-004) [AC-RF-IAM-1c] A password change needs the current password and a
 /// second factor; it replaces the hash and every earlier token is refused. A
 /// known-compromised new password is refused (AMN-CRY-026).

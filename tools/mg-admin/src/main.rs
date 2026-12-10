@@ -16,9 +16,11 @@
 //!   mg-admin admin totp-reset --state-dir <dir> --admin <name>
 //!   mg-admin enrol request|approve|reject|list --gateway <url> --admin <name> --keystore <path>
 //!                [--totp <code>] ..
-//!   mg-admin principal disable|reactivate|remove|revoke-sessions --gateway <url>
+//!   mg-admin principal disable|reactivate|remove|erase|revoke-sessions --gateway <url>
 //!                --admin <name> --keystore <path> [--totp <code>] --subject <name>
 //!                --justification <text>
+//!   mg-admin erase object --state-dir <dir> --id <object> --reference <text>
+//!   mg-admin retention sweep --state-dir <dir>
 //!   mg-admin token rotate --state-dir <dir>
 //!   mg-admin mesh issue --state-dir <dir> --service <name> --roles <r,..> --out <dir>
 //!                       [--days <n>] [--clearance <band>] [--compartments <c,..>]
@@ -55,6 +57,7 @@
 //! terminal is refused rather than let the password appear on screen.
 
 mod admin;
+mod erasure;
 mod forge;
 mod http_client;
 mod mesh;
@@ -118,6 +121,11 @@ USAGE:
   mg-admin enrol reject  --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
                          --id <enrolment> --reason <text>
   mg-admin enrol list    --gateway <url> --admin <name> --keystore <path> [--totp <code>]
+  mg-admin principal disable|reactivate|remove|erase|revoke-sessions --gateway <url> \\
+                     --admin <name> --keystore <path> [--totp <code>] --subject <name> \\
+                     --justification <text>
+  mg-admin erase object --state-dir <dir> --id <object> --reference <text>
+  mg-admin retention sweep --state-dir <dir>
   mg-admin mesh issue --state-dir <dir> --service <name> --roles <r,..> --out <dir> \\
                       --identity-passphrase-file <file> [--days <n>] [--clearance <band>] [--compartments <c,..>] \\
                       [--purposes <p,..>]
@@ -167,6 +175,16 @@ COMMANDS:
              record is checked against ontology.json first; the first bad line, an
              object that already exists, or a link to an object that does not refuses
              the whole file. The import is recorded in the audit ledger.
+  erase object
+             erase an object and every link to or from it, with the gateway stopped:
+             its data key is destroyed, so no copy of objects.store (earlier copies
+             and backups included) yields it again, and the store is compacted. The
+             ledger records --reference (the request it answers), never the id.
+  retention sweep
+             what every gateway boot does: dispose of the objects whose period in
+             retention.json has run out, then compact the object store and the
+             identity directory; each disposal is recorded in the audit ledger first. Run
+             it from a timer for a gateway that seldom restarts.
   admin add  make someone an administrator: create their post-quantum passkey in a new
              sealed keystore at --keystore (theirs to keep, never in the state
              directory), and bind a standard role — IAM-Admin, Security-Officer,
@@ -199,7 +217,11 @@ COMMANDS:
              `reactivate` gives them a new activation code and TOTP secret, clears
              their password, ends their sessions and lifts a disablement (it also
              moves a principal enrolled with a password alone onto a second factor);
-             `remove` deletes them; `revoke-sessions` refuses every token issued to
+             `remove` deletes them, destroying their data key so nothing they enrolled
+             with can be read again, from the directory, an earlier copy of it or a
+             backup; `erase` does the same at the principal's request, and the ledger
+             and the dual-control records name only their pseudonym (keep the name out
+             of --justification); `revoke-sessions` refuses every token issued to
              them so far. Each waits for a *different* IAM administrator to run
              `enrol approve` with its id and --subject; `enrol list` and `enrol reject`
              cover these requests too.
@@ -345,7 +367,7 @@ fn run(argv: &[String]) -> Result<String, Failure> {
         )?),
         ["user", "list", rest @ ..] => user_list(&options(rest, &["state-dir"], &[])?),
         ["token", "rotate", rest @ ..] => token_rotate(&options(rest, &["state-dir"], &[])?),
-        ["principal", op @ ("disable" | "reactivate" | "remove" | "revoke-sessions"), rest @ ..] => {
+        ["principal", op @ ("disable" | "reactivate" | "remove" | "erase" | "revoke-sessions"), rest @ ..] => {
             admin::principal_request(
                 op,
                 &options(
@@ -364,6 +386,12 @@ fn run(argv: &[String]) -> Result<String, Failure> {
             )
         }
         ["import", rest @ ..] => import_data(&options(rest, &["state-dir", "file"], &[])?),
+        ["erase", "object", rest @ ..] => {
+            erasure::erase_object(&options(rest, &["state-dir", "id", "reference"], &[])?)
+        }
+        ["retention", "sweep", rest @ ..] => {
+            erasure::retention_sweep(&options(rest, &["state-dir"], &[])?)
+        }
         ["admin", "add", rest @ ..] => admin::admin_add(&options(
             rest,
             &["state-dir", "admin", "role", "scope", "days", "keystore"],
@@ -638,8 +666,8 @@ fn audit_checkpoint(o: &Options) -> Result<String, Failure> {
         ))
 }
 
-/// `policy approve --state-dir DIR`: vouch for `policy.json` and `ontology.json` as
-/// they now stand, under a MAC only the audit keystore's root can make, and record
+/// `policy approve --state-dir DIR`: vouch for `policy.json` and `ontology.json` (and
+/// `retention.json`, where there is one: AMN-SOC-009) as they now stand, under a MAC only the audit keystore's root can make, and record
 /// their digests in the audit ledger. The gateway refuses to boot on a file that was
 /// changed after it was approved. Review the files first. (AMN-CRY-021)
 fn policy_approve(o: &Options) -> Result<String, Failure> {

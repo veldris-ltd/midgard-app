@@ -558,12 +558,12 @@ milestone = "Control mappings generate evidence from CI (RF-CMP-1)."
 [[claim]]
 id = "personal-data-erasure"
 area = "Deployment and operations"
-claim = "Personal data can be erased and exported per subject, and each durable store enforces a retention period: the directory, object and dataset journals seal each record under its own data key, erasure destroys the key and leaves a tombstone, and compaction drops shredded records."
-status = "spec"
-limit = "The audit ledger is immutable by design and is not subject to erasure."
-evidence = ["docs/compliance/RETENTION.md:1", "services/iam/src/directory.rs:67", "docs/compliance/DATA_RESIDENCY.md:73:Act as data controller"]
-fallback = "Every durable store is an append-only sealed journal: access control, encryption at rest and in transit and an immutable audit trail are provided, but no record is deleted, compacted or exported, and a replaced record (such as an earlier password hash) stays in the journal. Retention targets are documented in docs/compliance/RETENTION.md and are not enforced; subject erasure and export are not implemented."
-milestone = "The follow-on to ANUBIS WP-29: per-record data keys with crypto-shred tombstones for the directory, object and dataset journals, then erasure, export and retention through mg-admin (VLD-ANB-MIDGARD-0070)."
+claim = "Personal data is erased per subject from the identity directory and the object fabric store, and object retention periods are enforced: each principal, object and link is sealed under its own data key in a vault under the custody root, erasure destroys the key and leaves an authenticated tombstone, so the record is unreadable in every copy of the store, and compaction drops shredded records. A principal is erased under dual control and audited under a pseudonym; a credential change destroys the previous key; retention disposal runs at every gateway boot and is recorded in the ledger before it happens."
+status = "operable"
+limit = "The audit ledger is immutable by design and is not subject to erasure; entries written before an erasure still name the principal. An erasure reaches a backup only once every backup of the store's key vault from before it has expired. The Forge dataset, Heimdall, Bifrost and admin stores have documented operator procedures, not software erasure, and subject export is not implemented."
+evidence = ["docs/compliance/RETENTION.md:1", "crypto/audit-writer/src/shred.rs:1", "crypto/audit-writer/src/journal.rs:1", "services/iam/src/directory.rs:1", "services/fabric/src/durable.rs:1", "services/http-gateway/src/retention.rs:1", "tools/mg-admin/src/erasure.rs:1", "docs/compliance/DATA_RESIDENCY.md:73:Act as data controller"]
+tests = ["crypto/audit-writer/tests/compaction.rs::compaction_keeps_only_the_records_given", "crypto/audit-writer/tests/compaction.rs::a_copy_from_before_compaction_is_refused", "crypto/audit-writer/tests/compaction.rs::a_shredded_record_cannot_be_read_back_from_any_copy", "services/iam/tests/erasure.rs::an_erased_principal_cannot_be_read_back_from_any_copy", "services/iam/tests/erasure.rs::a_replaced_password_hash_is_shredded", "services/iam/tests/erasure.rs::a_tombstone_forged_from_public_material_is_refused", "services/fabric/tests/erasure.rs::an_erased_object_cannot_be_read_back_from_any_copy", "services/fabric/tests/erasure.rs::objects_past_their_retention_are_disposed_of", "services/http-gateway/src/retention.rs::the_sweep_disposes_and_records"]
+service_tests = ["services/http-gateway/tests/admin_enrolment.rs::an_erasure_needs_a_second_administrator_and_is_recorded_under_a_pseudonym"]
 
 # ---- Outside this repository -----------------------------------------------------------
 

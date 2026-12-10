@@ -21,13 +21,13 @@ tested procedure for all of them.
 | Store | Crate | What it holds |
 |-------|-------|---------------|
 | Audit ledger | `crypto/audit-writer` (`FileLedger`) | the PQ-signed audit chain, and beside it `<ledger>.checkpoint`, the signed record of its length and last entry |
-| Object fabric | `services/fabric` | fabric objects/links |
+| Object fabric | `services/fabric` | fabric objects/links (`objects.store`), and beside it `objects.store.keys`, the vault of each object's and link's data key (AMN-SOC-009) |
 | Human-gate approvals | `services/http-gateway` (`approvals.journal`) | pending, approved, rejected and used approvals; without it a restored gateway forgets which gates were granted and which were used (VLD-ANB-MIDGARD-0039) |
 | Forge dataset store | `forge/dataset-store` | content-addressed datasets + lineage |
 | Bifrost registry / fleet | `bifrost/artefact`, `bifrost/fleet` | artefacts, fleet state |
 | Heimdall store | `heimdall/store` | picture + workflow state |
 | Admin stores | `admin/config`, `admin/identity`, `admin/privilege`, `admin/breakglass` | config history, directory, dual-control state, break-glass grants |
-| IAM directory | `services/iam` (`DurableDirectory`) | principals + credentials/MFA enrolments |
+| IAM directory | `services/iam` (`DurableDirectory`) | principals + credentials/MFA enrolments (`identity.directory`), and beside it `identity.directory.keys`, the vault of each principal's data key (AMN-SOC-009) |
 
 Each store persists to one (or more) journal file(s) under its data directory. The
 files are opaque ciphertext at rest — a backup vault never sees plaintext.
@@ -48,8 +48,13 @@ log, which is always valid and re-verifiable).
      snapshot id + timestamp,
    - with every journal, its `.head` (its authenticated length and running hash,
      AMN-CRY-010), taken just after the journal: a journal restored without its head,
-     or shorter than it, does not open; and `policy.json` / `ontology.json` with their
-     `.mac` files (AMN-CRY-021),
+     or shorter than it, does not open; and `policy.json` / `ontology.json` (and
+     `retention.json`, if there is one) with their `.mac` files (AMN-CRY-021),
+   - with the directory and the object store, their key vaults (`*.keys` and
+     `*.keys.head`), taken **after** the store's journal: a record in a journal whose
+     data key is missing from the vault fails closed, and a key in the vault that no
+     record uses is destroyed when the store opens. Back the vaults up to their own
+     location with their own, short rotation: see "Erasure and backups" below,
    - for an audit ledger, copy the ledger **and then** its `.checkpoint` at once. A
      ledger without its checkpoint does not open, and one an append moved past (or
      short of) its copied checkpoint fails the verify step below as truncated or
@@ -58,10 +63,44 @@ log, which is always valid and re-verifiable).
      chain re-verify) on the backup host; a copy that does not re-verify is discarded
      and re-taken. **A backup is not "done" until it has been verified.**
 3. Retain snapshots per policy (e.g. 7 daily + 4 weekly); older snapshots are pruned.
-   Pruning removes whole snapshots; it is not erasure. The journals are append-only,
-   so a record stays in every later snapshot, and nothing yet removes one subject's
-   records: see the retention schedule, [RETENTION.md](../compliance/RETENTION.md).
+   Pruning removes whole snapshots. For the directory and the object store, erasure
+   reaches the snapshots through the key vaults (next section); for every other store a
+   record stays in every snapshot taken before it was removed, until that snapshot is
+   pruned: see the retention schedule, [RETENTION.md](../compliance/RETENTION.md).
    [VLD-ANB-MIDGARD-0070]
+
+## Erasure and backups (AMN-SOC-009)
+
+The identity directory and the object fabric store seal each principal, object and
+link under its own data key, kept in the store's vault (`*.keys`); erasure destroys the
+key in the live vault and compacts the store. Exactly what then holds for a backup
+taken **before** the erasure:
+
+- **The store's journal in that backup is unreadable for the erased records**, to
+  anyone, the holder of the custody root included, as long as no copy of the vault
+  from before the erasure is available: the journal holds only ciphertext under a key
+  that no longer exists. This is what lets store backups be kept as long as policy
+  needs.
+- **A backup of the vault from before the erasure still holds the key**, wrapped under
+  the custody root. That vault copy, the custody root and its passphrase together read
+  the erased records from the matching journal backup. The erasure is complete in the
+  backups once every vault backup older than the erasure has been pruned; the
+  operator states that rotation (for example, 7 daily vault snapshots: erasure reaches
+  every backup within 7 days) as the erasure period in the records of processing.
+- Restoring a pre-erasure **vault and journal pair** brings the erased records back.
+  Before returning such a restore to service, re-run every erasure recorded in the
+  audit ledger since the backup was taken (`PRINCIPAL erase approved`, `ERASE object`,
+  `RETENTION objects disposed`); the ledger, which is restored to at least as recent as
+  its mirror, is the list. A restored **journal** paired with the **current** vault
+  needs nothing: the erased records stay unreadable.
+- A vault is small (one record of about 50 bytes per live key). Freed disk blocks of the vault's
+  earlier versions are not overwritten; they hold the keys wrapped under the custody
+  root, so they are as safe as a vault backup on the same volume. Keep the state
+  volume encrypted at rest.
+- Records written by an earlier build, before per-record keys, are readable in old
+  backups as before; on the live store they are resealed (the object store on its
+  first open, the directory at the first compaction, which every gateway boot runs).
+
 
 **Do not** back up decrypted state. In the software tier the custody root is inside
 each keystore file (`keys/*.keystore`, and each mesh service's identity directory),

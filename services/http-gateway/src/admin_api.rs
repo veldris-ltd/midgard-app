@@ -42,6 +42,12 @@
 //! enrolled with a password alone is moved onto a second factor (AMN-CRY-005). Each
 //! request, approval and rejection is in the audit ledger. [AC-RF-IAM-1c]
 //!
+//! **Erase** (AMN-SOC-009) is a removal at the principal's request: the directory
+//! destroys their data key, so nothing they enrolled with can be read from any copy of
+//! it, and compacts. Its id does not name them, its parked request is compacted out of
+//! the pending journal once settled, and the gateway's audit records of it name only
+//! their pseudonym. [VLD-ANB-MIDGARD-0070]
+//!
 //! ## Two factors, both verified here
 //! A passkey assertion is one factor, possession of the administrator's keystore, and
 //! its `userVerified` flag is whatever the client signed: it is recorded for audit and
@@ -291,14 +297,19 @@ pub enum LifecycleOp {
     Remove,
     /// Every token issued so far is refused.
     RevokeSessions,
+    /// The principal is erased at their request: removed, their data key shredded and
+    /// the directory compacted, with every record of the request naming only their
+    /// pseudonym once it is settled. (AMN-SOC-009) [VLD-ANB-MIDGARD-0070]
+    Erase,
 }
 
 impl LifecycleOp {
     /// Every operation, in the order the refusal names them.
-    pub const ALL: [LifecycleOp; 4] = [
+    pub const ALL: [LifecycleOp; 5] = [
         Self::Disable,
         Self::Reactivate,
         Self::Remove,
+        Self::Erase,
         Self::RevokeSessions,
     ];
 
@@ -309,6 +320,7 @@ impl LifecycleOp {
             Self::Reactivate => "reactivate",
             Self::Remove => "remove",
             Self::RevokeSessions => "revoke-sessions",
+            Self::Erase => "erase",
         }
     }
 
@@ -322,6 +334,7 @@ impl LifecycleOp {
             Self::Reactivate => 1,
             Self::Remove => 2,
             Self::RevokeSessions => 3,
+            Self::Erase => 4,
         }
     }
 
@@ -343,6 +356,9 @@ pub enum PrincipalChange {
     Remove,
     /// End every session of the principal.
     RevokeSessions,
+    /// Erase the principal: remove them, shred their data key and compact the
+    /// directory. (AMN-SOC-009)
+    Erase,
 }
 
 /// Fresh credentials for a principal who is to activate: a new TOTP secret, no
@@ -811,6 +827,7 @@ impl AdminControl {
             LifecycleOp::Disable => (PrincipalChange::Disable, None),
             LifecycleOp::Remove => (PrincipalChange::Remove, None),
             LifecycleOp::RevokeSessions => (PrincipalChange::RevokeSessions, None),
+            LifecycleOp::Erase => (PrincipalChange::Erase, None),
             LifecycleOp::Reactivate => {
                 let (credentials, code) = fresh_credentials(hasher, now);
                 (PrincipalChange::Reactivate(credentials), Some(code))
@@ -856,7 +873,8 @@ impl AdminControl {
 
     /// `POST /api/v1/admin/principals` — request a lifecycle change to an enrolled
     /// principal: `{"subject", "operation", "justification"}` with the usual proof,
-    /// `operation` one of `disable`, `reactivate`, `remove` or `revoke-sessions`. It
+    /// `operation` one of `disable`, `reactivate`, `remove`, `erase` or
+    /// `revoke-sessions`. It
     /// is parked for a second administrator under [`ActionClass::PrincipalLifecycle`],
     /// as an enrolment is; `enrolled` says whether the subject exists, consulted only
     /// after the step-up. Returns the response, the requester, the subject and the
@@ -889,7 +907,7 @@ impl AdminControl {
         let op = LifecycleOp::from_name(named).ok_or_else(|| {
             refuse(
                 400,
-                "\"operation\" must be disable, reactivate, remove or revoke-sessions",
+                "\"operation\" must be disable, reactivate, remove, erase or revoke-sessions",
             )
         })?;
         let justification = text(body, at, "justification")
@@ -918,7 +936,12 @@ impl AdminControl {
             ));
         }
 
-        let base = format!("{}-{subject}-{now}", op.as_str());
+        // An erasure's id, which the dual-control ledger keeps for good, does not name
+        // the subject. (AMN-SOC-009)
+        let base = match op {
+            LifecycleOp::Erase => format!("erase-{now}"),
+            _ => format!("{}-{subject}-{now}", op.as_str()),
+        };
         let id = (1..)
             .map(|n| match n {
                 1 => base.clone(),
@@ -1144,7 +1167,21 @@ impl AdminControl {
     /// Record `id` settled, then forget it.
     fn settle(&mut self, id: &str) -> Result<(), AuditError> {
         self.journal.append(&encode(id, None))?;
-        self.parked.remove(id);
+        let settled = self.parked.remove(id);
+        // A settled erasure request named its subject: the journal is compacted to the
+        // requests still waiting, so the name is not kept. (AMN-SOC-009)
+        if let Some(Parked::Lifecycle {
+            op: LifecycleOp::Erase,
+            ..
+        }) = settled
+        {
+            let waiting: Vec<Vec<u8>> = self
+                .parked
+                .iter()
+                .map(|(id, parked)| encode(id, Some(parked)))
+                .collect();
+            self.journal.compact(&waiting)?;
+        }
         Ok(())
     }
 

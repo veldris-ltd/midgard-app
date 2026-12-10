@@ -72,13 +72,19 @@ are, so cross-border transfer never happens without their action.
   jurisdictions.
 - Act as data controller for personal data. The processor-side technical controls
   Midgard provides are access control (deny-by-default policy, clearance and
-  compartments), encryption at rest and in transit, and an immutable, signed audit
-  trail. It provides no deletion path: retention enforcement, subject erasure and
-  subject export are tracked by the retention work package and are not yet available.
-  [RETENTION.md](RETENTION.md) states the retention targets and the controller's
-  obligations until then. The durable stores are append-only: a subject's records
-  cannot be removed from them today, and a password change leaves the earlier hash in
-  the directory's journal. [VLD-ANB-MIDGARD-0070] [VLD-ANB-MIDGARD-0087]
+  compartments), encryption at rest and in transit, an immutable, signed audit trail,
+  and erasure by crypto-shredding for the identity directory and the object fabric
+  store: a principal (`mg-admin principal erase`, under dual control) or an object
+  (`mg-admin erase object`) is sealed under its own data key, and destroying the key
+  makes it unreadable in every copy of the store, backups included once the key
+  vault's own backups from before the erasure have expired. Retention periods per
+  object type in `retention.json` are enforced at every gateway boot and by
+  `mg-admin retention sweep`, each disposal recorded in the ledger; a password change
+  destroys the earlier hash. The Forge dataset, Heimdall, Bifrost and admin stores
+  have documented operator procedures instead, the audit ledger is exempt by design
+  (its erasure entries name only a pseudonym), and subject export is not available.
+  [RETENTION.md](RETENTION.md) sets out each store's path and the controller's
+  obligations. (AMN-SOC-009) [VLD-ANB-MIDGARD-0070] [VLD-ANB-MIDGARD-0087]
 - Treat the published sample data as evaluation data: its personal-data screening is
   [DATA_PROTECTION_SCREENING.md](DATA_PROTECTION_SCREENING.md), and data loaded or fed
   into a deployment is the operator's to assess. [VLD-ANB-MIDGARD-0074]
