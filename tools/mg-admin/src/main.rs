@@ -90,7 +90,7 @@ use policy::{
     Rule, RuleId, Selector,
 };
 use pqc_agility::backend::fips::{provider as fips_provider, FipsSig};
-use pqc_agility::{OsRng, Rng, SecretBytes, SigningKey};
+use pqc_agility::{OsRng, Rng, SecretBytes};
 use service_runtime::{checkpoint_service_ledger, first_start_marker};
 
 const USAGE: &str = "\

@@ -501,10 +501,7 @@ fn the_first_boot_reseals_an_earlier_builds_state_once() {
         )
         .unwrap();
         let root = audit.signing_root().unwrap();
-        let sk = pqc_agility::SigningKey::new(
-            audit.alg,
-            pqc_agility::SecretBytes::new(root.expose_signing_key().expose().to_vec()),
-        );
+        let sk = root.into_signing_key();
         audit_writer::AuditWriter::new(
             ledger,
             Box::new(pqc_agility::backend::fips::FipsSig::new(audit.alg)),
