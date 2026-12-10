@@ -37,6 +37,20 @@
 //! through a sealer that [`accepts_legacy`](Sealer::accepts_legacy) records — the
 //! operator's one-off `mg-admin state upgrade` — which reseals every record and
 //! writes the first head. Any other sealer refuses it. [AC-M-4]
+//!
+//! ## Compaction (AMN-SOC-009)
+//! A store that has crypto-shredded records ([`crate::shred`]) drops them from its
+//! journal with [`SealedJournal::compact`]: the file is rewritten, atomically, with
+//! only the records the store still needs, sealed afresh. The head never moves back:
+//! a compacted file starts with a header naming its **base**, the record count and
+//! running hash it continues from. The header itself takes the position after the
+//! base (the running hash covers its bytes) and the records the positions after that,
+//! so every compaction moves the count forward, even one that keeps nothing, and a
+//! mirror accepts the new head. The header is not trusted: the running hash from the
+//! base hash over the header and the frames must reach the authenticated head. A copy of the journal from before a compaction is behind its
+//! head and is refused like any other earlier copy. A crash between the rewrite and
+//! its head leaves the head at the base, and is rolled forward on open.
+//! [VLD-ANB-MIDGARD-0070] [NFR-PRV-1]
 
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
@@ -55,6 +69,14 @@ const HEAD_SCHEMA: u8 = 1;
 const HEAD_LABEL: &[u8] = b"midgard-journal-head/v1";
 /// Domain separation of the running hash.
 const CHAIN_DS: &[u8] = b"midgard-journal-chain/v1";
+/// The first bytes of a compacted journal. Read as a frame length it is over a
+/// gigabyte, far beyond any sealed record, so an uncompacted journal never starts
+/// with it. (AMN-SOC-009)
+const COMPACTED_MAGIC: &[u8; 4] = b"MGJC";
+/// The compacted journal header's version.
+const COMPACTED_SCHEMA: u8 = 1;
+/// Magic, schema, base count, base hash.
+const COMPACTED_HEADER_LEN: usize = 4 + 1 + 8 + 32;
 
 /// The committed state of a journal: how many records it holds and a running hash
 /// over every sealed frame, tagged under the custody root's origin key.
@@ -365,13 +387,13 @@ impl SealedJournal {
             None => None,
         };
 
-        let frames = if path.exists() {
+        let parsed = if path.exists() {
             let mut buf = Vec::new();
             File::open(&path)
                 .map_err(io)?
                 .read_to_end(&mut buf)
                 .map_err(io)?;
-            split_frames(&buf)?
+            Frames::parse(&buf, &domain)?
         } else {
             for head in [&local, &mirrored].into_iter().flatten() {
                 if head.count > 0 {
@@ -382,39 +404,67 @@ impl SealedJournal {
                     )));
                 }
             }
-            Vec::new()
+            Frames::empty(&domain)
         };
+        let first = parsed.first_seq();
+        let Frames {
+            base,
+            start,
+            frames,
+            compacted,
+        } = parsed;
 
-        // The running hash after each prefix: hashes[i] covers the first i frames.
-        let mut hashes = Vec::with_capacity(frames.len() + 1);
-        hashes.push(JournalHead::chain_start(&domain));
+        // The running hash after each count from the base on: hashes[c - base] covers
+        // the first c positions. A compacted journal's header holds the position after
+        // its base, its frames the positions after that. (AMN-SOC-009)
+        let mut hashes = Vec::with_capacity(start.len() + frames.len());
+        hashes.extend_from_slice(&start);
         for (i, f) in frames.iter().enumerate() {
-            let next = JournalHead::chain_next(&hashes[i], i as u64, f);
-            hashes.push(next);
+            let prev = *hashes.last().expect("a start hash");
+            hashes.push(JournalHead::chain_next(&prev, first + i as u64, f));
         }
-        let n = frames.len() as u64;
-        let committed = |head: &JournalHead, what: &str| -> Result<(), AuditError> {
-            if n < head.count {
-                return Err(AuditError::JournalRolledBack(format!(
-                    "{} holds {n} records, its {what} commits to {}",
-                    path.display(),
-                    head.count
-                )));
-            }
-            if hashes[head.count as usize] != head.hash {
-                return Err(AuditError::JournalRolledBack(format!(
-                    "{} does not hold the records its {what} commits to",
-                    path.display()
-                )));
-            }
-            Ok(())
-        };
+        let n = base + hashes.len() as u64 - 1;
+        // `behind_ok`: a head from before the compaction (a mirror that has not seen
+        // it) cannot be checked against frames the compaction dropped; the count
+        // still must not be ahead of the journal.
+        let committed =
+            |head: &JournalHead, what: &str, behind_ok: bool| -> Result<(), AuditError> {
+                if n < head.count {
+                    return Err(AuditError::JournalRolledBack(format!(
+                        "{} holds {n} records, its {what} commits to {}",
+                        path.display(),
+                        head.count
+                    )));
+                }
+                if head.count < base {
+                    if behind_ok {
+                        return Ok(());
+                    }
+                    return Err(AuditError::JournalRolledBack(format!(
+                        "{}'s {what} commits to {} records, from before the journal was \
+                     compacted at {base}: the head was put back",
+                        path.display(),
+                        head.count
+                    )));
+                }
+                if hashes[(head.count - base) as usize] != head.hash {
+                    return Err(AuditError::JournalRolledBack(format!(
+                        "{} does not hold the records its {what} commits to",
+                        path.display()
+                    )));
+                }
+                Ok(())
+            };
 
         let mut reseal = false;
         match &local {
             Some(head) => {
-                committed(head, "head")?;
-                if n > head.count + 1 {
+                committed(head, "head", false)?;
+                // A crash between a compaction's rewrite and its head leaves the head
+                // exactly at the base, which the header's hash has just matched: the
+                // compacted records are rolled forward. (AMN-SOC-009)
+                let compaction_crash = compacted && head.count == base;
+                if n > head.count + 1 && !compaction_crash {
                     return Err(AuditError::JournalRolledBack(format!(
                         "{} holds {n} records but its head only {}: the head was put back",
                         path.display(),
@@ -432,7 +482,7 @@ impl SealedJournal {
                 }
             }
             None if n == 0 => {}
-            None if sealer.accepts_legacy() && mirrored.is_none() => reseal = true,
+            None if sealer.accepts_legacy() && mirrored.is_none() && !compacted => reseal = true,
             None => {
                 return Err(AuditError::Unauthenticated(format!(
                     "{} has records but no authenticated head: it was written by an earlier \
@@ -442,7 +492,7 @@ impl SealedJournal {
             }
         }
         match (&mirror, &mirrored) {
-            (_, Some(head)) => committed(head, "mirrored head")?,
+            (_, Some(head)) => committed(head, "mirrored head", compacted)?,
             (Some(m), None) if n > 0 && !seed => {
                 return Err(AuditError::MirrorMissing(m.describe_head(&domain)))
             }
@@ -450,8 +500,8 @@ impl SealedJournal {
         }
 
         let mut records = Vec::with_capacity(frames.len());
-        for (seq, f) in frames.iter().enumerate() {
-            records.push(sealer.unseal(&aad(&domain, seq as u64), f)?);
+        for (i, f) in frames.iter().enumerate() {
+            records.push(sealer.unseal(&aad(&domain, first + i as u64), f)?);
         }
 
         if reseal {
@@ -473,7 +523,7 @@ impl SealedJournal {
             sealer,
             domain,
             seq: n,
-            hash: hashes[frames.len()],
+            hash: *hashes.last().expect("a start hash"),
             mirror,
             mirror_failed: false,
         };
@@ -499,9 +549,11 @@ impl SealedJournal {
             .map_err(io)?
             .read_to_end(&mut buf)
             .map_err(io)?;
-        let mut h = JournalHead::chain_start(&self.domain);
-        for (i, f) in split_frames(&buf)?.iter().enumerate() {
-            h = JournalHead::chain_next(&h, i as u64, f);
+        let frames = Frames::parse(&buf, &self.domain)?;
+        let first = frames.first_seq();
+        let mut h = *frames.start.last().expect("a start hash");
+        for (i, f) in frames.frames.iter().enumerate() {
+            h = JournalHead::chain_next(&h, first + i as u64, f);
         }
         Ok(h)
     }
@@ -560,7 +612,52 @@ impl SealedJournal {
         self.write_head()
     }
 
-    /// The number of records written so far.
+    /// Replace the journal's records with `records`, in order: the file is rewritten
+    /// atomically with each sealed afresh, behind a header naming the current count and
+    /// running hash as the base; the header takes the next position and the records
+    /// the ones after it, and the head moves forward to cover them. Records not given are gone from the file; a
+    /// store calls this to drop records whose data keys it has shredded. A copy of the
+    /// file from before is behind the new head and refuses to open.
+    /// (AMN-SOC-009) [VLD-ANB-MIDGARD-0070] [NFR-PRV-1]
+    pub fn compact(&mut self, records: &[Vec<u8>]) -> Result<(), AuditError> {
+        if self.mirror_failed {
+            self.publish_head()?;
+        }
+        let base = self.seq;
+        let base_hash = self.hash;
+        let mut out = Vec::with_capacity(COMPACTED_HEADER_LEN);
+        out.extend_from_slice(COMPACTED_MAGIC);
+        out.push(COMPACTED_SCHEMA);
+        out.extend_from_slice(&base.to_le_bytes());
+        out.extend_from_slice(&base_hash);
+        let mut hash = JournalHead::chain_next(&base_hash, base, &out);
+        for (i, r) in records.iter().enumerate() {
+            let seq = base + 1 + i as u64;
+            let sealed = self.sealer.seal(&aad(&self.domain, seq), r)?;
+            out.extend_from_slice(&(sealed.len() as u32).to_le_bytes());
+            out.extend_from_slice(&sealed);
+            hash = JournalHead::chain_next(&hash, seq, &sealed);
+        }
+        write_atomic(&self.path, &out).map_err(io)?;
+        // The rename replaced the file this handle appended to.
+        let mut opts = OpenOptions::new();
+        opts.append(true);
+        self.file = opts.open(&self.path).map_err(io)?;
+        self.seq = base + 1 + records.len() as u64;
+        self.hash = hash;
+        self.write_head()
+    }
+
+    /// Authenticate `msg` under `label` with the journal's sealer's origin key
+    /// ([`Sealer::authenticate`]): a keyed pseudonym only the custody root's holder can
+    /// compute, which a store records in place of an identifier it must not keep.
+    /// (AMN-SOC-009)
+    pub fn authenticate(&self, label: &[u8], msg: &[u8]) -> Result<[u8; 32], AuditError> {
+        self.sealer.authenticate(label, msg)
+    }
+
+    /// The number of positions the journal has used: since a compaction, the base it
+    /// continued from, one for the compaction, and the records after it.
     pub fn len(&self) -> u64 {
         self.seq
     }
@@ -578,10 +675,62 @@ impl SealedJournal {
     }
 }
 
-/// Split a journal file into its sealed frames. A partial frame fails closed.
-fn split_frames(buf: &[u8]) -> Result<Vec<Vec<u8>>, AuditError> {
+/// A journal file read: the count it continues from (zero for a journal never
+/// compacted), the running hashes before its first frame, and its sealed frames.
+/// (AMN-SOC-009)
+struct Frames {
+    base: u64,
+    /// The running hash at `base`, then, for a compacted journal, after its header.
+    start: Vec<[u8; 32]>,
+    frames: Vec<Vec<u8>>,
+    compacted: bool,
+}
+
+impl Frames {
+    fn empty(domain: &[u8]) -> Self {
+        Self {
+            base: 0,
+            start: vec![JournalHead::chain_start(domain)],
+            frames: Vec::new(),
+            compacted: false,
+        }
+    }
+
+    /// The position of the first frame.
+    fn first_seq(&self) -> u64 {
+        self.base + self.start.len() as u64 - 1
+    }
+
+    fn parse(buf: &[u8], domain: &[u8]) -> Result<Self, AuditError> {
+        let Some(rest) = buf.strip_prefix(COMPACTED_MAGIC.as_slice()) else {
+            return Ok(Self {
+                frames: split_frames(buf, 0)?,
+                ..Self::empty(domain)
+            });
+        };
+        if buf.len() < COMPACTED_HEADER_LEN || rest[0] != COMPACTED_SCHEMA {
+            return Err(AuditError::Store(
+                "malformed compacted journal header".into(),
+            ));
+        }
+        let base = u64::from_le_bytes(rest[1..9].try_into().expect("eight bytes"));
+        let mut base_hash = [0u8; 32];
+        base_hash.copy_from_slice(&rest[9..41]);
+        let after_header = JournalHead::chain_next(&base_hash, base, &buf[..COMPACTED_HEADER_LEN]);
+        Ok(Self {
+            base,
+            start: vec![base_hash, after_header],
+            frames: split_frames(buf, COMPACTED_HEADER_LEN)?,
+            compacted: true,
+        })
+    }
+}
+
+/// Split a journal file into its sealed frames, from `pos`. A partial frame fails
+/// closed.
+fn split_frames(buf: &[u8], pos: usize) -> Result<Vec<Vec<u8>>, AuditError> {
     let mut frames = Vec::new();
-    let mut pos = 0usize;
+    let mut pos = pos;
     while pos < buf.len() {
         if pos + 4 > buf.len() {
             return Err(AuditError::Store("truncated frame header".into()));

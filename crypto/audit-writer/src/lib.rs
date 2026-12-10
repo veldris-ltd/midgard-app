@@ -22,6 +22,10 @@
 //! the root's public key alone is refused (AMN-CRY-001), and a [`SealedJournal`]
 //! commits its length and running hash in a tagged head, optionally mirrored off the
 //! server, so it cannot be cut short or put back to an earlier copy (AMN-CRY-010).
+//!
+//! A store holding personal data seals its records under per-record data keys kept
+//! in a [`shred::DataKeyVault`]; destroying a key erases its records from every copy
+//! of the journal, and [`SealedJournal::compact`] then drops them (AMN-SOC-009).
 
 pub mod adopt;
 pub mod canonical;
@@ -36,6 +40,8 @@ pub mod mirror;
 pub mod pin;
 pub mod pinned;
 pub mod record;
+#[cfg(feature = "backend-fips")]
+pub mod shred;
 pub mod verify;
 
 pub use adopt::{adopt_ledger, Adoption, AdoptionKeys};
@@ -57,4 +63,6 @@ pub use record::{
     Action, Actor, AuditContext, AuditRecord, LedgerId, Outcome, RecordId, Resource, SealedEntry,
     Timestamp,
 };
+#[cfg(feature = "backend-fips")]
+pub use shred::{vault_domain, vault_path, DataKeyVault, KeyId, Opened, KEY_ID_LEN};
 pub use verify::{verify_chain, verify_ledger};
