@@ -14,7 +14,7 @@ finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
 
 ### Security
 - **No claim of a validation that does not exist.** The crypto backend was called
-  ACVP-validated in five places; no CAVP or FIPS 140-3 certificate is held. The wording
+  validated by ACVP in five places, which it is not; no CAVP or FIPS 140-3 certificate is held. The wording
   is corrected and `tools/ci/validation-claims.sh` fails the claims job on any such claim
   (AMN-CAV-003). `docs/security/FIPS_MODULE_ROUTE.md` proposes binding to a certified
   module.
