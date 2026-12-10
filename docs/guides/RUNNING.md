@@ -165,13 +165,17 @@ cargo build --release -p http-gateway -p mg-admin
 
 ### 2. Create the state directory
 
-Make a keystore passphrase first, somewhere other than the state directory, and point `MIDGARD_KEYSTORE_PASSPHRASE_FILE` at it:
+Make two keystore passphrases first, somewhere other than the state directory: one for the issuer (and every other) keystore, and one for the audit keystore, which is in another trust domain (AMN-CRY-035). Point `MIDGARD_KEYSTORE_PASSPHRASE_FILE` and `MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE` at them; they must differ:
 
 ```bash
 (umask 077; head -c 32 /dev/urandom | base64 > "$HOME/.midgard-passphrase")
+(umask 077; head -c 32 /dev/urandom | base64 > "$HOME/.midgard-audit-passphrase")
 export MIDGARD_KEYSTORE_PASSPHRASE_FILE="$HOME/.midgard-passphrase"
+export MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE="$HOME/.midgard-audit-passphrase"
 ./target/release/mg-admin init --state-dir ./enclosure
 ```
+
+Without the audit one, both keystores share the first passphrase: `init` warns, the gateway records it in the audit ledger at start, and `http-gateway --profile production` refuses to start. `docs/ops/PKI.md` ("Changing a keystore passphrase") says how to split an existing directory.
 
 Every command that opens a keystore (`mg-admin`, `http-gateway`, the mesh services, `mg-sign`, `mg-register`, `mg-bundle`, `mg-model`) reads its passphrase from `--keystore-passphrase-file FILE`, or from the file `MIDGARD_KEYSTORE_PASSPHRASE_FILE` names, and refuses to run with neither. The file must be at least 16 bytes and readable by its owner only. Never pass a passphrase on the command line, and never keep the file beside the keystore. A keystore written by an earlier release (format version 1, which held the root in the clear, or version 2, whose header was not authenticated) is refused until `mg-admin keystore migrate --keystore FILE` converts it to version 3; `mg-admin keystore verify --keystore FILE` checks one unlocks, and `mg-admin keystore rotate-root --keystore FILE` gives a release, model-signing or mesh identity keystore a new custody root after a version 1 copy may have been exposed ([docs/ops/UPGRADING.md](../ops/UPGRADING.md)).
 

@@ -123,6 +123,9 @@ scraper:
 #                   /keystore-passphrase (copied owner-only into memory), both
 #                   from secrets.provider
 #   seed            on first start, unpack "<name>-seed" (seed.tar) into /state
+#   auditPassphrase also mount "<name>-audit-keystore-passphrase" (key `passphrase`),
+#                   the state directory's audit keystore's own passphrase, apart from
+#                   the issuer's (AMN-CRY-035), copied beside the other
 #   storage         the state volume's size
 #   jobsConfigMap   mount this ConfigMap at /jobs
 #   talksTo         the service ports this one may reach (egress)
@@ -147,6 +150,9 @@ services:
     probe: { port: 7443, path: /api/v1/health, scheme: HTTPS }
     identity: true
     seed: true
+    # The state directory's audit keystore has a passphrase of its own, in Secret
+    # "http-gateway-audit-keystore-passphrase" (key `passphrase`). (AMN-CRY-035)
+    auditPassphrase: true
     storage: 256Mi
 
   # Inference admission control, at its defaults: max_tokens is clamped to

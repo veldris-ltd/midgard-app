@@ -38,16 +38,20 @@ workloads=(http-gateway mimir-server bifrost-fleet heimdall-feed forge-worker)
 seeded=(http-gateway mimir-server bifrost-fleet heimdall-feed)
 # And the gateway's TLS terminator certificate. (AMN-CRY-003)
 terminated=(http-gateway)
+# And the state directory's audit keystore passphrase, apart. (AMN-CRY-035)
+audit_split=(http-gateway)
 
 # csi_renders_csi_volumes
 out="$(render --set secrets.provider=csi)"
-if [ "$(grep -c 'driver: secrets-store.csi.k8s.io' <<<"$out")" -eq $(( ${#workloads[@]} * 2 + ${#seeded[@]} + ${#terminated[@]} )) ]; then
+if [ "$(grep -c 'driver: secrets-store.csi.k8s.io' <<<"$out")" -eq $(( ${#workloads[@]} * 2 + ${#seeded[@]} + ${#terminated[@]} + ${#audit_split[@]} )) ]; then
     pass "csi: every identity, passphrase, seed and terminator certificate is a secrets-store.csi.k8s.io volume"
 else
-    fail "csi: expected $(( ${#workloads[@]} * 2 + ${#seeded[@]} + ${#terminated[@]} )) CSI volumes: $(grep -c 'secrets-store.csi.k8s.io' <<<"$out")"
+    fail "csi: expected $(( ${#workloads[@]} * 2 + ${#seeded[@]} + ${#terminated[@]} + ${#audit_split[@]} )) CSI volumes: $(grep -c 'secrets-store.csi.k8s.io' <<<"$out")"
 fi
 grep -q "secretProviderClass: http-gateway-edge-tls" <<<"$out" \
     || fail "csi: the gateway's terminator certificate is not a SecretProviderClass"
+grep -q "secretProviderClass: http-gateway-audit-keystore-passphrase" <<<"$out" \
+    || fail "csi: the gateway's audit keystore passphrase is not a SecretProviderClass"
 for w in "${workloads[@]}"; do
     if grep -qE "secretName: $w-(identity|keystore-passphrase|seed)\b" <<<"$out"; then
         fail "csi: $w still mounts a Kubernetes Secret"
@@ -73,7 +77,9 @@ for w in "${seeded[@]}"; do
 done
 [ "$(grep -A3 '^kind: ExternalSecret' <<<"$out" | grep -c "^  name: http-gateway-edge-tls$")" -eq 1 ] \
     || fail "externalSecrets: no single ExternalSecret for http-gateway-edge-tls"
-total=$(( ${#workloads[@]} * 2 + ${#seeded[@]} + ${#terminated[@]} ))
+[ "$(grep -A3 '^kind: ExternalSecret' <<<"$out" | grep -c "^  name: http-gateway-audit-keystore-passphrase$")" -eq 1 ] \
+    || fail "externalSecrets: no single ExternalSecret for http-gateway-audit-keystore-passphrase"
+total=$(( ${#workloads[@]} * 2 + ${#seeded[@]} + ${#terminated[@]} + ${#audit_split[@]} ))
 [ "$(grep -c '^kind: ExternalSecret' <<<"$out")" -eq "$total" ] \
     && pass "externalSecrets: one ExternalSecret per workload Secret ($total)" \
     || fail "externalSecrets: expected $total ExternalSecret objects, got $(grep -c '^kind: ExternalSecret' <<<"$out")"

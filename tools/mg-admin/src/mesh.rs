@@ -53,7 +53,7 @@ use pq_mtls::{
 };
 use pqc_agility::{OsRng, Rng};
 
-use crate::{list, passphrase, passphrase_or_default, record_admin_event, Failure, Options};
+use crate::{list, passphrase_or_default, record_admin_event, Failure, Options, Passphrases};
 use service_runtime::{audit_pin_file, first_start_marker};
 
 /// The option naming the passphrase for a service's own keystores.
@@ -313,11 +313,11 @@ pub(crate) fn mesh_issue(o: &Options) -> Result<String, Failure> {
         }
     }
 
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     // A service's keystores are another trust domain than the enclosure's: issuing one
     // needs a passphrase named explicitly, and strong. (AMN-CRY-035)
-    let identity_passphrase = identity_passphrase_for_issue(o, &passphrase)?;
+    let identity_passphrase = identity_passphrase_for_issue(o, passphrase.default())?;
     let identity_wrap = RootWrap::Passphrase(&identity_passphrase);
 
     let _lock = StateLock::acquire(&state, "mg-admin mesh issue").map_err(Failure::Run)?;
@@ -427,8 +427,8 @@ pub(crate) fn mesh_upgrade(o: &Options) -> Result<String, Failure> {
             )));
         }
     }
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     let identity_passphrase = passphrase_or_default(o, IDENTITY_PASSPHRASE)?;
     // A version 1 keystore is refused here with the `keystore migrate` hint: migrate
     // first, then upgrade. [VLD-ANB-MIDGARD-0007]
@@ -578,8 +578,8 @@ pub(crate) fn mesh_renew(o: &Options) -> Result<String, Failure> {
         }
     }
 
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     let identity_passphrase = passphrase_or_default(o, IDENTITY_PASSPHRASE)?;
 
     let _lock = StateLock::acquire(&state, "mg-admin mesh renew").map_err(Failure::Run)?;
@@ -645,8 +645,8 @@ pub(crate) fn mesh_revoke(o: &Options) -> Result<String, Failure> {
     .map_err(|e| Failure::Run(format!("{} is not a certificate: {e}", cert_path.display())))?;
     let fingerprint = cert_fingerprint(&cert);
 
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     let _lock = StateLock::acquire(&state, "mg-admin mesh revoke").map_err(Failure::Run)?;
     let idp = issuer(&state, &wrap)?;
     let current = current_crl(&state, &idp)?;

@@ -48,12 +48,34 @@ migrate() {
     done
 }
 
+# The audit keystore's own passphrase is named only once it exists and the audit
+# keystore is under it (below); until then every command opens the state directory
+# with the enclosure's passphrase alone. (AMN-CRY-035)
+unset MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE
+
 # The enclosure's own keystores and the gateway's mesh identity use the enclosure's
 # passphrase (the gateway is given one); every other service has its own.
 export MIDGARD_KEYSTORE_PASSPHRASE_FILE
 MIDGARD_KEYSTORE_PASSPHRASE_FILE="$(pass core)"
-migrate core "$CORE/keys/idp.keystore" "$CORE/keys/audit.keystore" \
+migrate core "$CORE/keys/idp.keystore" \
     /vol/gateway-identity/http-gateway.keystore /vol/gateway-identity/http-gateway.audit.keystore
+
+# The enclosure's audit keystore is in another trust domain from its issuer keystore,
+# so it has a passphrase of its own, in a volume of its own (core-audit-passphrase).
+# An enclosure an earlier release made has it under the enclosure's passphrase: it is
+# migrated if need be, then re-wrapped once under its own, and the re-wrap's backup,
+# which the old passphrase still opens, is destroyed. (AMN-CRY-035)
+AUDIT_KEYSTORE="$CORE/keys/audit.keystore"
+AUDIT_PASSPHRASE="$(pass core-audit)"
+if [ -f "$AUDIT_KEYSTORE" ] \
+    && ! MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE="$AUDIT_PASSPHRASE" \
+        mg-admin keystore verify --keystore "$AUDIT_KEYSTORE" >/dev/null 2>&1; then
+    migrate core "$AUDIT_KEYSTORE"
+    mg-admin keystore rewrap --keystore "$AUDIT_KEYSTORE" --new-passphrase-file "$AUDIT_PASSPHRASE"
+    rm -f "$AUDIT_KEYSTORE.pre-rewrap"
+    echo "init: the audit keystore now has a passphrase of its own" >&2
+fi
+export MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE="$AUDIT_PASSPHRASE"
 migrate mimir /vol/mimir-identity/mimir-server.keystore /vol/mimir-identity/mimir-server.audit.keystore
 migrate probe /vol/probe-identity/mimir-probe.keystore /vol/probe-identity/mimir-probe.audit.keystore
 migrate fleet /vol/fleet-identity/bifrost-fleet.keystore /vol/fleet-identity/bifrost-fleet.audit.keystore

@@ -11,13 +11,13 @@
 use std::path::{Path, PathBuf};
 
 use attest::keystore::{create_private_dir, retired_dir, write_restricted};
-use attest::{Keystore, RootWrap};
+use attest::Keystore;
 use http_gateway::audit_roll::roll_audit_key;
 use http_gateway::boot::read_audit_pin;
 use http_gateway::state_dir::{StateDir, StateLock};
 use pqc_agility::OsRng;
 
-use crate::{passphrase, replace_keystore, AdminEvent, Failure, Options};
+use crate::{replace_keystore, AdminEvent, Failure, Options, Passphrases};
 
 /// `audit roll-key --state-dir DIR --audit-pin FILE --new-pin-out FILE
 /// [--checkpoint-mirror DIR]`: replace the state directory's audit signing key. The
@@ -27,8 +27,8 @@ pub(crate) fn audit_roll_key(o: &Options) -> Result<String, Failure> {
     let state = StateDir::new(o.require("state-dir")?);
     let pin = read_audit_pin(Path::new(o.require("audit-pin")?)).map_err(Failure::Run)?;
     let pin_out = PathBuf::from(o.require("new-pin-out")?);
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     let _lock = StateLock::acquire(&state, "mg-admin audit roll-key").map_err(Failure::Run)?;
     let ts = crate::now_secs().to_string();
     let rolled = roll_audit_key(
@@ -70,8 +70,8 @@ pub(crate) fn audit_roll_key(o: &Options) -> Result<String, Failure> {
 /// and everything sealed from now on is under the new one. (AMN-CRY-013)
 pub(crate) fn keystore_rotate_data_root(o: &Options) -> Result<String, Failure> {
     let path = PathBuf::from(o.require("keystore")?);
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     let keystore = Keystore::read(&path, &wrap).map_err(|e| Failure::Run(e.to_string()))?;
     // With --state-dir, the state lock is taken to record the rotation, as for
     // `keystore rotate-root`; the gateway must be stopped throughout.

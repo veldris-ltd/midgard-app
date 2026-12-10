@@ -13,6 +13,12 @@ Remediation of Veldris's AMUN readiness assessment VLD-ASR-AMN-MIDGARD-20261204;
 finding's state is in `docs/compliance/AMUN_REMEDIATION.md`.
 
 ### Security
+- **A state directory's audit keystore has a passphrase of its own.**
+  `--audit-keystore-passphrase-file` / `MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE` opens the
+  audit keystore apart from the issuer keystore; `mg-admin init` refuses one passphrase
+  named twice, compose, the chart and the kind bootstrap provision two (compose re-wraps
+  an existing audit keystore once on upgrade), and `http-gateway --profile production`
+  refuses to start on one passphrase, which the standard profile records (AMN-CRY-035).
 - **The audit signing key and the data-sealing roots can be replaced.** `mg-admin audit
   roll-key` has the old audit key sign a key-roll record naming the new one in each
   ledger, and the pin becomes a pin set (`until-roll`), so earlier entries still verify;

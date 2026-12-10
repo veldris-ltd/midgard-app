@@ -308,8 +308,8 @@ umask 077
 head -c 32 /dev/urandom | od -An -vtx1 | tr -d ' \n' > new.passphrase
 mg-model rewrap --keystore model-signing.keystore \
     --keystore-passphrase-file old.passphrase --new-passphrase-file new.passphrase
-# any other keystore, a state directory's included (both of its keystores, under the
-# same new passphrase, since the gateway opens them with one):
+# any other keystore, a state directory's included; its audit keystore under a
+# passphrase of its own, then named by --audit-keystore-passphrase-file (AMN-CRY-035):
 mg-admin keystore rewrap --keystore FILE --keystore-passphrase-file old.passphrase \
     --new-passphrase-file new.passphrase [--state-dir DIR]
 ```
@@ -323,6 +323,26 @@ which still opens under the old passphrase: once the new passphrase is in place
 everywhere the keystore is opened, destroy the backup and every copy of the old
 passphrase. A second re-wrap waits until the backup is gone. (AMN-CRY-013,
 AMN-CRY-036; `crypto/attest/src/rewrap.rs`)
+
+A state directory's **audit keystore has a passphrase of its own** (AMN-CRY-035): the
+issuer keystore can sign as the enclosure and the audit keystore can rewrite its
+history, so one secret should not open both. `mg-admin` and `http-gateway` read it from
+`--audit-keystore-passphrase-file` or `MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE` and open
+the audit keystore (key id `midgard-audit`) under it and every other keystore under the
+keystore passphrase; the two must differ, and `mg-admin init` refuses identical ones.
+Without one both share the keystore passphrase, as directories made earlier do: `init`
+warns, the gateway's standard profile starts and records it in the ledger as `CONFIG`,
+and `--profile production` refuses to start. To split an existing directory, re-wrap
+the audit keystore alone, before naming the new file:
+
+```bash
+mg-admin keystore rewrap --keystore DIR/keys/audit.keystore --new-passphrase-file audit.passphrase
+export MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE=$PWD/audit.passphrase
+```
+
+Compose's `init.sh` does this once on upgrade (volume `core-audit-passphrase`), the chart
+mounts Secret `http-gateway-audit-keystore-passphrase` (`auditPassphrase: true`), and
+`deploy/kind/bootstrap-secrets.sh` creates it.
 
 A new keystore (`mg-sign keygen`, `mg-model keygen`) and a new mesh identity
 (`mg-admin mesh issue`, which requires `--identity-passphrase-file`) take only a strong

@@ -83,6 +83,7 @@ services:
       - forge-identity:/vol/forge-identity
       - forge-state:/vol/forge-state
       - core-passphrase:/vol/core-passphrase
+      - core-audit-passphrase:/vol/core-audit-passphrase
       - mimir-passphrase:/vol/mimir-passphrase
       - probe-passphrase:/vol/probe-passphrase
       - fleet-passphrase:/vol/fleet-passphrase
@@ -95,6 +96,9 @@ services:
     # keystores.
     environment:
       MIDGARD_KEYSTORE_PASSPHRASE_FILE: /vol/core-passphrase/passphrase
+      # The state directory's audit keystore has its own (AMN-CRY-035); init.sh makes
+      # it before anything reads it.
+      MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE: /vol/core-audit-passphrase/passphrase
 
   # The edge, behind its TLS terminator, and on the mesh the door certified workloads
   # sync records into the fabric through.
@@ -124,6 +128,11 @@ services:
       - core-state:/state
       - gateway-identity:/mesh-identity:ro
       - core-passphrase:/keystore-passphrase:ro
+      # The audit keystore's own passphrase, apart from the issuer's. (AMN-CRY-035)
+      - core-audit-passphrase:/audit-keystore-passphrase:ro
+    environment:
+      MIDGARD_KEYSTORE_PASSPHRASE_FILE: /keystore-passphrase/passphrase
+      MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE: /audit-keystore-passphrase/passphrase
     networks: [edge, mesh]
     # edge-tls's TLS 1.3 port, which it serves in this container's network namespace.
     ports:
@@ -432,6 +441,7 @@ volumes:
   forge-identity: {}
   forge-state: {}
   core-passphrase: {}
+  core-audit-passphrase: {}
   mimir-passphrase: {}
   probe-passphrase: {}
   fleet-passphrase: {}

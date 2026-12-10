@@ -67,8 +67,9 @@ use std::process::exit;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use attest::keystore::{
-    create_private_dir, format_version, migrate, passphrase_file, write_restricted, PASSPHRASE_ENV,
-    PASSPHRASE_FLAG, VERSION as KEYSTORE_VERSION,
+    create_private_dir, format_version, load_audit_passphrase, migrate, passphrase_file,
+    write_restricted, AUDIT_PASSPHRASE_ENV, AUDIT_PASSPHRASE_FLAG, PASSPHRASE_ENV, PASSPHRASE_FLAG,
+    VERSION as KEYSTORE_VERSION,
 };
 use attest::{Keystore, RootWrap};
 use audit_writer::{
@@ -149,6 +150,12 @@ USAGE:
   --identity-passphrase-file for the new service's keystores, a strong passphrase of the
   service's own (AMN-CRY-035); mesh renew and upgrade take it too, and admin add and
   enrol take --passkey-passphrase-file for the passkey; those default to it.
+  --audit-keystore-passphrase-file <file> (default: the file named by
+  MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE) is the state directory's audit keystore's own
+  passphrase, which must differ from the keystore passphrase; without it both keystores
+  share one, which init warns about (AMN-CRY-035). To split an existing directory:
+  keystore rewrap --keystore <dir>/keys/audit.keystore --new-passphrase-file <audit file>,
+  then name <audit file> as above everywhere the directory is opened.
 
 COMMANDS:
   init       create <dir> with fresh issuer and audit keystores, their verifying keys
@@ -300,8 +307,9 @@ COMMANDS:
              to the one in --new-passphrase-file, which must be a strong one, re-wrapping
              the same root at the current PBKDF2 cost: the signing key, the verifying key
              and everything the root seals are unchanged, so it suits every keystore,
-             a state directory's included (re-wrap both of its keystores under the same
-             new passphrase, as the gateway opens them with one). The file is never
+             a state directory's included: its audit keystore under a passphrase of its
+             own, then named by --audit-keystore-passphrase-file (AMN-CRY-035), its other
+             keystores under the keystore passphrase. The file is never
              overwritten in place: the new one is staged, read back and checked, then
              renamed over it, and the original is kept as <file>.pre-rewrap for the
              operator to destroy, with every copy of the old passphrase, once the new
@@ -567,8 +575,19 @@ fn init(o: &Options) -> Result<String, Failure> {
             )));
         }
     }
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
+    // The issuer and audit keystores are separate trust domains: each should have a
+    // passphrase of its own. One passphrase for both is still accepted, for scripts
+    // written before, but said; a gateway under --profile production refuses it.
+    // (AMN-CRY-035)
+    if !passphrase.audit_separate() {
+        eprintln!(
+            "mg-admin: WARNING — no --{AUDIT_PASSPHRASE_FLAG} (or {AUDIT_PASSPHRASE_ENV}): the \
+             issuer and audit keystores are wrapped under one passphrase. Give the audit \
+             keystore its own; http-gateway --profile production refuses a directory without."
+        );
+    }
     for dir in [state.root().to_path_buf(), state.trust()] {
         std::fs::create_dir_all(&dir)
             .map_err(|e| Failure::Run(format!("cannot create {}: {e}", dir.display())))?;
@@ -645,8 +664,8 @@ fn audit_checkpoint(o: &Options) -> Result<String, Failure> {
     }
     let state = StateDir::new(o.require("state-dir")?);
     let pin = read_audit_pin(Path::new(o.require("audit-pin")?)).map_err(Failure::Run)?;
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     let _lock = StateLock::acquire(&state, "mg-admin audit checkpoint").map_err(Failure::Run)?;
     if let Some(mirror) = o.get("checkpoint-mirror") {
         let entries =
@@ -672,8 +691,8 @@ fn audit_checkpoint(o: &Options) -> Result<String, Failure> {
 /// changed after it was approved. Review the files first. (AMN-CRY-021)
 fn policy_approve(o: &Options) -> Result<String, Failure> {
     let state = StateDir::new(o.require("state-dir")?);
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     let _lock = StateLock::acquire(&state, "mg-admin policy approve").map_err(Failure::Run)?;
     let approved = approve_state_files(&state, &wrap).map_err(Failure::Run)?;
     record_admin_event(&state, &wrap, STATE_FILES_APPROVED, &approved)?;
@@ -688,12 +707,12 @@ fn policy_approve(o: &Options) -> Result<String, Failure> {
 fn state_upgrade(o: &Options) -> Result<String, Failure> {
     let state = StateDir::new(o.require("state-dir")?);
     let pin = read_audit_pin(Path::new(o.require("audit-pin")?)).map_err(Failure::Run)?;
-    let passphrase = passphrase(o)?;
+    let passphrase = Passphrases::read(o)?;
     let upgraded = upgrade_state_dir(
         &state,
         &pin,
         o.get("checkpoint-mirror").map(Path::new),
-        &RootWrap::Passphrase(&passphrase),
+        &passphrase.wrap(),
     )
     .map_err(Failure::Run)?;
     Ok(if upgraded {
@@ -729,14 +748,14 @@ fn service_ledger_checkpoint(o: &Options) -> Result<String, Failure> {
         .map(|p| read_audit_pin(Path::new(p)))
         .transpose()
         .map_err(Failure::Run)?;
-    let passphrase = passphrase(o)?;
+    let passphrase = Passphrases::read(o)?;
     let adoption = checkpoint_service_ledger(
         identity_dir,
         service,
         ledger,
         ledger_id,
         pin.as_ref(),
-        &RootWrap::Passphrase(&passphrase),
+        &passphrase.wrap(),
     )
     .map_err(Failure::Run)?;
     // A service whose ledger exists has started: it may never create one again.
@@ -759,8 +778,8 @@ fn service_ledger_checkpoint(o: &Options) -> Result<String, Failure> {
 /// command is safe to repeat. [VLD-ANB-MIDGARD-0007]
 fn keystore_migrate(o: &Options) -> Result<String, Failure> {
     let path = PathBuf::from(o.require("keystore")?);
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     let bytes = std::fs::read(&path)
         .map_err(|e| Failure::Run(format!("cannot read {}: {e}", path.display())))?;
     let from = match format_version(&bytes) {
@@ -931,8 +950,8 @@ fn now_secs() -> u64 {
 /// (`<service>-audit`). [VLD-ANB-MIDGARD-0007]
 fn keystore_rotate_root(o: &Options) -> Result<String, Failure> {
     let path = PathBuf::from(o.require("keystore")?);
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     let keystore = Keystore::read(&path, &wrap).map_err(|e| Failure::Run(e.to_string()))?;
     if let Some(reason) = rotation_refusal(&path, &keystore) {
         return Err(Failure::Run(format!(
@@ -1022,11 +1041,11 @@ fn rotation_refusal(path: &Path, keystore: &Keystore) -> Option<String> {
 /// (AMN-CRY-036) [VLD-ANB-MIDGARD-0007]
 fn keystore_rewrap(o: &Options) -> Result<String, Failure> {
     let path = PathBuf::from(o.require("keystore")?);
-    let old = passphrase(o)?;
+    let old = Passphrases::read(o)?;
     let new =
         attest::rewrap::new_passphrase_from_file(Path::new(o.require("new-passphrase-file")?))
             .map_err(|e| Failure::Run(e.to_string()))?;
-    let (old_wrap, new_wrap) = (RootWrap::Passphrase(&old), RootWrap::Passphrase(&new));
+    let (old_wrap, new_wrap) = (old.wrap(), RootWrap::Passphrase(&new));
     let keystore = Keystore::read(&path, &old_wrap).map_err(|e| Failure::Run(e.to_string()))?;
     let _lock = match o.get("state-dir") {
         Some(state) => {
@@ -1059,8 +1078,8 @@ fn keystore_rewrap(o: &Options) -> Result<String, Failure> {
 /// signing key, and say what it holds. [VLD-ANB-MIDGARD-0007]
 fn keystore_verify(o: &Options) -> Result<String, Failure> {
     let path = PathBuf::from(o.require("keystore")?);
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     let keystore = Keystore::read(&path, &wrap).map_err(|e| Failure::Run(e.to_string()))?;
     keystore
         .signing_root()
@@ -1134,8 +1153,8 @@ fn user_add(o: &Options) -> Result<String, Failure> {
     let deny = http_gateway::credentials::password_denylist(&state).map_err(Failure::Run)?;
     iam::check_new_password(&password, subject, &deny).map_err(Failure::Usage)?;
     let hasher = http_gateway::credentials::password_hasher(&state).map_err(Failure::Run)?;
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
 
     let _lock = StateLock::acquire(&state, "mg-admin user add").map_err(Failure::Run)?;
     let mut directory = open_directory(&state, &wrap)?;
@@ -1196,8 +1215,8 @@ fn user_add(o: &Options) -> Result<String, Failure> {
 /// until its tokens expire, and a new token key is written. (AMN-CRY-020) [NFR-SEC-2]
 fn token_rotate(o: &Options) -> Result<String, Failure> {
     let state = StateDir::new(o.require("state-dir")?);
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     let _lock = StateLock::acquire(&state, "mg-admin token rotate").map_err(Failure::Run)?;
     let mut rng = OsRng;
     let token = Keystore::generate(TOKEN_KEY_ID, iam::IDP_SIG_ALG, &mut rng)
@@ -1231,9 +1250,9 @@ fn token_rotate(o: &Options) -> Result<String, Failure> {
 
 fn user_list(o: &Options) -> Result<String, Failure> {
     let state = StateDir::new(o.require("state-dir")?);
-    let passphrase = passphrase(o)?;
+    let passphrase = Passphrases::read(o)?;
     let _lock = StateLock::acquire(&state, "mg-admin user list").map_err(Failure::Run)?;
-    let directory = open_directory(&state, &RootWrap::Passphrase(&passphrase))?;
+    let directory = open_directory(&state, &passphrase.wrap())?;
 
     let mut message = format!("{} principal(s)", directory.len());
     for subject in directory.subjects() {
@@ -1297,8 +1316,8 @@ fn import_data(o: &Options) -> Result<String, Failure> {
         return Err(Failure::Run(format!("{file} holds no objects or links")));
     }
 
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
+    let passphrase = Passphrases::read(o)?;
+    let wrap = passphrase.wrap();
     let keystore = Keystore::read(&state.audit_keystore(), &wrap)
         .map_err(|e| Failure::Run(format!("cannot open the audit keystore: {e}")))?;
     let sealer = KmsSealer::new(Kms::new(fips_provider(), keystore.trust_root()));
@@ -1491,6 +1510,51 @@ fn record_admin_event(
 /// The keystore passphrase: from `--keystore-passphrase-file`, else the file
 /// `MIDGARD_KEYSTORE_PASSPHRASE_FILE` names; with neither, a usage error naming both.
 /// [VLD-ANB-MIDGARD-0007]
+/// A state directory's keystore passphrases: the keystore passphrase, and the audit
+/// keystore's own when `--audit-keystore-passphrase-file` or
+/// `MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE` names one, which must differ from it.
+/// [`Passphrases::wrap`] opens each keystore under its own. (AMN-CRY-035)
+pub(crate) struct Passphrases {
+    default: SecretBytes,
+    audit: Option<SecretBytes>,
+}
+
+impl Passphrases {
+    pub(crate) fn read(o: &Options) -> Result<Self, Failure> {
+        let default = passphrase(o)?;
+        let audit = load_audit_passphrase(
+            o.get(AUDIT_PASSPHRASE_FLAG),
+            std::env::var(AUDIT_PASSPHRASE_ENV).ok(),
+            &default,
+        )
+        .map_err(Failure::Usage)?;
+        Ok(Self { default, audit })
+    }
+
+    /// The wrap that opens the audit keystore under its own passphrase, if it has
+    /// one, and every other keystore under the keystore passphrase.
+    pub(crate) fn wrap(&self) -> RootWrap<'_> {
+        match &self.audit {
+            Some(audit) => RootWrap::Keyed {
+                default: &self.default,
+                key_id: AUDIT_KEY_ID,
+                passphrase: audit,
+            },
+            None => RootWrap::Passphrase(&self.default),
+        }
+    }
+
+    /// Whether the audit keystore has a passphrase of its own.
+    pub(crate) fn audit_separate(&self) -> bool {
+        self.audit.is_some()
+    }
+
+    /// The keystore passphrase (not the audit keystore's).
+    pub(crate) fn default(&self) -> &SecretBytes {
+        &self.default
+    }
+}
+
 pub(crate) fn passphrase(o: &Options) -> Result<SecretBytes, Failure> {
     let path = passphrase_file(o.get(PASSPHRASE_FLAG), std::env::var(PASSPHRASE_ENV).ok())
         .map_err(Failure::Usage)?;
@@ -1544,8 +1608,9 @@ fn list(value: &str) -> Vec<String> {
 // ---- argument parsing ----------------------------------------------------------------
 
 /// Passphrase options every command accepts. [VLD-ANB-MIDGARD-0007]
-const PASSPHRASE_OPTIONS: [&str; 3] = [
+const PASSPHRASE_OPTIONS: [&str; 4] = [
     PASSPHRASE_FLAG,
+    AUDIT_PASSPHRASE_FLAG,
     "identity-passphrase-file",
     "passkey-passphrase-file",
 ];

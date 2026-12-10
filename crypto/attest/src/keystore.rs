@@ -117,6 +117,13 @@ pub const MIN_PASSPHRASE_LEN: usize = 16;
 pub const PASSPHRASE_ENV: &str = "MIDGARD_KEYSTORE_PASSPHRASE_FILE";
 /// The command-line option that names the passphrase file.
 pub const PASSPHRASE_FLAG: &str = "keystore-passphrase-file";
+/// The environment variable that names a state directory's **audit** keystore
+/// passphrase file, for binaries, when the audit keystore has a passphrase of its own.
+/// (AMN-CRY-035)
+pub const AUDIT_PASSPHRASE_ENV: &str = "MIDGARD_AUDIT_KEYSTORE_PASSPHRASE_FILE";
+/// The command-line option that names the audit keystore's passphrase file.
+/// (AMN-CRY-035)
+pub const AUDIT_PASSPHRASE_FLAG: &str = "audit-keystore-passphrase-file";
 
 const KDF_SALT_LEN: usize = 32;
 const WRAP_PASSPHRASE: u8 = 1;
@@ -138,9 +145,35 @@ pub enum RootWrap<'a> {
     Passphrase(&'a SecretBytes),
     /// Sealed to an external trust root, an HSM or TPM (kind 2).
     External(&'a dyn TrustRoot),
+    /// Under a passphrase chosen by the keystore's key id (kind 1): `passphrase` for
+    /// the keystore whose key id is `key_id`, `default` for every other. A state
+    /// directory's audit keystore and its issuer keystore are in different trust
+    /// domains, so each has its own passphrase, and one reader opens both. (AMN-CRY-035)
+    Keyed {
+        /// The passphrase of every keystore but `key_id`'s.
+        default: &'a SecretBytes,
+        /// The key id that has a passphrase of its own.
+        key_id: &'a str,
+        /// That keystore's passphrase.
+        passphrase: &'a SecretBytes,
+    },
 }
 
-impl RootWrap<'_> {
+impl<'a> RootWrap<'a> {
+    /// The passphrase that wraps the keystore whose key id is `key_id`, if this is a
+    /// passphrase wrap. (AMN-CRY-035)
+    pub fn passphrase_for(&self, key_id: &str) -> Option<&'a SecretBytes> {
+        match *self {
+            RootWrap::Passphrase(p) => Some(p),
+            RootWrap::Keyed {
+                default,
+                key_id: own,
+                passphrase,
+            } => Some(if own == key_id { passphrase } else { default }),
+            RootWrap::External(_) => None,
+        }
+    }
+
     /// Read a keystore passphrase from `path`: one trailing newline is stripped; an
     /// empty or shorter than [`MIN_PASSPHRASE_LEN`]-byte passphrase is refused, and on
     /// Unix so is a file any group or other user can read or write (wider than 0600).
@@ -203,6 +236,33 @@ pub fn passphrase_file(flag: Option<&str>, env: Option<String>) -> Result<PathBu
 pub fn load_passphrase(flag: Option<&str>, env: Option<String>) -> Result<SecretBytes, String> {
     let path = passphrase_file(flag, env)?;
     RootWrap::passphrase_from_file(&path).map_err(|e| e.to_string())
+}
+
+/// The audit keystore's own passphrase, if one is configured: `flag` (the value of
+/// `--audit-keystore-passphrase-file`) if given, else `env` (the value of
+/// [`AUDIT_PASSPHRASE_ENV`]), read with [`RootWrap::passphrase_from_file`]. `None`
+/// when neither names a file: the audit keystore then shares the default passphrase,
+/// as directories made before AMN-CRY-035 do. A passphrase equal to `default` is
+/// refused: two names for one secret are not two trust domains. (AMN-CRY-035)
+pub fn load_audit_passphrase(
+    flag: Option<&str>,
+    env: Option<String>,
+    default: &SecretBytes,
+) -> Result<Option<SecretBytes>, String> {
+    let path = match (flag, env) {
+        (Some(path), _) => PathBuf::from(path),
+        (None, Some(path)) if !path.is_empty() => PathBuf::from(path),
+        _ => return Ok(None),
+    };
+    let audit = RootWrap::passphrase_from_file(&path).map_err(|e| e.to_string())?;
+    if pqc_agility::ct_eq(audit.expose(), default.expose()) {
+        return Err(format!(
+            "the audit keystore passphrase ({}) is the same as the keystore passphrase; the \
+             issuer and audit keystores need different passphrases",
+            path.display()
+        ));
+    }
+    Ok(Some(audit))
 }
 
 /// A trust root reconstructed from stored ML-KEM key material.
@@ -688,7 +748,10 @@ impl Keystore {
         put_header(&mut o, version, &self.header());
         let aad = root_aad(version, &o, &self.key_id);
         match wrap {
-            RootWrap::Passphrase(passphrase) => {
+            RootWrap::Passphrase(_) | RootWrap::Keyed { .. } => {
+                let passphrase = wrap
+                    .passphrase_for(&self.key_id)
+                    .expect("a passphrase wrap has a passphrase");
                 let mut salt = [0u8; KDF_SALT_LEN];
                 rng.fill(&mut salt);
                 let kek = derive_kek(passphrase, &salt, iterations);
@@ -768,7 +831,7 @@ impl Keystore {
                 let cipher = c.lp("wrapped root").map_err(malformed)?;
                 let sealed = take_sealed(&mut c).map_err(malformed)?;
                 c.end().map_err(malformed)?;
-                let RootWrap::Passphrase(passphrase) = wrap else {
+                let Some(passphrase) = wrap.passphrase_for(&header.key_id) else {
                     return Err(SignError::KeystoreLocked(
                         "the root is wrapped under a passphrase, and none was given".into(),
                     ));
