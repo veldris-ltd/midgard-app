@@ -240,7 +240,8 @@ class App:
             "MODEL": inst.get("model") or "granite", "CONSOLE": inst.get("console") or "yes",
             "FEEDS": " ".join(inst.get("feeds") or []), "OPERATOR": inst.get("operator") or "",
             "OPERATOR_TOTP": inst.get("operator_totp") or "yes", "ADMIN_1": inst.get("admin_1") or "",
-            "ADMIN_2": inst.get("admin_2") or "", "SAMPLES_ZIP": inst.get("samples_zip") or "", "HARDEN": ""})
+            "ADMIN_2": inst.get("admin_2") or "", "SAMPLES_ZIP": inst.get("samples_zip") or "", "HARDEN": "",
+            "TWO_PERSON_APPROVALS": inst.get("two_person") or "no"})
         pub = self.cat.get("publish") or {}
         if pub.get("published"):
             # Published already: kept as it is (publishing the same domain again changes nothing).
@@ -410,6 +411,15 @@ class App:
         if int(p.get("admins") or 0) >= 2:
             out += [Item("gap"), Item("text", "ADMINISTRATORS, FOR DUAL CONTROL", "accent"),
                     Item("field", "First administrator", "ADMIN_1"), Item("field", "Second administrator", "ADMIN_2")]
+        # Who approves a human-gated action; every decision needs an authenticator code.
+        out += [Item("gap"), Item("text", "APPROVING ACTIONS", "accent"),
+                Item("text", "Every approval needs a fresh code from the approver's authenticator. The first user "
+                             "can run and approve actions." + (f" Two people is recommended for {p.get('title')}."
+                                                               if p.get("two_person") == "yes" else ""), "muted"),
+                Item("radio", "One person: whoever asked may approve their own, with their code",
+                     "TWO_PERSON_APPROVALS", "no"),
+                Item("radio", "Two people: someone else approves (add approvers with mg-install add-user)",
+                     "TWO_PERSON_APPROVALS", "yes")]
         return out + self.nav("data", "hardening")
 
     def s_hardening(self) -> List[Item]:
@@ -456,6 +466,8 @@ class App:
         titles = {m["id"]: m["title"] for m in (self.cat.get("hardening") or [])}
         rows.append(("Access", f"SSH tunnel, and https://{self.A('PUBLISH_DOMAIN')}/" if self.A("PUBLISH_ON") == "yes"
                      and self.A("PUBLISH_DOMAIN") else "SSH tunnel only"))
+        rows.append(("Approvals", "two people" if self.A("TWO_PERSON_APPROVALS") == "yes"
+                     else "one person, with an authenticator code"))
         rows.append(("Hardening", ", ".join(titles.get(m, m) for m in self.words("HARDEN")) or "none"))
         out = [Item("title", "Review"), Item("gap")]
         out += [Item("text", f"{k:<16}{v}") for k, v in rows]

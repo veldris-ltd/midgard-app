@@ -155,7 +155,8 @@ If Heimdall is installed, choose the feed families to replay into its operating 
 
 ### 7. People
 
-- **The first user** gets the role `operator` (read, and run actions) with the profile's clearance and purposes. Their password is asked for at the install step, used once and never stored. Regulated profiles require a second factor: an authenticator app code at every sign-in.
+- **The first user** gets the roles `operator` (read, and run actions) and `approver` (approve human-gated actions) with the profile's clearance and purposes. Their password is asked for at the install step, used once and never stored. Regulated profiles require a second factor: an authenticator app code at every sign-in.
+- **Approving actions.** Some actions are human-gated: someone asks, and a person approves before it runs. Every approval needs a fresh code from the approver's authenticator app. Choose whether the person who asked may approve their own request with their code (**one person**), or someone else must (**two people**, the gateway's `--two-person-approvals`). Each profile recommends one: two people for Military, one for the others. With two people, add at least one more person who can approve after the install (`sudo mg-install add-user`, role `approver`). Either way, every decision is in the audit ledger, and a self-approval is marked as one. `TWO_PERSON_APPROVALS=yes|no` in an answers file.
 - **Two administrators**, for regulated profiles. Enrolling anyone new while Midgard runs then needs dual control: one administrator requests, a different one approves. Each administrator gets a post-quantum passkey file (ML-DSA-65).
 
 ### 8. Review
@@ -282,7 +283,7 @@ sudo mg-install handed-over
 
 ### Add people
 
-`sudo mg-install add-user` asks for the name, role (`operator` reads and runs actions, `viewer` only reads), clearance, purposes, second factor and password, then enrols them. The gateway stops for a few seconds while it does. With administrators set up, people can instead be enrolled while Midgard runs, under dual control: see [Administrators and online enrolment](../../README.md#administrators-and-online-enrolment).
+`sudo mg-install add-user` asks for the name, role (`operator and approver` runs actions and approves them; `operator` runs actions that someone else approves; `approver` reads and approves; `viewer` only reads), clearance, purposes, second factor and password, then enrols them. Anyone who can approve always gets an authenticator: every approval needs a code from it. The gateway stops for a few seconds while it does. With administrators set up, people can instead be enrolled while Midgard runs, under dual control: see [Administrators and online enrolment](../../README.md#administrators-and-online-enrolment).
 
 ### Load your own data
 

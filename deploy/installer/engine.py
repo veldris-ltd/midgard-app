@@ -114,6 +114,7 @@ def defaults(catalogue: dict, pid: str) -> Dict[str, str]:
         "HARDEN": " ".join(h["id"] for h in (catalogue.get("hardening") or []) if h.get("status") == "ready"),
         "HARDEN_REBOOT_TIME": "",
         "RESTORE_ON_FAILURE": "yes",
+        "TWO_PERSON_APPROVALS": p.get("two_person") or "no",
     }
 
 
@@ -181,7 +182,8 @@ def validate(catalogue: dict, answers: Dict[str, str], password: Optional[str]) 
             problems.append(f"{f} is not a feed family.")
     if answers.get("FEEDS", "").split() and "heimdall" not in chosen:
         problems.append("Feeds are replayed into Heimdall: add Heimdall, or choose no feeds.")
-    for key in ("CONSOLE", "OPERATOR_TOTP", "INSTALL_DOCKER", "INSTALL_PYTHON", "HOST_CHECKS_REVIEWED", "RESTORE_ON_FAILURE"):
+    for key in ("CONSOLE", "OPERATOR_TOTP", "INSTALL_DOCKER", "INSTALL_PYTHON", "HOST_CHECKS_REVIEWED", "RESTORE_ON_FAILURE",
+                "TWO_PERSON_APPROVALS"):
         if answers.get(key, "no") not in YES_NO:
             problems.append(f"{key} must be yes or no.")
     if answers.get("MODEL", "granite") not in ("granite", "reference"):

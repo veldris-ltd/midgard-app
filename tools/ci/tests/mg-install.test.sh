@@ -237,6 +237,17 @@ PY
     else
         fail "edge_proxy_address"
     fi
+    # The gateway's extra settings: the two-person rule only when chosen, and the proxy
+    # only while published. [NFR-AI-1]
+    expect "no extra gateway settings by default" "" \
+        env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; TWO_PERSON=no; gateway_extra_args' t "$installer"
+    expect "two people adds --two-person-approvals" ", --two-person-approvals" \
+        env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; TWO_PERSON=yes; gateway_extra_args' t "$installer"
+    for p in legal medical military utilities; do
+        v="$(bash -c '. "$1"; echo "$PROFILE_TWO_PERSON"' t "$repo/deploy/installer/profiles/$p/profile.env")"
+        case "$v" in yes | no) pass "profile $p recommends two-person approvals: $v" ;;
+            *) fail "profile $p has no PROFILE_TWO_PERSON (yes or no): '$v'" ;; esac
+    done
     pubstate="$(mktemp)"
     printf '{"domain": "midgard.example.org"}\n' >"$pubstate"
     expect "the published domain is read from publish.json" "midgard.example.org" \

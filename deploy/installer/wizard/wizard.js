@@ -88,6 +88,7 @@
       HOST_CHECKS_REVIEWED: S.answers.HOST_CHECKS_REVIEWED || "no",
       HARDEN: S.answers.HARDEN ?? (S.cat.hardening || []).filter((m) => m.status === "ready").map((m) => m.id).join(" "),
       HARDEN_REBOOT_TIME: S.answers.HARDEN_REBOOT_TIME || "",
+      TWO_PERSON_APPROVALS: p.two_person || "no",
       PUBLISH_ON: "no", PUBLISH_CERTIFICATE: "letsencrypt",
     };
   }
@@ -237,6 +238,7 @@
       OPERATOR: inst.operator || "", OPERATOR_TOTP: inst.operator_totp || "yes",
       ADMIN_1: inst.admin_1 || "", ADMIN_2: inst.admin_2 || "", SAMPLES_ZIP: inst.samples_zip || "",
       HARDEN: "",  // a repair hardens nothing unless asked on the Hardening screen
+      TWO_PERSON_APPROVALS: inst.two_person || "no",
     });
     const pub = S.cat.publish;
     if (pub && pub.published) {
@@ -461,7 +463,17 @@
         h("p", { class: "small muted" }, "Two people who approve administrative changes together. Each gets a passkey file on this server to hand over, then delete with mg-install handed-over."),
         h("div", { class: "fields" }, field("ADMIN_1", "First administrator", null), field("ADMIN_2", "Second administrator", null))));
     }
-    return screen("Step 7", "People", "The first person to sign in, and the administrators.", ...body, actions("data", "hardening"));
+    // Who approves a human-gated action. Every decision needs a fresh authenticator code;
+    // the choice is whether the person who asked may approve their own. [NFR-AI-1]
+    const two = A("TWO_PERSON_APPROVALS") === "yes";
+    body.push(h("div", { class: "panel" }, h("h2", {}, "Approving actions"),
+      h("p", { class: "small muted" }, "Some actions are human-gated: someone asks, and a person approves before it runs. Every approval needs a fresh code from the approver's authenticator app. The first user can run and approve actions."),
+      h("div", { class: "cards", role: "radiogroup", "aria-label": "Who approves" },
+        radioCard("TWO_PERSON_APPROVALS", "no", "One person, with a code", "The person who asked may approve their own request with their authenticator code. Each such approval is marked as self-approved in the audit ledger."),
+        radioCard("TWO_PERSON_APPROVALS", "yes", "Two people", "Someone other than the person who asked must approve. You need at least two people who can approve: add them after the install with sudo mg-install add-user.")),
+      p.two_person === "yes" ? h("p", { class: "small" }, `Two people is recommended for ${p.title}.`) : null,
+      two && A("OPERATOR_TOTP") !== "yes" ? h("div", { class: "alert warn" }, "Approvers need an authenticator: switch on the first user's authenticator code above.") : null));
+    return screen("Step 7", "People", "The first person to sign in, the administrators, and who approves actions.", ...body, actions("data", "hardening"));
   }
 
   function pwField(which, label, hint) {
@@ -522,6 +534,7 @@
       (p.admins || 0) >= 2 ? ["Administrators", `${A("ADMIN_1") || "—"} and ${A("ADMIN_2") || "—"}`] : null,
       !S.cat.server.docker ? ["Docker", A("INSTALL_DOCKER") === "yes" ? "Installed from Docker's repository" : "Not installed"] : null,
       ["Access", A("PUBLISH_ON") === "yes" && A("PUBLISH_DOMAIN") ? `SSH tunnel, and https://${A("PUBLISH_DOMAIN")}/ with ${A("PUBLISH_CERTIFICATE") === "own" ? "your own certificate" : "a Let's Encrypt certificate"}` : "SSH tunnel only"],
+      ["Approvals", A("TWO_PERSON_APPROVALS") === "yes" ? "Two people, each with an authenticator code" : "The person who asked may approve their own, with an authenticator code"],
       ["Hardening", (S.cat.hardening || []).filter((m) => words("HARDEN").includes(m.id)).map((m) => m.title).join(", ") || "None"],
       ["Source", S.cat.release ? `Signed release ${S.cat.release.version}` : "This checkout, built on the server"],
     ].filter(Boolean);
