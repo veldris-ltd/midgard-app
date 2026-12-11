@@ -1,4 +1,0 @@
-/* Midgard Platform Design System, global entry.
-   Consumers link this one file. The tokens and fonts have one home,
-   ui/design-system/src, so serve these pages from the repository root. */
-@import url('../../ui/design-system/src/tokens/styles.css');
