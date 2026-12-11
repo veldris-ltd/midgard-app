@@ -311,6 +311,45 @@ sysctl baseline is `hostcheck.py`'s own, so the check and the module cannot drif
   - Not yet run on a booted VM, with systemd running the services and the timer, and a
     real second SSH sign-in: that is section 8's matrix.
 
+*I5 as built.*
+
+- **Finding an install.** `install.env`, or Midgard's Docker volumes without one, which
+  both faces report as such. A complete install from another release or commit is
+  upgraded; the same one is repaired; one that never finished resumes.
+- **The upgrade** (`upgrade_now`). A backup of every volume, checked (each archive
+  against `SHA256SUMS`, and each read back whole) before anything else. The running
+  release's images, tagged `:rollback`, and its files (`src.rollback`, `site.rollback`)
+  are kept. The install's own steps then run in a subshell, which carry out
+  `UPGRADING.md` through compose's `init`, and all its checks. If any step fails,
+  `restore_from` (offered; `RESTORE_ON_FAILURE`, yes by default, in an answers file)
+  puts back the volumes, images, files and choices, starts them, and checks the
+  gateway. `mg-install restore DIR` does the same for any backup; a backup taken
+  outside an upgrade puts back the volumes only.
+- **History.** `history.py`: each run's record goes to `INSTALL_DIR/history` when it
+  ends, ok or failed, from the run's own events (collected whether or not `MG_EVENTS`
+  is set). Each record chains to the SHA-256 of the one before. Each record's hash goes
+  to the system journal under the history's random chain id, so a change to the newest
+  record shows too, and a purged install's journal lines are not mistaken for this
+  one's. `mg-install history` lists and checks it.
+- **The faces.** On finding an install, both faces offer the upgrade, show each
+  service's state, and show the history and whether it holds. The wizard opens each
+  service's log; only services of the install found can be named. The audit view
+  reports the services' health, because each service verifies its signed ledger at
+  start and refuses to start otherwise; there is no separate verify command to run.
+- **Tested.**
+  - `test_history.py` (9 tests): chain, alteration, removal, the journal anchor, and
+    another chain's lines.
+  - `mg-install.test.sh`: the upgrade decision, the backup check (a changed archive,
+    a truncated one and a missing `SHA256SUMS` are refused), and a run's record.
+  - The wizard's tests (23), including the log endpoint.
+  - Against real Docker volumes and image tags (throwaway `mgtest-*` names, removed
+    after): back up, keep, change everything, restore, and every volume, the image
+    tag, the source, the site and the choices come back exactly; a damaged backup is
+    refused.
+  - The Welcome screen was checked in a browser against a stand-in rc.4 install.
+  - Not yet run: an rc.4 install upgraded in place to rc.5 on a VM, and one forced to
+    fail and restored. That needs rc.5, and section 8's matrix.
+
 ## 8. Testing
 
 Each phase runs on clean virtual machines of every supported distribution (Ubuntu 22.04

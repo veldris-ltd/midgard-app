@@ -150,15 +150,22 @@
       fact("Installs", c.release ? `Signed release ${c.release.version}, verified by mg-verify` : "From this source checkout, built on the server"),
       fact("Server", `${c.server.os} · ${c.server.arch}`),
       fact("Size", c.server.tier_name)));
-    if (inst && inst.status) {
+    if (inst && inst.status === "orphaned") {
+      body.push(h("div", { class: "alert warn" },
+        `Midgard's Docker volumes are on this server, but ${inst.dir}/install.env, which says what made them, is not. `,
+        "Installing over them keeps their data, and their users and keys, only with the same use as before. To start clean instead, remove the volumes named midgard_* first (docker volume ls)."));
+    } else if (inst && inst.status) {
+      const up = inst.upgrade_to;
       body.push(h("div", { class: "panel" },
         h("h2", {}, "Midgard is already installed here"),
-        h("p", { class: "small muted" }, `${inst.dir} · ${inst.profile} · ${(inst.components || []).join(", ") || "core only"} · ${inst.status}${inst.installed_at ? " · " + inst.installed_at : ""}`),
+        h("p", { class: "small muted" }, `${inst.dir} · ${inst.profile} · ${(inst.components || []).join(", ") || "core only"} · ${inst.source || ""} · ${inst.status}${inst.installed_at ? " · " + inst.installed_at : ""}`),
         h("div", { class: "cards" },
-          choice("Check and repair", "The same choices, with every step checked again and anything missing put right. Data is kept.", () => startRepair()),
-          choice("Change the choices", "Products, feeds, the AI model or the console. Data is kept.", () => startChange()),
+          up ? choice(`Upgrade to ${up}`, `From ${inst.source}. A checked backup of every volume first; if any step or check fails, the backup and ${inst.source} are put back.`, () => startRepair())
+             : choice("Check and repair", "The same choices, with every step checked again and anything missing put right. Data is kept.", () => startRepair()),
+          choice("Change the choices", up ? `Products, feeds, the AI model or the console, and the upgrade to ${up} with its backup. Data is kept.` : "Products, feeds, the AI model or the console. Data is kept.", () => startChange()),
           choice("Leave it as it is", "Close the wizard. Nothing on the server changes.", () => closeWizard()))));
-      return screen("Welcome", "Install Midgard on this server",
+      body.push(servicesPanel(inst), historyPanel(inst));
+      return screen("Welcome", up ? "Upgrade Midgard on this server" : "Install Midgard on this server",
         "Midgard is already here. Choose what to do with it.", ...body);
     }
     body.push(h("p", { class: "muted small" },
@@ -166,6 +173,54 @@
     body.push(actions(null, "server", "Start"));
     return screen("Welcome", "Install Midgard on this server",
       "The enclosure, the products you choose and sample data, set up and checked, on this server's loopback address only.", ...body);
+  }
+
+  // ---- an install found: its services, its history, its logs ---------------------------
+  function servicesPanel(inst) {
+    const list = inst.services || [];
+    if (!list.length) return null;
+    const healthy = list.filter((x) => x.state === "running" && (!x.health || x.health === "healthy")).length;
+    return h("div", { class: "panel" },
+      h("h2", {}, "Services"),
+      h("p", { class: "small muted" }, "Each service re-verifies its signed audit ledger, its certificate and its revocation list when it starts, and refuses to start if anything is wrong: running and healthy is that check passing."),
+      h("div", { class: healthy === list.length ? "alert ok small" : "alert bad small" },
+        healthy === list.length ? `All ${list.length} services are running and healthy.` : `${list.length - healthy} of ${list.length} services are not running and healthy: read their logs.`),
+      h("ul", { class: "checks" }, list.map((x) => {
+        const good = x.state === "running" && (!x.health || x.health === "healthy");
+        return h("li", { class: good ? "pass" : "fail" },
+          h("span", { class: "mark" }, good ? "✓" : "✗"),
+          h("span", {}, h("strong", {}, x.name), ` — ${x.state}${x.health ? ", " + x.health : ""}${x.started && x.state === "running" ? ", since " + x.started.slice(0, 19).replace("T", " ") : ""} `,
+            h("button", { class: "linkish", type: "button", onclick: () => showLog(x.name) }, "Log")));
+      })));
+  }
+
+  function historyPanel(inst) {
+    const hist = inst.history;
+    if (!hist) return null;
+    const rows = [...(hist.records || [])].reverse().slice(0, 20);
+    return h("div", { class: "panel" },
+      h("h2", {}, "Installer history"),
+      hist.ok ? h("div", { class: "alert ok small" }, `Every record follows the one before it${hist.anchored ? ", and matches what the system journal saw written" : ""}.`)
+              : h("div", { class: "alert bad small", role: "alert" }, "The history does not hold:", h("ul", {}, hist.problems.map((p) => h("li", {}, p)))),
+      rows.length ? h("table", { class: "review" }, h("tbody", {}, rows.map((r) => h("tr", {},
+        h("th", { scope: "row" }, `${r.seq}. ${(r.time || "").slice(0, 16).replace("T", " ")}`),
+        h("td", {}, `${r.action} by ${r.user}: ${r.result}${r.from && r.to && r.from !== r.to ? ` (${r.from} → ${r.to})` : r.to ? ` (${r.to})` : ""}${r.failed_step ? ` — stopped at ${r.failed_step}` : ""}`))))) : h("p", { class: "small muted" }, "No run recorded yet."));
+  }
+
+  async function showLog(service) {
+    const m = $("modal");
+    m.hidden = false;
+    const close = h("button", { class: "btn", type: "button", onclick: () => { m.replaceChildren(); m.hidden = true; } }, "Close");
+    const pre = h("pre", { class: "log tall" }, "Reading…");
+    m.replaceChildren(h("div", { class: "modal-box wide", role: "dialog", "aria-modal": "true", "aria-label": `${service} log` },
+      h("div", { class: "eyebrow" }, "Service log"), h("h2", {}, service), pre,
+      h("div", { class: "actions" }, h("span", { class: "spacer" }), close)));
+    close.focus();
+    try {
+      const r = await api("GET", `/api/logs?service=${encodeURIComponent(service)}`);
+      pre.textContent = r.log || "(empty)";
+      pre.scrollTop = pre.scrollHeight;
+    } catch (e) { pre.textContent = e.message; }
   }
 
   function choice(title, text, onclick) {
@@ -497,7 +552,8 @@
     body.push(h("details", { open: done || failed }, h("summary", {}, "The installer's output"),
       h("pre", { class: "log" }, (r.transcript || []).join("\n"))));
     if (done || failed) body.push(h("div", { class: "actions" }, h("span", { class: "spacer" }), h("button", { class: "btn", type: "button", onclick: closeWizard }, "Close the wizard")));
-    return screen("Step 10", done ? "Installed" : failed ? "The install stopped" : "Installing", done ? "What to do next is in the output below: how to open the console, hand over the passkeys and back up." : `Each step shows as it runs. ${r.elapsed ? Math.floor(r.elapsed / 60) + " min " + (r.elapsed % 60) + " s so far." : ""}`, ...body);
+    const upgrading = S.mode !== "new" && S.cat.install && S.cat.install.upgrade_to;
+    return screen("Step 10", done ? (upgrading ? "Upgraded" : "Installed") : failed ? (upgrading ? "The upgrade stopped" : "The install stopped") : (upgrading ? "Upgrading" : "Installing"), done ? "What to do next is in the output below: how to open the console, hand over the passkeys and back up." : `Each step shows as it runs. ${r.elapsed ? Math.floor(r.elapsed / 60) + " min " + (r.elapsed % 60) + " s so far." : ""}`, ...body);
   }
 
   async function poll() {

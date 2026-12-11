@@ -210,6 +210,25 @@ PY
     else
         fail "the hardening tests: $(tail -n 30 "$work/harden.out")"
     fi
+    # The install history: chained records, tampering and removal shown. [RC-33] [NFR-AUD-1]
+    if python3 -I "$repo/deploy/installer/test_history.py" >"$work/history.out" 2>&1; then
+        pass "the install history passes its own tests ($(grep -o 'Ran [0-9]* tests' "$work/history.out"))"
+    else
+        fail "the history tests: $(tail -n 30 "$work/history.out")"
+    fi
+    # A run leaves a record with its steps, whether or not MG_EVENTS is set.
+    hdir="$(mktemp -d)"
+    printf 'PROFILE="legal"\nSOURCE_COMMIT="abc"\n' >"$hdir/install.env"
+    bash -c '. "$1"; unset MG_EVENTS; INSTALL_DIR="$2"; STATE_FILE="$2/install.env"; SOURCE_COMMIT=abc
+             history_begin install ""; event step-start "id=a" "title=Copying"; event step-done "id=a" "title=Copying" "seconds=1"
+             history_end 0' mg-install-test "$installer" "$hdir" >/dev/null 2>&1
+    if python3 -I "$repo/deploy/installer/history.py" list --dir "$hdir/history" --json 2>/dev/null |
+        python3 -I -c 'import json,sys; v=json.load(sys.stdin); r=v["records"]; sys.exit(not (v["ok"] and len(r)==1 and r[0]["action"]=="install" and r[0]["steps"]==1))' &&
+        [ -z "$(ls -A "$hdir/history" | grep '^\.run-')" ]; then
+        pass "an installer run leaves one history record with its steps, and no scratch file"
+    else
+        fail "the history record of a run: $(ls -la "$hdir/history" 2>&1)"
+    fi
     # describe: what both faces read, as one JSON document, on this machine as it is.
     if MG_INSTALL_DIR="$work/no-install" bash "$installer" describe >"$work/describe.json" 2>"$work/describe.err" &&
         python3 -I - "$work/describe.json" <<'PY'
@@ -231,6 +250,28 @@ else
 fi
 expect "without MG_EVENTS, no event is written" "" \
     bash -c '. "$1"; unset MG_EVENTS; cd "$2" && event screen number=1 title=x && ls' mg-install-test "$installer" "$(mktemp -d)"
+
+# --- an install found: upgrade or repair, and the backup check ------------------------- [RC-33]
+up() { bash -c '. "$1"; RELEASE_DIR=/r; RELEASE_VERSION="$2"; STATUS="$3"; INSTALLED_SOURCE="$4"; upgrading' \
+    mg-install-test "$installer" "$@"; }
+accepts "an install from another release is upgraded" up 0.1.0-rc.5 complete release-0.1.0-rc.4
+refuses "the same release is repaired, not upgraded" bash -c '. "$1"; RELEASE_DIR=/r; RELEASE_VERSION=0.1.0-rc.5; STATUS=complete; INSTALLED_SOURCE=release-0.1.0-rc.5; upgrading || { echo repair >&2; exit 1; }' mg-install-test "$installer"
+refuses "an install that never finished is not upgraded but resumed" bash -c '. "$1"; RELEASE_DIR=/r; RELEASE_VERSION=0.1.0-rc.5; STATUS=in-progress; INSTALLED_SOURCE=release-0.1.0-rc.4; upgrading || { echo resume >&2; exit 1; }' mg-install-test "$installer"
+
+bk="$work/backup"
+mkdir -p "$bk/vol"
+echo data > "$bk/vol/f"
+tar -C "$bk/vol" -czf "$bk/midgard_core-state.tar.gz" . && rm -rf "$bk/vol"
+(cd "$bk" && sha256sum ./*.tar.gz > SHA256SUMS)
+accepts "a whole backup passes its check" call backup_verify "$bk"
+cp "$bk/midgard_core-state.tar.gz" "$work/keep.tgz"
+printf 'x' >> "$bk/midgard_core-state.tar.gz"
+refuses "an archive that changed since SHA256SUMS is refused" bash -c '. "$1"; backup_verify "$2" >&2' mg-install-test "$installer" "$bk"
+head -c 40 "$work/keep.tgz" > "$bk/midgard_core-state.tar.gz"
+(cd "$bk" && sha256sum ./*.tar.gz > SHA256SUMS)
+refuses "an archive that does not read back whole is refused, even with its sum" bash -c '. "$1"; backup_verify "$2" >&2' mg-install-test "$installer" "$bk"
+rm -f "$bk/SHA256SUMS"
+refuses "a folder with no SHA256SUMS is not a backup" bash -c '. "$1"; backup_verify "$2" >&2' mg-install-test "$installer" "$bk"
 
 # --- installing a signed release: get.sh, then mg-install --release ------------------- [RC-33]
 # A release folder as get.sh leaves it, with a stand-in mg-verify whose verdict the case
