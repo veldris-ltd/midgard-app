@@ -46,7 +46,7 @@ CATALOGUE = {
     "answer_keys": ["INSTALL_PYTHON", "FRESH", "SAMPLES_ZIP", "FEEDS", "INSTALL_DIR", "PROFILE", "COMPONENTS",
                     "MODEL", "MODEL_FILE", "CONSOLE", "OPERATOR", "OPERATOR_PASSWORD_FILE", "OPERATOR_TOTP",
                     "ADMIN_1", "ADMIN_2", "INSTALL_DOCKER", "HOST_CHECKS_REVIEWED", "HARDEN",
-                    "HARDEN_REBOOT_TIME", "PUBLISH_DOMAIN", "PUBLISH_CERTIFICATE", "PUBLISH_CERT_FILE",
+                    "HARDEN_REBOOT_TIME", "TWO_PERSON_APPROVALS", "PUBLISH_DOMAIN", "PUBLISH_CERTIFICATE", "PUBLISH_CERT_FILE",
                     "PUBLISH_KEY_FILE", "PUBLISH_EMAIL", "PUBLISH_ACME_TOS", "CONFIRM"],
 }
 
@@ -131,6 +131,7 @@ class Validate(Fixture):
             "different people": good_answers(ADMIN_2="a.jones"),
             "absolute": good_answers(SAMPLES_ZIP="samples.zip"),
             "yes or no": good_answers(CONSOLE="maybe"),
+            "TWO_PERSON_APPROVALS must be yes or no": good_answers(TWO_PERSON_APPROVALS="sometimes"),
             "hardening module": good_answers(HARDEN="kernel nope"),
             "cannot be applied": good_answers(HARDEN="ssh"),
             "time of day": good_answers(HARDEN="kernel", HARDEN_REBOOT_TIME="3am"),
@@ -156,6 +157,15 @@ class Validate(Fixture):
                      {"PUBLISH_DOMAIN": "midgard.example.org", "PUBLISH_CERTIFICATE": "own",
                       "PUBLISH_CERT_FILE": "/root/m.crt", "PUBLISH_KEY_FILE": "/root/m.key"}):
             self.assertEqual(engine.validate(CATALOGUE, good_answers(**more), "a long password!"), [], more)
+
+    def test_two_person_approvals_follow_the_profile_and_can_be_chosen(self):
+        """[NFR-AI-1]"""
+        cat = json.loads(json.dumps(CATALOGUE))
+        cat["profiles"][0]["two_person"] = "yes"
+        self.assertEqual(engine.defaults(cat, cat["profiles"][0]["id"])["TWO_PERSON_APPROVALS"], "yes")
+        self.assertEqual(engine.defaults(CATALOGUE, "legal")["TWO_PERSON_APPROVALS"], "no")
+        for v in ("yes", "no"):
+            self.assertEqual(engine.validate(CATALOGUE, good_answers(TWO_PERSON_APPROVALS=v), "a long password!"), [])
 
     def test_ready_hardening_is_on_by_default_and_valid(self):
         d = engine.defaults(CATALOGUE, "legal")

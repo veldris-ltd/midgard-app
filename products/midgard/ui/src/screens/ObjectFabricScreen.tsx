@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   Icon,
+  Input,
   MarkingChip,
   ProvenanceTag,
   SectionLabel,
@@ -32,7 +33,7 @@ const UNSERVED_TABS: Record<number, string> = {
 /** "1,445" → 1445. */
 const count = (s: string) => Number(s.replace(/[^0-9]/g, '')) || 0;
 
-/** How often to re-read approvals while one of ours waits for a second person. */
+/** How often to re-read approvals while one of ours waits for a decision. */
 const APPROVAL_POLL_MS = 5000;
 
 const instanceLabel = (i: ObjectInstance) => {
@@ -41,8 +42,9 @@ const instanceLabel = (i: ObjectInstance) => {
 };
 
 /* Object fabric · object types. The registry's types, and actions on one object of
- * the selected type at a time. A human-gated action is requested here, approved by a
- * second person, and only then run by the requester with that approval's id; every
+ * the selected type at a time. A human-gated action is requested here, approved with a
+ * fresh one-time code (by the requester too, unless the gateway requires two people),
+ * and only then run by the requester with that approval's id; every
  * action, request and decision shows its outcome or the gateway's refusal.
  * [DD-1] [NFR-AI-1] */
 
@@ -108,15 +110,21 @@ export function ObjectFabricScreen() {
     attempt(async () => {
       const a = await gateway.requestApproval(action, target);
       reloadApprovals();
-      return `${a.id} REQUESTED · ${action} · ${a.target} · WAITING FOR A SECOND PERSON`;
+      return `${a.id} REQUESTED · ${action} · ${a.target} · WAITING FOR APPROVAL`;
     });
 
+  // Every decision needs a fresh one-time code from the decider's authenticator; with
+  // it, a requester may decide their own request unless two people are required.
+  // The code is used once, then cleared. [NFR-AI-1]
+  const [code, setCode] = React.useState('');
   const decide = (a: Approval, approve: boolean) =>
     attempt(async () => {
-      const res = await gateway.decideApproval(a.id, approve);
+      const res = await gateway.decideApproval(a.id, approve, code.trim() || undefined);
+      setCode('');
       reloadApprovals();
       return `${res.id} ${res.status.toUpperCase()} · ${res.actionType} · ${res.target}`;
     });
+  const decidable = (approvalList ?? []).some((a) => a.status === 'pending');
 
   const triggerAction = (action: string, humanGated: boolean) => {
     if (!target) return;
@@ -198,12 +206,28 @@ export function ObjectFabricScreen() {
       {approvals.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div className="mg-label" style={{ color: 'var(--text-faint)' }}>APPROVALS</div>
+          {decidable && (
+            <Input
+              label="Authenticator code"
+              hint="Needed to approve or reject: the 6-digit code your authenticator app shows now."
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              mono
+              fullWidth
+            />
+          )}
           {approvals.map((a) =>
-            !a.mine && a.status === 'pending' ? (
+            a.status === 'pending' ? (
               <HumanGate
                 key={a.id}
                 title={`${a.actionType} · ${a.target}`}
-                detail={`${a.id} · REQUESTED BY ${a.requester.toUpperCase()} · YOUR APPROVAL NEEDED`}
+                detail={
+                  a.mine
+                    ? `${a.id} · YOUR OWN REQUEST · APPROVE IT WITH YOUR CODE, OR WAIT FOR SOMEONE ELSE`
+                    : `${a.id} · REQUESTED BY ${a.requester.toUpperCase()} · YOUR APPROVAL NEEDED`
+                }
                 onAuthorise={busy ? undefined : () => decide(a, true)}
                 onReject={busy ? undefined : () => decide(a, false)}
               />
@@ -219,7 +243,7 @@ export function ObjectFabricScreen() {
           <ProvenanceTag id="DD-1" title="Object fabric at the centre" />
           <ProvenanceTag id="NFR-SEC-2" title="Role/marking/purpose enforced at query time" />
           <ProvenanceTag id="NFR-PQ-2" title="AES-256-GCM under ML-KEM-1024-wrapped keys" />
-          <ProvenanceTag id="NFR-AI-1" title="Consequential actions need a second person's approval" />
+          <ProvenanceTag id="NFR-AI-1" title="Consequential actions need an approval, decided with a fresh one-time code" />
         </div>
       </div>
       <div style={{ marginTop: 'auto', display: 'flex', gap: 8 }}>
@@ -314,7 +338,7 @@ const STATUS_TONE: Record<Approval['status'], 'neutral' | 'secure' | 'warn' | 'd
 function ApprovalRow({ approval: a, busy, onRun }: { approval: Approval; busy: boolean; onRun: () => void }) {
   let who = `REQUESTED BY ${a.requester.toUpperCase()}`;
   if (a.mine) {
-    if (a.status === 'pending') who = 'WAITING FOR A SECOND PERSON';
+    if (a.status === 'pending') who = 'WAITING FOR APPROVAL';
     else who = a.approver ? `DECIDED BY ${a.approver.toUpperCase()}` : '';
   }
   return (

@@ -70,7 +70,7 @@ The console presents an auth gate. The edge provisions two logins at startup:
 
 These are compile-time constants (`DEMO_USERNAME` / `DEMO_PASSWORD` and `DEMO_APPROVER_USERNAME` / `DEMO_APPROVER_PASSWORD` in `services/http-gateway/src/lib.rs`), published deliberately because this mode is for local development only. There is no user-provisioning interface.
 
-A human-gated action needs a second person. The operator requests approval for one action on one object, the approver approves it (sign in as `approver` in another browser or a private window), and the operator then runs it. The approval is good once, for that action on that object, for 15 minutes.
+A human-gated action needs an approval. The operator requests approval for one action on one object, the approver approves it (sign in as `approver` in another browser or a private window), and the operator then runs it. A gateway served from a state directory asks whoever decides for a fresh one-time code from their authenticator; with it, the requester may decide their own request, unless the gateway runs with `--two-person-approvals`. The development gateway's demo logins have no authenticator, so it waives the code and its ledger says so on each decision, and there no one decides their own. The approval is good once, for that action on that object, for 15 minutes.
 
 Credentials are exchanged at `POST /api/v1/login` for an **ML-DSA-signed bearer token**, which authorises every subsequent request. A wrong password, a missing token and a forged token all return a uniform `401`. After five wrong passwords in a row a username is locked: the sixth attempt and any made while the lock holds get `429` with `Retry-After`, even with the right password. The first lock is 30 seconds and each further failure doubles it, up to 15 minutes.
 
@@ -101,7 +101,7 @@ Authenticated requests are authorised through the real policy PDP and audited th
 | `GET /api/v1/object-types` | the object-type registry |
 | `POST /api/v1/query` · `/api/v1/search-around` | object-fabric query and link traversal |
 | `POST /api/v1/actions` | an action on one object; a human-gated one needs an approval |
-| `GET /api/v1/approvals` · `POST /api/v1/approvals` · `POST /api/v1/approvals/{id}/approve` · `/reject` | human-gate approvals, decided by a second person |
+| `GET /api/v1/approvals` · `POST /api/v1/approvals` · `POST /api/v1/approvals/{id}/approve` · `/reject` | human-gate approvals; a decision's body carries `{"totp":"<code>"}`, a fresh one-time code from the decider's authenticator |
 | `GET /api/v1/policies` · `POST /api/v1/policy/simulate` | policy set and dry-run evaluation |
 | `GET /api/v1/audit` | audit lineage |
 | `GET /api/v1/identities` · `/keys` · `/compute` · `/observability` | IAM, KMS, compute and observability views |

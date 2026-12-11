@@ -126,6 +126,7 @@ fn main() {
         login_per_sec,
         trusted_proxies,
         mesh_sync_clearance,
+        two_person_approvals,
     } = args;
 
     // Fail closed before touching anything: no passphrase, no keystore. [VLD-ANB-MIDGARD-0007]
@@ -208,7 +209,8 @@ fn main() {
     let gateway = Arc::new(
         gateway
             .with_login_source_limit(login_burst, login_per_sec)
-            .with_trusted_proxies(trusted_proxies),
+            .with_trusted_proxies(trusted_proxies)
+            .with_two_person_approvals(two_person_approvals),
     );
 
     if let (Some(mesh_bind), Some(identity_dir)) = (mesh_bind, mesh_identity_dir) {

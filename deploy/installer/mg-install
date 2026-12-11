@@ -269,7 +269,7 @@ valid_name() { [[ "$1" =~ ^[a-z][a-z0-9._-]{1,31}$ ]]; }
 # Answers files are read as KEY=VALUE lines, never executed.
 ANSWER_KEYS="INSTALL_PYTHON FRESH SAMPLES_ZIP FEEDS INSTALL_DIR PROFILE COMPONENTS MODEL MODEL_FILE CONSOLE OPERATOR
   OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 INSTALL_DOCKER HOST_CHECKS_REVIEWED HARDEN HARDEN_REBOOT_TIME
-  BACKUP_DIR RESTORE_ON_FAILURE PUBLISH_DOMAIN PUBLISH_CERTIFICATE PUBLISH_CERT_FILE PUBLISH_KEY_FILE PUBLISH_EMAIL
+  BACKUP_DIR RESTORE_ON_FAILURE TWO_PERSON_APPROVALS PUBLISH_DOMAIN PUBLISH_CERTIFICATE PUBLISH_CERT_FILE PUBLISH_KEY_FILE PUBLISH_EMAIL
   PUBLISH_ACME_TOS CONFIRM"
 read_answers() {
     local line key value
@@ -528,6 +528,7 @@ describe_profile() { # describe_profile ID: one profile as a JSON object
         # shellcheck disable=SC2086
         printf ',"components":%s' "$(js_list $PROFILE_COMPONENTS)"
         printf ',"model":%s,"totp":%s,"admins":%s' "$(js "$PROFILE_MODEL")" "$(js "$PROFILE_TOTP")" "${PROFILE_ADMINS:-0}"
+        printf ',"two_person":%s' "$(js "${PROFILE_TWO_PERSON:-no}")"
         printf ',"clearance":%s,"tier":%s,"tier_name":%s' "$(js "$PROFILE_CLEARANCE")" "$(js "$PROFILE_TIER")" "$(js "$(tier_name "$PROFILE_TIER")")"
         # shellcheck disable=SC2086
         printf ',"samples":%s,"feeds":%s' "$(js_list $PROFILE_SAMPLES)" "$(js_list $PROFILE_FEEDS)"
@@ -594,6 +595,7 @@ cmd_describe() {
             "$(js_list $COMPONENTS)" "$(js "$MODEL")" "$(js "$CONSOLE")" "$(js_list $FEEDS)" "$(js "$OPERATOR")"
         printf ',"operator_totp":%s,"admin_1":%s,"admin_2":%s,"samples_zip":%s' \
             "$(js "$OPERATOR_TOTP")" "$(js "$ADMIN_1")" "$(js "$ADMIN_2")" "$(js "$SAMPLES_ZIP")"
+        printf ',"two_person":%s' "$(js "${TWO_PERSON:-no}")"
         # An upgrade: this run brings another release or commit.
         INSTALLED_SOURCE="$SOURCE_COMMIT"
         if upgrading; then printf ',"upgrade_to":%s' "$(js "$(new_source)")"; else printf ',"upgrade_to":null'; fi
@@ -653,8 +655,8 @@ cmd_describe() {
 
 INSTALL_DIR="" SRC="" SITE="" LOG="" STATE_FILE=""
 PROFILE="" COMPONENTS="" MODEL=reference CONSOLE=yes SAMPLES_ZIP="" FEEDS="" OPERATOR="" OPERATOR_TOTP=yes
-ADMIN_1="" ADMIN_2="" STATUS="" SOURCE_COMMIT="" INSTALLED_AT=""
-STATE_KEYS="INSTALL_DIR PROFILE COMPONENTS MODEL CONSOLE SAMPLES_ZIP FEEDS OPERATOR OPERATOR_TOTP ADMIN_1 ADMIN_2 STATUS SOURCE_COMMIT INSTALLED_AT"
+ADMIN_1="" ADMIN_2="" STATUS="" SOURCE_COMMIT="" INSTALLED_AT="" TWO_PERSON=""
+STATE_KEYS="INSTALL_DIR PROFILE COMPONENTS MODEL CONSOLE SAMPLES_ZIP FEEDS OPERATOR OPERATOR_TOTP ADMIN_1 ADMIN_2 TWO_PERSON STATUS SOURCE_COMMIT INSTALLED_AT"
 
 # validate_install_dir DIR: whether DIR may be the install folder, which the installer
 # fills as root and `uninstall --purge` deletes. Returns 0, or prints one reason to
@@ -1346,8 +1348,9 @@ step_people() {
     step 7 "PEOPLE"
     # shellcheck disable=SC1090
     . "$HERE/profiles/$PROFILE/profile.env"
-    say "The first user signs in to the console. They are given the role 'operator', clearance"
-    say "'$PROFILE_CLEARANCE' and the purposes '$PROFILE_PURPOSES', which this profile's schema uses."
+    say "The first user signs in to the console. They are given the roles 'operator' and"
+    say "'approver', clearance '$PROFILE_CLEARANCE' and the purposes '$PROFILE_PURPOSES', which this"
+    say "profile's schema uses: they run actions, and approve the ones a person must approve."
     echo
     while :; do
         ask OPERATOR "Username for the first user (lower case, e.g. j.smith):" "${OPERATOR:-}"
@@ -1384,7 +1387,32 @@ step_people() {
         done
         ADMIN_2="$REPLY"
     fi
+    step_approvals
     pause
+}
+
+# step_approvals: who may approve a human-gated action. Every decision needs a fresh
+# code from the decider's authenticator; the choice is whether the person who asked
+# may approve their own request with it, or someone else must. [NFR-AI-1]
+step_approvals() {
+    echo
+    printf '  %s%sAPPROVING ACTIONS%s\n' "$C_INFO" "$B" "$R"
+    say "Some actions are human-gated: someone asks, and a person must approve before it runs."
+    say "Every approval needs a fresh code from the approver's authenticator app."
+    note "  One person:  the person who asked may approve it themselves, with their code."
+    note "  Two people:  someone else must approve it, so you need at least two people who can"
+    note "               approve; add them after the install with: sudo mg-install add-user"
+    local def="${TWO_PERSON:-${PROFILE_TWO_PERSON:-no}}"
+    [ "${PROFILE_TWO_PERSON:-no}" = yes ] && ok "Two people is recommended for this use."
+    if [ "$UNATTENDED" = 1 ] && [ -n "${ANSWER[TWO_PERSON_APPROVALS]:-}" ] &&
+        [[ ! "${ANSWER[TWO_PERSON_APPROVALS]}" =~ ^(yes|no)$ ]]; then
+        die "TWO_PERSON_APPROVALS must be yes or no"
+    fi
+    if yes_no TWO_PERSON_APPROVALS "Require two people for every approval?" "$def"; then
+        TWO_PERSON=yes; else TWO_PERSON=no; fi
+    if [ "$TWO_PERSON" = yes ] && [ "$OPERATOR_TOTP" != yes ]; then
+        warn "Approvers need an authenticator app; the first user has none, so they cannot approve."
+    fi
 }
 
 step_review() {
@@ -1406,7 +1434,8 @@ step_review() {
     if has heimdall; then
         label "Heimdall feeds"; echo "${FEEDS:-none}"
     fi
-    label "First user"; echo "$OPERATOR, operator, $PROFILE_CLEARANCE, second factor: $OPERATOR_TOTP"
+    label "First user"; echo "$OPERATOR, operator and approver, $PROFILE_CLEARANCE, second factor: $OPERATOR_TOTP"
+    label "Approvals"; [ "$TWO_PERSON" = yes ] && echo "two people: someone other than the person who asked" || echo "the person who asked may approve their own, with their code"
     [ -n "$ADMIN_1" ] && { label "Administrators"; echo "$ADMIN_1 and $ADMIN_2 (IAM-Admin, dual control)"; }
     label "Listens on"; echo "127.0.0.1 only (gateway 7710$([ "$CONSOLE" = yes ] && echo ", console 5173"))"
     echo
@@ -1625,13 +1654,7 @@ write_site() {
         # the loopback publish, so the gateway sees every client arrive from the edge
         # network's own address: it believes that address's X-Forwarded-For, which nginx
         # sets to the client's. [VLD-ANB-MIDGARD-0005]
-        local proxy=""
-        if [ -s "$PUBLISH_STATE" ] && proxy="$(edge_proxy_address)"; then
-            proxy=", --trusted-proxy, \"$proxy\""
-        else
-            proxy=""
-        fi
-        echo "                 --allow-origin, \"http://localhost:5173\", --allow-origin, \"http://127.0.0.1:5173\"$proxy]"
+        echo "                 --allow-origin, \"http://localhost:5173\", --allow-origin, \"http://127.0.0.1:5173\"$(gateway_extra_args)]"
         service_limits gateway
         if has forge; then
             echo "  forge-worker:"
@@ -1710,7 +1733,7 @@ enrol_operator() {
     [ "$OPERATOR_TOTP" = yes ] && flags+=(--totp)
     # The output can carry the TOTP secret, so it goes to the screen only, never the log.
     if ! out="$(printf '%s\n' "$password" | dc run --rm --no-deps -T --entrypoint mg-admin init \
-        user add --state-dir /vol/core-state --subject "$OPERATOR" --roles operator \
+        user add --state-dir /vol/core-state --subject "$OPERATOR" --roles operator,approver \
         --clearance "$PROFILE_CLEARANCE" --purposes "$PROFILE_PURPOSES" "${flags[@]}" 2>&1)"; then
         unset password
         bad "Enrolling $OPERATOR failed:"
@@ -2330,6 +2353,22 @@ cmd_harden() {
     esac
 }
 
+# gateway_extra_args: the gateway's settings beyond the fixed ones, as compose list items
+# (each preceded by ", "): the proxy it trusts while published, and the two-person
+# rule for approvals when chosen. [VLD-ANB-MIDGARD-0005] [NFR-AI-1]
+gateway_extra_args() {
+    local proxy
+    # Published (mg-install publish), nginx on the host reaches the gateway through
+    # the loopback publish, so the gateway sees every client arrive from the edge
+    # network's own address: it believes that address's X-Forwarded-For, which nginx
+    # sets to the client's.
+    if [ -s "$PUBLISH_STATE" ] && proxy="$(edge_proxy_address)"; then
+        printf ', --trusted-proxy, "%s"' "$proxy"
+    fi
+    [ "${TWO_PERSON:-no}" = yes ] && printf ', --two-person-approvals'
+    return 0
+}
+
 # ---- publishing over HTTPS (publish.py) ------------------------------------------------
 # Optional (design, section 5): nginx on the host serves the console and the gateway on
 # https://DOMAIN with a Let's Encrypt or the owner's certificate. publish.py makes and
@@ -2507,6 +2546,14 @@ write_report() {
             echo "Then call the API at http://localhost:7710/api/v1, signing in as \`$OPERATOR\` (no web console is installed)."
         fi
         echo
+        echo "## Approving actions"
+        echo
+        if [ "$TWO_PERSON" = yes ]; then
+            echo "Human-gated actions need two people: someone other than the person who asked approves, with a fresh code from their authenticator app. Add people who can approve with \`sudo mg-install add-user\` (choose 'approver' or 'operator and approver')."
+        else
+            echo "Human-gated actions are approved with a fresh code from the approver's authenticator app; the person who asked may approve their own. To require two people, run the installer again and choose it, or add \`TWO_PERSON_APPROVALS=yes\` to the answers file."
+        fi
+        echo
         local domain
         if domain="$(published_domain)"; then
             echo "It is also published on https://$domain/ (\`sudo mg-install publish\` shows its certificate; \`sudo mg-install unpublish\` takes it off)."
@@ -2562,6 +2609,13 @@ finish() {
         card_line "2. The API is at  http://localhost:7710/api/v1  (no console installed)"
     fi
     card_line "3. Sign in as  $OPERATOR$([ "$OPERATOR_TOTP" = yes ] && echo '  with the code from your authenticator app')"
+    card_line ""
+    if [ "$TWO_PERSON" = yes ]; then
+        card_line "Approvals need two people: add someone who can approve with"
+        card_line "   sudo mg-install add-user   (choose 'approver')"
+    else
+        card_line "Approve a gated action with your authenticator code, beside it in the console."
+    fi
     local domain
     if domain="$(published_domain)"; then
         card_line ""
@@ -2693,15 +2747,24 @@ cmd_add_user() {
     local subject role clearance purposes totp=()
     while :; do ask NEW_USER "Username:" ""; valid_name "$REPLY" && break; warn "2-32 characters: a-z, 0-9, dot, underscore, hyphen."; done
     subject="$REPLY"
-    say "  1  operator: reads and runs actions        2  viewer: reads only"
-    choose ROLE 1 operator viewer; role="$REPLY"
+    say "  1  operator and approver: runs actions, and approves the ones a person must approve"
+    say "  2  operator: runs actions; someone else approves them"
+    say "  3  approver: reads, and approves actions"
+    say "  4  viewer: reads only"
+    choose ROLE 1 operator,approver operator approver viewer; role="$REPLY"
     ask CLEARANCE "Clearance (open, internal, restricted, confidential):" "$PROFILE_CLEARANCE"; clearance="$REPLY"
     [[ "$clearance" =~ ^(open|internal|restricted|confidential)$ ]] || die "unknown clearance $clearance"
     ask PURPOSES "Purposes, comma separated:" "$PROFILE_PURPOSES"; purposes="$REPLY"
     # The gateway signs every session in for the purpose 'operations' (LOGIN_PURPOSE in
     # services/http-gateway/src/lib.rs), so a user without it could never sign in.
     [[ ",$purposes," == *,operations,* ]] || { purposes="operations,$purposes"; note "  Added 'operations': every sign-in is for that purpose today."; }
-    if [ "$PROFILE_TOTP" = required ] || yes_no TOTP "Require an authenticator app code?" yes; then totp=(--totp); fi
+    # Every approval needs a fresh code from the approver's authenticator. [NFR-AI-1]
+    if [[ ",$role," == *,approver,* ]]; then
+        totp=(--totp)
+        note "  Approvers need an authenticator app: one is set up for $subject."
+    elif [ "$PROFILE_TOTP" = required ] || yes_no TOTP "Require an authenticator app code?" yes; then
+        totp=(--totp)
+    fi
     secret "Password for $subject:"
     local password="$REPLY" out
     dc stop gateway >/dev/null 2>&1

@@ -36,6 +36,12 @@ OPERATOR_TOTP=yes
 ADMIN_1=a.jones
 ADMIN_2=b.patel
 
+# Who approves a human-gated action. Every approval needs a fresh code from the
+# approver's authenticator. no: the person who asked may approve their own with it.
+# yes: someone else must (add approvers after the install with mg-install add-user).
+# Default: the profile's recommendation (yes for military, no for the others).
+# TWO_PERSON_APPROVALS=no
+
 # The full Midgard sample datasets, for data and feeds not in the repository. Leave it
 # out to use the openly licensed set in samples/.
 # SAMPLES_ZIP=/root/midgard-sample-datasets.zip

@@ -9,6 +9,23 @@ CONTRIBUTING.md for the version policy.
 
 ## [Unreleased]
 
+### Security
+- **Every human-gate decision needs a fresh second factor.** Approving or rejecting an
+  approval at the gateway now needs a one-time code from the decider's own
+  authenticator (`{"totp":"<code>"}` in the decision's body), checked and spent once,
+  shared with login. A principal with no authenticator decides nothing, and five wrong
+  codes stop that person deciding for 15 minutes. Each refusal is in the ledger as
+  `REFUSED Approve (step-up-missing | step-up-refused | step-up-not-enrolled |
+  step-up-locked)`, and each decision names its step-up. The development gateway's
+  demo logins have no authenticator, so it waives the code and records that it did.
+  The Midgard console asks for the code beside the approvals. [NFR-AI-1] [RF-UID-3]
+
+### Changed
+- **A requester may approve their own request, with that code** (owner decision,
+  11 Dec 2026); the ledger marks the decision as self-approved. `http-gateway
+  --two-person-approvals` keeps the two-person rule. Administrator enrolment is
+  unchanged: it is always two people. [NFR-AI-1]
+
 ## [0.1.0-rc.4] — release candidate
 
 The fourth release candidate. `v0.1.0-rc.3` was published as a pre-release on
