@@ -218,3 +218,8 @@ details[open] > summary { margin-bottom: var(--space-3); }
 }
 .diff .before::before { content: "Before"; color: var(--midgard-300); }
 .diff .after::before { content: "After"; color: var(--secure); }
+
+/* ---- an install found: logs and history ------------------------------------------- */
+.linkish { border: 0; background: none; padding: 0; color: var(--accent-hover); cursor: pointer; font-size: var(--fs-xs); text-decoration: underline; }
+.modal-box.wide { width: min(980px, 100%); }
+.log.tall { max-height: 60vh; }

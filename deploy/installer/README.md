@@ -314,15 +314,41 @@ sudo mg-install start
 
 Every store re-verifies its signed chain when it opens, so a damaged or altered archive is refused at start rather than served. The design behind this is in [BACKUP_RESTORE.md](../../docs/ops/BACKUP_RESTORE.md).
 
-### Update
+### Upgrade
 
-Get the newer source on the server, then run its installer. It copies the new source over `/opt/midgard/src`, rebuilds, and restarts with the same choices and the same data:
+Run the newer release's `get.sh`, or get the newer source and run its installer:
 
 ```bash
-cd ~/midgard && git pull && sudo deploy/installer/mg-install
+sudo bash get.sh                                            # a newer signed release
+cd ~/midgard && git pull && sudo deploy/installer/mg-install   # or a newer checkout
 ```
 
-Choose **Check and repair it, with the same choices**.
+The installer sees that Midgard was installed from another release or commit and offers **Upgrade it to …** (in the browser wizard, the first card). An upgrade:
+
+1. Stops the services, archives every volume to `/var/backups/midgard/pre-upgrade-<time>/` (or `BACKUP_DIR` in an answers file), and checks the backup: every archive matches its `SHA256SUMS` and reads back whole. Nothing goes further on a backup that fails its check.
+2. Keeps the running release beside the new one: its images tagged `:rollback`, and its files in `src.rollback` and `site.rollback`.
+3. Runs the same steps as an install, with the same choices and the same data. They carry out every step of [UPGRADING.md](../../docs/ops/UPGRADING.md), then every check at the end.
+4. If any step or check fails, offers to put the previous release back: the volumes from the backup, its images, files and choices, then starts it and checks the gateway answers. In an answers file, `RESTORE_ON_FAILURE=yes` is the default.
+
+A backup is the only way back: the new release rewrites the audit ledgers and keystores in a form an earlier one cannot open ([UPGRADING.md, Rolling back](../../docs/ops/UPGRADING.md#rolling-back)). Anything recorded after the backup is lost with a restore.
+
+To put a backup back later:
+
+```bash
+sudo mg-install restore /var/backups/midgard/<time>
+```
+
+A pre-upgrade backup brings its release back with it. Any other backup puts back the volumes only, under the release installed now.
+
+### Install history
+
+Every install, repair, upgrade and restore leaves a record in `/opt/midgard/history/` when it ends, whether it worked or not. A record holds when it ran and who ran it (the `sudo` user), the release or commit it went from and to, the choices, each step with its result and time, and any hardening change left waiting for confirmation. It never holds a secret.
+
+```bash
+sudo mg-install history
+```
+
+Each record carries the SHA-256 of the one before it, so an altered or removed record breaks the chain at that point. Each record's hash also goes to the system journal (`journalctl -t midgard-install`), which catches a change to the newest record too. The browser wizard and the full-screen terminal show the history, and whether it holds, when they find an install. The wizard also shows each service's health and its log. A service re-verifies its signed audit ledger, its certificate and its revocation list every time it starts, and refuses to start if anything is wrong, so running and healthy means that check passed.
 
 ## Unattended installs
 

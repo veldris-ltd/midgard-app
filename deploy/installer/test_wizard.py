@@ -77,6 +77,7 @@ case "$1" in
         [ "${FAKE_FAIL:-0}" = 1 ] && { ev step-start sync "Waiting for sync"; ev step-failed sync "Waiting for sync" ',"status":1'; exit 1; }
         echo "  Midgard is installed."
         exit 0 ;;
+    logs) [ "$2" = --no-follow ] && echo "log of $3: started, ledger verified"; exit 0 ;;
     check) echo "  ✓ The report: $FAKE_DIR/host-report-x.md (and .json)."; echo '{"checks":[]}' > "$FAKE_DIR/host-report-x.json"; exit 0 ;;
 esac
 exit 2
@@ -295,6 +296,16 @@ class Server(Fixture):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["key"], "JBSW Y3DP EHPK 3PXP")
         self.assertEqual(self.call("POST", "/api/secret", {})[0], 410)
+
+    def test_a_service_log_only_of_this_install(self):
+        self.assertEqual(self.call("GET", "/api/logs?service=gateway")[0], 404, "no install: no services")
+        self.w.catalogue = dict(CATALOGUE, install={"status": "complete", "operator": "j.smith", "profile": "legal",
+                                                    "services": [{"name": "gateway", "state": "running"}]})
+        status, _, body = self.call("GET", "/api/logs?service=gateway")
+        self.assertEqual(status, 200)
+        self.assertIn("ledger verified", json.loads(body)["log"])
+        self.assertEqual(self.call("GET", "/api/logs?service=gateway;id")[0], 404)
+        self.assertEqual(self.call("GET", "/api/logs?service=gateway", token=False)[0], 401)
 
     def test_the_full_report(self):
         status, _, body = self.call("POST", "/api/report", {})
