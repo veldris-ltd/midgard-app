@@ -116,11 +116,11 @@ button, input, select { font: inherit; color: inherit; }
 .field label { font-size: var(--fs-sm); color: var(--text-heading); font-weight: var(--fw-medium); }
 .field .hint { font-size: var(--fs-xs); color: var(--text-faint); }
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--space-5); }
-input[type="text"], input[type="password"] {
+input[type="text"], input[type="password"], input[type="email"] {
   width: 100%; padding: var(--space-3) var(--space-4); border-radius: var(--radius-sm);
   background: var(--surface-inset); border: var(--bw-1) solid var(--border); color: var(--text-heading);
 }
-input[type="text"]:focus, input[type="password"]:focus { border-color: var(--accent); box-shadow: var(--ring-focus); outline: none; }
+input[type="text"]:focus, input[type="password"]:focus, input[type="email"]:focus { border-color: var(--accent); box-shadow: var(--ring-focus); outline: none; }
 input[aria-invalid="true"] { border-color: var(--danger); }
 .toggle { display: flex; gap: var(--space-3); align-items: flex-start; cursor: pointer; font-size: var(--fs-sm); }
 .toggle input { margin-top: 0.25em; accent-color: var(--accent); width: 1.1em; height: 1.1em; }
