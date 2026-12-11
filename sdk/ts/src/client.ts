@@ -51,7 +51,10 @@ export interface GatewayClient {
   /** Ask a second person to approve a gated action on one object. */
   requestApproval(actionType: string, target: string): Promise<Approval>;
   /** Approve or reject someone else's pending approval. */
-  decideApproval(id: string, approve: boolean): Promise<Approval>;
+  /** Approve or reject approval `id`. A gateway asks the decider for a fresh one-time
+   *  code from their authenticator (`oneTimeCode`); with it, a requester may decide
+   *  their own unless the deployment requires two people. [NFR-AI-1] */
+  decideApproval(id: string, approve: boolean, oneTimeCode?: string): Promise<Approval>;
   /** Search-around: expand links from a seed object out to `hops`, returning at most
    *  `limit` nodes (the edge's default is 60); `truncated` says when it stopped short. */
   searchAround(seedId: string, hops: number, limit?: number): Promise<SearchGraph>;

@@ -49,6 +49,7 @@ usage:
                [--max-connections N] [--idle-timeout SECONDS] [--edge-rate-per-sec N]
                [--rate-burst N] [--rate-per-sec N] [--requests-per-conn N]
                [--login-burst N] [--login-per-sec N] [--trusted-proxy IP]...
+               [--two-person-approvals]
       --mesh-sync-clearance: the highest marking a mesh sync may write (default: the
       highest band, no compartments)
       --max-connections (edge default 256, mesh door 128) and --idle-timeout (default 30)
@@ -58,7 +59,9 @@ usage:
       certified peer of the mesh door; --login-burst (default 20, 0 is off) and
       --login-per-sec (default 0.5) limit login and administration attempts from one
       address; --trusted-proxy IP (repeatable) is a reverse proxy whose
-      X-Forwarded-For names that address, ignored from any other peer
+      X-Forwarded-For names that address, ignored from any other peer;
+      --two-person-approvals: no one decides their own human-gate approval, even with
+      the one-time code every decision needs (by default a requester may, with it)
   http-gateway --dev [ADDR]
       development mode: seeded in-memory data and the published demo logins,
       on a loopback ADDR only (default 127.0.0.1:7710)
@@ -126,6 +129,9 @@ pub struct ServeArgs {
     /// The highest marking a mesh sync may write. `None` keeps the gateway's default:
     /// the highest band, no compartments. [VLD-ANB-MIDGARD-0001]
     pub mesh_sync_clearance: Option<Clearance>,
+    /// Whether no one may decide their own human-gate approval, even with a second
+    /// factor (`--two-person-approvals`). [NFR-AI-1]
+    pub two_person_approvals: bool,
 }
 
 /// The options that tune the listeners' limits, given to [`limits`].
@@ -196,12 +202,17 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
         login_per_sec: LOGIN_SOURCE_PER_SEC,
         trusted_proxies: Vec::new(),
         mesh_sync_clearance: None,
+        two_person_approvals: false,
     };
     let mut limit_flags = Vec::new();
     let mut args = argv.iter();
     while let Some(flag) = args.next() {
         if flag == "--allow-non-loopback" {
             serve.bind_policy = BindPolicy::AllowNonLoopback;
+            continue;
+        }
+        if flag == "--two-person-approvals" {
+            serve.two_person_approvals = true;
             continue;
         }
         let Some(value) = args.next().filter(|v| !v.starts_with("--")) else {
@@ -339,4 +350,32 @@ pub fn loopback_addr(addr: &str) -> Result<SocketAddr, String> {
         ));
     }
     Ok(first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn serve(extra: &[&str]) -> ServeArgs {
+        let mut argv: Vec<String> = ["--state-dir", "/var/lib/midgard"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        argv.extend(extra.iter().map(|s| s.to_string()));
+        match parse(&argv) {
+            Ok(Command::Serve(args)) => *args,
+            other => panic!("expected a serve command, got {other:?}"),
+        }
+    }
+
+    /// A requester may decide their own approval with a second factor unless the
+    /// deployment says two people. [NFR-AI-1]
+    #[test]
+    fn two_person_approvals_are_off_unless_asked_for() {
+        assert!(!serve(&[]).two_person_approvals);
+        assert!(serve(&["--two-person-approvals"]).two_person_approvals);
+        assert!(
+            serve(&["--two-person-approvals", "--bind", "127.0.0.1:7710"]).two_person_approvals
+        );
+    }
 }

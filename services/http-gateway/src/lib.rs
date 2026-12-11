@@ -41,7 +41,7 @@ use service_runtime::{strict_json, BoundedListener};
 
 use audit_writer::{AuditContext, Outcome as AuditOutcome, Sealer};
 use data::State;
-use enclosure::{EdgeError, Enclosure};
+use enclosure::{EdgeError, Enclosure, StepUp};
 use fabric::{InMemoryLedger, InMemoryStore, LedgerStore, ObjectStore};
 use gateway::RateLimiter;
 use governance::{GovContext, Governance};
@@ -49,7 +49,7 @@ use http::{read_request_within, refuse_at_once, Incoming, Request, Response};
 use iam::{
     verify_token, Activation, AuthError, Credentials, Directory, DurableDirectory, Enrollment, Idp,
     InMemoryDirectory, IssueError, MfaProof, PasswordHasher, PasswordUpgrade, Pbkdf2Hasher,
-    TokenClaims, UpgradingAuthenticator, UserRecord,
+    TokenClaims, TotpSecret, UpgradingAuthenticator, UserRecord,
 };
 use json::{parse, Json};
 use login_throttle::{Outcome, Refusal};
@@ -93,6 +93,20 @@ pub const DEMO_PASSWORD: &str = "midgard-demo";
 /// The dev gateway's demo approver, the second person a human-gated action needs.
 pub const DEMO_APPROVER_USERNAME: &str = "approver";
 pub const DEMO_APPROVER_PASSWORD: &str = "midgard-approve";
+
+/// Wrong step-up codes a subject may give within [`STEP_UP_WINDOW`] before they can
+/// decide no approval until it ends. [NFR-AI-1]
+pub const STEP_UP_MAX_FAILURES: u32 = 5;
+/// The step-up lockout window, in seconds.
+pub const STEP_UP_WINDOW: u64 = 15 * 60;
+
+/// Why a step-up code was not accepted.
+enum StepUpRefused {
+    /// The decider has no authenticator enrolled.
+    NotEnrolled,
+    /// Wrong, reused or too long.
+    Code,
+}
 
 /// The action that admits `GET /api/v1/audit`: reading the ledger is its own
 /// permission, not a generic Read. [VLD-ANB-MIDGARD-0031]
@@ -218,6 +232,13 @@ pub struct SecuredGateway<S: ObjectStore = InMemoryStore, L: LedgerStore = InMem
     directory: Mutex<Logins>,
     /// Failed logins per username, and the lockouts they earn. [NFR-SEC-1]
     login_throttle: Mutex<login_throttle::LoginThrottle>,
+    /// Whether deciding an approval needs a fresh one-time code from the decider's
+    /// authenticator. Always, except on the development gateway. [NFR-AI-1]
+    step_up_required: bool,
+    /// Wrong step-up codes per subject: how many in the current window, and when it
+    /// began. Past [`STEP_UP_MAX_FAILURES`] the subject decides nothing until the
+    /// window ends, so a stolen session cannot guess its way to a decision.
+    step_up_failures: Mutex<BTreeMap<String, (u32, u64)>>,
     /// Login and administration attempts per source address, refused past their
     /// allowance before any credential is checked; `None` when turned off.
     /// [VLD-ANB-MIDGARD-0005]
@@ -341,6 +362,8 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             idp: None,
             directory: Mutex::new(Logins::InMemory(InMemoryDirectory::new())),
             login_throttle: Mutex::new(login_throttle::LoginThrottle::new()),
+            step_up_required: true,
+            step_up_failures: Mutex::new(BTreeMap::new()),
             login_sources: Some(RateLimiter::new(
                 login_throttle::LOGIN_SOURCE_BURST,
                 login_throttle::LOGIN_SOURCE_PER_SEC,
@@ -452,6 +475,49 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 .enroll(username, enrollment)
                 .map_err(|e| e.to_string()),
         }
+    }
+
+    /// Provision a login with a TOTP second factor as well as a password, as
+    /// [`Self::provision_login`] does: the code is then needed at login and for every
+    /// approval decision. [RC-29] [NFR-AI-1]
+    pub fn provision_login_with_totp(
+        &mut self,
+        username: &str,
+        password: &str,
+        user: UserRecord,
+        totp: TotpSecret,
+    ) -> Result<(), String> {
+        let enrollment = Enrollment {
+            user,
+            credentials: Credentials {
+                password_hash: self.hasher.hash(password.as_bytes()),
+                totp: Some(totp),
+                ..Credentials::default()
+            },
+        };
+        match &mut *self.recover(&self.directory, "directory") {
+            Logins::InMemory(directory) => {
+                directory.enroll(username, enrollment);
+                Ok(())
+            }
+            Logins::Durable(directory) => directory
+                .enroll(username, enrollment)
+                .map_err(|e| e.to_string()),
+        }
+    }
+
+    /// Whether deciding an approval needs a fresh one-time code (`true`, the default).
+    /// Only the development gateway turns it off. [NFR-AI-1]
+    pub fn with_step_up_required(mut self, required: bool) -> Self {
+        self.step_up_required = required;
+        self
+    }
+
+    /// Require two people for every approval: no one decides their own request, even
+    /// with a second factor. [NFR-AI-1]
+    pub fn with_two_person_approvals(self, on: bool) -> Self {
+        self.lock().set_two_person_approvals(on);
+        self
     }
 
     /// Authenticate logins against a durable, KMS-sealed identity directory instead of
@@ -1232,6 +1298,124 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// [`Self::lock`]: counted, logged, and recorded in the ledger under `name`. Locks
     /// are taken administration -> directory -> enclosure, and the enclosure is taken
     /// last here too. [VLD-ANB-MIDGARD-0030]
+    /// Decide approval `id` once the decider has stepped up: the body's `totp` is a
+    /// one-time code from their own authenticator, checked and spent like a login's
+    /// (single use, shared with login), before the enclosure sees the decision. A
+    /// missing, wrong or reused code, a decider with no authenticator, and a decider
+    /// locked out by repeated wrong codes are each refused and recorded as `REFUSED
+    /// Approve (<reason>)`. On the development gateway a decision without a code goes
+    /// through, marked as such. [NFR-AI-1] [RF-UID-3]
+    fn decide_with_step_up(
+        &self,
+        ctx: &GovContext,
+        id: &str,
+        approve: bool,
+        body: &str,
+        now: u64,
+    ) -> Result<Json, EdgeError> {
+        let code = if body.trim().is_empty() {
+            None
+        } else {
+            let body = parse(body).map_err(|e| EdgeError::bad_request(&e))?;
+            body.str_field("totp").map(str::to_string)
+        };
+        let refuse = |reason: &str, status: u16, message: &str| {
+            let refusal = EdgeError::new(status, message);
+            Err(self.lock().refuse_decision(ctx, id, reason, refusal, now))
+        };
+        let step_up = match code {
+            None if !self.step_up_required => StepUp::WaivedDevelopment,
+            None => {
+                return refuse(
+                    "step-up-missing",
+                    403,
+                    "deciding an approval needs a one-time code from your authenticator",
+                )
+            }
+            Some(code) => {
+                if self.step_up_locked(&ctx.subject, now) {
+                    return refuse(
+                        "step-up-locked",
+                        429,
+                        "too many wrong one-time codes; try again in a few minutes",
+                    );
+                }
+                match self.verify_step_up(&ctx.subject, &code, now) {
+                    Ok(()) => {
+                        self.recover(&self.step_up_failures, "step-up failures")
+                            .remove(&ctx.subject);
+                        StepUp::Totp
+                    }
+                    Err(StepUpRefused::NotEnrolled) => {
+                        return refuse(
+                            "step-up-not-enrolled",
+                            403,
+                            "deciding an approval needs an authenticator; ask an administrator to set one up for you",
+                        )
+                    }
+                    Err(StepUpRefused::Code) => {
+                        self.note_step_up_failure(&ctx.subject, now);
+                        return refuse("step-up-refused", 403, "one-time code refused");
+                    }
+                }
+            }
+        };
+        self.lock().decide_approval(ctx, id, approve, step_up, now)
+    }
+
+    /// Check `code` against `subject`'s enrolled TOTP secret, with one step of skew,
+    /// refusing a step already used (at login or for another decision), then record
+    /// the step under the directory lock, provided the enrollment is still the one
+    /// checked. [VLD-ANB-MIDGARD-0026]
+    fn verify_step_up(&self, subject: &str, code: &str, now: u64) -> Result<(), StepUpRefused> {
+        if code.chars().count() > login_throttle::MAX_TOTP_CHARS {
+            return Err(StepUpRefused::Code);
+        }
+        let checked = self
+            .recover(&self.directory, "directory")
+            .enrollment(subject)
+            .cloned()
+            .ok_or(StepUpRefused::NotEnrolled)?;
+        let secret = checked
+            .credentials
+            .totp
+            .as_ref()
+            .ok_or(StepUpRefused::NotEnrolled)?;
+        let step = secret
+            .verify_step(code, now, checked.credentials.totp_last_step)
+            .ok_or(StepUpRefused::Code)?;
+        let mut directory = self.recover(&self.directory, "directory");
+        if directory.enrollment(subject) != Some(&checked) {
+            return Err(StepUpRefused::Code);
+        }
+        match directory.record_totp_step(subject, step) {
+            Ok(true) => Ok(()),
+            Ok(false) | Err(_) => Err(StepUpRefused::Code),
+        }
+    }
+
+    /// Whether `subject` has had [`STEP_UP_MAX_FAILURES`] wrong codes within the last
+    /// [`STEP_UP_WINDOW`] seconds.
+    fn step_up_locked(&self, subject: &str, now: u64) -> bool {
+        let failures = self.recover(&self.step_up_failures, "step-up failures");
+        failures.get(subject).is_some_and(|&(count, since)| {
+            count >= STEP_UP_MAX_FAILURES && now < since.saturating_add(STEP_UP_WINDOW)
+        })
+    }
+
+    fn note_step_up_failure(&self, subject: &str, now: u64) {
+        let mut failures = self.recover(&self.step_up_failures, "step-up failures");
+        // Bounded: subjects are signed-in principals, and an expired window is reset.
+        if failures.len() >= 4096 {
+            failures.retain(|_, (_, since)| now < since.saturating_add(STEP_UP_WINDOW));
+        }
+        let entry = failures.entry(subject.to_string()).or_insert((0, now));
+        if now >= entry.1.saturating_add(STEP_UP_WINDOW) {
+            *entry = (0, now);
+        }
+        entry.0 += 1;
+    }
+
     fn recover<'a, T>(&self, mutex: &'a Mutex<T>, name: &str) -> MutexGuard<'a, T> {
         let (guard, poisoned) = lock_sync::recover_noting(mutex, name, &self.metrics, &logger());
         if poisoned {
@@ -1309,7 +1493,10 @@ impl SecuredGateway {
             governance,
             vec!["http://localhost:5173".to_string()],
         )
-        .with_idp(idp, Pbkdf2Hasher::new(4096)); // dev only: deliberately cheap, never production
+        .with_idp(idp, Pbkdf2Hasher::new(4096)) // dev only: deliberately cheap, never production
+        // The demo logins have no authenticator: approvals are decided without a
+        // second factor here only, and the ledger says so on each. [NFR-AI-1]
+        .with_step_up_required(false);
         gw.provision_login(DEMO_USERNAME, DEMO_PASSWORD, demo_operator())
             .expect("the dev login provisions in memory");
         gw.provision_login(
@@ -1527,7 +1714,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 }),
             ("POST", path) if approval_decision(path).is_some() => {
                 let (id, approve) = approval_decision(path).expect("matched above");
-                self.lock().decide_approval(&ctx, id, approve, now)
+                self.decide_with_step_up(&ctx, id, approve, &req.body, now)
             }
             ("POST", "/api/v1/search-around") => parse(&req.body)
                 .map_err(|e| EdgeError::bad_request(&e))

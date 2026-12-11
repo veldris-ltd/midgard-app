@@ -136,9 +136,10 @@ class HttpGateway implements GatewayClient {
   requestApproval(actionType: string, target: string): Promise<Approval> {
     return this.post<Approval>('/approvals', { actionType, target });
   }
-  decideApproval(id: string, approve: boolean): Promise<Approval> {
+  decideApproval(id: string, approve: boolean, oneTimeCode?: string): Promise<Approval> {
     const verb = approve ? 'approve' : 'reject';
-    return this.post<Approval>(`/approvals/${encodeURIComponent(id)}/${verb}`, {});
+    const body = oneTimeCode ? { totp: oneTimeCode } : {};
+    return this.post<Approval>(`/approvals/${encodeURIComponent(id)}/${verb}`, body);
   }
   searchAround(seedId: string, hops: number, limit?: number): Promise<SearchGraph> {
     return this.post<SearchGraph>('/search-around', { seedId, hops, limit });

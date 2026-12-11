@@ -82,7 +82,7 @@ pub struct EdgeError {
 }
 
 impl EdgeError {
-    fn new(status: u16, message: &str) -> Self {
+    pub(crate) fn new(status: u16, message: &str) -> Self {
         Self {
             status,
             body: Json::obj(vec![("error", Json::s(message))]),
@@ -142,6 +142,28 @@ pub struct CatalogAction {
     pub human_gated: bool,
 }
 
+/// How the person deciding an approval proved, at that moment, that it is them: the
+/// gateway checks a fresh second factor before a decision reaches the enclosure.
+/// [NFR-AI-1] [RF-UID-3]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepUp {
+    /// A one-time code from the decider's own authenticator, verified and spent.
+    Totp,
+    /// None asked: only the development gateway (`--dev`, loopback, published demo
+    /// logins) waives step-up, and the ledger says so on every decision it lets through.
+    WaivedDevelopment,
+}
+
+impl StepUp {
+    /// How the decision's ledger row names the step-up.
+    fn label(self) -> &'static str {
+        match self {
+            StepUp::Totp => "step-up totp",
+            StepUp::WaivedDevelopment => "step-up waived: development gateway",
+        }
+    }
+}
+
 /// Where an approval stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ApprovalState {
@@ -157,9 +179,12 @@ enum ApprovalState {
 
 /// A request for a human gate on one action against one object. [NFR-AI-1]
 ///
-/// The gate is a two-person rule: the requester asks, someone else approves, and only
-/// the requester can then redeem it — once, for that action on that object, before it
-/// expires. A pending approval expires after [`PENDING_TTL`]. Each state change is
+/// Every decision needs a fresh second factor from the person deciding ([`StepUp`]).
+/// With it, the requester may decide their own request (the owner's decision of 11 Dec
+/// 2026), and the ledger marks such a decision as self-approved; a deployment that
+/// wants two people sets [`Enclosure::set_two_person_approvals`]. Without a verified
+/// second factor nobody decides their own request. Only the requester can then redeem
+/// an approval — once, for that action on that object, before it expires. A pending approval expires after [`PENDING_TTL`]. Each state change is
 /// written to the signed ledger as an `APPROVAL ...` row on `approval:<id>`, and, in a
 /// served enclosure, to the sealed approvals journal, so approvals survive a restart.
 /// [VLD-ANB-MIDGARD-0038] [VLD-ANB-MIDGARD-0039]
@@ -269,6 +294,9 @@ pub struct Enclosure<S: ObjectStore = InMemoryStore, L: LedgerStore = InMemoryLe
     /// Where each approval state change is journalled; `None` keeps approvals in
     /// memory only (the development gateway). [VLD-ANB-MIDGARD-0039]
     approval_journal: Option<SealedJournal>,
+    /// Whether an approval must be decided by someone other than its requester, even
+    /// with a verified second factor. Off by default. [NFR-AI-1]
+    two_person_approvals: bool,
 }
 
 impl<L: LedgerStore> Enclosure<InMemoryStore, L> {
@@ -294,7 +322,14 @@ impl<S: ObjectStore, L: LedgerStore> Enclosure<S, L> {
             approvals: Vec::new(),
             next_approval: 1,
             approval_journal: None,
+            two_person_approvals: false,
         }
+    }
+
+    /// Require two people for every approval: the requester can never decide their
+    /// own, whatever second factor they give. [NFR-AI-1]
+    pub fn set_two_person_approvals(&mut self, on: bool) {
+        self.two_person_approvals = on;
     }
 
     /// Journal approvals to `journal`, first replaying the frames `recovered` from it
@@ -839,15 +874,19 @@ impl<S: ObjectStore, L: LedgerStore> Enclosure<S, L> {
         }
     }
 
-    /// `POST /approvals/{id}/approve` or `/reject`: a second person decides a pending
-    /// approval. The requester cannot decide their own, and an approver who cannot
-    /// read the target sees the approval as unknown. The edge has already authorised
-    /// and audited the decision (`Approve`), so the ledger names who decided.
+    /// `POST /approvals/{id}/approve` or `/reject`: decide a pending approval, after the
+    /// gateway has checked the decider's second factor (`step_up`). The requester may
+    /// decide their own only with a verified second factor, and never under
+    /// [`Self::set_two_person_approvals`]. An approver who cannot read the target sees
+    /// the approval as unknown. The edge has already authorised and audited the
+    /// decision (`Approve`), so the ledger names who decided, how they stepped up, and
+    /// whether it was their own request. [NFR-AI-1]
     pub fn decide_approval(
         &mut self,
         ctx: &PolicyContext,
         id: &str,
         approve: bool,
+        step_up: StepUp,
         now: u64,
     ) -> Result<Json, EdgeError> {
         let unknown = || EdgeError::new(404, &format!("unknown approval: {id}"));
@@ -876,10 +915,15 @@ impl<S: ObjectStore, L: LedgerStore> Enclosure<S, L> {
                 refused,
             ));
         }
-        if a.requester == ctx.subject {
+        let own = a.requester == ctx.subject;
+        if own && (self.two_person_approvals || step_up != StepUp::Totp) {
             let refused = EdgeError::new(
                 403,
-                "an approval must be decided by someone other than its requester",
+                if self.two_person_approvals {
+                    "an approval must be decided by someone other than its requester"
+                } else {
+                    "deciding your own approval needs a one-time code from your authenticator"
+                },
             );
             return Err(self.refused(
                 ctx,
@@ -906,12 +950,13 @@ impl<S: ObjectStore, L: LedgerStore> Enclosure<S, L> {
         };
         // The decision is in the ledger, then the journal, before it takes effect; a
         // failure of either leaves the approval pending. [VLD-ANB-MIDGARD-0038]
-        let event = if approve {
-            "APPROVAL approved"
-        } else {
-            "APPROVAL rejected"
-        };
-        self.approval_row(&ctx.subject, event, &decided, now)?;
+        let event = format!(
+            "APPROVAL {} ({}{})",
+            if approve { "approved" } else { "rejected" },
+            if own { "self, " } else { "" },
+            step_up.label()
+        );
+        self.approval_row(&ctx.subject, &event, &decided, now)?;
         self.journal_approval(&ApprovalFrame::Decide {
             id: decided.id.clone(),
             approved: approve,
@@ -921,6 +966,30 @@ impl<S: ObjectStore, L: LedgerStore> Enclosure<S, L> {
         let json = approval_json(&decided, now, &ctx.subject);
         self.approvals[i] = decided;
         Ok(json)
+    }
+
+    /// Refuse a decision on approval `id` because the decider's second factor was
+    /// missing, wrong, or locked out (`reason`), and record the refusal as `REFUSED
+    /// Approve (<reason>)`. An approval the caller cannot read, or that does not exist,
+    /// is the same 404 a decision would give, and records nothing about it.
+    /// [NFR-AI-1]
+    pub fn refuse_decision(
+        &mut self,
+        ctx: &PolicyContext,
+        id: &str,
+        reason: &str,
+        refusal: EdgeError,
+        now: u64,
+    ) -> EdgeError {
+        let unknown = EdgeError::new(404, &format!("unknown approval: {id}"));
+        let Some(a) = self.approvals.iter().find(|a| a.id == id) else {
+            return unknown;
+        };
+        if !self.can_read_id(ctx, &a.target) {
+            return unknown;
+        }
+        let target = a.target.clone();
+        self.refused(ctx, "Approve", reason, Some(id), &target, now, refusal)
     }
 
     /// Record a refusal in the ledger before it is returned: the edge has already
@@ -2398,7 +2467,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("{}", e.body.encode()));
         assert!(enclosure.gated_targets(NOW).contains(TARGET), "pending");
         enclosure
-            .decide_approval(&approver, &pending, true, NOW)
+            .decide_approval(&approver, &pending, true, StepUp::Totp, NOW)
             .unwrap_or_else(|e| panic!("{}", e.body.encode()));
         assert!(enclosure.gated_targets(NOW).contains(TARGET), "approved");
         let params = [("target".to_string(), TARGET.to_string())].into();
@@ -2417,7 +2486,7 @@ mod tests {
             .map(|j| approval_id(&j))
             .unwrap_or_else(|e| panic!("{}", e.body.encode()));
         enclosure
-            .decide_approval(&approver, &rejected, false, NOW)
+            .decide_approval(&approver, &rejected, false, StepUp::Totp, NOW)
             .unwrap_or_else(|e| panic!("{}", e.body.encode()));
         assert!(enclosure.gated_targets(NOW).is_empty(), "rejected");
         let expiring = enclosure
@@ -2425,7 +2494,7 @@ mod tests {
             .map(|j| approval_id(&j))
             .unwrap_or_else(|e| panic!("{}", e.body.encode()));
         enclosure
-            .decide_approval(&approver, &expiring, true, NOW)
+            .decide_approval(&approver, &expiring, true, StepUp::Totp, NOW)
             .unwrap_or_else(|e| panic!("{}", e.body.encode()));
         assert!(enclosure
             .gated_targets(NOW + APPROVAL_TTL - 1)

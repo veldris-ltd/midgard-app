@@ -219,7 +219,7 @@ export class MockGateway implements GatewayClient {
 
   /** The mock has one session, so it plays the second person: a decision here is
    *  made by "approver", never by the requester. */
-  async decideApproval(id: string, approve: boolean): Promise<Approval> {
+  async decideApproval(id: string, approve: boolean, _oneTimeCode?: string): Promise<Approval> {
     const approval = this.approvals.find((a) => a.id === id);
     if (!approval) throw new GatewayError(404, `unknown approval: ${id}`);
     if (approval.status !== 'pending') {
