@@ -269,7 +269,8 @@ valid_name() { [[ "$1" =~ ^[a-z][a-z0-9._-]{1,31}$ ]]; }
 # Answers files are read as KEY=VALUE lines, never executed.
 ANSWER_KEYS="INSTALL_PYTHON FRESH SAMPLES_ZIP FEEDS INSTALL_DIR PROFILE COMPONENTS MODEL MODEL_FILE CONSOLE OPERATOR
   OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 INSTALL_DOCKER HOST_CHECKS_REVIEWED HARDEN HARDEN_REBOOT_TIME
-  BACKUP_DIR RESTORE_ON_FAILURE CONFIRM"
+  BACKUP_DIR RESTORE_ON_FAILURE PUBLISH_DOMAIN PUBLISH_CERTIFICATE PUBLISH_CERT_FILE PUBLISH_KEY_FILE PUBLISH_EMAIL
+  PUBLISH_ACME_TOS CONFIRM"
 read_answers() {
     local line key value
     [ -r "$1" ] || die "cannot read the answers file $1"
@@ -576,6 +577,12 @@ cmd_describe() {
         plans="$(python3 -I "$HERE/harden.py" plan --json --install-dir "${MG_INSTALL_DIR:-$DEFAULT_DIR}" 2>/dev/null)" || plans=""
     fi
     printf ',"hardening":%s' "${plans:-null}"
+    # Published on a domain or not, and the certificate's dates (publish.py).
+    local pub=""
+    if [ -n "$PYTHON_VERSION" ] && [ "$(id -u)" = 0 ]; then
+        pub="$(python3 -I "$HERE/publish.py" status --json 2>/dev/null)" || pub=""
+    fi
+    printf ',"publish":%s' "${pub:-null}"
     # An existing install, from its install.env (choices only, never a secret).
     local dir="${MG_INSTALL_DIR:-$DEFAULT_DIR}"
     printf ',"default_dir":%s' "$(js "$dir")"
@@ -1614,7 +1621,17 @@ write_site() {
         echo "  gateway:"
         echo "    entrypoint: [http-gateway, --state-dir, /state, --bind, \"0.0.0.0:7710\", --allow-non-loopback,"
         echo "                 --mesh-bind, \"0.0.0.0:7711\", --mesh-identity-dir, /mesh-identity,"
-        echo "                 --allow-origin, \"http://localhost:5173\", --allow-origin, \"http://127.0.0.1:5173\"]"
+        # Published (mg-install publish), nginx on the host reaches the gateway through
+        # the loopback publish, so the gateway sees every client arrive from the edge
+        # network's own address: it believes that address's X-Forwarded-For, which nginx
+        # sets to the client's. [VLD-ANB-MIDGARD-0005]
+        local proxy=""
+        if [ -s "$PUBLISH_STATE" ] && proxy="$(edge_proxy_address)"; then
+            proxy=", --trusted-proxy, \"$proxy\""
+        else
+            proxy=""
+        fi
+        echo "                 --allow-origin, \"http://localhost:5173\", --allow-origin, \"http://127.0.0.1:5173\"$proxy]"
         service_limits gateway
         if has forge; then
             echo "  forge-worker:"
@@ -2257,6 +2274,7 @@ install_now() {
     fi
     [ "$CONSOLE" = yes ] && run "Checking the web console is served" curl -fsS -o /dev/null http://127.0.0.1:5173/
     [ "$CONSOLE" = yes ] && run "Checking the web console sends its security headers" check_console_headers
+    publish_host
     harden_host
     ln -sf "$SRC/deploy/installer/mg-install" /usr/local/bin/mg-install
     STATUS=complete
@@ -2310,6 +2328,127 @@ cmd_harden() {
         --status | status) exec "${h[@]}" status ;;
         *) die "mg-install harden [--plan | --apply MODULE... | --undo [MODULE...] | --confirm | --status]" ;;
     esac
+}
+
+# ---- publishing over HTTPS (publish.py) ------------------------------------------------
+# Optional (design, section 5): nginx on the host serves the console and the gateway on
+# https://DOMAIN with a Let's Encrypt or the owner's certificate. publish.py makes and
+# journals every host change; here the gateway is told the proxy's address and the
+# result is checked. Loopback and the SSH tunnel keep working. Like hardening,
+# publishing never fails an install that works: a failure is put back and reported.
+# [RC-33] [NFR-SEC-1]
+PUBLISH_STATE="${MG_PUBLISH_STATE:-/etc/midgard/publish.json}"
+PUBLISH_ARGS=()
+
+# edge_proxy_address: the address a host process connecting to the gateway's loopback
+# port arrives from inside its container: the edge network's gateway, through Docker's
+# proxy. Fails when the network does not exist yet.
+edge_proxy_address() {
+    local net addr
+    net="$(docker network ls -q --filter label=com.docker.compose.project=midgard \
+        --filter label=com.docker.compose.network=edge 2>/dev/null | head -n 1)"
+    [ -n "$net" ] || return 1
+    addr="$(docker network inspect -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' "$net" 2>/dev/null | awk '{ print $1 }')"
+    [[ "$addr" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+    echo "$addr"
+}
+
+published_domain() {
+    [ -s "$PUBLISH_STATE" ] || return 1
+    python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["domain"])' "$PUBLISH_STATE" 2>/dev/null
+}
+
+# publish_args_from_answers: PUBLISH_ARGS for publish.py from the PUBLISH_* answers.
+publish_args_from_answers() {
+    PUBLISH_ARGS=(--domain "${ANSWER[PUBLISH_DOMAIN]}" --certificate "${ANSWER[PUBLISH_CERTIFICATE]:-letsencrypt}")
+    [ -n "${ANSWER[PUBLISH_CERT_FILE]:-}" ] && PUBLISH_ARGS+=(--cert-file "${ANSWER[PUBLISH_CERT_FILE]}")
+    [ -n "${ANSWER[PUBLISH_KEY_FILE]:-}" ] && PUBLISH_ARGS+=(--key-file "${ANSWER[PUBLISH_KEY_FILE]}")
+    [ -n "${ANSWER[PUBLISH_EMAIL]:-}" ] && PUBLISH_ARGS+=(--email "${ANSWER[PUBLISH_EMAIL]}")
+    [ "${ANSWER[PUBLISH_ACME_TOS]:-}" = yes ] && PUBLISH_ARGS+=(--accept-acme-terms)
+    return 0
+}
+
+publish_apply() { python3 -I "$SRC/deploy/installer/publish.py" apply "${PUBLISH_ARGS[@]}"; }
+
+# The gateway's configuration again, with or without the proxy, and the gateway
+# recreated with it.
+gateway_reconfigure() {
+    write_site
+    dc up -d --wait gateway
+}
+
+# check_published: the gateway answers through nginx on https://DOMAIN, asked on this
+# server. An owner's certificate from a private authority is reported, not refused.
+check_published() {
+    local domain
+    domain="$(published_domain)" || { echo "Midgard is not published"; return 1; }
+    if curl -fsS --max-time 15 --resolve "$domain:443:127.0.0.1" "https://$domain/api/v1/health"; then
+        echo; echo "https://$domain/ answers with a certificate this server trusts"
+    elif curl -fsSk --max-time 15 --resolve "$domain:443:127.0.0.1" "https://$domain/api/v1/health"; then
+        echo; echo "https://$domain/ answers, but its certificate is not one this server's CA list trusts"
+    else
+        return 1
+    fi
+    [ "$CONSOLE" = yes ] || return 0
+    curl -fsSk --max-time 15 -o /dev/null --resolve "$domain:443:127.0.0.1" "https://$domain/"
+}
+
+publish_host() {
+    [ -n "${ANSWER[PUBLISH_DOMAIN]:-}" ] || return 0
+    if ! python_ok; then
+        warn "Publishing needs Python 3.8 or later: skipped. Run sudo mg-install publish once it is installed."
+        return 0
+    fi
+    publish_args_from_answers
+    local domain="${ANSWER[PUBLISH_DOMAIN],,}"
+    domain="${domain%.}"
+    # Not through run(), which ends the install on a failure: a failed publish is put
+    # back by publish.py and reported, and Midgard stays on the tunnel.
+    event step-start "id=publish" "title=Publishing Midgard on https://$domain/"
+    printf '\n==== %s  publish\n' "$(date -u +%FT%TZ)" >>"$LOG"
+    if publish_apply >>"$LOG" 2>&1; then
+        event step-done "id=publish" "title=Publishing Midgard on https://$domain/"
+        ok "Published on https://$domain/"
+        run "Telling the gateway the proxy's address" gateway_reconfigure
+        run "Checking https://$domain/ answers" check_published
+        event published "url=https://$domain/"
+    else
+        event step-failed "id=publish" "title=Publishing Midgard on https://$domain/" "log=$LOG"
+        warn "Midgard is not published, and what publishing changed is put back. The reason:"
+        grep '^publish:' "$LOG" | tail -n 1 | sed 's/^/      /'
+        note "  Midgard is reached through the SSH tunnel. Fix the cause, then: sudo mg-install publish --domain $domain"
+    fi
+}
+
+cmd_publish() {
+    need_root
+    find_install
+    python_ok || die "Publishing needs Python 3.8 or later."
+    local p=(python3 -I "$SRC/deploy/installer/publish.py")
+    case "${1:-}" in
+        "" | --status | status) exec "${p[@]}" status "${@:2}" ;;
+        --plan | plan) exec "${p[@]}" plan "${@:2}" ;;
+    esac
+    [ "$(id -u)" = 0 ] && touch "$LOG"
+    history_begin publish "$SOURCE_COMMIT"
+    PUBLISH_ARGS=("$@")
+    publish_apply || exit 1
+    run "Telling the gateway the proxy's address" gateway_reconfigure
+    run "Checking $(published_domain) answers" check_published
+    if [ "$CONSOLE" = yes ]; then
+        ok "The console: https://$(published_domain)/"
+    else
+        ok "The gateway: https://$(published_domain)/api/v1/"
+    fi
+}
+
+cmd_unpublish() {
+    need_root
+    find_install
+    python_ok || die "Unpublishing needs Python 3.8 or later."
+    history_begin unpublish "$SOURCE_COMMIT"
+    python3 -I "$SRC/deploy/installer/publish.py" undo || exit 1
+    run "Telling the gateway there is no proxy" gateway_reconfigure
 }
 
 tunnel_command() {
@@ -2368,6 +2507,11 @@ write_report() {
             echo "Then call the API at http://localhost:7710/api/v1, signing in as \`$OPERATOR\` (no web console is installed)."
         fi
         echo
+        local domain
+        if domain="$(published_domain)"; then
+            echo "It is also published on https://$domain/ (\`sudo mg-install publish\` shows its certificate; \`sudo mg-install unpublish\` takes it off)."
+            echo
+        fi
         echo "## Guidance for this use"
         echo
         for n in "${PROFILE_NOTES[@]}"; do echo "- $n"; done
@@ -2418,6 +2562,11 @@ finish() {
         card_line "2. The API is at  http://localhost:7710/api/v1  (no console installed)"
     fi
     card_line "3. Sign in as  $OPERATOR$([ "$OPERATOR_TOTP" = yes ] && echo '  with the code from your authenticator app')"
+    local domain
+    if domain="$(published_domain)"; then
+        card_line ""
+        card_line "Or, with no tunnel, open  https://$domain/"
+    fi
     printf '  %s└%s┘%s\n\n' "$C_FAINT" "$(printf '%*s' "$w" '' | sed 's/ /─/g')" "$R"
     if [ -n "$ADMIN_1" ]; then
         printf '  %s%sDO THIS NEXT%s\n' "$C_WARN" "$B" "$R"
@@ -2609,6 +2758,9 @@ cmd_uninstall() {
         dc down -v --remove-orphans
         docker volume rm midgard-models midgard-model-signing midgard-model-signing-passphrase midgard-model-trust >/dev/null 2>&1 || true
         docker image rm "$DEV_IMAGE" "$CONSOLE_IMAGE" >/dev/null 2>&1 || true
+        if [ -s "$PUBLISH_STATE" ] && python_ok; then
+            python3 -I "$SRC/deploy/installer/publish.py" undo || true
+        fi
         rm -f /usr/local/bin/mg-install
         rm -rf "$INSTALL_DIR"
         ok "Midgard and its data are removed. The toolchain image $TOOLCHAIN_IMAGE and Docker remain."
@@ -2670,6 +2822,11 @@ mg-install $MG_INSTALL_VERSION: install and manage the Midgard Suite on one serv
                                       audit time updates), every change recorded
   sudo mg-install harden --undo [M]   put back what hardening changed, newest first
   sudo mg-install harden --confirm    keep an SSH or firewall change: run it from a NEW session
+  sudo mg-install publish --domain D [--certificate own --cert-file F --key-file F]
+                          [--email E] [--accept-acme-terms]
+                                      serve Midgard on https://D (Let's Encrypt, or your own
+                                      certificate); --plan shows what changes, alone: status
+  sudo mg-install unpublish           back to the SSH tunnel only, the server as it was
 
 The install folder is $DEFAULT_DIR; set MG_INSTALL_DIR to use another.
 EOF
@@ -2715,6 +2872,8 @@ main() {
         tui) face tui.py ;;
         describe) cmd_describe ;;
         harden) cmd_harden "${@:2}" ;;
+        publish) cmd_publish "${@:2}" ;;
+        unpublish) cmd_unpublish ;;
         --answers) [ -n "${2:-}" ] || die "--answers needs a file"; read_answers "$2"; wizard ;;
         --release)
             [ -n "${2:-}" ] || die "--release needs the folder get.sh verified the release into"

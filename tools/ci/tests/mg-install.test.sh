@@ -210,6 +210,37 @@ PY
     else
         fail "the hardening tests: $(tail -n 30 "$work/harden.out")"
     fi
+    # Publishing over HTTPS: the domain check, the nginx site, apply and unpublish, the
+    # firewall and the owner's certificate, on a fake server in a folder. [RC-33] [NFR-SEC-1]
+    if python3 -I "$repo/deploy/installer/test_publish.py" >"$work/publish.out" 2>&1; then
+        pass "publishing passes its own tests ($(grep -o 'Ran [0-9]* tests' "$work/publish.out"))"
+    else
+        fail "the publishing tests: $(tail -n 30 "$work/publish.out")"
+    fi
+    # The answers reach publish.py as its options, and only those given.
+    got="$(bash -c '. "$1"; declare -A ANSWER=([PUBLISH_DOMAIN]=midgard.example.org [PUBLISH_CERTIFICATE]=own
+             [PUBLISH_CERT_FILE]="/root/a b.crt" [PUBLISH_KEY_FILE]=/root/m.key); publish_args_from_answers
+             printf "<%s>" "${PUBLISH_ARGS[@]}"' mg-install-test "$installer" 2>&1)"
+    if [ "$got" = "<--domain><midgard.example.org><--certificate><own><--cert-file></root/a b.crt><--key-file></root/m.key>" ]; then
+        pass "the PUBLISH_* answers become publish.py's options, each one word"
+    else
+        fail "publish_args_from_answers: $got"
+    fi
+    # The gateway trusts the edge network's own address, as Docker reports it, and only
+    # an address.
+    fakebin="$(mktemp -d)"
+    printf '#!/bin/sh\ncase "$1 $2" in "network ls") echo n1 ;; "network inspect") echo "$FAKE_GW " ;; esac\n' >"$fakebin/docker"
+    chmod +x "$fakebin/docker"
+    if [ "$(PATH="$fakebin:$PATH" FAKE_GW=172.18.0.1 bash -c '. "$1"; edge_proxy_address' t "$installer")" = 172.18.0.1 ] &&
+        ! PATH="$fakebin:$PATH" FAKE_GW='172.18.0.1", --dev, "x' bash -c '. "$1"; edge_proxy_address' t "$installer" >/dev/null; then
+        pass "the proxy's address is the edge network's gateway, and nothing but an address"
+    else
+        fail "edge_proxy_address"
+    fi
+    pubstate="$(mktemp)"
+    printf '{"domain": "midgard.example.org"}\n' >"$pubstate"
+    expect "the published domain is read from publish.json" "midgard.example.org" \
+        env MG_PUBLISH_STATE="$pubstate" bash -c '. "$1"; published_domain' t "$installer"
     # The install history: chained records, tampering and removal shown. [RC-33] [NFR-AUD-1]
     if python3 -I "$repo/deploy/installer/test_history.py" >"$work/history.out" 2>&1; then
         pass "the install history passes its own tests ($(grep -o 'Ran [0-9]* tests' "$work/history.out"))"
@@ -242,6 +273,7 @@ assert all(c["event"] == "check" and c["level"] in ("ok", "warn", "bad") for c i
 assert d["checks"], "the server check's verdicts"
 assert d["install"] is None
 assert "OPERATOR_PASSWORD_FILE" in d["answer_keys"]
+assert "PUBLISH_DOMAIN" in d["answer_keys"] and "publish" in d
 PY
     then pass "describe prints the server, its checks, the profiles, products and feeds as one JSON document"
     else fail "describe: $(head -c 600 "$work/describe.json") $(cat "$work/describe.err")"; fi

@@ -44,11 +44,12 @@ sudo bash get.sh                     # or: sudo bash get.sh --answers FILE
 8. [Unattended installs](#unattended-installs)
 9. [The host checks](#the-host-checks)
 10. [Hardening the host](#hardening-the-host)
-11. [Servers running Plesk](#servers-running-plesk)
-12. [Air-gapped sites and Kubernetes](#air-gapped-sites-and-kubernetes)
-13. [What the installer changes on the server](#what-the-installer-changes-on-the-server)
-14. [Security model](#security-model)
-15. [Troubleshooting](#troubleshooting)
+11. [Publishing on a domain over HTTPS](#publishing-on-a-domain-over-https)
+12. [Servers running Plesk](#servers-running-plesk)
+13. [Air-gapped sites and Kubernetes](#air-gapped-sites-and-kubernetes)
+14. [What the installer changes on the server](#what-the-installer-changes-on-the-server)
+15. [Security model](#security-model)
+16. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -143,6 +144,8 @@ If Mimir is installed, choose its model:
 - **Reference engine**: fixed answers and no model. Use it to test the plumbing, never for real questions.
 
 Then choose whether to install the **web console**. It is built on the server and served on the loopback address next to the gateway.
+
+Last, **access**. Midgard is reached through an SSH tunnel, and nothing is opened to the internet. In the browser wizard and the full-screen terminal you can also publish it on a domain name over HTTPS, with a Let's Encrypt certificate or your own: see [Publishing on a domain over HTTPS](#publishing-on-a-domain-over-https).
 
 ### 6. Data and feeds
 
@@ -248,6 +251,8 @@ ssh -N -L 5173:127.0.0.1:5173 -L 7710:127.0.0.1:7710 you@your-server
 Then open **http://localhost:5173** in your browser and sign in with the first user's name, password and authenticator code. The installer prints this command with your server's name filled in, and writes it into the install report.
 
 Both ports must be forwarded: the console runs in your browser and talks to the gateway at `127.0.0.1:7710`. The gateway accepts the console only from `http://localhost:5173` and `http://127.0.0.1:5173`.
+
+If Midgard is [published on a domain](#publishing-on-a-domain-over-https), open `https://your-domain/` instead, with no tunnel. The tunnel keeps working as well.
 
 ## After the install
 
@@ -428,12 +433,49 @@ sudo mg-install harden --confirm
 
 Run from the session the change was made in, `--confirm` refuses: that session is already in, so it proves nothing. If the new session cannot get in, do nothing, and the change undoes itself. A session the installer cannot tell apart from a new one (no audit session id, and no sshd above it) gets no SSH or firewall change at all. In an answers file, `HARDEN=` lists the modules to apply (for example `HARDEN=kernel audit time auto-updates`), and SSH and the firewall wait for the same confirmation.
 
+## Publishing on a domain over HTTPS
+
+Optional. For people who cannot use an SSH tunnel, Midgard can also be served on a domain name, such as `https://midgard.example.com/`. nginx on the server serves the console and the gateway on that one address:
+
+| Address | Goes to |
+|---|---|
+| `https://DOMAIN/` | the console, `127.0.0.1:5173` |
+| `https://DOMAIN/api/v1/` | the gateway, `127.0.0.1:7710` |
+| `http://DOMAIN/` | a redirect to `https://`, and Let's Encrypt's challenge only |
+
+Choose it on the **AI and access** screen of the wizard or the terminal UI, or on its own once Midgard is installed:
+
+```bash
+# A Let's Encrypt certificate, issued now and renewed by itself
+sudo mg-install publish --domain midgard.example.com --accept-acme-terms [--email you@example.com]
+# Or your own certificate: PEM files, the certificate followed by its chain, and an unencrypted key
+sudo mg-install publish --domain midgard.example.com --certificate own \
+    --cert-file /root/midgard.crt --key-file /root/midgard.key
+sudo mg-install publish --plan --domain midgard.example.com --accept-acme-terms   # what would change
+sudo mg-install publish                   # published or not, and when the certificate expires
+sudo mg-install unpublish                 # back to the tunnel only, the server as it was
+```
+
+Before you start, point the domain's DNS (an `A` record, and `AAAA` for IPv6) at the server. For Let's Encrypt, port 80 must reach the server from the internet while the certificate is issued and every time it is renewed. `--accept-acme-terms` (`PUBLISH_ACME_TOS=yes` in an answers file) says you accept the [Let's Encrypt Subscriber Agreement](https://letsencrypt.org/repository/). Without `--email`, Let's Encrypt cannot warn you before a certificate expires.
+
+**What it sets up.**
+
+- **nginx**, from the distribution, with one site, `/etc/nginx/conf.d/midgard.conf`: TLS 1.2 and 1.3 only, forward-secret AEAD ciphers, no session tickets, `Strict-Transport-Security` for two years, no nginx version in replies, and bodies over 1 MiB stopped, as the gateway stops them. The console's own security headers pass through unchanged. On Debian and Ubuntu, nginx's welcome site is switched off.
+- **The certificate.** Let's Encrypt's comes from `certbot` (from EPEL on Red Hat family servers), and its timer renews it. A renewal reloads nginx. Your own is checked before anything changes: it must name the domain, match its key, and have more than 14 days left. It is then copied to `/etc/midgard/tls/`, with the key readable by root only. You renew it yourself: copy the new files over and run `sudo systemctl reload nginx`.
+- **The firewall.** If the installer's firewall module is on, 443 is opened for as long as Midgard is published. Port 80 is opened only while certbot issues or renews a certificate (its hooks add it to the firewall's `acme` set and take it out again). If ufw or firewalld runs the firewall, publishing leaves it alone and says so: open 443 there, and 80 for Let's Encrypt.
+- **The gateway** is told nginx's address (`--trusted-proxy`, the `midgard_edge` network's own address, through which a program on the server reaches the gateway's loopback port). Each person's sign-in attempts are then counted on their own address, which nginx sets in `X-Forwarded-For` (replacing anything the browser sent), and not all together on nginx's.
+- **The console** finds the gateway on its own address: served over `https://`, a console built for the tunnel sends its requests to `https://DOMAIN/api/v1/`, so the browser talks only to the address it loaded the page from.
+
+Every change is recorded in `/var/lib/midgard/publish/` (root only), and `unpublish` puts back each of them, newest first: the site, nginx's welcome site, the certificate (`certbot delete`), the packages publishing added, the firewall's rules, and the gateway's settings. If publishing fails part-way, for example because Let's Encrypt cannot reach the server, everything it did is put back at once, and Midgard stays on the tunnel. In an install, a failed publish is reported and does not fail the install.
+
+Publishing refuses on a Plesk server (publish through Plesk, below), and when another web server already listens on port 80 or 443. It publishes one domain: to move to another, unpublish first.
+
 ## Servers running Plesk
 
 The installer detects Plesk and leaves it alone. Midgard listens only on `127.0.0.1`, so it does not touch Plesk's web server or ports 80 and 443. On a Plesk server:
 
 - Install Docker through Plesk (Extensions, Docker) rather than letting the installer add Docker's repository, so Plesk keeps managing it.
-- Reach Midgard through the SSH tunnel as above. If you later publish it on a domain, do it through that domain's Apache and nginx settings in Plesk with a TLS certificate, never by hand-editing Apache's configuration. The gateway warns that anything beyond loopback must sit behind TLS termination.
+- Reach Midgard through the SSH tunnel as above. `mg-install publish` refuses on a Plesk server, because Plesk runs the web server. To publish Midgard on a domain, do it through that domain's Apache and nginx settings in Plesk with a TLS certificate, never by hand-editing Apache's configuration: proxy `/` to `127.0.0.1:5173` and `/api/v1/` to `127.0.0.1:7710` on one domain, so the console finds the gateway on its own address. The gateway warns that anything beyond loopback must sit behind TLS termination.
 - Plesk servers are often shared. The reference engine is the lightest choice for Mimir; Granite needs about 4 GB of memory more. Leaving Heimdall out avoids the feed replay.
 
 ## Air-gapped sites and Kubernetes
@@ -462,8 +504,10 @@ So you know exactly what it did, and what to remove by hand if you ever need to:
 | A firewall rule | two rules in Docker's `DOCKER-USER` chain (and ip6tables' if Docker manages one), tagged `midgard-edge-egress`, that stop anything on `midgard_edge` reaching outside the server; `sudo iptables -S DOCKER-USER` shows them |
 | A system service | `midgard-edge-egress.service` in `/etc/systemd/system`, enabled, which runs `/usr/local/sbin/midgard-edge-egress` to put the rules back after a reboot or a Docker restart |
 | Listening ports | `127.0.0.1:7710` (gateway) and `127.0.0.1:5173` (console) only |
+| Only if published on a domain | nginx and its site `/etc/nginx/conf.d/midgard.conf` (listening on 80 and 443); certbot, its certificate in `/etc/letsencrypt/` and its timer, or your certificate in `/etc/midgard/tls/`; `/etc/midgard/publish.json`; the journal `/var/lib/midgard/publish/`; `/var/lib/midgard/acme/` for the challenge. `sudo mg-install unpublish` removes them all |
+| Only if hardened | see [Hardening the host](#hardening-the-host); the journal `/var/lib/midgard/harden/` |
 
-It changes no other firewall rule, no web server, no system service other than Docker and its own, and no user account. `sudo mg-install uninstall` removes the firewall rules and the service.
+Without publishing or hardening, it changes no other firewall rule, no web server, no system service other than Docker and its own, and no user account. `sudo mg-install uninstall` removes the firewall rules and the service; `uninstall --purge` also unpublishes.
 
 **The install folder.** `MG_INSTALL_DIR` (or `INSTALL_DIR` in an answers file) must be a folder of Midgard's own: an absolute path at least two levels deep, such as `/opt/midgard` or `/srv/midgard`, with no `..`, that is not a symbolic link, is not the repository you run the installer from or inside it, and whose parent is owned by root and not writable by everyone. Every command refuses anything else before it touches the folder, so a typo such as `/` or `/srv` cannot become the folder that is filled, or deleted, as root. `uninstall --purge` also requires the folder to hold the installer's `install.env` and to be owned by root, and checks this before it deletes anything. An install made in a one-level folder such as `/midgard` is refused until it is moved to, say, `/opt/midgard`.
 
@@ -473,7 +517,7 @@ It changes no other firewall rule, no web server, no system service other than D
 
 What the install protects, and what it does not yet:
 
-- **Nothing is exposed.** Only loopback ports are published. The services talk to one another on an internal Docker network with no route out, over post-quantum mutual TLS, each with its own certificate from the enclosure's issuer. The gateway and console are also on `midgard_edge`, only so their loopback ports can be published: it does no masquerade and no container-to-container traffic, and the installer's firewall rule drops anything sent from it to any other interface, so nothing on it is routed out of the server even if the server forwards traffic. [VLD-ANB-MIDGARD-0061]
+- **Nothing is exposed unless you publish it.** Only loopback ports are published. [Publishing on a domain](#publishing-on-a-domain-over-https) adds nginx on 443, with TLS 1.2 or 1.3 in front of the gateway, and nothing else. The services talk to one another on an internal Docker network with no route out, over post-quantum mutual TLS, each with its own certificate from the enclosure's issuer. The gateway and console are also on `midgard_edge`, only so their loopback ports can be published: it does no masquerade and no container-to-container traffic, and the installer's firewall rule drops anything sent from it to any other interface, so nothing on it is routed out of the server even if the server forwards traffic. [VLD-ANB-MIDGARD-0061]
 - **Hardened containers.** Every Midgard container runs as a non-root user, with a read-only root filesystem, no Linux capabilities and `no-new-privileges`, under memory, processor, process and open-file limits, and mounts only its own volumes. No service sees the enclosure's keys except the gateway's state.
 - **Encrypted, signed state.** Stores are sealed at rest (AES-256-GCM under ML-KEM-1024-wrapped keys) and every audit ledger is signed with ML-DSA and re-verified at start.
 - **Secrets stay out of files.** Passwords are typed when used and never stored or logged; the authenticator key is shown once; the install log and report hold no secrets.
@@ -486,7 +530,7 @@ Not yet, and why it matters:
 - **Key custody is in software.** The enclosure's keys are sealed files in a Docker volume, not in an HSM. Protect the server, and its backups, accordingly.
 - **The model-signing key is a development key** kept on the same server, until the key ceremony commits `deploy/trust/model-signing.pub`. Its public half is kept in a volume of its own (`midgard-model-trust`), never beside the weights. In production the key stays in a separate staging enclave, and Mimir trusts only the committed anchor.
 - **Certificates do not expire.** To rotate a service's identity, remove its identity files from its volume and re-run the installer.
-- **The tunnel is the transport security for the console.** The gateway speaks plain HTTP on loopback; the SSH tunnel encrypts it between your computer and the server.
+- **The tunnel, or nginx's TLS, is the transport security for the console.** The gateway speaks plain HTTP on loopback; the SSH tunnel encrypts it between your computer and the server, and when Midgard is published, nginx's TLS does. Published, the console's sign-in page is reachable by anyone who can reach port 443: the gateway's per-address limit on sign-in attempts, the strong first-user password and the authenticator code are what stand between it and a guesser. Publish only if people need it, and harden the host.
 
 ## Troubleshooting
 

@@ -12,7 +12,7 @@ export { HumanGateRequiredError, GatewayError } from './errors';
 export { createHttpGateway } from './http/HttpGateway';
 export type { HttpGatewayOptions } from './http/HttpGateway';
 export { login, logout, whoami, sessionPolicy } from './http/login';
-export { assertSafeBaseUrl } from './http/baseUrl';
+export { assertSafeBaseUrl, gatewayBaseUrl, DEFAULT_GATEWAY_URL } from './http/baseUrl';
 export type { LoginCredentials, LoginResult, Session } from './http/login';
 
 // Per-product gateway slices (one interface and its domain types each; the mocks are
