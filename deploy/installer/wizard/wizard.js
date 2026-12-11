@@ -66,7 +66,7 @@
   const GROUPS = { problem: "Problems", compromise: "Signs of compromise", baseline: "Hardening baseline" };
   const SCREENS = [
     ["welcome", "Welcome"], ["server", "Server"], ["use", "Use"], ["products", "Products"],
-    ["model", "AI and console"], ["data", "Data and feeds"], ["people", "People"],
+    ["model", "AI and access"], ["data", "Data and feeds"], ["people", "People"],
     ["hardening", "Hardening"], ["review", "Review"], ["install", "Install"],
   ];
   const A = (k) => S.answers[k] ?? "";
@@ -88,6 +88,7 @@
       HOST_CHECKS_REVIEWED: S.answers.HOST_CHECKS_REVIEWED || "no",
       HARDEN: S.answers.HARDEN ?? (S.cat.hardening || []).filter((m) => m.status === "ready").map((m) => m.id).join(" "),
       HARDEN_REBOOT_TIME: S.answers.HARDEN_REBOOT_TIME || "",
+      PUBLISH_ON: "no", PUBLISH_CERTIFICATE: "letsencrypt",
     };
   }
 
@@ -237,6 +238,12 @@
       ADMIN_1: inst.admin_1 || "", ADMIN_2: inst.admin_2 || "", SAMPLES_ZIP: inst.samples_zip || "",
       HARDEN: "",  // a repair hardens nothing unless asked on the Hardening screen
     });
+    const pub = S.cat.publish;
+    if (pub && pub.published) {
+      // Published already: kept as it is (publishing the same domain again changes nothing).
+      Object.assign(S.answers, { PUBLISH_ON: "yes", PUBLISH_DOMAIN: pub.domain, PUBLISH_CERTIFICATE: pub.certificate,
+        PUBLISH_CERT_FILE: pub.cert, PUBLISH_KEY_FILE: pub.key, PUBLISH_ACME_TOS: "yes" });
+    }
   }
   function startRepair() { S.mode = "repair"; fromInstall(); SCREENS.forEach(([id]) => S.visited.add(id)); go("review"); }
   function startChange() { S.mode = "change"; fromInstall(); go("server"); }
@@ -361,7 +368,7 @@
       h("div", { class: "cards" }, cards), actions("use", "model"));
   }
 
-  // ---- 5. AI and console ---------------------------------------------------------------------------
+  // ---- 5. AI and access ----------------------------------------------------------------------------
   function model() {
     const body = [];
     if (has("mimir")) {
@@ -375,7 +382,33 @@
     }
     body.push(h("div", { class: "panel" }, h("h2", {}, "The web console"),
       toggle("CONSOLE", "Serve the web console on 127.0.0.1:5173", "Reached through the same SSH tunnel as this wizard. Its own headers allow nothing but this server's gateway.")));
-    return screen("Step 5", "AI and console", null, ...body, actions("products", "data"));
+    body.push(access());
+    return screen("Step 5", "AI and access", null, ...body, actions("products", "data"));
+  }
+
+  // How people reach Midgard: the SSH tunnel always; a domain over HTTPS if chosen.
+  function access() {
+    const on = A("PUBLISH_ON") === "yes";
+    const pub = S.cat.publish;
+    const parts = [h("h2", {}, "Access"),
+      h("p", { class: "small muted" }, "Midgard is reached through an SSH tunnel to this server, as this wizard is: nothing is opened to the internet. It can also be published on a domain name over HTTPS, for people who cannot use a tunnel."),
+      toggle("PUBLISH_ON", "Also publish Midgard on a domain over HTTPS", "nginx on this server serves the console and the gateway on one https:// address, TLS 1.2 and 1.3 only. The firewall opens 443, and port 80 only while a certificate is issued. sudo mg-install unpublish puts it all back.")];
+    if (pub && pub.published) parts.push(h("p", { class: "small" }, `Published now on ${pub.url}` + (pub.certificate_dates && pub.certificate_dates.expires ? `, its certificate valid until ${pub.certificate_dates.expires.slice(0, 10)}.` : ".")));
+    if (on) {
+      parts.push(h("div", { class: "fields" }, field("PUBLISH_DOMAIN", "Domain name", "Its DNS must point at this server, for example midgard.example.com.")));
+      parts.push(h("div", { class: "cards", role: "radiogroup", "aria-label": "Certificate" },
+        radioCard("PUBLISH_CERTIFICATE", "letsencrypt", "Let's Encrypt", "Issued and renewed by itself. Port 80 must reach this server from the internet while it is issued and renewed."),
+        radioCard("PUBLISH_CERTIFICATE", "own", "Your own certificate", "A certificate and key you already have, as PEM files on this server. You renew it yourself.")));
+      if (A("PUBLISH_CERTIFICATE") === "own") {
+        parts.push(h("div", { class: "fields" },
+          field("PUBLISH_CERT_FILE", "Certificate file", "Its absolute path: the certificate, then its chain."),
+          field("PUBLISH_KEY_FILE", "Private key file", "Its absolute path: PEM, with no passphrase. It is copied to a file only root can read.")));
+      } else {
+        parts.push(h("div", { class: "fields" }, field("PUBLISH_EMAIL", "Email for expiry notices (optional)", "Let's Encrypt writes only if a renewal keeps failing.", "email")));
+        parts.push(toggle("PUBLISH_ACME_TOS", "I accept the Let's Encrypt Subscriber Agreement", "At letsencrypt.org/repository. Needed for a Let's Encrypt certificate."));
+      }
+    }
+    return h("div", { class: "panel" }, ...parts);
   }
 
   function radioCard(key, value, title, text) {
@@ -488,6 +521,7 @@
       ["First user", `${A("OPERATOR") || "—"}${A("OPERATOR_TOTP") === "yes" ? ", with an authenticator code" : ""}`],
       (p.admins || 0) >= 2 ? ["Administrators", `${A("ADMIN_1") || "—"} and ${A("ADMIN_2") || "—"}`] : null,
       !S.cat.server.docker ? ["Docker", A("INSTALL_DOCKER") === "yes" ? "Installed from Docker's repository" : "Not installed"] : null,
+      ["Access", A("PUBLISH_ON") === "yes" && A("PUBLISH_DOMAIN") ? `SSH tunnel, and https://${A("PUBLISH_DOMAIN")}/ with ${A("PUBLISH_CERTIFICATE") === "own" ? "your own certificate" : "a Let's Encrypt certificate"}` : "SSH tunnel only"],
       ["Hardening", (S.cat.hardening || []).filter((m) => words("HARDEN").includes(m.id)).map((m) => m.title).join(", ") || "None"],
       ["Source", S.cat.release ? `Signed release ${S.cat.release.version}` : "This checkout, built on the server"],
     ].filter(Boolean);
@@ -504,8 +538,12 @@
 
   function answersToSend() {
     const out = {};
+    const publish = A("PUBLISH_ON") === "yes";
+    const pubKeys = A("PUBLISH_CERTIFICATE") === "own" ? ["PUBLISH_CERT_FILE", "PUBLISH_KEY_FILE"] : ["PUBLISH_EMAIL", "PUBLISH_ACME_TOS"];
     for (const [k, v] of Object.entries(S.answers)) {
       if (k === "FRESH_CONFIRM") continue;
+      // Only the answers of the certificate chosen, and none unless publishing.
+      if (k.startsWith("PUBLISH_") && !(publish && (k === "PUBLISH_DOMAIN" || k === "PUBLISH_CERTIFICATE" || pubKeys.includes(k)))) continue;
       if (S.cat.answer_keys.includes(k)) out[k] = String(v ?? "");
     }
     if (A("FRESH_CONFIRM") === "yes") out.FRESH = "DELETE";
@@ -542,6 +580,10 @@
     if (done) {
       body.unshift(h("div", { class: "alert ok", role: "status" }, "Midgard is installed and every check passed."));
     }
+    if (S.published) {
+      body.unshift(h("div", { class: "alert ok", role: "status" }, "Published: Midgard is on ",
+        h("a", { href: S.published, rel: "noreferrer noopener", target: "_blank" }, S.published), ". The SSH tunnel keeps working too."));
+    }
     if (S.pending) {
       body.unshift(h("div", { class: "alert warn", role: "alert" },
         h("strong", {}, `The ${S.pending.modules} change reverts by itself at ${S.pending.until} unless you confirm it.`),
@@ -564,6 +606,7 @@
       for (const e of r.events || []) {
         if (e.event === "step-start") S.steps.push({ id: e.id, title: e.title, state: "running" });
         if (e.event === "harden-pending") S.pending = { modules: e.modules, until: e.until };
+        if (e.event === "published") S.published = e.url;
         if (e.event === "step-done" || e.event === "step-failed") {
           const s = [...S.steps].reverse().find((x) => x.id === e.id && x.state === "running");
           if (s) { s.state = e.event === "step-done" ? "done" : "failed"; s.seconds = e.seconds; }

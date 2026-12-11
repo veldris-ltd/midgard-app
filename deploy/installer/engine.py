@@ -27,6 +27,7 @@ from typing import Dict, List, Optional
 from urllib.parse import parse_qs, unquote, urlsplit
 
 NAME = re.compile(r"^[a-z][a-z0-9._-]{1,31}$")
+EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 YES_NO = ("yes", "no")
 # Set by the run itself, never by a face.
 ENGINE_KEYS = ("OPERATOR_PASSWORD_FILE", "CONFIRM")
@@ -128,6 +129,33 @@ def needs_password(catalogue: dict, answers: Dict[str, str]) -> bool:
     return not (install.get("status") and install.get("operator") == answers.get("OPERATOR"))
 
 
+def publish_problems(answers: Dict[str, str]) -> List[str]:
+    """Publishing on a domain (optional): the PUBLISH_* answers, as publish.py takes them."""
+    domain = answers.get("PUBLISH_DOMAIN", "")
+    others = [k for k in ("PUBLISH_CERTIFICATE", "PUBLISH_CERT_FILE", "PUBLISH_KEY_FILE", "PUBLISH_EMAIL",
+                          "PUBLISH_ACME_TOS") if answers.get(k)]
+    if not domain:
+        return [f"{others[0]} is set, but no domain to publish on (PUBLISH_DOMAIN)."] if others else []
+    import publish   # here, so the faces start without it  # noqa: E402
+    problems = []
+    try:
+        publish.check_domain(domain)
+    except publish.PublishError as e:
+        problems.append(str(e))
+    cert = answers.get("PUBLISH_CERTIFICATE") or "letsencrypt"
+    if cert == "letsencrypt":
+        if answers.get("PUBLISH_ACME_TOS") != "yes":
+            problems.append("A Let's Encrypt certificate needs you to accept Let's Encrypt's subscriber agreement.")
+        if answers.get("PUBLISH_EMAIL") and not EMAIL.match(answers["PUBLISH_EMAIL"]):
+            problems.append("The email for Let's Encrypt is not an email address.")
+    elif cert == "own":
+        if not answers.get("PUBLISH_CERT_FILE") or not answers.get("PUBLISH_KEY_FILE"):
+            problems.append("Your own certificate needs its file (with the chain) and its private key's file.")
+    else:
+        problems.append("The certificate is letsencrypt or own.")
+    return problems
+
+
 def validate(catalogue: dict, answers: Dict[str, str], password: Optional[str]) -> List[str]:
     """The problems with these answers, each a sentence for the screen. Empty is good."""
     problems: List[str] = []
@@ -166,9 +194,10 @@ def validate(catalogue: dict, answers: Dict[str, str], password: Optional[str]) 
             problems.append(f"{modules[m]['title']} cannot be applied: {modules[m]['why']}")
     if answers.get("HARDEN_REBOOT_TIME") and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", answers["HARDEN_REBOOT_TIME"]):
         problems.append("The reboot window is a time of day like 03:30.")
+    problems += publish_problems(answers)
     if answers.get("FRESH", "") not in ("", "DELETE"):
         problems.append("FRESH is DELETE or nothing.")
-    for key in ("INSTALL_DIR", "SAMPLES_ZIP", "MODEL_FILE", "BACKUP_DIR"):
+    for key in ("INSTALL_DIR", "SAMPLES_ZIP", "MODEL_FILE", "BACKUP_DIR", "PUBLISH_CERT_FILE", "PUBLISH_KEY_FILE"):
         value = answers.get(key, "")
         if value and (not value.startswith("/") or ".." in value.split("/")):
             problems.append(f"{key} must be an absolute path without '..'.")

@@ -1,6 +1,6 @@
 # Midgard server installer: design
 
-**Status:** proposed, 9 December 2026. Builds on the existing installer,
+**Status:** proposed 9 December 2026; I1 to I6 built (each phase's "as built" note below). Builds on the existing installer,
 `deploy/installer/mg-install` ([README](../../deploy/installer/README.md)). [RC-33]
 [NFR-SEC-1] [NFR-AVA-1]
 
@@ -349,6 +349,75 @@ sysctl baseline is `hostcheck.py`'s own, so the check and the module cannot drif
   - The Welcome screen was checked in a browser against a stand-in rc.4 install.
   - Not yet run: an rc.4 install upgraded in place to rc.5 on a VM, and one forced to
     fail and restored. That needs rc.5, and section 8's matrix.
+
+*I6 as built.* Section 5, with one change: the gateway's allowed origins are not
+widened. The console and the gateway share one origin instead, so the browser sends
+nothing cross-origin.
+
+- **`deploy/installer/publish.py`** (standard library) is built on harden.py's `Host`,
+  journal and undo, with its own journal in `/var/lib/midgard/publish/`. `plan` changes
+  nothing. `apply` makes these changes, each recorded:
+  - adds nginx, and certbot for Let's Encrypt (EPEL first, on its own, on Red Hat);
+  - turns off Debian's welcome site;
+  - copies an owner's certificate after checking it names the domain, matches its key
+    and has more than 14 days left;
+  - writes `/etc/midgard/publish.json`;
+  - opens 443 in Midgard's firewall, keeping every port it already allowed;
+  - for Let's Encrypt, writes the port-80 site first, then issues with certbot's webroot
+    method. certbot's hooks open port 80 in the firewall's `acme` set and close it again,
+    and reload nginx on renewal;
+  - writes the full site and checks it with `nginx -t`.
+
+  A failure puts back everything at once. `undo` puts back everything, newest first.
+  It refuses on Plesk, and when another program holds 80 or 443. The domain is checked
+  against a strict name pattern before it reaches nginx or certbot.
+- **The site.** TLS 1.2 and 1.3, AEAD forward-secret ciphers, no session tickets, HSTS
+  (two years, without `includeSubDomains`, so the owner's other names are untouched),
+  `server_tokens off` and a 1 MiB body limit. `X-Forwarded-For` is set to
+  `$remote_addr`, replacing what the client sent. `/` goes to the console's port and
+  `/api/v1/` to the gateway's.
+- **The gateway** gets `--trusted-proxy` with the `midgard_edge` network's gateway
+  address. Measured in a container: a host process connecting to a `127.0.0.1`-published
+  port on a bridge with no masquerade arrives from that address, through Docker's proxy.
+  `write_site` adds the flag while `publish.json` exists, and `publish`/`unpublish`
+  recreate the gateway.
+  - Residual: any local process reaching the loopback port arrives from the same address,
+    so it could name another address in `X-Forwarded-For` and spread its sign-in
+    attempts. That needs a foothold on the server, and the limit is a brake on guessing,
+    not the control.
+- **The console.** `gatewayBaseUrl` (SDK) resolves the console's gateway URL. A console
+  built for the loopback edge, served over `https://`, uses its own origin with the same
+  path, so the release's console works published with no rebuild. The CSP's
+  `connect-src 'self'` already allows it. Any other built URL stands.
+- **The engine.** Answer keys `PUBLISH_DOMAIN`, `PUBLISH_CERTIFICATE`,
+  `PUBLISH_CERT_FILE`, `PUBLISH_KEY_FILE`, `PUBLISH_EMAIL` and `PUBLISH_ACME_TOS`, checked
+  by `engine.publish_problems`. `publish_host` runs after the console checks and before
+  hardening; a failure is reported and does not fail the install. Also
+  `mg-install publish [--plan | --status]`, `mg-install unpublish` (both recorded in the
+  history), `describe`'s `publish` (with the certificate's dates), and
+  `uninstall --purge` unpublishes. Both faces have an Access part on the "AI and access"
+  screen, and show the address when published.
+- **Tested.**
+  - `test_publish.py` (31 tests): the domain check, the site, plan, apply and undo, a
+    refused site, a failed challenge, the firewall's ports kept and restored byte for
+    byte, the hooks, Plesk and another web server, EPEL, and the owner's certificate's
+    checks with real openssl certificates.
+  - The SDK's tests for `gatewayBaseUrl`, the wizard's tests for the answers, and
+    `mg-install.test.sh` for the options, the proxy address and the domain.
+  - On real nginx in throwaway Ubuntu 24.04, Debian 12 and Rocky Linux 9 containers,
+    publishing with an owner's certificate and stand-in upstreams:
+    - `nginx -t` passes, and the key is copied 0600;
+    - the console and gateway are reached on one origin, HSTS is sent, and the console's
+      CSP passes through;
+    - the gateway sees the client's address even when the client claims another;
+    - port 80 redirects and serves the challenge;
+    - TLS 1.1 is refused and 1.2 accepted, and a 1.1 MB body stops at nginx;
+    - publishing again changes nothing, and unpublish leaves no site, state, key or nginx;
+    - a Let's Encrypt issue that fails (no ACME server) is reported, with nothing left,
+      certbot and EPEL included.
+  - Not yet run: a real Let's Encrypt certificate on a public VM with DNS, Midgard's
+    firewall loaded by systemd, and a whole published install reached from a browser.
+    That is section 8's matrix.
 
 ## 8. Testing
 

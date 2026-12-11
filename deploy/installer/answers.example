@@ -65,6 +65,21 @@ INSTALL_PYTHON=no
 # A time of day when automatic updates may reboot the server, if one needs it.
 # HARDEN_REBOOT_TIME=03:30
 
+# Publishing Midgard on a domain over HTTPS (optional; without PUBLISH_DOMAIN it is reached
+# through an SSH tunnel only). The domain's DNS must point at this server. A Let's Encrypt
+# certificate needs port 80 to reach the server while it is issued and renewed, and
+# PUBLISH_ACME_TOS=yes to say you accept the Let's Encrypt Subscriber Agreement
+# (https://letsencrypt.org/repository/). Your own certificate: PEM files, the certificate
+# then its chain, and an unencrypted key. See "Publishing on a domain over HTTPS" in the
+# README. A failed publish is put back and reported; it does not fail the install.
+# PUBLISH_DOMAIN=midgard.example.com
+# PUBLISH_CERTIFICATE=letsencrypt
+# PUBLISH_EMAIL=you@example.com
+# PUBLISH_ACME_TOS=yes
+# PUBLISH_CERTIFICATE=own
+# PUBLISH_CERT_FILE=/root/midgard.crt
+# PUBLISH_KEY_FILE=/root/midgard.key
+
 # Upgrading an install made from another release or commit: where the checked backup
 # taken first goes (default /var/backups/midgard), and whether to put the previous
 # release back from it when a step or check fails (default yes).

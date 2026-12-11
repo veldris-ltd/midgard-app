@@ -6,6 +6,7 @@ import { AuthGate, CoreAppBar, DemonstrationBanner } from '@midgard/ui-shared';
 import {
   assertSafeBaseUrl,
   createHttpGateway,
+  gatewayBaseUrl,
   login,
   logout,
   sessionPolicy,
@@ -41,7 +42,9 @@ initMode();
 // login (the app signed in) and no demonstration banner (the app bar names the data).
 const mode: 'http' | 'mock' =
   import.meta.env.VITE_GATEWAY === 'mock' || import.meta.env.VITE_GATEWAY === 'core' ? 'mock' : 'http';
-const baseUrl = import.meta.env.VITE_GATEWAY_URL ?? 'http://127.0.0.1:7710/api/v1';
+// Served over https:// by the server's TLS proxy (mg-install publish), a console built
+// for the tunnel's loopback edge reaches the gateway on its own origin. [RC-33]
+const baseUrl = gatewayBaseUrl(import.meta.env.VITE_GATEWAY_URL, window.location);
 let refusal: string | null = null;
 if (mode === 'http') {
   try {

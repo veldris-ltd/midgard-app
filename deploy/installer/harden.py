@@ -50,6 +50,9 @@ SSH_DROPIN = "/etc/ssh/sshd_config.d/10-midgard-hardening.conf"
 SYSCTL_FILE = "/etc/sysctl.d/60-midgard-hardening.conf"
 AUDIT_RULES = "/etc/audit/rules.d/60-midgard.rules"
 APT_AUTO = "/etc/apt/apt.conf.d/52midgard-auto-upgrades"
+# Written by `mg-install publish` (publish.py) while Midgard is published on a domain: the
+# firewall then lets HTTPS in, and port 80 only while a certificate is being issued.
+PUBLISH_STATE = "/etc/midgard/publish.json"
 
 Runner = Callable[[List[str], Optional[str]], Tuple[int, str]]
 
@@ -196,10 +199,10 @@ class Journal:
     run lists its modules' actions in the order they happened. Files' earlier contents are
     kept beside it. The folder is root's only."""
 
-    def __init__(self, host: Host):
+    def __init__(self, host: Host, state_dir: str = STATE_DIR):
         self.host = host
-        self.dir = STATE_DIR
-        self.file = f"{STATE_DIR}/journal.json"
+        self.dir = state_dir
+        self.file = f"{state_dir}/journal.json"
         raw = host.text(self.file)
         self.data = json.loads(raw) if raw else {"runs": [], "pending": None}
         self.run: Optional[dict] = None
@@ -401,8 +404,8 @@ MACs hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com
 
 class Firewall(Module):
     id, title = "firewall", "Firewall"
-    summary = ("nftables, default-deny inbound, with SSH allowed. Docker's own rules are kept. Reverted by "
-               "itself unless you confirm from a new SSH session within five minutes.")
+    summary = ("nftables, default-deny inbound, with SSH allowed (and HTTPS while Midgard is published). Docker's "
+               "own rules are kept. Reverted by itself unless you confirm from a new SSH session within five minutes.")
     risky = True
 
     def ssh_ports(self) -> List[int]:
@@ -410,15 +413,25 @@ class Firewall(Module):
         ports = sorted({int(p) for p in re.findall(r"^port (\d+)", out, re.M)}) if rc == 0 else []
         return ports or [22]
 
+    def published(self) -> bool:
+        return self.h.read(PUBLISH_STATE) is not None
+
     def rules(self) -> str:
         ports = self.ssh_ports() + [int(p) for p in self.o.get("open_ports", "").split() if p.isdigit()]
+        if self.published():
+            ports.append(443)
         allow = ", ".join(str(p) for p in sorted(set(ports)))
         return f"""#!/usr/sbin/nft -f
-# Written by mg-install harden (the firewall module). Default-deny inbound; SSH allowed.
+# Written by mg-install harden (the firewall module). Default-deny inbound; SSH allowed,
+# and HTTPS while Midgard is published. The `acme` set is empty except while a
+# certificate is issued or renewed (port 80, added and removed by certbot's hooks).
 # Its own table only: Docker's tables and every other rule are left alone.
 table inet midgard_filter
 delete table inet midgard_filter
 table inet midgard_filter {{
+    set acme {{
+        type inet_service
+    }}
     chain input {{
         type filter hook input priority filter; policy drop;
         iif "lo" accept
@@ -426,6 +439,7 @@ table inet midgard_filter {{
         ct state invalid drop
         meta l4proto {{ 1, 58 }} accept
         tcp dport {{ {allow} }} accept
+        tcp dport @acme accept
     }}
 }}
 """
@@ -770,12 +784,12 @@ def apply(host: Host, ids: List[str], options: Dict[str, str], say: Callable[[st
     return {"applied": done, "pending": j.data["pending"]}
 
 
-def undo_actions(host: Host, actions: List[dict]) -> None:
+def undo_actions(host: Host, actions: List[dict], state_dir: str = STATE_DIR) -> None:
     for a in reversed(actions):
         kind = a["kind"]
         if kind == "file":
             if a.get("existed"):
-                data = host.read(f"{STATE_DIR}/{a['backup']}") or b""
+                data = host.read(f"{state_dir}/{a['backup']}") or b""
                 host.write(a["path"], data, a.get("mode") or 0o644)
             else:
                 host.remove(a["path"])
@@ -795,6 +809,13 @@ def undo_actions(host: Host, actions: List[dict]) -> None:
             for key, value in (a.get("before") or {}).items():
                 if value is not None:
                     host.run("sysctl", "-q", "-w", f"{key}={value}")
+        elif kind == "symlink":
+            # A link that was removed (a distribution's default site), made again.
+            host.remove(a["path"])
+            os.symlink(a["target"], host.path(a["path"]))
+        elif kind == "run":
+            # A change made by a command, put back by the one recorded with it.
+            host.run(*a["undo"])
         elif kind == "reload":
             host.run("systemctl", "daemon-reload")
             if host.systemd():

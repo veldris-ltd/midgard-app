@@ -46,7 +46,8 @@ CATALOGUE = {
     "answer_keys": ["INSTALL_PYTHON", "FRESH", "SAMPLES_ZIP", "FEEDS", "INSTALL_DIR", "PROFILE", "COMPONENTS",
                     "MODEL", "MODEL_FILE", "CONSOLE", "OPERATOR", "OPERATOR_PASSWORD_FILE", "OPERATOR_TOTP",
                     "ADMIN_1", "ADMIN_2", "INSTALL_DOCKER", "HOST_CHECKS_REVIEWED", "HARDEN",
-                    "HARDEN_REBOOT_TIME", "CONFIRM"],
+                    "HARDEN_REBOOT_TIME", "PUBLISH_DOMAIN", "PUBLISH_CERTIFICATE", "PUBLISH_CERT_FILE",
+                    "PUBLISH_KEY_FILE", "PUBLISH_EMAIL", "PUBLISH_ACME_TOS", "CONFIRM"],
 }
 
 FAKE = r"""#!/usr/bin/env bash
@@ -133,10 +134,28 @@ class Validate(Fixture):
             "hardening module": good_answers(HARDEN="kernel nope"),
             "cannot be applied": good_answers(HARDEN="ssh"),
             "time of day": good_answers(HARDEN="kernel", HARDEN_REBOOT_TIME="3am"),
+            "not a domain name": good_answers(PUBLISH_DOMAIN="midgard.example.org; x", PUBLISH_ACME_TOS="yes"),
+            "subscriber agreement": good_answers(PUBLISH_DOMAIN="midgard.example.org"),
+            "not an email": good_answers(PUBLISH_DOMAIN="midgard.example.org", PUBLISH_ACME_TOS="yes",
+                                         PUBLISH_EMAIL="ops"),
+            "its private key": good_answers(PUBLISH_DOMAIN="midgard.example.org", PUBLISH_CERTIFICATE="own",
+                                            PUBLISH_CERT_FILE="/root/m.crt"),
+            "PUBLISH_KEY_FILE must be an absolute": good_answers(PUBLISH_DOMAIN="midgard.example.org",
+                                                                 PUBLISH_CERTIFICATE="own",
+                                                                 PUBLISH_CERT_FILE="/root/m.crt", PUBLISH_KEY_FILE="m.key"),
+            "letsencrypt or own": good_answers(PUBLISH_DOMAIN="midgard.example.org", PUBLISH_CERTIFICATE="self"),
+            "no domain to publish on": good_answers(PUBLISH_ACME_TOS="yes"),
         }
         for want, answers in cases.items():
             problems = engine.validate(CATALOGUE, answers, "a long password!")
             self.assertTrue(problems and any(want.lower() in p.lower() for p in problems), (want, problems))
+
+    def test_publishing_answers_that_are_whole_pass(self):
+        for more in ({"PUBLISH_DOMAIN": "midgard.example.org", "PUBLISH_ACME_TOS": "yes"},
+                     {"PUBLISH_DOMAIN": "Midgard.Example.org", "PUBLISH_ACME_TOS": "yes", "PUBLISH_EMAIL": "ops@example.org"},
+                     {"PUBLISH_DOMAIN": "midgard.example.org", "PUBLISH_CERTIFICATE": "own",
+                      "PUBLISH_CERT_FILE": "/root/m.crt", "PUBLISH_KEY_FILE": "/root/m.key"}):
+            self.assertEqual(engine.validate(CATALOGUE, good_answers(**more), "a long password!"), [], more)
 
     def test_ready_hardening_is_on_by_default_and_valid(self):
         d = engine.defaults(CATALOGUE, "legal")

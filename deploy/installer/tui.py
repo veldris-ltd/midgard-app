@@ -26,7 +26,7 @@ import engine  # noqa: E402
 
 SCREENS = ["welcome", "server", "use", "products", "model", "data", "people", "hardening", "review", "install"]
 TITLES = {"welcome": "Welcome", "server": "The server", "use": "Use", "products": "Products",
-          "model": "AI and console", "data": "Data and feeds", "people": "People", "hardening": "Hardening",
+          "model": "AI and access", "data": "Data and feeds", "people": "People", "hardening": "Hardening",
           "review": "Review", "install": "Install"}
 MARK = {"ok": "✓", "warn": "!", "bad": "✗", "pass": "✓", "fail": "✗", "skip": "–"}
 
@@ -241,6 +241,11 @@ class App:
             "FEEDS": " ".join(inst.get("feeds") or []), "OPERATOR": inst.get("operator") or "",
             "OPERATOR_TOTP": inst.get("operator_totp") or "yes", "ADMIN_1": inst.get("admin_1") or "",
             "ADMIN_2": inst.get("admin_2") or "", "SAMPLES_ZIP": inst.get("samples_zip") or "", "HARDEN": ""})
+        pub = self.cat.get("publish") or {}
+        if pub.get("published"):
+            # Published already: kept as it is (publishing the same domain again changes nothing).
+            self.answers.update({"PUBLISH_ON": "yes", "PUBLISH_DOMAIN": pub["domain"], "PUBLISH_CERTIFICATE": pub["certificate"],
+                                 "PUBLISH_CERT_FILE": pub["cert"], "PUBLISH_KEY_FILE": pub["key"], "PUBLISH_ACME_TOS": "yes"})
 
     def repair(self) -> None:
         self.mode = "repair"
@@ -342,7 +347,7 @@ class App:
             self.answers["FEEDS"] = ""
 
     def s_model(self) -> List[Item]:
-        out = [Item("title", "AI and console"), Item("gap")]
+        out = [Item("title", "AI and access"), Item("gap")]
         if "mimir" in self.words("COMPONENTS"):
             out += [Item("text", "MIMIR'S MODEL", "accent"),
                     Item("radio", "Granite 3.3 2B: a real model on the CPU, fetched and verified", "MODEL", "granite"),
@@ -352,6 +357,28 @@ class App:
             out.append(Item("gap"))
         out += [Item("text", "THE WEB CONSOLE", "accent"),
                 Item("toggle", "Serve the web console on 127.0.0.1:5173, reached through an SSH tunnel", "CONSOLE")]
+        out += [Item("gap"), Item("text", "ACCESS", "accent"),
+                Item("text", "Through an SSH tunnel, as now: nothing is opened. Optionally also on a domain over "
+                             "HTTPS: nginx serves the console and gateway on one https:// address; the firewall "
+                             "opens 443, and 80 only while a certificate is issued. mg-install unpublish undoes it.", "muted"),
+                Item("toggle", "Also publish Midgard on a domain over HTTPS", "PUBLISH_ON")]
+        pub = self.cat.get("publish") or {}
+        if pub.get("published"):
+            out.append(Item("text", f"Published now on {pub['url']}.", "ok"))
+        if self.A("PUBLISH_ON") == "yes":
+            self.answers.setdefault("PUBLISH_CERTIFICATE", "letsencrypt")
+            out += [Item("field", "Domain name (its DNS points at this server)", "PUBLISH_DOMAIN"),
+                    Item("radio", "Let's Encrypt: issued and renewed by itself; port 80 must reach this server",
+                         "PUBLISH_CERTIFICATE", "letsencrypt"),
+                    Item("radio", "Your own certificate: PEM files on this server, renewed by you",
+                         "PUBLISH_CERTIFICATE", "own")]
+            if self.A("PUBLISH_CERTIFICATE") == "own":
+                out += [Item("field", "Certificate file, with its chain (absolute path)", "PUBLISH_CERT_FILE"),
+                        Item("field", "Private key file, no passphrase (absolute path)", "PUBLISH_KEY_FILE")]
+            else:
+                out += [Item("field", "Email for expiry notices (optional)", "PUBLISH_EMAIL"),
+                        Item("toggle", "I accept the Let's Encrypt Subscriber Agreement (letsencrypt.org/repository)",
+                             "PUBLISH_ACME_TOS")]
         return out + self.nav("products", "data")
 
     def s_data(self) -> List[Item]:
@@ -427,6 +454,8 @@ class App:
         if int(p.get("admins") or 0) >= 2:
             rows.append(("Administrators", f"{self.A('ADMIN_1')} and {self.A('ADMIN_2')}"))
         titles = {m["id"]: m["title"] for m in (self.cat.get("hardening") or [])}
+        rows.append(("Access", f"SSH tunnel, and https://{self.A('PUBLISH_DOMAIN')}/" if self.A("PUBLISH_ON") == "yes"
+                     and self.A("PUBLISH_DOMAIN") else "SSH tunnel only"))
         rows.append(("Hardening", ", ".join(titles.get(m, m) for m in self.words("HARDEN")) or "none"))
         out = [Item("title", "Review"), Item("gap")]
         out += [Item("text", f"{k:<16}{v}") for k, v in rows]
@@ -439,6 +468,12 @@ class App:
 
     def start_install(self) -> None:
         answers = {k: v for k, v in self.answers.items() if k in self.cat["answer_keys"]}
+        # Only the answers of the certificate chosen, and none unless publishing.
+        own = self.A("PUBLISH_CERTIFICATE") == "own"
+        keep = {"PUBLISH_DOMAIN", "PUBLISH_CERTIFICATE"} | ({"PUBLISH_CERT_FILE", "PUBLISH_KEY_FILE"} if own
+                                                            else {"PUBLISH_EMAIL", "PUBLISH_ACME_TOS"})
+        answers = {k: v for k, v in answers.items()
+                   if not k.startswith("PUBLISH_") or (self.A("PUBLISH_ON") == "yes" and k in keep)}
         if self.A("FRESH_CONFIRM") == "yes":
             answers["FRESH"] = "DELETE"
         password = self.password if self.needs_password() else None
@@ -460,6 +495,8 @@ class App:
             self.next_event += 1
             if e.get("event") == "harden-pending":
                 self.pending = e
+            if e.get("event") == "published":
+                self.published = e.get("url")
             if e.get("event") == "step-start":
                 self.steps.append({"id": e["id"], "title": e["title"], "state": "running"})
             elif e.get("event") in ("step-done", "step-failed"):
@@ -475,6 +512,9 @@ class App:
         head = {"running": f"Installing… {int(time.time() - r.started)} s", "done": "Installed. Every check passed.",
                 "failed": "The install stopped. Fix the cause, then run mg-install again: it resumes."}[r.state]
         out = [Item("title", head), Item("gap")]
+        if getattr(self, "published", None):
+            out += [Item("text", f"Published: Midgard is on {self.published}. The SSH tunnel keeps working too.", "ok"),
+                    Item("gap")]
         if getattr(self, "pending", None):
             out += [Item("text", f"The {self.pending.get('modules')} change reverts by itself at {self.pending.get('until')} "
                                  "unless you confirm it. Open a NEW SSH session now and run there:", "warn"),
