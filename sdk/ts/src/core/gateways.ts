@@ -156,8 +156,7 @@ export class MidgardCore implements GatewayClient {
     return this.s.actFor('midgard.requestApproval', `midgard.objects/${target}`, { actionType });
   }
 
-  // The app signed its user in on this device; the sample enclosure has no step-up.
-  decideApproval(id: string, approve: boolean, _oneTimeCode?: string): Promise<Approval> {
+  decideApproval(id: string, approve: boolean): Promise<Approval> {
     return this.s.actFor('midgard.decideApproval', `midgard.approvals/${id}`, { approve: String(approve) });
   }
 
