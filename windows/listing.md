@@ -22,8 +22,8 @@ into Partner Center. The text stays within Microsoft's limits.
 | Privacy policy URL | https://midgard.veldris.io/privacy |
 | Website | https://midgard.veldris.io |
 | Support contact info | https://midgard.veldris.io/support |
-| Copyright and trademark info | 2026 Veldris Ltd |
-| Additional licence terms | (none: the Microsoft Standard Application License Terms) |
+| Copyright and trademark info | © 2026 Veldris Ltd. All rights reserved. Midgard, Midgard Core, Heimdall, Forge, Mimir and Bifrost are trademarks of Veldris Ltd. |
+| Additional license terms | the text under "Additional license terms" below (Partner Center: Store listing > Additional license terms) |
 
 ## Packages
 
@@ -37,6 +37,42 @@ into Partner Center. The text stays within Microsoft's limits.
 **Why `runFullTrust`** (Submission options > Restricted capabilities):
 
 > Midgard Core is a desktop app built with Tauri: a Win32 process hosting the system's WebView2. It needs full trust to keep its encryption keys in this PC's TPM (Platform Crypto Provider, through NCrypt), with DPAPI as the fallback, and to ask for Windows Hello before it opens them. It reads and writes only its own app data, and connects only to the servers and feeds the user adds, and to three map imagery hosts while a map is on screen.
+
+## Additional license terms
+
+**Draft, for Veldris's legal review before submission.** Partner Center takes up to
+10,000 characters; this is about 2,900. Paste from "These terms" to the end.
+
+> These terms are in addition to the Microsoft Standard Application License Terms, which apply to Midgard Core. Where the two differ, these terms apply to the extent the law allows.
+>
+> 1. Licence. Veldris Ltd. ("Veldris") grants you a free, non-exclusive, non-transferable licence to install and use Midgard Core on Windows devices you own or control, for your own use and your organisation's internal business purposes.
+>
+> 2. Your data. Midgard Core stores the data you import on your device, encrypted, and does not send it to Veldris. The app connects only to the Midgard servers and data feeds you add, and, while a map is shown, to the map providers named in the app's Credits. Veldris collects no usage data, analytics or advertising identifiers. You are responsible for having the right to import and process any data you use with the app, and for the servers you connect it to.
+>
+> 3. Sample workspace. The built-in sample workspace is fictional demonstration data. It does not describe real people, aircraft, vessels or events, and must not be relied on for any real decision.
+>
+> 4. Decisions stay yours. Midgard Core shows information and AI-generated suggestions to support your decisions; it does not make them. Every consequential action requires a person's authorisation. AI output may be wrong: check it before you act on it.
+>
+> 5. Map data. Map imagery and data are provided by third parties under their own licences, shown in the app's Credits: satellite imagery, Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016), CC BY 4.0; map data © OpenStreetMap contributors, ODbL 1.0, as vector tiles by VersaTiles; terrain, Mapzen Terrain Tiles on AWS Open Data, with the attributions shown in the app.
+>
+> 6. Open source. Midgard Core includes open-source components under their own licences. Their notices are included in the app package.
+>
+> 7. Export control. Midgard Core contains strong and post-quantum encryption. You must comply with the export control and sanctions laws that apply to you, including those of the United Kingdom and the United States, and must not use the app in a country or for a person or purpose those laws prohibit.
+>
+> 8. Restrictions. You must not remove or alter the app's security protections, notices or markings, or use the app to break the law or another person's rights.
+>
+> 9. No warranty. To the extent the law allows, Midgard Core is provided "as is", without warranties of any kind, and Veldris is not liable for indirect or consequential loss, or for loss of data, profit or business, arising from its use. Nothing in these terms limits liability that cannot be limited by law, including for death or personal injury caused by negligence, or for fraud.
+>
+> 10. Law. These terms are governed by the laws of England and Wales, and the courts of England and Wales have jurisdiction, unless the law of your country of residence requires otherwise.
+>
+> 11. Contact. Veldris Ltd., https://midgard.veldris.io/support.
+
+## Third-party imagery in the screenshots and trailer
+
+Screenshot 01 and the trailer's Heimdall scene show satellite imagery: Sentinel-2
+cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016),
+CC BY 4.0. The trailer credits it on screen; the description's last line credits it for
+the screenshots.
 
 ## Age rating (IARC questionnaire)
 
@@ -82,6 +118,8 @@ MADE FOR WINDOWS
 • Audited for WCAG 2.1 AA contrast and keyboard access, at 200% text, in every console.
 
 Midgard Core is made by Veldris Ltd. For help, visit https://midgard.veldris.io/support.
+
+Satellite imagery in the screenshots: Sentinel-2 cloudless by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016), CC BY 4.0.
 
 ## Product features (up to 20, 200 characters each)
 
