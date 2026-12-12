@@ -55,6 +55,12 @@ kms = { path = "../kms" }
 # [FR-AD-5] [RC-29]
 admin-identity = { path = "../../admin/identity" }
 admin-privilege = { path = "../../admin/privilege" }
+# Every governed admin change runs as one guarded transaction: submit, simulate,
+# dual control, a single-use commit token, the commit sealed in the same chain.
+# [RF-AD-1]
+admin-orchestrator = { path = "../../admin/orchestrator" }
+admin-sim = { path = "../../admin/sim" }
+admin-config = { path = "../../admin/config" }
 # The JSON codec, strict readers, policy file and directory lock the mesh services
 # share. [NFR-SEC-2] [RC-09]
 service-runtime = { path = "../runtime" }

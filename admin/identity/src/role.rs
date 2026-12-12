@@ -66,6 +66,48 @@ pub struct RoleCatalog {
 }
 
 impl RoleCatalog {
+    /// Why one administrator may not hold both `a` and `b`, or `None` if they may.
+    /// The matrix is derived from what the roles can do, so a role added later is
+    /// held to it too:
+    /// - a read-only role (the auditor) with any role that can change something, so
+    ///   whoever audits is independent of what they audit;
+    /// - a role that approves break-glass with one that requests it, so no one
+    ///   approves their own emergency elevation.
+    ///
+    /// [RF-IAM-5] [FR-AD-2]
+    pub fn conflict(&self, a: &str, b: &str) -> Option<&'static str> {
+        if a == b {
+            return None;
+        }
+        let (a, b) = (self.get(a)?, self.get(b)?);
+        if (a.read_only && b.has_mutating_capability())
+            || (b.read_only && a.has_mutating_capability())
+        {
+            return Some("an auditor is independent of what they audit");
+        }
+        let request = Capability::new("breakglass.request");
+        let approve = Capability::new("breakglass.approve");
+        if (a.grants(&approve) && b.grants(&request)) || (b.grants(&approve) && a.grants(&request))
+        {
+            return Some("whoever approves break-glass cannot request it");
+        }
+        None
+    }
+
+    /// Every pair of roles in the catalogue one administrator may not hold, once
+    /// each, in catalogue order, with why. [RF-IAM-5]
+    pub fn conflicts(&self) -> Vec<(String, String, &'static str)> {
+        let mut out = Vec::new();
+        for (i, a) in self.roles.iter().enumerate() {
+            for b in &self.roles[i + 1..] {
+                if let Some(why) = self.conflict(&a.name, &b.name) {
+                    out.push((a.name.clone(), b.name.clone(), why));
+                }
+            }
+        }
+        out
+    }
+
     /// The standard, role-separated catalog (SAD_07 §1.1, §3.1). Each role owns a
     /// distinct slice of administrative power; the read caps overlap but the write
     /// caps are disjoint, so no role equals the union of all capabilities.

@@ -2271,10 +2271,12 @@ install_now() {
     dc stop >>"$LOG" 2>&1 || true
     run "Creating the enclosure's keys and service identities" dc run --rm init
     enrol_operator
-    enrol_admins
+    # Feed identities are issued before the administrators: two administrators seal the
+    # enclosure, and a sealed one issues no new mesh identity offline. [RF-AD-1]
     if [ -n "$(feed_list)" ]; then
         run "Issuing an identity to each Heimdall feed" issue_feed_identities
     fi
+    enrol_admins
     local count; count="$(services_of | wc -w)"
     # shellcheck disable=SC2046
     run "Starting $count service$([ "$count" = 1 ] || echo s) and waiting until each is ready" dc up -d --wait $(services_of)
@@ -2739,11 +2741,21 @@ cmd_add_user() {
     # shellcheck disable=SC1090
     . "$HERE/profiles/$PROFILE/profile.env"
     banner
-    say "Add someone who can sign in. The gateway stops for a few seconds while they are enrolled."
-    if [ -n "$ADMIN_1" ]; then
-        note "  With administrators set up, you can instead enrol under dual control while it runs:"
-        note "  see 'Administrators and online enrolment' in $SRC/README.md."
+    # Two administrators seal the enclosure: from then on a user is enrolled online, by
+    # one administrator's request and a second's approval, never offline. [RF-AD-1]
+    if [ -n "$ADMIN_1" ] && [ -n "$ADMIN_2" ]; then
+        say "This enclosure has two administrators, so users are enrolled online, under dual control:"
+        note "  1. $ADMIN_1 (or $ADMIN_2) requests it, with their passkey and authenticator code:"
+        note "       mg-admin enrol request --gateway https://<this server>/api/v1 --admin $ADMIN_1 \\"
+        note "         --keystore $INSTALL_DIR/admin-passkeys/$ADMIN_1.passkey --totp <code> \\"
+        note "         --subject <name> --roles operator --clearance internal --purposes operations \\"
+        note "         --justification '<why>'"
+        note "  2. The other approves it (mg-admin enrol approve ... --id <enrolment id> --subject <name>)"
+        note "     and hands the new user the activation code it prints."
+        note "  See 'Administrators and online enrolment' in $SRC/README.md."
+        exit 1
     fi
+    say "Add someone who can sign in. The gateway stops for a few seconds while they are enrolled."
     echo
     local subject role clearance purposes totp=()
     while :; do ask NEW_USER "Username:" ""; valid_name "$REPLY" && break; warn "2-32 characters: a-z, 0-9, dot, underscore, hyphen."; done

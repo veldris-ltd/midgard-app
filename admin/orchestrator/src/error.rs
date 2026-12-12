@@ -23,6 +23,9 @@ pub enum OrchestratorError {
     /// The action is not authorised (e.g. a high-risk action lacking a distinct
     /// approver) — no commit may proceed.
     NotAuthorised,
+    /// The change itself could not be applied (carries why); the commit token is
+    /// spent, and [`crate::GuardedActionOrchestrator::reissue`] grants a fresh one.
+    Apply(String),
 }
 
 impl std::fmt::Display for OrchestratorError {
@@ -33,6 +36,7 @@ impl std::fmt::Display for OrchestratorError {
             OrchestratorError::InvalidToken => write!(f, "invalid or mismatched commit token"),
             OrchestratorError::TokenExpired => write!(f, "commit token has expired"),
             OrchestratorError::TokenReused => write!(f, "commit token has already been used"),
+            OrchestratorError::Apply(m) => write!(f, "the change was not applied: {m}"),
             OrchestratorError::NotSimulated => {
                 write!(
                     f,

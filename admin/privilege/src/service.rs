@@ -290,6 +290,29 @@ impl<S: LedgerStore> PrivilegeService<S> {
         Ok(seq)
     }
 
+    /// Seal the commit of an authorised action that changes something other than
+    /// configuration (a principal written to the identity directory, say) into the
+    /// same audit chain, as `commit:<what>`, linked to the action's lineage. Fails
+    /// closed unless the action is authorised. Returns the audit sequence.
+    /// [FR-AD-5] [RF-AD-1]
+    pub fn record_applied(
+        &mut self,
+        id: &str,
+        committer: &str,
+        what: &str,
+        ts: &str,
+    ) -> Result<u64, PrivError> {
+        match self.actions.get(id).map(|e| &e.state) {
+            Some(ActionState::Authorised { .. }) => {}
+            Some(_) => return Err(PrivError::NotPending(id.to_string())),
+            None => return Err(PrivError::UnknownAction(id.to_string())),
+        }
+        let seq = self.audit(committer, &format!("commit:{what}"), id, ts)?;
+        let entry = self.actions.get_mut(id).expect("checked above");
+        entry.audit_seqs.push(seq);
+        Ok(seq)
+    }
+
     /// Whether the action is authorised to proceed.
     pub fn is_authorised(&self, id: &str) -> bool {
         matches!(

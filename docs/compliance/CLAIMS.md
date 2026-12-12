@@ -27,8 +27,8 @@ talks to it over its own listener.
 | Status | Rows |
 |---|---|
 | `production` | 0 |
-| `operable` | 27 |
-| `reference` | 17 |
+| `operable` | 28 |
+| `reference` | 16 |
 | `spec` | 5 |
 | `external` | 1 |
 | **Total** | **50** |
@@ -115,7 +115,7 @@ A mesh certificate authority that issues, renews and revokes workload certificat
 
 - Source:
   - [`tools/mg-admin/src/mesh.rs:217`](../../tools/mg-admin/src/mesh.rs)
-  - [`tools/mg-admin/src/mesh.rs:382`](../../tools/mg-admin/src/mesh.rs)
+  - [`tools/mg-admin/src/mesh.rs:388`](../../tools/mg-admin/src/mesh.rs)
   - [`crypto/pq-mtls/src/revocation.rs:1`](../../crypto/pq-mtls/src/revocation.rs)
   - [`services/runtime/src/identity.rs:74`](../../services/runtime/src/identity.rs)
 - Tests:
@@ -440,8 +440,8 @@ Enrolling a principal online needs two different administrators, each proving po
 
 - Criteria: AC-AD-3, AC-AD-4
 - Source:
-  - [`services/http-gateway/src/admin_api.rs:311`](../../services/http-gateway/src/admin_api.rs)
-  - [`services/http-gateway/src/admin_api.rs:402`](../../services/http-gateway/src/admin_api.rs)
+  - [`services/http-gateway/src/admin_api.rs:380`](../../services/http-gateway/src/admin_api.rs)
+  - [`services/http-gateway/src/admin_api.rs:484`](../../services/http-gateway/src/admin_api.rs)
   - [`services/http-gateway/src/admin_totp.rs:1`](../../services/http-gateway/src/admin_totp.rs)
   - [`admin/identity/src/session.rs:1`](../../admin/identity/src/session.rs)
   - [`services/http-gateway/src/activation.rs:43`](../../services/http-gateway/src/activation.rs)
@@ -476,20 +476,36 @@ Enrolling a principal online needs two different administrators, each proving po
 
 ## Admin
 
-### `admin-guarded-actions` (reference)
+### `admin-guarded-actions` (operable)
 
-A guarded-action orchestrator that makes a mutating admin action one transaction: authenticate, simulate, require a second approver for high-risk changes, commit with a single-use token, and audit.
+A guarded-action orchestrator that makes a mutating admin action one transaction: authenticate, simulate, require a second approver for high-risk changes, commit with a single-use token, and audit. Every administration change the gateway serves runs through it: principal enrolment is requested and simulated against the served policy, approved by a second administrator, and written to the identity directory only under the commit token, sealed in the same chain as the request and approval. Once an enclosure holds its two administrators, mg-admin refuses offline every change to who may do what (users, administrators, second factors, imports, new mesh identities). One administrator may not hold two roles that defeat separation of duties: the auditor with any role that changes something, and the break-glass approver with any role that requests it.
 
-**Until it is operable, say:** "Dual control for high-risk admin changes is implemented and tested as a library (admin/orchestrator/tests/rc_31.rs). In the running services it applies to principal enrolment only; the admin console runs on fixture data."
-
-**Milestone.** The admin surface is served from a running service through the orchestrator (RF-AD-1, RF-AD-4).
+**Limit.** Principal enrolment is the only administration change served online: configuration and policy changes, role bindings and break-glass are not, and the admin console runs on fixture data. A sealed enclosure has no online way to issue a new mesh identity, reset a lost second factor or add an administrator, so it relies on its administrators keeping their passkeys and authenticators. With one administrator an enclosure is still bootstrapping, and mg-admin changes it offline.
 
 - Criteria: AC-AD-9
 - Source:
-  - [`admin/orchestrator/src/lib.rs:43`](../../admin/orchestrator/src/lib.rs)
+  - [`admin/orchestrator/src/lib.rs:211`](../../admin/orchestrator/src/lib.rs)
+  - [`admin/orchestrator/src/lib.rs:52`](../../admin/orchestrator/src/lib.rs)
+  - [`admin/orchestrator/src/lib.rs:336`](../../admin/orchestrator/src/lib.rs)
+  - [`admin/orchestrator/src/lib.rs:363`](../../admin/orchestrator/src/lib.rs)
+  - [`services/http-gateway/src/admin_api.rs:256`](../../services/http-gateway/src/admin_api.rs)
+  - [`services/http-gateway/src/admin_api.rs:721`](../../services/http-gateway/src/admin_api.rs)
+  - [`tools/mg-admin/src/admin.rs:98`](../../tools/mg-admin/src/admin.rs)
+  - [`admin/identity/src/role.rs:78`](../../admin/identity/src/role.rs)
+  - [`admin/identity/src/directory.rs:45`](../../admin/identity/src/directory.rs)
 - Tests:
   - [`admin/orchestrator/tests/rc_31.rs::single_author_high_risk_commit_is_denied`](../../admin/orchestrator/tests/rc_31.rs)
   - [`admin/orchestrator/tests/rc_31.rs::dual_approved_commit_is_audited_as_one_linked_transaction`](../../admin/orchestrator/tests/rc_31.rs)
+  - [`services/http-gateway/tests/admin_bypass.rs::the_gateway_serves_exactly_the_listed_administration_routes`](../../services/http-gateway/tests/admin_bypass.rs)
+  - [`services/http-gateway/tests/admin_bypass.rs::administration_reaches_dual_control_only_through_the_orchestrator`](../../services/http-gateway/tests/admin_bypass.rs)
+  - [`services/http-gateway/tests/admin_enrolment.rs::a_failed_approval_can_be_retried_and_a_parked_enrolment_can_be_rejected`](../../services/http-gateway/tests/admin_enrolment.rs)
+  - [`tools/mg-admin/tests/enrol.rs::a_sealed_enclosure_refuses_offline_changes_to_who_may_do_what`](../../tools/mg-admin/tests/enrol.rs)
+  - [`admin/identity/tests/role_conflicts.rs::the_matrix_follows_from_what_each_role_can_do`](../../admin/identity/tests/role_conflicts.rs)
+  - [`admin/identity/tests/role_conflicts.rs::a_conflicting_role_is_refused_in_any_scope_while_the_windows_overlap`](../../admin/identity/tests/role_conflicts.rs)
+  - [`admin/identity/tests/role_conflicts.rs::the_published_matrix_is_the_catalogues`](../../admin/identity/tests/role_conflicts.rs)
+  - [`admin/identity/tests/durable_restart.rs::a_conflicting_binding_is_refused_and_not_journalled`](../../admin/identity/tests/durable_restart.rs)
+- Service tests:
+  - [`tools/mg-admin/tests/enrol.rs::two_administrators_enrol_a_principal_through_a_running_gateway`](../../tools/mg-admin/tests/enrol.rs)
 
 ### `break-glass` (reference)
 

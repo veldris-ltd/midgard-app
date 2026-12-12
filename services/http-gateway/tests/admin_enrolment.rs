@@ -936,11 +936,10 @@ fn roles_and_purposes_outside_the_policy_are_refused_and_the_approver_sees_the_f
 fn a_failed_approval_can_be_retried_and_a_parked_enrolment_can_be_rejected() {
     let dir = scratch("recover");
     let (state, devices) = provision(&dir);
-    let catalogue = RoleCatalogue::from_policy(
-        &http_gateway::policy_file::parse_policy(&std::fs::read_to_string(state.policy()).unwrap())
-            .unwrap(),
-        "operations",
-    );
+    let policies =
+        http_gateway::policy_file::parse_policy(&std::fs::read_to_string(state.policy()).unwrap())
+            .unwrap();
+    let catalogue = RoleCatalogue::from_policy(&policies, "operations");
     let hasher = Pbkdf2Hasher::new(1_000);
 
     let id = {
@@ -950,6 +949,7 @@ fn a_failed_approval_can_be_retried_and_a_parked_enrolment_can_be_rejected() {
             .request_enrolment(
                 &parse(&request_body("alice", &alice)).unwrap(),
                 &catalogue,
+                &policies,
                 &|_| false,
                 now(),
             )
@@ -973,7 +973,7 @@ fn a_failed_approval_can_be_retried_and_a_parked_enrolment_can_be_rejected() {
 
         let body = approve(&mut control, "bob");
         let failed = control
-            .approve_enrolment(&body, &hasher, &mut enrol, now())
+            .approve_enrolment(&body, &policies, &hasher, &mut enrol, now())
             .expect_err("the write failed");
         assert_eq!(failed.status, 500, "{failed:?}");
         assert_eq!(control.parked(), 1, "the enrolment stays parked");
@@ -990,14 +990,25 @@ fn a_failed_approval_can_be_retried_and_a_parked_enrolment_can_be_rejected() {
         // Only the administrator who approved it may complete it.
         let body = approve(&mut control, "audra");
         let other = control
-            .approve_enrolment(&body, &hasher, &mut enrol, now())
+            .approve_enrolment(&body, &policies, &hasher, &mut enrol, now())
             .expect_err("not the approver");
         assert_eq!(other.status, 403, "{other:?}");
 
         let body = approve(&mut control, "bob");
         let (retried, _, subject) = control
-            .approve_enrolment(&body, &hasher, &mut enrol, now())
+            .approve_enrolment(&body, &policies, &hasher, &mut enrol, now())
             .expect("the retry completes it");
+        // One guarded transaction in one chain: requested and dry-run, approved by a
+        // second administrator, and committed only by the retry that wrote it; the
+        // failed write left no commit row. [RF-AD-1]
+        assert_eq!(
+            control.ledger_of(&id),
+            vec![
+                "alice request-action".to_string(),
+                "bob approve-action".to_string(),
+                "alice commit:enrol:olivia".to_string(),
+            ]
+        );
         assert_eq!(subject, "olivia");
         assert!(retried.str_field("activationCode").is_some());
         assert_eq!(control.parked(), 0);

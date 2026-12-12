@@ -46,7 +46,8 @@ pub fn bind(
         scope,
         not_before,
         not_after,
-    });
+    })
+    .expect("the binding holds no conflicting roles");
 }
 
 pub struct SeedRng(pub u64);
