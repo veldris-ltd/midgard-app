@@ -40,6 +40,19 @@ pub struct ApplyActionResponse {
     pub applied: bool,
 }
 
+/// What an applied action replaced, so it can be put back: each object as it was
+/// before (`before`) and as the action wrote it (`after`), in the same order.
+/// [RF-MI-4]
+#[derive(Debug, Clone, PartialEq)]
+pub struct UndoRecord {
+    /// The action type that was applied.
+    pub action_type_id: String,
+    /// The objects as they were before.
+    pub before: Vec<ObjectInstance>,
+    /// The objects as the action wrote them.
+    pub after: Vec<ObjectInstance>,
+}
+
 /// The Object Fabric service, generic over the storage backend and over the audit
 /// ledger its governance spine writes to. The ledger defaults to the in-memory one;
 /// a service that must keep lineage across restarts passes a governance built over
@@ -49,6 +62,7 @@ pub struct Fabric<S: ObjectStore, L: LedgerStore = InMemoryLedger> {
     store: S,
     runtime: FunctionRuntime,
     governance: Governance<L>,
+    last_undo: Option<UndoRecord>,
 }
 
 impl<S: ObjectStore, L: LedgerStore> Fabric<S, L> {
@@ -65,6 +79,7 @@ impl<S: ObjectStore, L: LedgerStore> Fabric<S, L> {
             store,
             runtime,
             governance,
+            last_undo: None,
         }
     }
 
@@ -241,13 +256,89 @@ impl<S: ObjectStore, L: LedgerStore> Fabric<S, L> {
                 .ok_or_else(|| FabricError::UnknownFunction(at.function_id.clone()))?;
             func.apply(&params, &self.store)?
         };
+        let undo = self.undo_record(&at.id, &effects);
         for effect in effects {
             match effect {
                 Effect::PutObject(obj) => self.store.put_object(obj),
                 Effect::PutLink(link) => self.store.put_link(link),
             }
         }
+        self.last_undo = undo;
 
+        Ok(ApplyActionResponse {
+            audit_seq: decision.audit_seq,
+            applied: true,
+        })
+    }
+
+    /// What the last action this fabric applied replaced, if it can be put back: set
+    /// by [`apply_action_with`](Self::apply_action_with) only when every effect
+    /// replaced an object that already existed (an action that created an object or
+    /// added a link cannot be undone, since the store removes neither), and taken by
+    /// this call. [RF-MI-4] [NFR-AI-1]
+    pub fn take_undo(&mut self) -> Option<UndoRecord> {
+        self.last_undo.take()
+    }
+
+    fn undo_record(&self, action_type_id: &str, effects: &[Effect]) -> Option<UndoRecord> {
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        for effect in effects {
+            match effect {
+                Effect::PutObject(obj) => {
+                    before.push(self.store.get_object(&obj.id)?.clone());
+                    after.push(obj.clone());
+                }
+                Effect::PutLink(_) => return None,
+            }
+        }
+        (!after.is_empty()).then(|| UndoRecord {
+            action_type_id: action_type_id.to_string(),
+            before,
+            after,
+        })
+    }
+
+    /// Put back what an applied action replaced. Authorised and audited as the
+    /// action itself (whoever may run it may undo it), with `audit`'s reason set to
+    /// `undo`; refused with [`FabricError::ChangedSince`], changing nothing, if any
+    /// object the action wrote has changed since. [RF-MI-4] [NFR-AI-1]
+    pub fn undo_action(
+        &mut self,
+        ctx: &GovContext,
+        record: &UndoRecord,
+        now: u64,
+        audit: AuditContext,
+    ) -> Result<ApplyActionResponse, FabricError> {
+        let at = self
+            .registry
+            .action_type(&record.action_type_id)
+            .ok_or_else(|| FabricError::UnknownActionType(record.action_type_id.clone()))?
+            .clone();
+        for written in &record.after {
+            if self.store.get_object(&written.id) != Some(written) {
+                return Err(FabricError::ChangedSince(written.id.clone()));
+            }
+        }
+        let resource = Resource {
+            id: ResourceId(at.id.clone()),
+            marking: at.marking.clone(),
+            allowed_purposes: at.allowed_purposes.clone(),
+        };
+        let audit = AuditContext {
+            reason: Some("undo".into()),
+            ..audit
+        };
+        let decision = self
+            .governance
+            .authorize_with(ctx, &resource, &at.api_name, now, audit)
+            .map_err(|e| FabricError::Audit(e.to_string()))?;
+        if !decision.permitted {
+            return Err(FabricError::Denied);
+        }
+        for obj in &record.before {
+            self.store.put_object(obj.clone());
+        }
         Ok(ApplyActionResponse {
             audit_seq: decision.audit_seq,
             applied: true,

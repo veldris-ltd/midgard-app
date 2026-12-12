@@ -139,9 +139,11 @@ version = "0.1.0-rc.4"
 dependencies = [
  "fabric",
  "governance",
+ "mimir-bridge",
  "mimir-prompts",
  "model-server",
  "oag-retriever",
+ "ontology-import",
  "policy",
  "pqc-agility",
 ]
@@ -811,6 +813,7 @@ version = "0.1.0-rc.4"
 dependencies = [
  "admin-identity",
  "admin-privilege",
+ "agent-runtime",
  "attest",
  "audit-writer",
  "fabric",
@@ -818,6 +821,7 @@ dependencies = [
  "governance",
  "iam",
  "kms",
+ "mimir-bridge",
  "ontology-import",
  "policy",
  "pq-mtls",

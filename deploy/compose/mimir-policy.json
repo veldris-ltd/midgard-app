@@ -8,6 +8,10 @@
     { "id": "heimdall-channel", "role": "feed-gateway", "action": "OpenChannel",
       "resource": "*", "effect": "permit" },
     { "id": "heimdall-infer", "role": "feed-gateway", "action": "Infer",
+      "resource": "*", "effect": "permit" },
+    { "id": "gateway-channel", "role": "fabric-gateway", "action": "OpenChannel",
+      "resource": "*", "effect": "permit" },
+    { "id": "gateway-infer", "role": "fabric-gateway", "action": "Infer",
       "resource": "*", "effect": "permit" }
   ]
 }

@@ -12,27 +12,56 @@ import {
   StatBlock,
   StatusPill,
 } from '@midgard/design-system';
-import { useAsync, useMedia } from '@midgard/ui-shared';
-import type { MimirAgent, MimirGateway } from '@midgard/sdk';
+import { useAsync, useGateway, useMedia } from '@midgard/ui-shared';
+import type { MimirAgent, MimirAgentProposal, MimirGateway } from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
 
-/* Flagship — the OAG (ontology-grounded) agent studio. Agents are sourced from
- * the gateway; the chat is a canned, grounded exchange demonstrating live object
- * citations and a human-gated state mutation. `[FR-MI-2, NFR-AI-1, DD-5]` */
+/* Flagship — the OAG (ontology-grounded) agent studio. A question is one turn of the
+ * governed agent loop: grounded in the object fabric with citations, and every state
+ * change the agent proposes waits for a person. A human-gated proposal runs once its
+ * approval is decided with a one-time code; any other once the user confirms it;
+ * Reject withdraws it, recorded; an executed one that replaced an object can be
+ * undone. `[FR-MI-2, NFR-AI-1, DD-5, RF-MI-4]` */
 
-type ChatMsg = { who: 'user' | 'ai'; text: string; cites?: string[]; action?: string };
+type ChatMsg = { who: 'user' | 'ai'; text: string; cites?: string[]; proposals?: string[] };
 
-const CANNED: { cites: string[]; text: string; action: string } = {
-  cites: ['Aircraft/AC-2214', 'MaintenanceEvent/ME-88121', 'fn check_slack()'],
-  text: 'AC-2214 shows a recurring hydraulic pressure drift across the last 3 legs. Object history links it to open event ME-88121. Recommended action: Schedule maintenance at FAC-DUB within 48h, schedule slack allows it without route impact.',
-  action: 'Schedule maintenance · AC-2214 → FAC-DUB',
+const STATE_NOTE: Record<MimirAgentProposal['state'], string> = {
+  pending: 'STATE MUTATION · WAITING FOR A PERSON',
+  executed: 'EXECUTED · AUDITED',
+  denied: 'REFUSED · RECORDED',
+  undone: 'UNDONE · AUDITED',
+  failed: 'NOT RUN',
 };
 
-function Msg({ who, children, cites, action, onGate }: { who: 'user' | 'ai'; children: React.ReactNode; cites?: string[]; action?: string | null; onGate?: () => void }) {
+function ProposalCard({ p, busy, onAuthorise, onReject, onUndo }: { p: MimirAgentProposal; busy: boolean; onAuthorise: () => void; onReject: () => void; onUndo: () => void }) {
+  const tone = p.state === 'pending' ? 'var(--warn)' : p.state === 'executed' ? 'var(--secure)' : 'var(--border-strong)';
+  return (
+    <div style={{ marginTop: 12, padding: '10px 12px', background: 'var(--surface-inset)', border: '1px solid ' + tone, borderRadius: 'var(--radius-sm)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+      <Icon name="zap" size={15} color={tone} />
+      <div style={{ flex: 1, minWidth: 180 }}>
+        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--grey-100)' }}>{p.title} · {p.target}</div>
+        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.1em', color: tone, marginTop: 2 }}>
+          {STATE_NOTE[p.state]}
+          {p.state === 'pending' && (p.humanGated ? ' · APPROVAL ' + (p.approvalId ?? '') : ' · CONFIRM TO RUN')}
+          {p.reason ? ' · ' + p.reason : ''}
+        </div>
+      </div>
+      {p.state === 'pending' && (
+        <>
+          <Button variant="primary" size="sm" onClick={busy ? undefined : onAuthorise} disabled={busy}>Authorise</Button>
+          <Button variant="ghost" size="sm" onClick={busy ? undefined : onReject} disabled={busy}>Reject</Button>
+        </>
+      )}
+      {p.undoable && <Button variant="ghost" size="sm" onClick={busy ? undefined : onUndo} disabled={busy}>Undo</Button>}
+    </div>
+  );
+}
+
+function Msg({ who, children, cites }: { who: 'user' | 'ai'; children: React.ReactNode; cites?: string[] }) {
   const isUser = who === 'user';
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: isUser ? 'flex-end' : 'flex-start', gap: 6 }}>
-      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.14em', color: 'var(--text-faint)' }}>{isUser ? 'OPERATOR' : 'MIMIR · Mistral Small 3.2 · LOCAL'}</span>
+      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.14em', color: 'var(--text-faint)' }}>{isUser ? 'OPERATOR' : 'MIMIR · GOVERNED AGENT · LOCAL'}</span>
       <div style={{
         maxWidth: 560, padding: '12px 15px', fontSize: 'var(--fs-sm)', lineHeight: 1.6,
         background: isUser ? 'var(--accent-tint)' : 'var(--surface-card)',
@@ -40,24 +69,13 @@ function Msg({ who, children, cites, action, onGate }: { who: 'user' | 'ai'; chi
         borderRadius: 'var(--radius-md)', color: 'var(--text-body)',
       }}>
         {children}
-        {cites && (
+        {cites && cites.length > 0 && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
             {cites.map((c, i) => (
               <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--accent-hover)', background: 'var(--surface-inset)', border: '1px solid var(--border)', borderRadius: 4, padding: '2px 7px' }}>
                 <Icon name="boxes" size={11} />{c}
               </span>
             ))}
-          </div>
-        )}
-        {action && (
-          <div style={{ marginTop: 12, padding: '10px 12px', background: 'var(--surface-inset)', border: '1px solid var(--warn)', borderRadius: 'var(--radius-sm)', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Icon name="zap" size={15} color="var(--warn)" />
-            <div style={{ flex: 1 }}>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--grey-100)' }}>{action}</div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.1em', color: 'var(--warn)', marginTop: 2 }}>STATE MUTATION · HUMAN GATE REQUIRED</div>
-            </div>
-            <Button variant="primary" size="sm" onClick={onGate}>Authorise</Button>
-            <Button variant="ghost" size="sm">Reject</Button>
           </div>
         )}
       </div>
@@ -75,30 +93,70 @@ export function AgentStudioScreen() {
   const { data: agents } = useAsync<MimirAgent[], MimirGateway>((c) => c.listAgents(), []);
   const rows: MimirAgent[] = agents ?? [];
 
+  const gateway = useGateway<MimirGateway>();
   const [agentId, setAgentId] = React.useState('dispatch');
-  const [msgs, setMsgs] = React.useState<ChatMsg[]>([
-    { who: 'user', text: 'Any aircraft trending toward a maintenance risk this week?' },
-    { who: 'ai', text: CANNED.text, cites: CANNED.cites, action: CANNED.action },
-  ]);
+  const [msgs, setMsgs] = React.useState<ChatMsg[]>([]);
+  const [proposals, setProposals] = React.useState<Record<string, MimirAgentProposal>>({});
   const [input, setInput] = React.useState('');
+  const [code, setCode] = React.useState('');
   const [thinking, setThinking] = React.useState(false);
-  const [gated, setGated] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
   const endRef = React.useRef<HTMLDivElement>(null);
   const isNarrow = useMedia('(max-width: 1100px)');
 
   const a = rows.find((x) => x.id === agentId) ?? rows[0] ?? null;
+  const keep = (p: MimirAgentProposal) => setProposals((all) => ({ ...all, [p.id]: p }));
+  const gatedWaiting = Object.values(proposals).some((p) => p.state === 'pending' && p.humanGated);
 
-  const send = () => {
-    if (!input.trim() || thinking) return;
-    setMsgs((m) => [...m, { who: 'user', text: input }]);
+  const send = async () => {
+    const message = input.trim();
+    if (!message || thinking) return;
+    setMsgs((m) => [...m, { who: 'user', text: message }]);
     setInput('');
     setThinking(true);
-    setTimeout(() => {
-      setMsgs((m) => [...m, { who: 'ai', text: 'Grounded answer from the object fabric (OAG): retrieval scoped to your role, markings, and declared purpose. Every citation is a live object reference.', cites: ['ObjectSet/aircraft·risk>0.6', 'Policy/purpose:maintenance'] }]);
+    setError(null);
+    try {
+      const turn = await gateway.agentTurn(message);
+      turn.proposals.forEach(keep);
+      const text = turn.answer
+        ?? (turn.refusal ? `Refused (${turn.refusal.code}): ${turn.refusal.detail}` : null)
+        ?? (turn.halted ? `Stopped before acting: ${turn.halted}` : null)
+        ?? (turn.proposals.length ? 'Proposed, for a person to decide:' : 'No answer.');
+      setMsgs((m) => [...m, { who: 'ai', text, cites: turn.citations, proposals: turn.proposals.map((p) => p.id) }]);
+    } catch (e) {
+      setMsgs((m) => [...m, { who: 'ai', text: `The agent could not answer: ${e instanceof Error ? e.message : String(e)}` }]);
+    } finally {
       setThinking(false);
-    }, 1200);
+    }
   };
-  React.useEffect(() => { if (endRef.current) endRef.current.scrollTop = endRef.current.scrollHeight; }, [msgs, thinking]);
+
+  /** Run a proposal: a human-gated one is first approved with the one-time code (by
+   *  the user, where the gateway allows deciding one's own); the code is used once. */
+  const act = async (f: () => Promise<MimirAgentProposal>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      keep(await f());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const authorise = (p: MimirAgentProposal) =>
+    act(async () => {
+      if (p.humanGated && p.approvalId) {
+        const oneTimeCode = code.trim() || undefined;
+        setCode('');
+        await gateway.decideAgentApproval(p.approvalId, true, oneTimeCode);
+      }
+      return gateway.executeAgentAction(p.id);
+    });
+  const reject = (p: MimirAgentProposal) => act(() => gateway.withdrawAgentAction(p.id));
+  const undo = (p: MimirAgentProposal) => act(() => gateway.undoAgentAction(p.id));
+
+  React.useEffect(() => { if (endRef.current) endRef.current.scrollTop = endRef.current.scrollHeight; }, [msgs, thinking, proposals]);
 
   const aside = (
     <>
@@ -165,20 +223,45 @@ export function AgentStudioScreen() {
           <SectionLabel number={3}>OAG SESSION</SectionLabel>
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{a?.name ?? '—'}</span>
           <Badge tone="accent">ONTOLOGY-GROUNDED</Badge>
-          {gated && <Badge tone="secure">ACTION AUTHORISED · AUDIT #A-77120</Badge>}
           <div style={{ flex: 1 }} />
           <ProvenanceTag id="FR-MI-2" title="Ground generation in the object fabric with citations" />
           <ProvenanceTag id="NFR-AI-1" title="Every agentic action traceable, evaluated, reversible or human-gated" />
         </div>
         <div ref={endRef} style={{ flex: 1, overflowY: 'auto', padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 18 }} className="mg-grid-bg">
+          {msgs.length === 0 && (
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-faint)' }}>
+              Ask across the object fabric. Answers cite live objects; anything the agent proposes waits for a person.
+            </span>
+          )}
           {msgs.map((m, i) => (
-            <Msg key={i} who={m.who} cites={m.cites} action={!gated && m.action ? m.action : null} onGate={() => setGated(true)}>{m.text}</Msg>
+            <Msg key={i} who={m.who} cites={m.cites}>
+              {m.text}
+              {(m.proposals ?? []).map((id) => proposals[id] && (
+                <ProposalCard key={id} p={proposals[id]!} busy={busy} onAuthorise={() => void authorise(proposals[id]!)} onReject={() => void reject(proposals[id]!)} onUndo={() => void undo(proposals[id]!)} />
+              ))}
+            </Msg>
           ))}
           {thinking && <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-faint)' }}>mimir is retrieving from the fabric…</span>}
         </div>
+        {(gatedWaiting || error) && (
+          <div style={{ padding: '10px 22px 0', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {gatedWaiting && (
+              <Input
+                label="Authenticator code"
+                hint="Needed to approve a gated action: the 6-digit code your authenticator app shows now. Under the two-person rule, someone else approves it in Midgard's approvals."
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                mono
+              />
+            )}
+            {error && <div role="alert" style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>{error}</div>}
+          </div>
+        )}
         <div style={{ padding: '14px 22px', borderTop: '1px solid var(--border)', display: 'flex', gap: 10 }}>
-          <Input fullWidth placeholder="Ask across the object fabric… (grounded, cited, governed)" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} style={{ flex: 1 }} />
-          <Button variant="primary" onClick={send} iconRight={<Icon name="arrow-right" size={15} />}>Send</Button>
+          <Input fullWidth placeholder="Ask across the object fabric… (grounded, cited, governed)" value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void send()} style={{ flex: 1 }} />
+          <Button variant="primary" onClick={() => void send()} iconRight={<Icon name="arrow-right" size={15} />}>Send</Button>
         </div>
       </div>
     </ConsolePage>

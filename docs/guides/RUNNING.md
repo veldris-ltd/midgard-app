@@ -144,6 +144,12 @@ The Heimdall console also runs against the edge: built with `VITE_GATEWAY=http`,
 VITE_GATEWAY=http pnpm --filter @midgard/console-heimdall dev   # :5176
 ```
 
+Mimir's Agent Studio runs against the edge the same way: built with `VITE_GATEWAY=http`, a question is one turn of the governed agent loop the gateway hosts (`--mimir-addr`, set in compose; the development gateway runs the reference agent). Answers cite live objects, and anything the agent proposes waits: a human-gated action for its approval, decided with a one-time code (in Agent Studio or in Midgard's approvals), any other for you to confirm. An executed action that only changed an object can be undone for 24 hours. Add the console's origin with `--allow-origin http://127.0.0.1:5175`. Its other screens are not served by the gateway yet and read empty:
+
+```bash
+VITE_GATEWAY=http pnpm --filter @midgard/console-mimir dev      # :5175
+```
+
 Six more consoles exist and run, but only against their in-browser mock gateways (`@midgard/sdk/mock`), under a demonstration banner and with no sign-in: the edge exposes neither their routes nor their origins (Heimdall too, when built with `VITE_GATEWAY=mock`):
 
 ```bash
@@ -463,7 +469,7 @@ On Kubernetes, the chart's `modelServing` values for `mimir-server` run the same
 | **A feed is a mesh identity** | A source's feed id is the service its certificate names, and it signs with its mesh key. Separate feed-device keys are not supported. |
 | **The fleet manager only records** | It reports drift but does not push upgrades: nothing drives the rollout orchestrator from it yet. A channel removed from `channels.json` stays declared. |
 | **One real model, on CPU** | Without the Granite override, `mimir-server` serves the deterministic reference backend. Granite on llama.cpp has run end to end. vLLM on GPUs is wired in the code and the chart but has not been run, because no GPU was available, so the 800 ms first-token target is unproven. Until the key ceremony commits `deploy/trust/model-signing.pub`, a real model is served only under a development key (`stage-model.sh --development`). |
-| **Little calls Mimir yet** | The gateway does not route AI requests to `mimir-server`. Only `mimir-probe` and heimdall-feed's options do. |
+| **Few things call Mimir yet** | The gateway's governed agent loop (`--mimir-addr`), heimdall-feed's options and `mimir-probe` do; nothing else routes AI requests to `mimir-server`. |
 | **Not the release image** | The image is built from source and unsigned. |
 | **Certificates are renewed by hand** | Certificates expire after 30 days. Nothing in compose renews them yet: run `mg-admin mesh renew --within 10` for each service (see [docs/ops/PKI.md](../ops/PKI.md)) and restart it, or the service stops at expiry. |
 

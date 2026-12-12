@@ -3,7 +3,17 @@ import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router'; // v7, one router package [AC-P4.2]
 import { initMode } from '@midgard/design-system';
 import { AuthGate, CoreAppBar, DemonstrationBanner } from '@midgard/ui-shared';
-import { login, whoami, type MimirGateway, type Session } from '@midgard/sdk';
+import {
+  assertSafeBaseUrl,
+  createMimirHttpGateway,
+  gatewayBaseUrl,
+  login,
+  logout,
+  sessionPolicy,
+  whoami,
+  type MimirGateway,
+  type Session,
+} from '@midgard/sdk';
 import { router } from './app/routes';
 
 import '@midgard/design-system/tokens.css';
@@ -11,20 +21,23 @@ import '@midgard/design-system/tokens.css';
 // Apply persisted colour mode + wire the OS listener.
 initMode();
 
-/* The data seam. Today the console runs on the in-enclosure mock. To point it
- * at real data, replace this one line with an HTTP-backed `MimirGateway` once a
- * browser-reachable bridge exists (Rust inference/agent plane over PQ-mTLS) —
- * no screen changes required. Screens read this client via `useGateway<MimirGateway>()`.
- *
- * Until then it runs in mock mode, behind `AuthGate mode="mock"` and the demonstration
- * banner, with `MimirMock` loaded by dynamic import from `@midgard/sdk/mock`; the
- * switch to http is the `mode` line below. [AC-25.2] [VLD-ANB-MIDGARD-0086] */
-const mode: 'http' | 'mock' = 'mock';
-const baseUrl = import.meta.env.VITE_GATEWAY_URL ?? 'http://127.0.0.1:7710/api/v1';
-
-/** No HTTP MimirGateway exists yet, so http mode has no client to build. */
-function noHttpGateway(): never {
-  throw new Error('The Mimir console has no HTTP gateway yet: run it in mock mode.');
+/* The data seam. Built with `VITE_GATEWAY=http`, the console signs in at the gateway
+ * and Agent Studio runs real turns of the governed agent loop it hosts: grounded,
+ * cited answers, and proposals that wait for a person (approved with a one-time code,
+ * confirmed, rejected, undone). The gateway hosts nothing else of Mimir's yet, so the
+ * other screens read empty there. Otherwise the console runs on the in-enclosure
+ * mock, behind `AuthGate mode="mock"` and the demonstration banner, with `MimirMock`
+ * loaded by dynamic import from `@midgard/sdk/mock`. [AC-25.2]
+ * [VLD-ANB-MIDGARD-0086] [RF-MI-4] */
+const mode: 'http' | 'mock' = import.meta.env.VITE_GATEWAY === 'http' ? 'http' : 'mock';
+const baseUrl = gatewayBaseUrl(import.meta.env.VITE_GATEWAY_URL, window.location);
+let refusal: string | null = null;
+if (mode === 'http') {
+  try {
+    assertSafeBaseUrl(baseUrl);
+  } catch (e) {
+    refusal = e instanceof Error ? e.message : String(e);
+  }
 }
 
 async function bootstrap() {
@@ -42,23 +55,33 @@ async function bootstrap() {
     }
     mockClient = new core.MimirCore(session);
     appBar = <CoreAppBar session={session} product="mimir" />;
-  } else if (mode === 'mock') {
+  } else if (import.meta.env.VITE_GATEWAY !== 'http') {
     const { MimirMock } = await import('@midgard/sdk/mock');
     mockClient = new MimirMock();
   }
   createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       {appBar ?? (mode === 'mock' && <DemonstrationBanner />)}
-      <AuthGate<MimirGateway, Session>
-        mode={mode}
-        baseUrl={baseUrl}
-        mockClient={mockClient}
-        makeClient={noHttpGateway}
-        login={login}
-        whoami={whoami}
-      >
-        <RouterProvider router={router} />
-      </AuthGate>
+      {refusal !== null ? (
+        <main role="alert" style={{ padding: 24, fontSize: 14, color: 'var(--accent-danger, #e5484d)' }}>
+          <h1 style={{ fontSize: 16 }}>This console cannot connect to its gateway</h1>
+          <p>{refusal}</p>
+        </main>
+      ) : (
+        <AuthGate<MimirGateway, Session>
+          mode={mode}
+          baseUrl={baseUrl}
+          mockClient={mockClient}
+          makeClient={(token, session, onUnauthorized) =>
+            createMimirHttpGateway({ baseUrl, token, policy: sessionPolicy(session), onUnauthorized })
+          }
+          login={login}
+          whoami={whoami}
+          logout={logout}
+        >
+          <RouterProvider router={router} />
+        </AuthGate>
+      )}
     </React.StrictMode>,
   );
 }

@@ -580,3 +580,134 @@ pub const MIMIR_FEEDBACK_ITEM_PROV_VALUES: &[&str] = &["verified", "harness", "F
 /// The values `MimirFeedbackItem.status` may take, in contract order.
 pub const MIMIR_FEEDBACK_ITEM_STATUS_VALUES: &[&str] =
     &["healthy", "warn", "danger", "online", "gated", "secure"];
+
+/// `MimirAgentProposal`, from `sdk/ts/src/products/mimir.ts`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MimirAgentProposal {
+    /// `id`.
+    pub id: String,
+    /// `actionType`.
+    pub action_type: String,
+    /// `title`.
+    pub title: String,
+    /// `target`.
+    pub target: String,
+    /// `rationale`.
+    pub rationale: String,
+    /// `citations`.
+    pub citations: Vec<String>,
+    /// `humanGated`.
+    pub human_gated: bool,
+    /// `approvalId`.
+    pub approval_id: Option<String>,
+    /// One of: `'pending' | 'executed' | 'denied' | 'undone' | 'failed'`.
+    pub state: String,
+    /// `reason`.
+    pub reason: Option<String>,
+    /// `undoable`.
+    pub undoable: bool,
+}
+
+impl FromJson for MimirAgentProposal {
+    fn from_json(v: &Json, path: &str) -> Result<Self, DecodeError> {
+        let o = object(
+            v,
+            path,
+            &[
+                "id",
+                "actionType",
+                "title",
+                "target",
+                "rationale",
+                "citations",
+                "humanGated",
+                "approvalId",
+                "state",
+                "reason",
+                "undoable",
+            ],
+        )?;
+        Ok(Self {
+            id: field(o, "id", path)?,
+            action_type: field(o, "actionType", path)?,
+            title: field(o, "title", path)?,
+            target: field(o, "target", path)?,
+            rationale: field(o, "rationale", path)?,
+            citations: field(o, "citations", path)?,
+            human_gated: field(o, "humanGated", path)?,
+            approval_id: opt_field(o, "approvalId", path)?,
+            state: field(o, "state", path)?,
+            reason: opt_field(o, "reason", path)?,
+            undoable: field(o, "undoable", path)?,
+        })
+    }
+}
+
+/// The values `MimirAgentProposal.state` may take, in contract order.
+pub const MIMIR_AGENT_PROPOSAL_STATE_VALUES: &[&str] =
+    &["pending", "executed", "denied", "undone", "failed"];
+
+/// `MimirAgentRefusal`, from `sdk/ts/src/products/mimir.ts`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MimirAgentRefusal {
+    /// `code`.
+    pub code: String,
+    /// `detail`.
+    pub detail: String,
+}
+
+impl FromJson for MimirAgentRefusal {
+    fn from_json(v: &Json, path: &str) -> Result<Self, DecodeError> {
+        let o = object(v, path, &["code", "detail"])?;
+        Ok(Self {
+            code: field(o, "code", path)?,
+            detail: field(o, "detail", path)?,
+        })
+    }
+}
+
+/// `MimirAgentTurn`, from `sdk/ts/src/products/mimir.ts`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MimirAgentTurn {
+    /// `plan`.
+    pub plan: Vec<String>,
+    /// `answer`.
+    pub answer: Option<String>,
+    /// `citations`.
+    pub citations: Vec<String>,
+    /// `inferences`.
+    pub inferences: Vec<String>,
+    /// `refusal`.
+    pub refusal: Option<MimirAgentRefusal>,
+    /// `halted`.
+    pub halted: Option<String>,
+    /// `proposals`.
+    pub proposals: Vec<MimirAgentProposal>,
+}
+
+impl FromJson for MimirAgentTurn {
+    fn from_json(v: &Json, path: &str) -> Result<Self, DecodeError> {
+        let o = object(
+            v,
+            path,
+            &[
+                "plan",
+                "answer",
+                "citations",
+                "inferences",
+                "refusal",
+                "halted",
+                "proposals",
+            ],
+        )?;
+        Ok(Self {
+            plan: field(o, "plan", path)?,
+            answer: opt_field(o, "answer", path)?,
+            citations: field(o, "citations", path)?,
+            inferences: field(o, "inferences", path)?,
+            refusal: opt_field(o, "refusal", path)?,
+            halted: opt_field(o, "halted", path)?,
+            proposals: field(o, "proposals", path)?,
+        })
+    }
+}

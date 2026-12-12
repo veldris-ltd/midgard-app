@@ -17,6 +17,8 @@ import type {
   MimirSession,
   MimirFeedbackItem,
   MimirGateway,
+  MimirAgentProposal,
+  MimirAgentTurn,
 } from '../products/mimir';
 
 // ---- fixtures (compact, deterministic) --------------------------------------
@@ -364,6 +366,82 @@ export class MimirMock implements MimirGateway {
   }
 
   // ---- governance / audit --------------------------------------------------
+
+  // ---- act -----------------------------------------------------------------
+
+  private proposals: MimirAgentProposal[] = [];
+
+  /** The demonstration's turn: a grounded answer and, when asked about maintenance,
+   *  one human-gated proposal that waits for its approval. */
+  agentTurn(message: string): Promise<MimirAgentTurn> {
+    const proposals: MimirAgentProposal[] = [];
+    if (/mainten|risk|ground/i.test(message)) {
+      const p: MimirAgentProposal = {
+        id: `P-${this.proposals.length + 1}`,
+        actionType: 'schedule_maintenance',
+        title: 'Schedule maintenance',
+        target: 'aircraft/AC-2214',
+        rationale: 'Recurring hydraulic pressure drift across the last 3 legs.',
+        citations: ['Aircraft/AC-2214', 'MaintenanceEvent/ME-88121'],
+        humanGated: true,
+        approvalId: `APR-${this.proposals.length + 1}`,
+        state: 'pending',
+        reason: null,
+        undoable: false,
+      };
+      this.proposals.push(p);
+      proposals.push({ ...p });
+    }
+    this.emit({ actor: this.ctx.subject, action: 'Agent turn', resource: 'mimir-agent-gate', pqSignature: 'ML-DSA ✓' });
+    return this.wait({
+      plan: ['ground the question', 'answer with citations'],
+      answer: 'Grounded answer from the object fabric (OAG): retrieval scoped to your role, markings, and declared purpose. Every citation is a live object reference.',
+      citations: ['ObjectSet/aircraft·risk>0.6', 'Policy/purpose:maintenance'],
+      inferences: [],
+      refusal: null,
+      halted: null,
+      proposals,
+    });
+  }
+
+  listAgentActions(): Promise<MimirAgentProposal[]> {
+    return this.wait(this.proposals.map((p) => ({ ...p })));
+  }
+
+  /** The demonstration approves any decision that carries a code. */
+  decideAgentApproval(approvalId: string, approve: boolean, oneTimeCode?: string): Promise<void> {
+    const p = this.proposals.find((x) => x.approvalId === approvalId);
+    if (!p || !oneTimeCode) return Promise.reject(new Error('a decision needs a one-time code'));
+    if (!approve) Object.assign(p, { state: 'denied', reason: 'its approval was rejected' });
+    else (p as MimirAgentProposal & { approved?: boolean }).approved = true;
+    return this.wait(undefined);
+  }
+
+  private step(id: string, f: (p: MimirAgentProposal & { approved?: boolean }) => void): Promise<MimirAgentProposal> {
+    const p = this.proposals.find((x) => x.id === id);
+    if (!p) return Promise.reject(new Error(`unknown proposal: ${id}`));
+    f(p);
+    return this.wait({ ...p });
+  }
+
+  executeAgentAction(id: string): Promise<MimirAgentProposal> {
+    return this.step(id, (p) => {
+      if (p.state !== 'pending') throw new Error(`${id} is ${p.state}`);
+      if (p.humanGated && !p.approved) throw new Error(`${id} is waiting for approval ${p.approvalId} to be decided`);
+      Object.assign(p, { state: 'executed', undoable: true });
+    });
+  }
+
+  withdrawAgentAction(id: string): Promise<MimirAgentProposal> {
+    return this.step(id, (p) => Object.assign(p, { state: 'denied', reason: 'withdrawn by the user' }));
+  }
+
+  undoAgentAction(id: string): Promise<MimirAgentProposal> {
+    return this.step(id, (p) => {
+      if (!p.undoable) throw new Error(`${id} cannot be undone`);
+      Object.assign(p, { state: 'undone', undoable: false });
+    });
+  }
 
   auditStream(onRecord: (record: AuditRecord) => void): () => void {
     this.listeners.add(onRecord);

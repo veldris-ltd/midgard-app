@@ -137,7 +137,7 @@ services:
     # signed-in user. [RF-H-4]
     args: ["--state-dir", "/state", "--bind", "0.0.0.0:7710", "--allow-non-loopback",
            "--mesh-bind", "0.0.0.0:7711", "--mesh-identity-dir", "/identity",
-           "--heimdall-addr", "heimdall-feed:7730"]
+           "--heimdall-addr", "heimdall-feed:7730", "--mimir-addr", "mimir-server:7720"]
     ports:
       - { name: http, port: 7710, from: [console-edge] }
       - { name: mesh, port: 7711, from: [forge-worker] }
@@ -147,6 +147,7 @@ services:
     storage: 256Mi
     talksTo:
       - { name: heimdall-feed, port: 7730 }
+      - { name: mimir-server, port: 7720 }
 
   # Inference admission control, at its defaults: max_tokens is clamped to
   # --max-tokens; a prompt over --max-prompt-bytes is refused PROMPT_TOO_LARGE; more
@@ -168,7 +169,7 @@ services:
            "--max-concurrent", "4", "--max-concurrent-per-identity", "2",
            "--infer-timeout", "60", "--reload-interval", "60"]
     ports:
-      - { name: mesh, port: 7720, from: [mimir-probe, heimdall-feed] }
+      - { name: mesh, port: 7720, from: [mimir-probe, heimdall-feed, http-gateway] }
       - { name: health, port: 9090, from: [metrics-scraper] }
     probe: { port: 9090, path: /readyz }
     identity: true

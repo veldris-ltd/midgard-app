@@ -173,6 +173,16 @@ the trust boundaries, with each threat mapped to the implemented, tested control
   decide it. *Residual:* `heimdall-feed` trusts the relaying peer's word for who the
   user is and which roles they hold, bounded by that peer's certified clearance, so a
   compromised gateway can act for any user up to it. [RF-H-4] [NFR-AI-1]
+- *Threat (agent):* the model, steered by injected content or simply wrong, changing
+  the fabric. *Controls:* the gateway's governed loop runs a turn with the tools policy
+  gives the signed-in user, grounds it under their clearance and purpose, reads the
+  model's answer only as the output contract (anything else is a refusal), guards and
+  evaluates it, and suspends every proposed action in the ledger: a human-gated one
+  runs only after its approval is decided with a fresh one-time code, any other only
+  when the user confirms it; execution takes the same redeeming path as any gated
+  action, and an action that only replaced objects can be undone unless they changed
+  since. *Residual:* a person can approve what they do not read; proposals are held
+  in memory. [RF-MI-4] [NFR-AI-1]
 
 ## Cross-cutting posture
 

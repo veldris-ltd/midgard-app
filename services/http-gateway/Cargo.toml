@@ -36,6 +36,10 @@ governance = { path = "../governance" }
 # The object fabric the edge serves — typed queries, search-around, governed
 # actions — and the audit-writer primitives it re-verifies ledger rows with.
 fabric = { path = "../fabric" }
+# The governed agent loop, hosted here: proposals suspend as approvals and resume
+# after a person decides; Mimir serves the model over PQ-mTLS. [RF-MI-4]
+agent-runtime = { path = "../../mimir/agent-runtime" }
+mimir-bridge = { path = "../../mimir/bridge" }
 audit-writer = { path = "../../crypto/audit-writer" }
 pqc-agility = { path = "../../crypto/pqc-agility" }
 # In-enclosure observability: /metrics, liveness/readiness, and the availability SLO

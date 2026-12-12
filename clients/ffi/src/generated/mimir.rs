@@ -329,3 +329,76 @@ impl From<core::MimirFeedbackItem> for MimirFeedbackItem {
         }
     }
 }
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MimirAgentProposal {
+    pub id: String,
+    pub action_type: String,
+    pub title: String,
+    pub target: String,
+    pub rationale: String,
+    pub citations: Vec<String>,
+    pub human_gated: bool,
+    pub approval_id: Option<String>,
+    pub state: String,
+    pub reason: Option<String>,
+    pub undoable: bool,
+}
+
+impl From<core::MimirAgentProposal> for MimirAgentProposal {
+    fn from(x: core::MimirAgentProposal) -> Self {
+        Self {
+            id: x.id,
+            action_type: x.action_type,
+            title: x.title,
+            target: x.target,
+            rationale: x.rationale,
+            citations: x.citations.into_iter().map(|x| x).collect(),
+            human_gated: x.human_gated,
+            approval_id: x.approval_id.map(|x| x),
+            state: x.state,
+            reason: x.reason.map(|x| x),
+            undoable: x.undoable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MimirAgentRefusal {
+    pub code: String,
+    pub detail: String,
+}
+
+impl From<core::MimirAgentRefusal> for MimirAgentRefusal {
+    fn from(x: core::MimirAgentRefusal) -> Self {
+        Self {
+            code: x.code,
+            detail: x.detail,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct MimirAgentTurn {
+    pub plan: Vec<String>,
+    pub answer: Option<String>,
+    pub citations: Vec<String>,
+    pub inferences: Vec<String>,
+    pub refusal: Option<MimirAgentRefusal>,
+    pub halted: Option<String>,
+    pub proposals: Vec<MimirAgentProposal>,
+}
+
+impl From<core::MimirAgentTurn> for MimirAgentTurn {
+    fn from(x: core::MimirAgentTurn) -> Self {
+        Self {
+            plan: x.plan.into_iter().map(|x| x).collect(),
+            answer: x.answer.map(|x| x),
+            citations: x.citations.into_iter().map(|x| x).collect(),
+            inferences: x.inferences.into_iter().map(|x| x).collect(),
+            refusal: x.refusal.map(|x| x.into()),
+            halted: x.halted.map(|x| x),
+            proposals: x.proposals.into_iter().map(|x| x.into()).collect(),
+        }
+    }
+}

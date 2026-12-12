@@ -46,7 +46,9 @@ usage:
                [--allow-non-loopback] [--allow-origin URL]...
                [--mesh-bind ADDR --mesh-identity-dir DIR [--mesh-service NAME] [--mesh-purpose P]
                 [--mesh-sync-clearance BAND[:COMPARTMENT,...]]
-                [--heimdall-addr HOST:PORT [--heimdall-server NAME] [--heimdall-purpose P]]]
+                [--heimdall-addr HOST:PORT [--heimdall-server NAME] [--heimdall-purpose P]]
+                [--mimir-addr HOST:PORT [--mimir-server NAME] [--agent-purpose P]
+                 [--agent-max-tokens N]]]
                [--max-connections N] [--idle-timeout SECONDS] [--edge-rate-per-sec N]
                [--rate-burst N] [--rate-per-sec N] [--requests-per-conn N]
                [--login-burst N] [--login-per-sec N] [--trusted-proxy IP]...
@@ -56,6 +58,10 @@ usage:
       --heimdall-addr: relay the Heimdall routes to heimdall-feed there, as the mesh
       identity, which must hold --heimdall-server (default heimdall-feed); calls declare
       --heimdall-purpose (default situational-awareness). Without it they answer 503
+      --mimir-addr: host the governed agent loop on /api/v1/agent/..., its model served
+      by mimir-server there over PQ-mTLS, as the mesh identity (--mimir-server, default
+      mimir-server); calls declare --agent-purpose (default investigation) and allow
+      --agent-max-tokens (default 1024). Without it the agent routes answer 503
       --max-connections (edge default 256, mesh door 128) and --idle-timeout (default 30)
       bound each listener; --edge-rate-per-sec (default 50, 0 is off) is how fast one
       address may open connections to the edge; --rate-burst (default 100),
@@ -142,6 +148,14 @@ pub struct ServeArgs {
     pub heimdall_server: String,
     /// The purpose relayed calls declare.
     pub heimdall_purpose: String,
+    /// Where mimir-server is, if this gateway hosts the agent loop. [RF-MI-4]
+    pub mimir_addr: Option<String>,
+    /// The mesh identity mimir-server must hold.
+    pub mimir_server: String,
+    /// The purpose agent model calls declare.
+    pub agent_purpose: String,
+    /// The completion budget of one agent model call.
+    pub agent_max_tokens: u32,
 }
 
 /// The options that tune the listeners' limits, given to [`limits`].
@@ -216,6 +230,10 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
         heimdall_addr: None,
         heimdall_server: "heimdall-feed".to_string(),
         heimdall_purpose: "situational-awareness".to_string(),
+        mimir_addr: None,
+        mimir_server: "mimir-server".to_string(),
+        agent_purpose: "investigation".to_string(),
+        agent_max_tokens: 1024,
     };
     let mut limit_flags = Vec::new();
     let mut args = argv.iter();
@@ -255,6 +273,14 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
             "--heimdall-addr" => serve.heimdall_addr = Some(value.clone()),
             "--heimdall-server" => serve.heimdall_server = value.clone(),
             "--heimdall-purpose" => serve.heimdall_purpose = value.clone(),
+            "--mimir-addr" => serve.mimir_addr = Some(value.clone()),
+            "--mimir-server" => serve.mimir_server = value.clone(),
+            "--agent-purpose" => serve.agent_purpose = value.clone(),
+            "--agent-max-tokens" => {
+                serve.agent_max_tokens = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
+                    format!("--agent-max-tokens takes a whole number above 0, not \"{value}\"")
+                })?
+            }
             "--login-burst" => serve.login_burst = non_negative(flag, value)?,
             "--login-per-sec" => serve.login_per_sec = non_negative(flag, value)?,
             "--trusted-proxy" => serve.trusted_proxies.push(
@@ -276,6 +302,9 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
     };
     if serve.mesh_bind.is_some() != serve.mesh_identity_dir.is_some() {
         return Err("--mesh-bind and --mesh-identity-dir go together".into());
+    }
+    if serve.mimir_addr.is_some() && serve.mesh_identity_dir.is_none() {
+        return Err("--mimir-addr needs the mesh identity (--mesh-identity-dir)".into());
     }
     if serve.heimdall_addr.is_some() && serve.mesh_identity_dir.is_none() {
         return Err("--heimdall-addr needs the mesh identity (--mesh-identity-dir)".into());

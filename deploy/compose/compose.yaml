@@ -116,6 +116,9 @@ services:
       # The Heimdall console's routes, relayed for the signed-in user. [RF-H-4]
       - --heimdall-addr
       - heimdall-feed:7730
+      # The governed agent loop, its model Mimir's. [RF-MI-4]
+      - --mimir-addr
+      - mimir-server:7720
     depends_on:
       init:
         condition: service_completed_successfully

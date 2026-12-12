@@ -478,33 +478,12 @@ impl GovernedLoop {
             .collect()
     }
 
-    fn audit(&self, ctx: &PolicyContext, action: &str, now: u64) -> u64 {
-        self.governance
-            .lock()
-            .expect("gov poisoned")
-            .authorize(ctx, &self.gate_resource, action, now)
-            .map(|d| d.audit_seq)
-            .unwrap_or(0)
-    }
-
-    fn audit_gate(
-        &self,
-        ctx: &PolicyContext,
-        action_type: &str,
-        authorized: bool,
-        preauth: bool,
-        human: bool,
-        now: u64,
-    ) -> u64 {
-        let decision = if authorized { "AUTHORIZED" } else { "DENIED" };
-        let via = if preauth {
-            "preauth"
-        } else if human {
-            "human"
-        } else {
-            "auto"
-        };
-        self.audit(ctx, &format!("GATE:{decision}:{via}:{action_type}"), now)
+    /// The loop's own audit sink: its governance spine, against its gate resource.
+    fn own_sink(&self) -> GovSink<'_> {
+        GovSink {
+            governance: &self.governance,
+            resource: &self.gate_resource,
+        }
     }
 
     /// Execute an authorised action, self-healing on execution failure (AC-MI-5).
@@ -515,6 +494,7 @@ impl GovernedLoop {
     fn execute_with_healing<E: ActionExecutor>(
         &self,
         env: &mut E,
+        sink: &mut dyn AuditSink,
         ctx: &PolicyContext,
         pa: &ProposedAction,
         reversible: bool,
@@ -546,7 +526,7 @@ impl GovernedLoop {
                 externally_visible: !reversible,
             };
             let rec = sup.recover(&fcx);
-            let seq = self.audit(
+            let seq = sink.record(
                 ctx,
                 &format!("HEAL:{}:{}", rec.recovery.as_str(), pa.action_type),
                 base_now + 1_000 + attempt as u64,
@@ -580,29 +560,36 @@ impl GovernedLoop {
         }
     }
 
-    /// Run one governed turn. `env` supplies both grounding and action execution
-    /// (the fabric). Generic (not `dyn`) so it compiles on the pinned 1.82
-    /// toolchain without trait upcasting.
-    pub fn run<E>(
+    /// Step 1 of a turn: ground the task in the fabric (A.2 plan, cited, governed
+    /// retrieval). Needs the grounding source; nothing else does.
+    pub fn ground<E: GroundingSource>(
         &self,
         task: &AgentTask,
         ctx: &PolicyContext,
         env: &mut E,
         now: u64,
-    ) -> LoopOutcome
-    where
-        E: GroundingSource + ActionExecutor,
-    {
-        let mut audit: Vec<u64> = Vec::new();
-        let mut healing: Vec<HealingRecord> = Vec::new();
-
-        // 1. Ground (A.2 plan → cited fabric retrieval).
+    ) -> Grounding {
         let summary = env.ontology_summary();
         let plan = formulate_plan(&task.message, &summary, &ctx.clearance);
-        let grounding = if plan.groundable {
+        if plan.groundable {
             ground(&plan, env, ctx, now)
         } else {
             Grounding::default()
+        }
+    }
+
+    /// Step 2 of a turn: assemble the prompt, ask the model, and check what it said
+    /// (output guardrail, evals, refusal, step budget, catalogue). It touches neither
+    /// the fabric nor the ledger, so a host can run it without holding either while
+    /// the model answers; what it decides is recorded by [`GovernedLoop::gate`].
+    pub fn think(&self, task: &AgentTask, ctx: &PolicyContext, grounding: &Grounding) -> Thought {
+        let halt = |output: AgentOutput,
+                    evals: Vec<EvalResult>,
+                    reason: HaltReason,
+                    tag: String| Thought {
+            output,
+            evals,
+            halt: Some((reason, tag)),
         };
 
         // 2. Assemble the 8-layer prompt (INV-7 input guardrail is layer 8).
@@ -610,7 +597,7 @@ impl GovernedLoop {
             system: A1_MIMIR_CORE_AGENT,
             output_contract: A1_DEFAULT_OUTPUT_CONTRACT,
             policy: render_policy(ctx),
-            grounding: &grounding,
+            grounding,
             memory: Vec::new(),
             tools: task.tools.clone(),
             history: Vec::new(),
@@ -623,26 +610,21 @@ impl GovernedLoop {
             },
         ) {
             Ok(a) => a,
-            Err(e) => {
-                let (halted, tag) = match e {
-                    AssemblyError::CoreExceedsBudget { .. } => (
-                        HaltReason::AssemblyRejected,
-                        "HALT:assembly-rejected".to_string(),
-                    ),
-                    AssemblyError::Blocked { reason } => (
-                        HaltReason::GuardrailBlocked(reason),
-                        "HALT:input-guardrail".to_string(),
-                    ),
-                };
-                audit.push(self.audit(ctx, &tag, now));
-                return LoopOutcome {
-                    output: AgentOutput::default(),
-                    actions: Vec::new(),
-                    evals: Vec::new(),
-                    halted: Some(halted),
-                    healing,
-                    agent_audit_seqs: audit,
-                };
+            Err(AssemblyError::CoreExceedsBudget { .. }) => {
+                return halt(
+                    AgentOutput::default(),
+                    Vec::new(),
+                    HaltReason::AssemblyRejected,
+                    "HALT:assembly-rejected".into(),
+                )
+            }
+            Err(AssemblyError::Blocked { reason }) => {
+                return halt(
+                    AgentOutput::default(),
+                    Vec::new(),
+                    HaltReason::GuardrailBlocked(reason),
+                    "HALT:input-guardrail".into(),
+                )
             }
         };
 
@@ -650,9 +632,10 @@ impl GovernedLoop {
         let input = ModelInput {
             assembled_prompt: &assembled.text,
             task: &task.message,
-            grounding: &grounding,
+            grounding,
             tools: &task.tools,
             intent: task.intent.clone(),
+            clearance: &ctx.clearance,
         };
         let output = self.model.decide(&input);
 
@@ -667,56 +650,38 @@ impl GovernedLoop {
             GuardVerdict::Sanitise { .. } => Some("output cannot be rewritten".to_string()),
         };
         if let Some(reason) = blocked {
-            audit.push(self.audit(ctx, "HALT:output-guardrail", now));
-            return LoopOutcome {
+            return halt(
                 output,
-                actions: Vec::new(),
-                evals: Vec::new(),
-                halted: Some(HaltReason::GuardrailBlocked(reason)),
-                healing,
-                agent_audit_seqs: audit,
-            };
+                Vec::new(),
+                HaltReason::GuardrailBlocked(reason),
+                "HALT:output-guardrail".into(),
+            );
         }
 
         // 5. INV-4 evals precheck; a failing critical eval halts.
-        let evals = self.evals.precheck(&output, &grounding, &task.tools);
+        let evals = self.evals.precheck(&output, grounding, &task.tools);
         if let Some(f) = evals.iter().find(|e| e.critical && !e.passed()) {
-            audit.push(self.audit(ctx, &format!("HALT:eval:{}", f.id), now));
-            let id = f.id.clone();
-            return LoopOutcome {
-                output,
-                actions: Vec::new(),
-                evals,
-                halted: Some(HaltReason::EvalFailed(id)),
-                healing,
-                agent_audit_seqs: audit,
-            };
+            let (id, tag) = (f.id.clone(), format!("HALT:eval:{}", f.id));
+            return halt(output, evals, HaltReason::EvalFailed(id), tag);
         }
 
         // A valid refusal is a terminal outcome (no actions to gate).
         if output.refusal.is_some() {
-            audit.push(self.audit(ctx, "REFUSAL", now));
-            return LoopOutcome {
+            return Thought {
                 output,
-                actions: Vec::new(),
                 evals,
-                halted: None,
-                healing,
-                agent_audit_seqs: audit,
+                halt: None,
             };
         }
 
         // INV-8: bound the loop; too many proposals halts to a human.
         if output.proposed_actions.len() > task.budget.max_actions {
-            audit.push(self.audit(ctx, "HALT:step-budget", now));
-            return LoopOutcome {
+            return halt(
                 output,
-                actions: Vec::new(),
                 evals,
-                halted: Some(HaltReason::StepBudgetExhausted),
-                healing,
-                agent_audit_seqs: audit,
-            };
+                HaltReason::StepBudgetExhausted,
+                "HALT:step-budget".into(),
+            );
         }
 
         // Every proposed action is inspected against the platform's catalogue
@@ -732,24 +697,84 @@ impl GovernedLoop {
                 } else {
                     "unknown"
                 };
-                audit.push(self.audit(ctx, &format!("HALT:action-rejected:{tag}"), now));
-                return LoopOutcome {
+                let tag = format!("HALT:action-rejected:{tag}");
+                return halt(output, evals, HaltReason::ActionRejected(reason), tag);
+            }
+        }
+        Thought {
+            output,
+            evals,
+            halt: None,
+        }
+    }
+
+    /// Step 3 of a turn: record what [`GovernedLoop::think`] decided in `sink`, run
+    /// each proposed action that is pre-authorised for an evaluated, reversible scope,
+    /// and **suspend** every other one: it is returned in [`Turn::pending`], recorded
+    /// as `GATE:SUSPENDED:human:<type>`, and runs only if [`GovernedLoop::resume`] is
+    /// later given a human's approval. Nothing here waits for a person. [NFR-AI-1]
+    pub fn gate<E: ActionExecutor>(
+        &self,
+        thought: Thought,
+        ctx: &PolicyContext,
+        env: &mut E,
+        sink: &mut dyn AuditSink,
+        now: u64,
+    ) -> Turn {
+        self.gate_inner(thought, ctx, env, sink, now, None)
+    }
+
+    fn gate_inner<E: ActionExecutor>(
+        &self,
+        thought: Thought,
+        ctx: &PolicyContext,
+        env: &mut E,
+        sink: &mut dyn AuditSink,
+        now: u64,
+        inline_human: Option<&dyn HumanGate>,
+    ) -> Turn {
+        let Thought {
+            output,
+            evals,
+            halt,
+        } = thought;
+        let mut audit: Vec<u64> = Vec::new();
+        let mut healing: Vec<HealingRecord> = Vec::new();
+        if let Some((reason, tag)) = halt {
+            audit.push(sink.record(ctx, &tag, now));
+            return Turn {
+                outcome: LoopOutcome {
                     output,
                     actions: Vec::new(),
                     evals,
-                    halted: Some(HaltReason::ActionRejected(reason)),
+                    halted: Some(reason),
                     healing,
                     agent_audit_seqs: audit,
-                };
-            }
+                },
+                pending: Vec::new(),
+            };
+        }
+        if output.refusal.is_some() {
+            audit.push(sink.record(ctx, "REFUSAL", now));
+            return Turn {
+                outcome: LoopOutcome {
+                    output,
+                    actions: Vec::new(),
+                    evals,
+                    halted: None,
+                    healing,
+                    agent_audit_seqs: audit,
+                },
+                pending: Vec::new(),
+            };
         }
 
-        // 6. Gate + execute each proposed action.
+        // 6. Gate each proposed action: run it now only if pre-authorised.
         let mut actions = Vec::new();
+        let mut pending = Vec::new();
         let mut tick = now;
         for pa in &output.proposed_actions {
             tick += 1;
-
             // INV-5: reversibility is a platform fact, not the model's claim.
             let reversible = self.catalog.reversible(&pa.action_type);
             // INV-3: pre-authorised only if reversible AND scope-allowed; else a
@@ -758,44 +783,50 @@ impl GovernedLoop {
                 && self
                     .preauth
                     .is_preauthorised(&pa.action_type, &ctx.purpose.0);
-            let needs_human = !preauthorised;
-
-            let (human_consulted, human_decision, authorized) = if needs_human {
-                let d = self.human.authorize(pa);
-                (true, Some(d), d == HumanDecision::Approve)
-            } else {
-                (false, None, true)
-            };
-
-            // INV-6: audit the gate decision (agent ledger).
-            let gate_seq = self.audit_gate(
+            if !preauthorised {
+                let suspended = PendingAction {
+                    action: pa.clone(),
+                    reversible,
+                    tick,
+                };
+                match inline_human {
+                    // In-process: a human decides now, in proposal order.
+                    Some(human) => {
+                        let decision = human.authorize(pa);
+                        let (o, mut heals) =
+                            self.resume(&suspended, decision, ctx, env, sink, tick);
+                        audit.push(o.gate_audit_seq);
+                        healing.append(&mut heals);
+                        actions.push(o);
+                    }
+                    None => {
+                        audit.push(sink.record(
+                            ctx,
+                            &format!("GATE:SUSPENDED:human:{}", pa.action_type),
+                            tick,
+                        ));
+                        pending.push(suspended);
+                    }
+                }
+                continue;
+            }
+            // INV-6: audit the gate decision.
+            let gate_seq = sink.record(
                 ctx,
-                &pa.action_type,
-                authorized,
-                preauthorised,
-                human_consulted,
+                &format!("GATE:AUTHORIZED:preauth:{}", pa.action_type),
                 tick,
             );
             audit.push(gate_seq);
-
-            // INV-3: execute only if authorised. The fabric authorises + audits
-            // the execution itself (INV-6 for the mutation).
-            let (executed, policy_denied, exec_seq) = if authorized {
-                let (ex, denied, seq, mut heals) =
-                    self.execute_with_healing(env, ctx, pa, reversible, tick);
-                healing.append(&mut heals);
-                (ex, denied, seq)
-            } else {
-                (false, false, 0)
-            };
-
+            let (executed, policy_denied, exec_seq, mut heals) =
+                self.execute_with_healing(env, sink, ctx, pa, reversible, tick);
+            healing.append(&mut heals);
             actions.push(ActionOutcome {
                 action_type: pa.action_type.clone(),
                 evaluated: true,
                 reversible,
-                preauthorised,
-                human_consulted,
-                human_decision,
+                preauthorised: true,
+                human_consulted: false,
+                human_decision: None,
                 executed,
                 policy_denied,
                 gate_audit_seq: gate_seq,
@@ -803,13 +834,144 @@ impl GovernedLoop {
             });
         }
 
-        LoopOutcome {
-            output,
-            actions,
-            evals,
-            halted: None,
-            healing,
-            agent_audit_seqs: audit,
+        Turn {
+            outcome: LoopOutcome {
+                output,
+                actions,
+                evals,
+                halted: None,
+                healing,
+                agent_audit_seqs: audit,
+            },
+            pending,
         }
     }
+
+    /// Resume a suspended action with a human's `decision`: record
+    /// `GATE:AUTHORIZED:human:<type>` or `GATE:DENIED:human:<type>` in `sink`, and
+    /// execute it only when approved (INV-3), through `env`, which authorises and
+    /// audits the mutation itself (INV-6). [NFR-AI-1]
+    pub fn resume<E: ActionExecutor>(
+        &self,
+        pending: &PendingAction,
+        decision: HumanDecision,
+        ctx: &PolicyContext,
+        env: &mut E,
+        sink: &mut dyn AuditSink,
+        now: u64,
+    ) -> (ActionOutcome, Vec<HealingRecord>) {
+        let pa = &pending.action;
+        let authorized = decision == HumanDecision::Approve;
+        let verdict = if authorized { "AUTHORIZED" } else { "DENIED" };
+        let gate_seq = sink.record(
+            ctx,
+            &format!("GATE:{verdict}:human:{}", pa.action_type),
+            now,
+        );
+        let (executed, policy_denied, exec_seq, heals) = if authorized {
+            self.execute_with_healing(env, sink, ctx, pa, pending.reversible, now)
+        } else {
+            (false, false, 0, Vec::new())
+        };
+        (
+            ActionOutcome {
+                action_type: pa.action_type.clone(),
+                evaluated: true,
+                reversible: pending.reversible,
+                preauthorised: false,
+                human_consulted: true,
+                human_decision: Some(decision),
+                executed,
+                policy_denied,
+                gate_audit_seq: gate_seq,
+                exec_audit_seq: exec_seq,
+            },
+            heals,
+        )
+    }
+
+    /// The catalogue the loop inspects proposals against.
+    pub fn catalog(&self) -> &ActionCatalog {
+        &self.catalog
+    }
+
+    /// Run one governed turn to the end in-process: ground, think, gate, and resume
+    /// each suspended action at once with this loop's [`HumanGate`], recording in its
+    /// own ledger. `env` supplies both grounding and action execution (the fabric).
+    /// Generic (not `dyn`) so it compiles on the pinned 1.82 toolchain without trait
+    /// upcasting. A host that cannot wait for a person uses the steps instead.
+    pub fn run<E>(
+        &self,
+        task: &AgentTask,
+        ctx: &PolicyContext,
+        env: &mut E,
+        now: u64,
+    ) -> LoopOutcome
+    where
+        E: GroundingSource + ActionExecutor,
+    {
+        let grounding = self.ground(task, ctx, env, now);
+        let thought = self.think(task, ctx, &grounding);
+        let mut sink = self.own_sink();
+        self.gate_inner(thought, ctx, env, &mut sink, now, Some(self.human.as_ref()))
+            .outcome
+    }
+}
+
+/// Where the loop records its gate decisions and halts (INV-6): its own governance
+/// spine, or a host's ledger.
+pub trait AuditSink {
+    /// Record `action` for `ctx` at `now`; the entry's sequence, or 0 if it could not
+    /// be recorded.
+    fn record(&mut self, ctx: &PolicyContext, action: &str, now: u64) -> u64;
+}
+
+/// The loop's own governance spine as an [`AuditSink`].
+struct GovSink<'a> {
+    governance: &'a Mutex<Governance>,
+    resource: &'a Resource,
+}
+
+impl AuditSink for GovSink<'_> {
+    fn record(&mut self, ctx: &PolicyContext, action: &str, now: u64) -> u64 {
+        self.governance
+            .lock()
+            .expect("gov poisoned")
+            .authorize(ctx, self.resource, action, now)
+            .map(|d| d.audit_seq)
+            .unwrap_or(0)
+    }
+}
+
+/// What [`GovernedLoop::think`] decided: the model's output, the eval results, and,
+/// if the turn must stop, why and the tag [`GovernedLoop::gate`] records.
+#[derive(Debug, Clone)]
+pub struct Thought {
+    /// The model's A.1 output.
+    pub output: AgentOutput,
+    /// The eval results (INV-4).
+    pub evals: Vec<EvalResult>,
+    /// Why the turn halts, and the audit tag for it.
+    pub halt: Option<(HaltReason, String)>,
+}
+
+/// A proposed action waiting for a human: the proposal, as the catalogue passed it,
+/// and whether the platform declares it reversible.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingAction {
+    /// The proposal.
+    pub action: ProposedAction,
+    /// Whether the catalogue declares the action reversible (INV-5).
+    pub reversible: bool,
+    /// The tick it was gated at.
+    pub tick: u64,
+}
+
+/// The result of [`GovernedLoop::gate`]: what ran, and what waits for a person.
+#[derive(Debug, Clone)]
+pub struct Turn {
+    /// The turn's outcome: pre-authorised actions that ran, halts, refusals.
+    pub outcome: LoopOutcome,
+    /// The actions suspended for a human decision, in proposal order.
+    pub pending: Vec<PendingAction>,
 }
