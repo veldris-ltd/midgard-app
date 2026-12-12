@@ -1,4 +1,4 @@
-//! RF-AD-1: no administration path bypasses the guarded transaction. The gateway
+//! [RF-AD-1] [FR-AD-5] No administration path bypasses the guarded transaction. The gateway
 //! serves exactly these administration routes, and the only ones that change who may
 //! do what, enrolment's request, approval and rejection, reach the dual-control service
 //! only through the orchestrator, whose commit token alone writes the directory. A new
