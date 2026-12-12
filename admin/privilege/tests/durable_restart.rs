@@ -116,7 +116,8 @@ fn directory(scope: &ResourceScope) -> IdentityDirectory {
             scope: scope.clone(),
             not_before: 0,
             not_after: 1_000_000,
-        });
+        })
+        .expect("the binding holds no conflicting roles");
     }
     dir
 }

@@ -21,22 +21,177 @@
 //! A high-risk config change therefore cannot commit with one author, without a
 //! simulation, or without being audited as one linked transaction. [RC-31]
 //!
-//! This is the **only** sanctioned commit path for admin config mutations; the raw
+//! This is the **only** sanctioned commit path for admin mutations: config through
+//! [`GuardedActionOrchestrator::commit`], and any other governed change (a principal
+//! written to the identity directory) through
+//! [`GuardedActionOrchestrator::commit_with`], which runs the change only after the
+//! same gates and seals it as `commit:<what>` in the same chain. The raw
 //! [`admin_config::ConfigStore::commit`] is the low-level primitive it wraps (and
-//! that durable reload uses), not an entry point for operators.
+//! that durable reload uses), not an entry point for operators. The orchestrator
+//! runs over any [`GuardedPrivilege`]: the in-memory service, or the durable one a
+//! running gateway keeps. [RF-AD-1]
 
 pub mod error;
 pub mod token;
 
 use admin_config::{Commit, ConfigState, ConfigStore};
 use admin_identity::{AdminSession, IdentityDirectory};
-use admin_privilege::{AdminActionRequest, Disposition, PrivilegeService};
+use admin_privilege::{
+    AdminActionRequest, Disposition, DurablePrivilege, PrivError, PrivilegeService,
+};
 use admin_sim::{simulate, AccessProbe, SimulationReport};
 use audit_writer::LedgerStore;
 use policy::PolicySet;
 use std::collections::BTreeMap;
 
 pub use error::OrchestratorError;
+
+/// The dual-control state the orchestrator drives: submit, approve, and the commit
+/// record sealed into the same chain. Implemented by the in-memory
+/// [`PrivilegeService`] and the durable [`DurablePrivilege`]. [RF-AD-1]
+pub trait GuardedPrivilege {
+    /// Authenticate, risk-classify and record a request.
+    #[allow(clippy::too_many_arguments)]
+    fn submit(
+        &mut self,
+        dir: &IdentityDirectory,
+        session: &AdminSession,
+        req: AdminActionRequest,
+        now: u64,
+        step_up_max_age: u64,
+        ts: &str,
+    ) -> Result<Disposition, PrivError>;
+    /// A distinct, qualified approver approves a parked action.
+    fn approve(
+        &mut self,
+        dir: &IdentityDirectory,
+        approver_session: &AdminSession,
+        id: &str,
+        now: u64,
+        reauth_max_age: u64,
+        ts: &str,
+    ) -> Result<(), PrivError>;
+    /// Whether the action is authorised.
+    fn is_authorised(&self, id: &str) -> bool;
+    /// Who requested the action, if it exists.
+    fn requester_of(&self, id: &str) -> Option<String>;
+    /// Seal a config commit.
+    fn record_commit(
+        &mut self,
+        id: &str,
+        committer: &str,
+        version: u64,
+        ts: &str,
+    ) -> Result<u64, PrivError>;
+    /// Seal the commit of another governed change.
+    fn record_applied(
+        &mut self,
+        id: &str,
+        committer: &str,
+        what: &str,
+        ts: &str,
+    ) -> Result<u64, PrivError>;
+}
+
+impl<S: LedgerStore> GuardedPrivilege for PrivilegeService<S> {
+    fn submit(
+        &mut self,
+        dir: &IdentityDirectory,
+        session: &AdminSession,
+        req: AdminActionRequest,
+        now: u64,
+        step_up_max_age: u64,
+        ts: &str,
+    ) -> Result<Disposition, PrivError> {
+        PrivilegeService::submit(self, dir, session, req, now, step_up_max_age, ts)
+    }
+    fn approve(
+        &mut self,
+        dir: &IdentityDirectory,
+        approver_session: &AdminSession,
+        id: &str,
+        now: u64,
+        reauth_max_age: u64,
+        ts: &str,
+    ) -> Result<(), PrivError> {
+        PrivilegeService::approve(self, dir, approver_session, id, now, reauth_max_age, ts)
+    }
+    fn is_authorised(&self, id: &str) -> bool {
+        PrivilegeService::is_authorised(self, id)
+    }
+    fn requester_of(&self, id: &str) -> Option<String> {
+        self.record(id).map(|e| e.request.requester.0.clone())
+    }
+    fn record_commit(
+        &mut self,
+        id: &str,
+        committer: &str,
+        version: u64,
+        ts: &str,
+    ) -> Result<u64, PrivError> {
+        PrivilegeService::record_commit(self, id, committer, version, ts)
+    }
+    fn record_applied(
+        &mut self,
+        id: &str,
+        committer: &str,
+        what: &str,
+        ts: &str,
+    ) -> Result<u64, PrivError> {
+        PrivilegeService::record_applied(self, id, committer, what, ts)
+    }
+}
+
+impl GuardedPrivilege for DurablePrivilege {
+    fn submit(
+        &mut self,
+        dir: &IdentityDirectory,
+        session: &AdminSession,
+        req: AdminActionRequest,
+        now: u64,
+        step_up_max_age: u64,
+        ts: &str,
+    ) -> Result<Disposition, PrivError> {
+        DurablePrivilege::submit(self, dir, session, req, now, step_up_max_age, ts)
+    }
+    fn approve(
+        &mut self,
+        dir: &IdentityDirectory,
+        approver_session: &AdminSession,
+        id: &str,
+        now: u64,
+        reauth_max_age: u64,
+        ts: &str,
+    ) -> Result<(), PrivError> {
+        DurablePrivilege::approve(self, dir, approver_session, id, now, reauth_max_age, ts)
+    }
+    fn is_authorised(&self, id: &str) -> bool {
+        self.service().is_authorised(id)
+    }
+    fn requester_of(&self, id: &str) -> Option<String> {
+        self.service()
+            .record(id)
+            .map(|e| e.request.requester.0.clone())
+    }
+    fn record_commit(
+        &mut self,
+        id: &str,
+        committer: &str,
+        version: u64,
+        ts: &str,
+    ) -> Result<u64, PrivError> {
+        DurablePrivilege::record_commit(self, id, committer, version, ts)
+    }
+    fn record_applied(
+        &mut self,
+        id: &str,
+        committer: &str,
+        what: &str,
+        ts: &str,
+    ) -> Result<u64, PrivError> {
+        DurablePrivilege::record_applied(self, id, committer, what, ts)
+    }
+}
 pub use token::{CommitToken, TokenStore};
 
 /// The outcome of submitting a guarded action.
@@ -53,8 +208,8 @@ pub struct Submission {
 
 /// Composes identity + privilege + sim + config + audit into the single enforced
 /// admin-action transaction. [RC-31]
-pub struct GuardedActionOrchestrator<S: LedgerStore> {
-    privilege: PrivilegeService<S>,
+pub struct GuardedActionOrchestrator<P: GuardedPrivilege> {
+    privilege: P,
     config: ConfigStore,
     tokens: TokenStore,
     token_ttl: u64,
@@ -63,10 +218,10 @@ pub struct GuardedActionOrchestrator<S: LedgerStore> {
     simulated: BTreeMap<String, SimulationReport>,
 }
 
-impl<S: LedgerStore> GuardedActionOrchestrator<S> {
+impl<P: GuardedPrivilege> GuardedActionOrchestrator<P> {
     /// Build the orchestrator over the dual-control service and the config store.
     /// `token_ttl` is the commit-token time-box (seconds).
-    pub fn new(privilege: PrivilegeService<S>, config: ConfigStore, token_ttl: u64) -> Self {
+    pub fn new(privilege: P, config: ConfigStore, token_ttl: u64) -> Self {
         Self {
             privilege,
             config,
@@ -162,8 +317,7 @@ impl<S: LedgerStore> GuardedActionOrchestrator<S> {
         // The committer/author is the action's requester.
         let committer = self
             .privilege
-            .record(id)
-            .map(|e| e.request.requester.0.clone())
+            .requester_of(id)
             .ok_or(OrchestratorError::NotAuthorised)?;
         // Commit the mutation to the append-only signed config history.
         let commit = self.config.commit(state, &committer, message)?.clone();
@@ -173,9 +327,74 @@ impl<S: LedgerStore> GuardedActionOrchestrator<S> {
         Ok(commit)
     }
 
+    /// Commit a governed change that is not configuration: validates the
+    /// single-use, time-boxed token, re-checks that the action is authorised and was
+    /// simulated, runs `apply`, and only if it succeeds seals `commit:<what>` into the
+    /// same chain, by the action's requester. A failed `apply` changes nothing in the
+    /// chain and spends the token; [`GuardedActionOrchestrator::reissue`] grants a
+    /// fresh one. [RF-AD-1]
+    pub fn commit_with(
+        &mut self,
+        token: &CommitToken,
+        what: &str,
+        apply: impl FnOnce() -> Result<(), String>,
+        now: u64,
+        ts: &str,
+    ) -> Result<u64, OrchestratorError> {
+        let id = &token.action_id;
+        self.tokens.consume(&token.secret, id, now)?;
+        if !self.privilege.is_authorised(id) {
+            return Err(OrchestratorError::NotAuthorised);
+        }
+        if !self.simulated.contains_key(id) {
+            return Err(OrchestratorError::NotSimulated);
+        }
+        let committer = self
+            .privilege
+            .requester_of(id)
+            .ok_or(OrchestratorError::NotAuthorised)?;
+        apply().map_err(OrchestratorError::Apply)?;
+        Ok(self.privilege.record_applied(id, &committer, what, ts)?)
+    }
+
+    /// A fresh commit token for an action that is already authorised and was
+    /// simulated: how a change whose apply failed is retried, without a second
+    /// approval. [RF-AD-1]
+    pub fn reissue(&mut self, id: &str, now: u64) -> Result<CommitToken, OrchestratorError> {
+        if !self.privilege.is_authorised(id) {
+            return Err(OrchestratorError::NotAuthorised);
+        }
+        if !self.simulated.contains_key(id) {
+            return Err(OrchestratorError::NotSimulated);
+        }
+        Ok(self.tokens.issue(id, now, self.token_ttl))
+    }
+
+    /// Dry-run an action already submitted again, as after a restart, which keeps
+    /// the action but not its report: the commit still cannot proceed unsimulated.
+    pub fn resimulate(
+        &mut self,
+        id: &str,
+        current: &PolicySet,
+        proposed: &PolicySet,
+        probes: &[AccessProbe],
+    ) -> Result<SimulationReport, OrchestratorError> {
+        if self.privilege.requester_of(id).is_none() {
+            return Err(OrchestratorError::NotAuthorised);
+        }
+        let report = simulate(current, proposed, probes);
+        self.simulated.insert(id.to_string(), report.clone());
+        Ok(report)
+    }
+
     /// The dual-control service (audit chain, action records).
-    pub fn privilege(&self) -> &PrivilegeService<S> {
+    pub fn privilege(&self) -> &P {
         &self.privilege
+    }
+
+    /// The dual-control service, to reject a parked action (audited).
+    pub fn privilege_mut(&mut self) -> &mut P {
+        &mut self.privilege
     }
 
     /// The config store (commit history).

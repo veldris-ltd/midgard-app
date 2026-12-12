@@ -1,0 +1,89 @@
+//! RF-AD-1: no administration path bypasses the guarded transaction. The gateway
+//! serves exactly these administration routes, and the only ones that change who may
+//! do what, enrolment's request, approval and rejection, reach the dual-control service
+//! only through the orchestrator, whose commit token alone writes the directory. A new
+//! administration route, or a call that reaches the privilege service around the
+//! orchestrator, fails this test until it is routed and listed here. The offline side
+//! is `tools/mg-admin/tests/enrol.rs::a_sealed_enclosure_refuses_offline_changes_to_who_may_do_what`;
+//! the transaction as sealed is
+//! `admin_enrolment.rs::a_failed_approval_can_be_retried_and_a_parked_enrolment_can_be_rejected`.
+
+use std::collections::BTreeSet;
+
+fn source(file: &str) -> String {
+    std::fs::read_to_string(format!("{}/src/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+/// `text` with every run of whitespace removed, so a call split over lines reads as
+/// one.
+fn squeezed(text: &str) -> String {
+    text.split_whitespace().collect()
+}
+
+#[test]
+fn the_gateway_serves_exactly_the_listed_administration_routes() {
+    let lib = source("lib.rs");
+    let served: BTreeSet<&str> = lib
+        .split('"')
+        .filter(|s| s.starts_with("/api/v1/admin/") && s.len() > "/api/v1/admin/".len())
+        .collect();
+    let listed: BTreeSet<&str> = [
+        // Reads and sign-in: change nothing.
+        "/api/v1/admin/challenge",
+        "/api/v1/admin/enrolments/list",
+        // Changes: each runs through the guarded transaction.
+        "/api/v1/admin/enrolments",
+        "/api/v1/admin/enrolments/approve",
+        "/api/v1/admin/enrolments/reject",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(
+        served, listed,
+        "an administration route must be listed here"
+    );
+}
+
+#[test]
+fn administration_reaches_dual_control_only_through_the_orchestrator() {
+    let admin = squeezed(&source("admin_api.rs"));
+    // The privilege service is held only inside the orchestrator.
+    assert!(
+        admin.contains("orchestrator:GuardedActionOrchestrator<DurablePrivilege>"),
+        "the administration state holds the orchestrator"
+    );
+    assert!(
+        !admin.contains("self.privilege."),
+        "no field reaches it directly"
+    );
+    for (call, times) in [
+        ("self.orchestrator.submit(", 1),
+        ("self.orchestrator.approve(", 1),
+        ("self.orchestrator.commit_with(", 1),
+    ] {
+        assert_eq!(admin.matches(call).count(), times, "{call}");
+    }
+    // Only reads, and rejection (which writes nothing), go around submit/approve.
+    let around: Vec<&str> = admin
+        .match_indices("self.orchestrator.privilege")
+        .map(|(i, _)| &admin[i..(i + 60).min(admin.len())])
+        .collect();
+    for use_ in around {
+        assert!(
+            use_.starts_with("self.orchestrator.privilege().service().record(")
+                || use_.starts_with("self.orchestrator.privilege().service().state_of(")
+                || use_.starts_with("self.orchestrator.privilege().audit_entries(")
+                || use_.starts_with("self.orchestrator.privilege_mut().reject("),
+            "{use_}"
+        );
+    }
+    // The directory write an approval makes is the commit's own.
+    let commit = admin.find("self.orchestrator.commit_with(").unwrap();
+    let write = admin
+        .find("||enrol(&subject,enrollment)")
+        .expect("the write");
+    assert!(
+        write > commit && write - commit < 200,
+        "the write runs inside commit_with"
+    );
+}

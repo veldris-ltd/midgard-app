@@ -119,7 +119,8 @@ fn bind(dir: &mut IdentityDirectory, admin: &str, role: &str, scope: &ResourceSc
         scope: scope.clone(),
         not_before: 0,
         not_after: 1_000_000,
-    });
+    })
+    .expect("the binding holds no conflicting roles");
 }
 
 fn request(

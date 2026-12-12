@@ -7,6 +7,11 @@
 //! principal. [RC-29] [NFR-SEC-2] [NFR-PRV-1]
 //!
 //! Usage:
+//! Bootstrap and maintenance. Once the state directory holds two administrators, the
+//! enclosure is sealed: `user add`, `admin add`, `admin totp-reset`, `import` and
+//! `mesh issue` are refused, because who may do what then changes only online, under
+//! dual control (`enrol`). [RF-AD-1]
+//!
 //!   mg-admin init --state-dir <dir> [--checkpoint-mirror <dir>]
 //!   mg-admin user add --state-dir <dir> --subject <name> --roles <r,..>
 //!                     --clearance <band> --purposes <p,..> [--compartments <c,..>] [--totp]
@@ -90,6 +95,10 @@ use service_runtime::checkpoint_service_ledger;
 
 const USAGE: &str = "\
 mg-admin — create an enclosure's state directory and enrol its principals
+
+Once the state directory holds two administrators the enclosure is sealed: user add,
+admin add, admin totp-reset, import and mesh issue are refused, and users are enrolled
+online under dual control (enrol request, then enrol approve by the other).
 
 USAGE:
   mg-admin init --state-dir <dir> [--checkpoint-mirror <dir>]
@@ -867,6 +876,13 @@ fn user_add(o: &Options) -> Result<String, Failure> {
     let wrap = RootWrap::Passphrase(&passphrase);
 
     let _lock = StateLock::acquire(&state, "mg-admin user add").map_err(Failure::Run)?;
+    admin::refuse_when_sealed(
+        &state,
+        &wrap,
+        "adding a user",
+        "an administrator requests the enrolment (`mg-admin enrol request`) and a second \
+         approves it (`mg-admin enrol approve`)",
+    )?;
     let mut directory = open_directory(&state, &wrap)?;
     if directory.get(subject).is_some() {
         return Err(Failure::Run(format!(
@@ -968,6 +984,15 @@ fn import_data(o: &Options) -> Result<String, Failure> {
         .map_err(|e| Failure::Run(format!("cannot read {file}: {e}")))?;
 
     let _lock = StateLock::acquire(&state, "mg-admin import").map_err(Failure::Run)?;
+    // A sealed enclosure is refused before anything is read from it. [RF-AD-1]
+    let passphrase = passphrase(o)?;
+    let wrap = RootWrap::Passphrase(&passphrase);
+    admin::refuse_when_sealed(
+        &state,
+        &wrap,
+        "importing objects",
+        "objects reach a sealed enclosure through the mesh door (`SyncRecords`)",
+    )?;
     let ontology_path = state.ontology();
     let ontology_text = std::fs::read_to_string(&ontology_path)
         .map_err(|e| Failure::Run(format!("cannot read {}: {e}", ontology_path.display())))?;
@@ -978,8 +1003,6 @@ fn import_data(o: &Options) -> Result<String, Failure> {
         return Err(Failure::Run(format!("{file} holds no objects or links")));
     }
 
-    let passphrase = passphrase(o)?;
-    let wrap = RootWrap::Passphrase(&passphrase);
     let keystore = Keystore::read(&state.audit_keystore(), &wrap)
         .map_err(|e| Failure::Run(format!("cannot open the audit keystore: {e}")))?;
     let sealer = KmsSealer::new(Kms::new(fips_provider(), keystore.trust_root()));

@@ -811,8 +811,11 @@ dependencies = [
 name = "http-gateway"
 version = "0.1.0-rc.4"
 dependencies = [
+ "admin-config",
  "admin-identity",
+ "admin-orchestrator",
  "admin-privilege",
+ "admin-sim",
  "agent-runtime",
  "attest",
  "audit-writer",

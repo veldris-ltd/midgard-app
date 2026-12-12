@@ -26,11 +26,29 @@ pub enum IdentityError {
     WebAuthnRejected,
     /// No such registered admin. [RC-30]
     UnknownAdmin,
+    /// The binding would give one administrator two roles the catalogue says one
+    /// person may not hold at once. Nothing was bound. [RF-IAM-5]
+    RoleConflict {
+        /// The role the administrator holds.
+        held: String,
+        /// The role refused.
+        requested: String,
+        /// Why the two conflict.
+        why: &'static str,
+    },
 }
 
 impl std::fmt::Display for IdentityError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            IdentityError::RoleConflict {
+                held,
+                requested,
+                why,
+            } => write!(
+                f,
+                "{requested} conflicts with {held}, which they hold: {why}"
+            ),
             IdentityError::Io(m) => write!(f, "durable identity store i/o: {m}"),
             IdentityError::MfaRequired => write!(f, "multi-factor authentication required"),
             IdentityError::StepUpRequired { scope } => {

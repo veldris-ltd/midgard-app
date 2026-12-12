@@ -87,6 +87,41 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 
 // ---- admin add (offline) ---------------------------------------------------------------
 
+/// How many administrators seal an enclosure: the pair dual control needs. Until it
+/// holds them, `mg-admin` bootstraps it offline; from then on, who may do what changes
+/// only online, under dual control. [RF-AD-1]
+pub(crate) const SEAL_ADMINS: usize = 2;
+
+/// Refuse `what` offline once the enclosure holds [`SEAL_ADMINS`] administrators,
+/// saying how it is done instead (`online`). Before then, and with no administrator
+/// file at all, it may proceed. Read under the caller's state lock. [RF-AD-1]
+pub(crate) fn refuse_when_sealed(
+    state: &StateDir,
+    wrap: &RootWrap,
+    what: &str,
+    online: &str,
+) -> Result<(), Failure> {
+    if !state.admin_passkeys().exists() {
+        return Ok(());
+    }
+    let idp = Keystore::read(&state.idp_keystore(), wrap).map_err(|e| {
+        Failure::Run(format!(
+            "cannot open the issuer keystore (has `mg-admin init` been run?): {e}"
+        ))
+    })?;
+    let sealer = Box::new(KmsSealer::new(Kms::new(fips_provider(), idp.trust_root())));
+    let passkeys = DurableAdminPasskeys::open(state.admin_passkeys(), sealer, fips_provider())
+        .map_err(|e| Failure::Run(format!("administrator passkeys do not open: {e}")))?;
+    let admins = passkeys.admins().len();
+    if admins >= SEAL_ADMINS {
+        return Err(Failure::Run(format!(
+            "this enclosure has {admins} administrators, so {what} is no longer done offline: \
+             {online}"
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) fn admin_add(o: &Options) -> Result<String, Failure> {
     let state = StateDir::new(o.require("state-dir")?);
     let admin = o.require("admin")?;
@@ -128,6 +163,12 @@ pub(crate) fn admin_add(o: &Options) -> Result<String, Failure> {
     let passkey_passphrase = passphrase_or_default(o, PASSKEY_PASSPHRASE)?;
 
     let _lock = StateLock::acquire(&state, "mg-admin admin add").map_err(Failure::Run)?;
+    refuse_when_sealed(
+        &state,
+        &wrap,
+        "adding an administrator",
+        "the enclosure's administrators are its bootstrap pair",
+    )?;
     let idp = Keystore::read(&state.idp_keystore(), &wrap).map_err(|e| {
         Failure::Run(format!(
             "cannot open the issuer keystore (has `mg-admin init` been run?): {e}"
@@ -216,6 +257,12 @@ pub(crate) fn admin_totp_reset(o: &Options) -> Result<String, Failure> {
     let wrap = RootWrap::Passphrase(&passphrase);
 
     let _lock = StateLock::acquire(&state, "mg-admin admin totp-reset").map_err(Failure::Run)?;
+    refuse_when_sealed(
+        &state,
+        &wrap,
+        "resetting an administrator's second factor",
+        "it is not reset once the enclosure is sealed",
+    )?;
     let idp = Keystore::read(&state.idp_keystore(), &wrap).map_err(|e| {
         Failure::Run(format!(
             "cannot open the issuer keystore (has `mg-admin init` been run?): {e}"
