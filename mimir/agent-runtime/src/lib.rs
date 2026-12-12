@@ -20,6 +20,7 @@ pub mod govloop;
 pub mod guardrail;
 pub mod heal;
 pub mod learn;
+pub mod mimir_model;
 pub mod respond;
 
 pub use builder::{AgentSpec, LogicBuilder, ProCodeBuilder, ToolSpec};
@@ -46,8 +47,9 @@ pub use evals::{
 };
 pub use govloop::{
     default_gate_resource, ActionCatalog, ActionExecutor, ActionMeta, ActionOutcome, AgentTask,
-    Applied, ApproveAll, DenyAll, GovernedLoop, HaltReason, HealingRecord, HumanDecision,
-    HumanGate, LoopOutcome, Preauth, StepBudget, DEFAULT_MAX_VALUE_LEN,
+    Applied, ApproveAll, AuditSink, DenyAll, GovernedLoop, HaltReason, HealingRecord,
+    HumanDecision, HumanGate, LoopOutcome, PendingAction, Preauth, StepBudget, Thought, Turn,
+    DEFAULT_MAX_VALUE_LEN,
 };
 pub use guardrail::{AllowAll, GuardVerdict, InputGuardrail};
 pub use heal::{
@@ -57,6 +59,7 @@ pub use learn::{
     DistillResult, FeedbackDistiller, FeedbackItem, LearningState, Proposal, ProposalKind,
     ProvenanceEntry, Rejected, Risk,
 };
+pub use mimir_model::{parse_contract, MimirAgentModel};
 pub use respond::{render_policy, respond, GroundedResponse, Refusal, RespondConfig};
 
 // Re-exports so a caller wires one surface.

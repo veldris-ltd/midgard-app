@@ -62,7 +62,32 @@ CONTRIBUTING.md for the version policy.
   certificate is cleared for, open unless it was issued with `--clearance`.
   [RF-CA-10] [RF-H-4] [NFR-AI-1] [NFR-SEC-2]
 
+- **Mimir's governed agent loop runs in the gateway, and nothing it proposes runs
+  without a person.** `http-gateway --mimir-addr mimir-server:7720` hosts it on
+  `/api/v1/agent/...`. `POST /agent/turn {message}` grounds the question in the
+  fabric under the user's clearance and purpose, with the tools policy gives them,
+  asks Mimir (its answer read as the A.1 output contract; anything else is a
+  refusal), and suspends every proposed action (`GATE:SUSPENDED:human` in the
+  enclosure's ledger): a human-gated one opens an approval, decided at
+  `/approvals/{id}/approve|reject` with a one-time code; any other waits for the user.
+  `POST /agent/actions/{id}/execute` runs it once decided, through the same path as a
+  gated `POST /actions`, its approval redeemed; `/withdraw` refuses it, recorded;
+  `/undo` puts back what it replaced, once, within 24 hours, unless the object has
+  changed since. The loop's model is not held while the enclosure is: a turn grounds
+  and gates with the enclosure held, and thinks without. The development gateway runs
+  the reference agent instead, which acts on an `intent` the turn names. The fabric
+  gains `take_undo` and `undo_action`, and Mimir's Agent Studio, built with
+  `VITE_GATEWAY=http`, runs real turns, authorises with a code, rejects and undoes;
+  its canned exchange and its Reject that did nothing are gone. Proposals are held in
+  memory. **Upgrading:** mimir-server's `policy.json` needs `OpenChannel` and `Infer`
+  for `fabric-gateway` (see `deploy/compose/mimir-policy.json`). [RF-MI-4] [NFR-AI-1]
+  [FR-MI-3]
+
 ### Changed
+- **The Mimir console's gateway interface gains the agent's calls** (`agentTurn`,
+  `listAgentActions`, `decideAgentApproval`, `executeAgentAction`,
+  `withdrawAgentAction`, `undoAgentAction`). In the Windows client a turn is refused
+  as unavailable and the steps say so (501). [RF-MI-4]
 - **The Heimdall console's workflow calls take a one-time code.**
   `HeimdallGateway.authoriseWorkflow(id, oneTimeCode?)` takes the decider's code
   instead of a gate token, and the interface gains `rejectWorkflow`, `requestOptions`

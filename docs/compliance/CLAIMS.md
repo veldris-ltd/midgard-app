@@ -27,8 +27,8 @@ talks to it over its own listener.
 | Status | Rows |
 |---|---|
 | `production` | 0 |
-| `operable` | 26 |
-| `reference` | 18 |
+| `operable` | 27 |
+| `reference` | 17 |
 | `spec` | 5 |
 | `external` | 1 |
 | **Total** | **50** |
@@ -181,10 +181,10 @@ Edge admission and every object-fabric call are written to one append-only ledge
 - Source:
   - [`crypto/audit-writer/src/ledger.rs:5`](../../crypto/audit-writer/src/ledger.rs)
   - [`crypto/audit-writer/src/checkpoint.rs:1`](../../crypto/audit-writer/src/checkpoint.rs)
-  - [`services/http-gateway/src/enclosure.rs:864`](../../services/http-gateway/src/enclosure.rs)
+  - [`services/http-gateway/src/enclosure.rs:979`](../../services/http-gateway/src/enclosure.rs)
   - [`crypto/audit-writer/src/record.rs:114`](../../crypto/audit-writer/src/record.rs)
-  - [`services/http-gateway/src/lib.rs:571`](../../services/http-gateway/src/lib.rs)
-  - [`services/http-gateway/src/lib.rs:1481`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:576`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1754`](../../services/http-gateway/src/lib.rs)
   - [`crypto/audit-writer/src/file.rs:23`](../../crypto/audit-writer/src/file.rs)
   - [`mimir/model-server/src/handler.rs:91`](../../mimir/model-server/src/handler.rs)
 - Tests:
@@ -288,9 +288,9 @@ An action the ontology marks as human-gated runs only with an approval granted t
 **Limit.** Approvals are bounded (256 total, 16 open per requester, pending entries expire after 24 hours); a full queue refuses new requests with 429.
 
 - Source:
-  - [`services/http-gateway/src/enclosure.rs:1097`](../../services/http-gateway/src/enclosure.rs)
-  - [`services/http-gateway/src/enclosure.rs:793`](../../services/http-gateway/src/enclosure.rs)
-  - [`services/http-gateway/src/enclosure.rs:1117:fn redeemable`](../../services/http-gateway/src/enclosure.rs)
+  - [`services/http-gateway/src/enclosure.rs:1212`](../../services/http-gateway/src/enclosure.rs)
+  - [`services/http-gateway/src/enclosure.rs:908`](../../services/http-gateway/src/enclosure.rs)
+  - [`services/http-gateway/src/enclosure.rs:1232:fn redeemable`](../../services/http-gateway/src/enclosure.rs)
 - Tests:
   - [`services/http-gateway/tests/fabric_edge.rs::a_gated_action_without_a_human_gate_token_is_refused_and_changes_nothing`](../../services/http-gateway/tests/fabric_edge.rs)
   - [`services/http-gateway/tests/fabric_edge.rs::an_approval_is_bound_to_its_requester_action_and_object_and_redeems_once`](../../services/http-gateway/tests/fabric_edge.rs)
@@ -698,28 +698,51 @@ Grounding an answer in the object fabric: a retrieval plan over declared types, 
   - [`mimir/oag-retriever/tests/grounding.rs::grounding_binds_citations_and_ranks_by_relevance`](../../mimir/oag-retriever/tests/grounding.rs)
   - [`mimir/agent-runtime/tests/ac_mi_2.rs::ungroundable_task_refuses_without_fabricating`](../../mimir/agent-runtime/tests/ac_mi_2.rs)
 
-### `agent-runtime` (reference)
+### `agent-runtime` (operable)
 
-A governed agent loop: plan, ground, assemble (untrusted grounding, memory, history and user text as delimited, provenance-tagged data that cannot forge a layer header), guard the answer and every proposed action, refuse an action the catalogue does not declare or whose parameters fall outside its declared keys and bounds, evaluate, check reversibility, pass a human gate for consequential or irreversible actions, audit, then execute.
+A governed agent loop: plan, ground, assemble (untrusted grounding, memory, history and user text as delimited, provenance-tagged data that cannot forge a layer header), guard the answer and every proposed action, refuse an action the catalogue does not declare or whose parameters fall outside its declared keys and bounds, evaluate, check reversibility, pass a human gate for consequential or irreversible actions, audit, then execute. The gateway hosts it: a signed-in user's turn is grounded in the fabric under their own clearance and purpose, with the tools policy gives them; the model is Mimir's over PQ-mTLS, its answer read as the output contract and anything else a refusal; nothing it proposes runs in the turn: each action is suspended in the enclosure's ledger, a human-gated one opening an approval decided with a one-time code, and runs only after that decision (or, for an ungated action, the user's confirmation), through the same path as any gated action, its approval redeemed; an executed action that only replaced objects can be undone once, unless they changed since.
 
-**Until it is operable, say:** "The governed agent loop is implemented and tested as a library (AC-MI-3): a consequential action runs only after a recorded human decision. No service runs the loop, so no agent acts on a deployed enclosure."
-
-**Milestone.** A service hosts the loop, with executors beyond the object fabric (RF-MI-4).
+**Limit.** The loop acts only through the object fabric's catalog actions; Forge and Bifrost executors are not wired, so the agent cannot act on them at all. Proposals are held in the gateway's memory: after a restart an approved one is redeemable through POST /actions, not the agent routes. Undo covers actions that only replaced existing objects. A served model is only as useful as its adherence to the output contract, and no recorded run with the Granite model exists yet; the development gateway uses the deterministic reference agent. The Mimir console reaches only Agent Studio when built with VITE_GATEWAY=http; its other screens are not served.
 
 - Criteria: AC-MI-3
 - Source:
   - [`mimir/agent-runtime/src/govloop.rs:368`](../../mimir/agent-runtime/src/govloop.rs)
   - [`mimir/agent-runtime/src/govloop.rs:190`](../../mimir/agent-runtime/src/govloop.rs)
   - [`mimir/agent-runtime/src/assembly.rs:346`](../../mimir/agent-runtime/src/assembly.rs)
+  - [`mimir/agent-runtime/src/govloop.rs:585`](../../mimir/agent-runtime/src/govloop.rs)
+  - [`mimir/agent-runtime/src/govloop.rs:716`](../../mimir/agent-runtime/src/govloop.rs)
+  - [`mimir/agent-runtime/src/govloop.rs:854`](../../mimir/agent-runtime/src/govloop.rs)
+  - [`mimir/agent-runtime/src/govloop.rs:923`](../../mimir/agent-runtime/src/govloop.rs)
+  - [`mimir/agent-runtime/src/mimir_model.rs:42`](../../mimir/agent-runtime/src/mimir_model.rs)
+  - [`mimir/agent-runtime/src/mimir_model.rs:81`](../../mimir/agent-runtime/src/mimir_model.rs)
+  - [`services/fabric/src/fabric.rs:283`](../../services/fabric/src/fabric.rs)
+  - [`services/fabric/src/fabric.rs:306`](../../services/fabric/src/fabric.rs)
+  - [`services/http-gateway/src/lib.rs:1449`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1575`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/agent.rs:211`](../../services/http-gateway/src/agent.rs)
+  - [`services/http-gateway/src/enclosure.rs:700`](../../services/http-gateway/src/enclosure.rs)
+  - [`services/http-gateway/src/enclosure.rs:749`](../../services/http-gateway/src/enclosure.rs)
+  - [`services/http-gateway/src/enclosure.rs:771`](../../services/http-gateway/src/enclosure.rs)
 - Tests:
   - [`mimir/agent-runtime/tests/ac_mi_3.rs::mutation_is_denied_when_human_denies`](../../mimir/agent-runtime/tests/ac_mi_3.rs)
   - [`mimir/agent-runtime/tests/ac_mi_3.rs::irreversible_action_forces_human_even_if_preauthorised`](../../mimir/agent-runtime/tests/ac_mi_3.rs)
   - [`mimir/agent-runtime/tests/ac_mi_3.rs::malicious_action_params_halt_the_turn`](../../mimir/agent-runtime/tests/ac_mi_3.rs)
   - [`mimir/agent-runtime/tests/ac_mi_3.rs::unknown_param_key_is_rejected_before_the_gate`](../../mimir/agent-runtime/tests/ac_mi_3.rs)
   - [`mimir/agent-runtime/tests/ac_mi_3.rs::oversized_param_value_is_rejected`](../../mimir/agent-runtime/tests/ac_mi_3.rs)
+  - [`mimir/agent-runtime/tests/ac_mi_3.rs::a_suspended_action_runs_only_when_a_person_later_approves`](../../mimir/agent-runtime/tests/ac_mi_3.rs)
+  - [`mimir/agent-runtime/tests/ac_mi_3.rs::thinking_records_nothing_and_a_halt_is_recorded_at_the_gate`](../../mimir/agent-runtime/tests/ac_mi_3.rs)
+  - [`mimir/agent-runtime/src/mimir_model.rs::the_contract_is_read_and_the_prompt_declares_the_callers_clearance`](../../mimir/agent-runtime/src/mimir_model.rs)
+  - [`mimir/agent-runtime/src/mimir_model.rs::anything_but_the_contract_is_a_refusal`](../../mimir/agent-runtime/src/mimir_model.rs)
   - [`mimir/agent-runtime/tests/prompt_delimiting.rs::forged_header_in_grounding_is_data`](../../mimir/agent-runtime/tests/prompt_delimiting.rs)
   - [`mimir/agent-runtime/tests/prompt_delimiting.rs::forged_header_in_user_memory_history_is_data`](../../mimir/agent-runtime/tests/prompt_delimiting.rs)
   - [`mimir/agent-runtime/tests/prompt_delimiting.rs::token_accounting_is_exact_with_blocks`](../../mimir/agent-runtime/tests/prompt_delimiting.rs)
+  - [`services/fabric/tests/fabric.rs::an_action_that_replaced_objects_is_undone_unless_they_changed_since`](../../services/fabric/tests/fabric.rs)
+  - [`services/http-gateway/tests/agent_loop.rs::a_gated_proposal_runs_once_approved_and_can_be_undone_once`](../../services/http-gateway/tests/agent_loop.rs)
+  - [`services/http-gateway/tests/agent_loop.rs::a_rejected_approval_denies_the_proposal_and_nothing_runs`](../../services/http-gateway/tests/agent_loop.rs)
+  - [`services/http-gateway/tests/agent_loop.rs::an_ungated_proposal_runs_only_when_confirmed_and_can_be_withdrawn`](../../services/http-gateway/tests/agent_loop.rs)
+  - [`services/http-gateway/tests/agent_loop.rs::proposals_are_the_users_own_and_tools_are_what_policy_gives_them`](../../services/http-gateway/tests/agent_loop.rs)
+- Service tests:
+  - [`services/http-gateway/tests/agent_loop.rs::the_served_gateway_runs_a_turn_and_its_proposal_over_http`](../../services/http-gateway/tests/agent_loop.rs)
 
 ### `guardrails` (reference)
 
@@ -1034,8 +1057,8 @@ heimdall-feed serves decision support and the human-gated workflow. RequestOptio
   - [`heimdall/workflow/src/engine.rs:255`](../../heimdall/workflow/src/engine.rs)
   - [`heimdall/workflow/src/catalog.rs:89`](../../heimdall/workflow/src/catalog.rs)
   - [`services/http-gateway/src/heimdall_relay.rs:102`](../../services/http-gateway/src/heimdall_relay.rs)
-  - [`services/http-gateway/src/lib.rs:1395`](../../services/http-gateway/src/lib.rs)
-  - [`services/http-gateway/src/lib.rs:1343`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1668`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1367`](../../services/http-gateway/src/lib.rs)
   - [`crypto/policy/src/lattice.rs:27`](../../crypto/policy/src/lattice.rs)
   - [`mimir/bridge/src/lib.rs:153`](../../mimir/bridge/src/lib.rs)
   - [`heimdall/feed-server/src/main.rs:453`](../../heimdall/feed-server/src/main.rs)

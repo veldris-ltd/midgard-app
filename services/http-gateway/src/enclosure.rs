@@ -681,6 +681,121 @@ impl<S: ObjectStore, L: LedgerStore> Enclosure<S, L> {
         ]))
     }
 
+    // ---- the governed agent loop's hold on the enclosure [RF-MI-4] --------------
+
+    /// The agent's action catalogue: every catalog action by id, with one `target`
+    /// parameter (one object, `<type>/<id>`). Each is declared reversible: every
+    /// action this gateway serves sets a property of one existing object, and the
+    /// fabric reports at execution whether it can actually be undone.
+    pub fn agent_catalog(&self) -> agent_runtime::ActionCatalog {
+        self.actions
+            .iter()
+            .fold(agent_runtime::ActionCatalog::new(), |c, a| {
+                c.with_schema(&a.id, true, &["target"], 256)
+            })
+    }
+
+    /// The tools injected for `ctx`'s turn (INV-2): the catalog actions policy
+    /// permits them to run, by id. A tool not injected is one the agent cannot use.
+    pub fn agent_tools(&self, ctx: &PolicyContext) -> Vec<String> {
+        let gov = self.fabric.governance();
+        self.actions
+            .iter()
+            .filter(|a| {
+                self.fabric.registry().action_type(&a.id).is_some_and(|at| {
+                    let resource = Resource {
+                        id: ResourceId(at.id.clone()),
+                        marking: at.marking.clone(),
+                        allowed_purposes: at.allowed_purposes.clone(),
+                    };
+                    gov.permits(ctx, &resource, &at.api_name)
+                })
+            })
+            .map(|a| a.id.clone())
+            .collect()
+    }
+
+    /// Record an agent gate decision or halt in the enclosure's ledger, on
+    /// `mimir-agent-gate`; its sequence, or 0 if it could not be recorded.
+    pub fn agent_record(&mut self, ctx: &PolicyContext, action: &str, now: u64) -> u64 {
+        self.fabric
+            .governance_mut()
+            .record_event(&ctx.subject, action, "mimir-agent-gate", now)
+            .unwrap_or(0)
+    }
+
+    /// The catalog entry for an action, by display name or id.
+    pub fn action_entry(&self, action_type: &str) -> Result<CatalogAction, EdgeError> {
+        self.catalog_action(action_type)
+    }
+
+    /// The state of approval `id` as the console shows it (`pending`, `approved`,
+    /// `rejected`, `used`, `expired`), if it exists and `ctx` may read its target.
+    pub fn approval_status_of(
+        &self,
+        ctx: &PolicyContext,
+        id: &str,
+        now: u64,
+    ) -> Option<&'static str> {
+        self.approvals
+            .iter()
+            .find(|a| a.id == id && self.can_read_id(ctx, &a.target))
+            .map(|a| approval_status(a, now))
+    }
+
+    /// Apply `action_id` to `target` for the agent loop, redeeming approval `token`
+    /// for a gated action exactly as `POST /actions` does; the audit sequence, and
+    /// what it replaced if it can be undone. [RF-MI-4]
+    pub fn apply_for_agent(
+        &mut self,
+        ctx: &PolicyContext,
+        action_id: &str,
+        target: &str,
+        token: Option<&str>,
+        now: u64,
+    ) -> Result<(u64, Option<fabric::UndoRecord>), EdgeError> {
+        let params = BTreeMap::from([("target".to_string(), target.to_string())]);
+        // A stale record from an earlier action is never handed out for this one.
+        let _ = self.fabric.take_undo();
+        let resp = self.apply_action(ctx, action_id, params, token, now)?;
+        let seq = resp
+            .str_field("auditId")
+            .and_then(|a| a.strip_prefix("AUD-"))
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        Ok((seq, self.fabric.take_undo()))
+    }
+
+    /// Put back what an agent action replaced, recorded against its approval and
+    /// target; refused with 409 if the object has changed since. [RF-MI-4]
+    pub fn undo_for_agent(
+        &mut self,
+        ctx: &PolicyContext,
+        record: &fabric::UndoRecord,
+        approval_id: Option<&str>,
+        target: &str,
+        now: u64,
+    ) -> Result<u64, EdgeError> {
+        let audit = AuditContext {
+            approval_id: approval_id.map(str::to_string),
+            target: Some(target.to_string()),
+            ..AuditContext::default()
+        };
+        match self.fabric.undo_action(ctx, record, now, audit) {
+            Ok(resp) => {
+                if let Some(o) = record.after.first() {
+                    self.updated.insert(o.type_id.clone(), now);
+                }
+                Ok(resp.audit_seq)
+            }
+            Err(FabricError::ChangedSince(id)) => Err(EdgeError::new(
+                409,
+                &format!("{id} has changed since the action ran, so it cannot be undone"),
+            )),
+            Err(e) => Err(self.refusal(e)),
+        }
+    }
+
     /// The catalog entry for an action, by display name or id.
     fn catalog_action(&self, action_type: &str) -> Result<CatalogAction, EdgeError> {
         self.actions

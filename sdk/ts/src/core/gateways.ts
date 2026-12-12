@@ -86,6 +86,8 @@ import type {
   MimirEvalRun,
   MimirFeedbackItem,
   MimirGateway,
+  MimirAgentProposal,
+  MimirAgentTurn,
   MimirGuardrail,
   MimirGuardrailCheck,
   MimirLogicFn,
@@ -493,6 +495,40 @@ export class MimirCore implements MimirGateway {
 
   listModels(): Promise<MimirModel[]> {
     return this.s.items('mimir.models');
+  }
+
+  /** The governed agent loop runs in the enclosure's gateway, which the client does
+   *  not reach: a turn says so, and the steps refuse (501) rather than pretend. */
+  agentTurn(_message: string): Promise<MimirAgentTurn> {
+    return Promise.resolve({
+      plan: [],
+      answer: null,
+      citations: [],
+      inferences: [],
+      refusal: { code: 'UNAVAILABLE', detail: 'the governed agent runs in the enclosure, not in the client' },
+      halted: null,
+      proposals: [],
+    });
+  }
+
+  listAgentActions(): Promise<MimirAgentProposal[]> {
+    return Promise.resolve([]);
+  }
+
+  decideAgentApproval(_approvalId: string, _approve: boolean, _oneTimeCode?: string): Promise<void> {
+    return Promise.reject(new GatewayError(501, 'Agent approvals are decided in the enclosure, not in the client'));
+  }
+
+  executeAgentAction(_id: string): Promise<MimirAgentProposal> {
+    return Promise.reject(new GatewayError(501, 'Agent actions run in the enclosure, not in the client'));
+  }
+
+  withdrawAgentAction(_id: string): Promise<MimirAgentProposal> {
+    return Promise.reject(new GatewayError(501, 'Agent actions run in the enclosure, not in the client'));
+  }
+
+  undoAgentAction(_id: string): Promise<MimirAgentProposal> {
+    return Promise.reject(new GatewayError(501, 'Agent actions run in the enclosure, not in the client'));
   }
 
   auditStream(onRecord: (record: AuditRecord) => void): () => void {

@@ -7,7 +7,9 @@
 //!                 [--mesh-service NAME] [--mesh-purpose P]
 //!                 [--mesh-sync-clearance BAND[:COMPARTMENT,...]]
 //!                 [--heimdall-addr HOST:PORT [--heimdall-server NAME]
-//!                  [--heimdall-purpose P]]]
+//!                  [--heimdall-purpose P]]
+//!                 [--mimir-addr HOST:PORT [--mimir-server NAME] [--agent-purpose P]
+//!                  [--agent-max-tokens N]]]
 //!       Serve the enclosure in DIR, created by `mg-admin init`: persisted keys, the
 //!       durable store, ledger and identity directory, and DIR/policy.json. Nothing
 //!       is seeded and there is no built-in login. Each --allow-origin adds a browser
@@ -51,6 +53,15 @@
 //!       identity's roles `Relay`. Calls declare --heimdall-purpose (default
 //!       `situational-awareness`). A decision needs the user's one-time code first, as
 //!       an approval does. Without it the routes answer 503. [RF-CA-10] [RF-H-4]
+//!
+//!       With --mimir-addr, the gateway hosts Mimir's governed agent loop on
+//!       `/api/v1/agent/...`: a turn grounds the user's question in the fabric, asks
+//!       the model mimir-server serves there (as the mesh identity, which must be
+//!       permitted to `Infer`; --mimir-server, default `mimir-server`), and suspends
+//!       every action the model proposes until a person decides: a human-gated one
+//!       opens an approval, any other waits for the user to confirm it. Calls declare
+//!       --agent-purpose (default `investigation`) and allow --agent-max-tokens
+//!       (default 1024). Without it the agent routes answer 503. [RF-MI-4]
 //!
 //!       --max-connections (edge default 256, mesh door 128) and --idle-timeout
 //!       (seconds, default 30) bound both listeners. --edge-rate-per-sec (default 50; 0
@@ -140,6 +151,10 @@ fn main() {
         heimdall_addr,
         heimdall_server,
         heimdall_purpose,
+        mimir_addr,
+        mimir_server,
+        agent_purpose,
+        agent_max_tokens,
     } = args;
 
     // Fail closed before touching anything: no passphrase, no keystore. [VLD-ANB-MIDGARD-0007]
@@ -218,6 +233,30 @@ fn main() {
     let (mut gateway, _lock) = served.into_parts();
     if let Some(clearance) = mesh_sync_clearance {
         gateway = gateway.with_sync_clearance(clearance);
+    }
+    // The agent loop's model is Mimir's, called as the gateway's mesh identity, loaded
+    // again so the client owns its key. [RF-MI-4]
+    if let (Some(addr), Some(identity_dir)) = (&mimir_addr, &mesh_identity_dir) {
+        match agent_model(
+            identity_dir,
+            &mesh_service,
+            &wrap,
+            addr,
+            &mimir_server,
+            &agent_purpose,
+            agent_max_tokens,
+        ) {
+            Ok(model) => {
+                eprintln!(
+                    "http-gateway: hosting the agent loop, its model {mimir_server} at {addr}"
+                );
+                gateway = gateway.with_agent(model, false);
+            }
+            Err(e) => {
+                eprintln!("http-gateway: cannot host the agent loop: {e}");
+                exit(1);
+            }
+        }
     }
     // The Heimdall routes are relayed as the gateway's mesh identity, loaded again for
     // the relay so it owns its key. [RF-H-4]
@@ -303,6 +342,37 @@ fn start_mesh(
         limits,
     )
     .map_err(|e| format!("cannot bind {bind}: {e}"))
+}
+
+/// The agent model: Mimir at `addr`, over PQ-mTLS as the mesh identity in
+/// `identity_dir`, at the clearance its certificate grants. [RF-MI-4]
+#[allow(clippy::too_many_arguments)]
+fn agent_model(
+    identity_dir: &str,
+    service: &str,
+    wrap: &RootWrap,
+    addr: &str,
+    server: &str,
+    purpose: &str,
+    max_tokens: u32,
+) -> Result<Box<dyn agent_runtime::AgentModel>, String> {
+    let identity = ServiceIdentity::load(identity_dir, service, wrap)?;
+    let signing_key = std::sync::Arc::try_unwrap(identity.signing_key)
+        .map_err(|_| "the identity key is shared".to_string())?;
+    let posture = identity.cert.terms.clearance.clone();
+    let client = mimir_bridge::PqMtlsClient::new(mimir_bridge::MimirEndpoint {
+        addr: addr.to_string(),
+        server: pq_mtls::ServiceId(server.to_string()),
+        anchor: identity.anchor,
+        cert: identity.cert,
+        signing_key,
+        purpose: purpose.to_string(),
+        posture,
+    })
+    .with_timeout(std::time::Duration::from_secs(60));
+    Ok(Box::new(agent_runtime::MimirAgentModel::new(
+        client, purpose, max_tokens,
+    )))
 }
 
 fn fail_usage(message: &str) -> ! {

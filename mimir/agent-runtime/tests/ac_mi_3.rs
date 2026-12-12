@@ -481,3 +481,87 @@ fn sanitise_on_output_is_a_block() {
     assert_eq!(consulted.load(Ordering::SeqCst), 0);
     assert!(!out.executed_any());
 }
+
+/// A ledger the host keeps: records every row it is given, in order.
+#[derive(Default)]
+struct HostLedger(Vec<String>);
+impl agent_runtime::AuditSink for HostLedger {
+    fn record(&mut self, _ctx: &PolicyContext, action: &str, _now: u64) -> u64 {
+        self.0.push(action.to_string());
+        self.0.len() as u64
+    }
+}
+
+/// RF-MI-4: a host that cannot wait for a person suspends the action — nothing
+/// runs and nothing is asked of the loop's own gate — and resumes it later with the
+/// person's decision; only an approval runs it, and both steps land in the host's
+/// ledger, not the loop's. [NFR-AI-1]
+#[test]
+fn a_suspended_action_runs_only_when_a_person_later_approves() {
+    // The loop's own gate approves everything; the steps never consult it.
+    let l = build_loop(Box::new(ApproveAll), triage_catalog(true), Preauth::new());
+    let mut fab = build_fabric(true);
+    let mut ledger = HostLedger::default();
+
+    let grounding = l.ground(&task(), &ctx(), &mut fab, 300);
+    let thought = l.think(&task(), &ctx(), &grounding);
+    let turn = l.gate(thought, &ctx(), &mut fab, &mut ledger, 301);
+    assert!(turn.outcome.actions.is_empty(), "nothing ran");
+    assert_eq!(turn.pending.len(), 1);
+    assert!(turn.pending[0].reversible);
+    assert_eq!(status_of(&fab), "open", "suspended, not executed");
+    assert_eq!(ledger.0, vec!["GATE:SUSPENDED:human:triage"]);
+    assert_eq!(l.audit_len(), 0, "the host's ledger, not the loop's");
+
+    // Denied later: recorded, still nothing runs.
+    let (denied, _) = l.resume(
+        &turn.pending[0],
+        HumanDecision::Deny,
+        &ctx(),
+        &mut fab,
+        &mut ledger,
+        302,
+    );
+    assert!(!denied.executed && denied.human_consulted);
+    assert_eq!(status_of(&fab), "open");
+
+    // Approved later: it runs, through the fabric, which audits it.
+    let (approved, _) = l.resume(
+        &turn.pending[0],
+        HumanDecision::Approve,
+        &ctx(),
+        &mut fab,
+        &mut ledger,
+        303,
+    );
+    assert!(approved.executed);
+    assert_eq!(approved.human_decision, Some(HumanDecision::Approve));
+    assert_eq!(status_of(&fab), "triaged");
+    assert_eq!(
+        ledger.0,
+        vec![
+            "GATE:SUSPENDED:human:triage",
+            "GATE:DENIED:human:triage",
+            "GATE:AUTHORIZED:human:triage"
+        ]
+    );
+}
+
+/// A halt decided while thinking is recorded only when the host gates it: thinking
+/// writes nothing.
+#[test]
+fn thinking_records_nothing_and_a_halt_is_recorded_at_the_gate() {
+    let l = build_loop(Box::new(ApproveAll), ActionCatalog::new(), Preauth::new());
+    let mut fab = build_fabric(true);
+    let mut ledger = HostLedger::default();
+    let grounding = l.ground(&task(), &ctx(), &mut fab, 400);
+    let thought = l.think(&task(), &ctx(), &grounding);
+    assert!(matches!(
+        thought.halt,
+        Some((HaltReason::ActionRejected(_), _))
+    ));
+    assert!(ledger.0.is_empty() && l.audit_len() == 0);
+    let turn = l.gate(thought, &ctx(), &mut fab, &mut ledger, 401);
+    assert!(turn.pending.is_empty());
+    assert_eq!(ledger.0, vec!["HALT:action-rejected:unknown"]);
+}

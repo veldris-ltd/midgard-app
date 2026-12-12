@@ -36,7 +36,7 @@ pub use action::{ActionFunction, Effect, FunctionRuntime};
 pub use audit_writer::{InMemoryLedger, LedgerStore};
 pub use durable::DurableObjectStore;
 pub use error::FabricError;
-pub use fabric::{ApplyActionResponse, Fabric, QueryResponse};
+pub use fabric::{ApplyActionResponse, Fabric, QueryResponse, UndoRecord};
 // The governance spine owns the policy context and audit signature algorithm;
 // re-export under the fabric's historical names so consumers use one surface.
 pub use governance::{GovContext as PolicyContext, Governance, GOV_SIG_ALG as FABRIC_SIG_ALG};
