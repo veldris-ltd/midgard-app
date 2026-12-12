@@ -88,6 +88,25 @@ impl From<core::HeimdallOption> for HeimdallOption {
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct HeimdallOptionsAnswer {
+    pub status: String,
+    pub id: String,
+    pub options: Vec<HeimdallOption>,
+    pub reason: Option<String>,
+}
+
+impl From<core::HeimdallOptionsAnswer> for HeimdallOptionsAnswer {
+    fn from(x: core::HeimdallOptionsAnswer) -> Self {
+        Self {
+            status: x.status,
+            id: x.id,
+            options: x.options.into_iter().map(|x| x.into()).collect(),
+            reason: x.reason.map(|x| x),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct HeimdallTrack {
     pub id: String,
     pub cls: String,
