@@ -137,3 +137,4 @@ place /etc/midgard/mimir-policy.json /vol/mimir-state/policy.json
 place /etc/midgard/fleet-policy.json /vol/fleet-state/policy.json
 place /etc/midgard/fleet-channels.json /vol/fleet-state/channels.json
 place /etc/midgard/heimdall-policy.json /vol/heimdall-state/policy.json
+place /etc/midgard/heimdall-actions.catalog /vol/heimdall-state/actions.catalog

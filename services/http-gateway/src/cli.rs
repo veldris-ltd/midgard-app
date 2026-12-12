@@ -45,13 +45,17 @@ usage:
                [--checkpoint-mirror DIR] [--bind ADDR]
                [--allow-non-loopback] [--allow-origin URL]...
                [--mesh-bind ADDR --mesh-identity-dir DIR [--mesh-service NAME] [--mesh-purpose P]
-                [--mesh-sync-clearance BAND[:COMPARTMENT,...]]]
+                [--mesh-sync-clearance BAND[:COMPARTMENT,...]]
+                [--heimdall-addr HOST:PORT [--heimdall-server NAME] [--heimdall-purpose P]]]
                [--max-connections N] [--idle-timeout SECONDS] [--edge-rate-per-sec N]
                [--rate-burst N] [--rate-per-sec N] [--requests-per-conn N]
                [--login-burst N] [--login-per-sec N] [--trusted-proxy IP]...
                [--two-person-approvals]
       --mesh-sync-clearance: the highest marking a mesh sync may write (default: the
       highest band, no compartments)
+      --heimdall-addr: relay the Heimdall routes to heimdall-feed there, as the mesh
+      identity, which must hold --heimdall-server (default heimdall-feed); calls declare
+      --heimdall-purpose (default situational-awareness). Without it they answer 503
       --max-connections (edge default 256, mesh door 128) and --idle-timeout (default 30)
       bound each listener; --edge-rate-per-sec (default 50, 0 is off) is how fast one
       address may open connections to the edge; --rate-burst (default 100),
@@ -132,6 +136,12 @@ pub struct ServeArgs {
     /// Whether no one may decide their own human-gate approval, even with a second
     /// factor (`--two-person-approvals`). [NFR-AI-1]
     pub two_person_approvals: bool,
+    /// Where `heimdall-feed` is, if the Heimdall routes are relayed. [RF-H-4]
+    pub heimdall_addr: Option<String>,
+    /// The mesh identity `heimdall-feed` must hold.
+    pub heimdall_server: String,
+    /// The purpose relayed calls declare.
+    pub heimdall_purpose: String,
 }
 
 /// The options that tune the listeners' limits, given to [`limits`].
@@ -203,6 +213,9 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
         trusted_proxies: Vec::new(),
         mesh_sync_clearance: None,
         two_person_approvals: false,
+        heimdall_addr: None,
+        heimdall_server: "heimdall-feed".to_string(),
+        heimdall_purpose: "situational-awareness".to_string(),
     };
     let mut limit_flags = Vec::new();
     let mut args = argv.iter();
@@ -239,6 +252,9 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
             "--mesh-identity-dir" => serve.mesh_identity_dir = Some(value.clone()),
             "--mesh-service" => serve.mesh_service = value.clone(),
             "--mesh-purpose" => serve.mesh_purpose = value.clone(),
+            "--heimdall-addr" => serve.heimdall_addr = Some(value.clone()),
+            "--heimdall-server" => serve.heimdall_server = value.clone(),
+            "--heimdall-purpose" => serve.heimdall_purpose = value.clone(),
             "--login-burst" => serve.login_burst = non_negative(flag, value)?,
             "--login-per-sec" => serve.login_per_sec = non_negative(flag, value)?,
             "--trusted-proxy" => serve.trusted_proxies.push(
@@ -260,6 +276,9 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
     };
     if serve.mesh_bind.is_some() != serve.mesh_identity_dir.is_some() {
         return Err("--mesh-bind and --mesh-identity-dir go together".into());
+    }
+    if serve.heimdall_addr.is_some() && serve.mesh_identity_dir.is_none() {
+        return Err("--heimdall-addr needs the mesh identity (--mesh-identity-dir)".into());
     }
     // Refused here, before the state directory is opened or locked, as a usage error.
     check_bind(&serve.bind, serve.bind_policy)?;

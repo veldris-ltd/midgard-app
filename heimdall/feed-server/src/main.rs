@@ -11,12 +11,16 @@
 //!               [--max-observation-skew S] [--max-observation-age S] [--stale-after S]
 //!               [--resource-marking BAND[:COMPARTMENT,...]]
 //!               [--feed-markings FEED=BAND[:COMPARTMENT,...];...]
+//!               [--action-catalog FILE]
+//!               [--mimir-addr HOST:PORT [--mimir-server NAME] [--options-purpose P]
+//!                [--options-timeout SECONDS]]
 //! heimdall-feed --identity-dir DIR --state-dir DIR --compact [--service NAME]
 //! ```
 //!
 //! `--identity-dir` holds what `mg-admin mesh issue --service NAME` wrote (NAME defaults
 //! to `heimdall-feed`). `--state-dir` holds `policy.json` — the rules for `OpenChannel`,
-//! `Ingest` and `ReadPicture` — and the service's sealed picture (the snapshot
+//! `Ingest`, `ReadPicture`, the decision methods and `Relay` — and the service's
+//! sealed picture (the snapshot
 //! `picture.sealed` and the journal of changes since, `picture.journal`; back up both)
 //! and `feed.ledger`; it is locked while the service runs. Requests are audited under
 //! `--purpose` (default `situational-awareness`), the one purpose the channel opens
@@ -68,6 +72,23 @@
 //! the reader's certified clearance dominates. On start every held entity is raised to
 //! its feeds' markings, so a picture sealed before markings were carried is marked
 //! before it is read; a marking is never lowered. [NFR-SEC-2]
+//!
+//! With `--mimir-addr`, `RequestOptions` asks the Mimir inference gateway there, which
+//! must hold the mesh identity `--mimir-server` (default `mimir-server`), for ranked
+//! options over the part of the picture the caller may read, declaring
+//! `--options-purpose` (default `investigation`) and giving up after
+//! `--options-timeout` seconds (default 60). The service's certificate needs a role
+//! Mimir's policy permits to `Infer`. Without `--mimir-addr`, or when Mimir does not
+//! answer, an options request is answered `unavailable`; the picture is unaffected.
+//! [RF-CA-10]
+//!
+//! The human-gated workflow (`ProposeAction`, `DecideAction`, `ExecuteAction`,
+//! `ListWorkflows`) keeps its sealed ledger and in-flight state in `--state-dir`'s
+//! `workflow/`. `--action-catalog` names the action types that may be proposed, one
+//! `<type> consequential|informational` a line (default: `--state-dir`'s
+//! `actions.catalog`, when there is one); without either every proposal is refused.
+//! `Relay` lets the gateway carry a signed-in user's request; policy decides which
+//! peers may relay. [RF-H-4]
 
 use std::net::TcpListener;
 use std::path::Path;
@@ -75,13 +96,19 @@ use std::sync::{Arc, RwLock};
 
 use gateway::Gateway;
 use governance::Governance;
+use heimdall_decision_support::{MimirOptionProvider, OptionProvider};
 use heimdall_feed_server::{
-    describe_feed_markings, parse_feed_markings, FeedService, IngestLimits, PictureState,
-    SequenceFile,
+    describe_feed_markings, parse_feed_markings, FeedService, IngestLimits, OptionsProviderFactory,
+    PictureState, SequenceFile,
 };
 use heimdall_picture::PictureLimits;
-use heimdall_store::DurablePicture;
+use heimdall_store::{DurablePicture, DurableWorkflow};
+use heimdall_workflow::ActionTypeCatalog;
+use mimir_bridge::{
+    BridgeError, Completion, Inference, InferenceRequest, MimirEndpoint, PqMtlsClient,
+};
 use policy::{DefaultPdp, PolicyDecisionPoint, Purpose, Resource, ResourceId};
+use pq_mtls::ServiceId;
 use pqc_agility::backend::fips::provider as fips_provider;
 use service_runtime::marking::{open_marking, parse_marking};
 use service_runtime::policy_file::parse_policy;
@@ -94,7 +121,9 @@ use telemetry::{HealthRegistry, Logger, MetricsRegistry, StdoutJsonSink, Toggle}
 const USAGE: &str = "usage: heimdall-feed --identity-dir DIR [--keystore-passphrase-file PATH] \
                      --state-dir DIR [--service NAME] \
                      [--purpose P] [--resource-marking BAND[:COMPARTMENT,...]] \
-                     [--feed-markings FEED=BAND[:COMPARTMENT,...];...] [--bind ADDR] \
+                     [--feed-markings FEED=BAND[:COMPARTMENT,...];...] \
+                     [--action-catalog FILE] [--mimir-addr HOST:PORT [--mimir-server NAME] \
+                     [--options-purpose P] [--options-timeout SECONDS]] [--bind ADDR] \
                      [--health-bind ADDR] \
                      [--max-connections N] [--idle-timeout SECONDS] [--rate-burst N] \
                      [--rate-per-sec N] [--requests-per-conn N] [--max-entities N] \
@@ -106,6 +135,8 @@ const USAGE: &str = "usage: heimdall-feed --identity-dir DIR [--keystore-passphr
 
 /// The id of the service's audit ledger.
 const LEDGER_ID: &str = "heimdall-feed-audit";
+/// The id of the workflow's audit ledger.
+const WORKFLOW_LEDGER_ID: &str = "heimdall-workflow-audit";
 
 fn main() {
     service_runtime::harden_process("heimdall-feed");
@@ -120,6 +151,11 @@ fn main() {
             "purpose",
             "resource-marking",
             "feed-markings",
+            "action-catalog",
+            "mimir-addr",
+            "mimir-server",
+            "options-purpose",
+            "options-timeout",
             "bind",
             "health-bind",
             "max-connections",
@@ -266,14 +302,12 @@ fn run(args: &Args, limits: &MeshLimits, picture_limits: PictureLimits) -> Resul
         .map_err(|e| format!("cannot bind the health port: {e}"))?;
 
     let _lock = DirLock::acquire(state_dir, "feed.lock", service)?;
-    let identity = ServiceIdentity::load(
-        identity_dir,
-        service,
-        &service_runtime::RootWrap::Passphrase(&service_runtime::load_passphrase(
-            args.get(service_runtime::PASSPHRASE_FLAG),
-            std::env::var(service_runtime::PASSPHRASE_ENV).ok(),
-        )?),
+    let passphrase = service_runtime::load_passphrase(
+        args.get(service_runtime::PASSPHRASE_FLAG),
+        std::env::var(service_runtime::PASSPHRASE_ENV).ok(),
     )?;
+    let wrap = service_runtime::RootWrap::Passphrase(&passphrase);
+    let identity = ServiceIdentity::load(identity_dir, service, &wrap)?;
 
     let policy_path = state_dir.join("policy.json");
     let policy_text = std::fs::read_to_string(&policy_path)
@@ -318,6 +352,52 @@ fn run(args: &Args, limits: &MeshLimits, picture_limits: PictureLimits) -> Resul
         metrics.clone(),
         ingest_limits,
     );
+    // The action types the workflow allows: --action-catalog, else the state
+    // directory's actions.catalog, else none (every proposal refused).
+    let in_state = state_dir.join("actions.catalog");
+    let catalog_path = match args.get("action-catalog") {
+        Some(path) => Some(std::path::PathBuf::from(path)),
+        None => in_state.exists().then_some(in_state),
+    };
+    let catalog = match &catalog_path {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            ActionTypeCatalog::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?
+        }
+        None => ActionTypeCatalog::new(),
+    };
+    let workflow_dir = state_dir.join("workflow");
+    std::fs::create_dir_all(&workflow_dir)
+        .map_err(|e| format!("cannot create {}: {e}", workflow_dir.display()))?;
+    let workflow = DurableWorkflow::with_writer(
+        identity.audit_writer(workflow_dir.join("audit.ledger"), WORKFLOW_LEDGER_ID)?,
+        workflow_dir.join("workflow.state"),
+        identity.data_sealer()?,
+    )
+    .map_err(|e| format!("the workflow does not open: {e}"))?;
+    let action_types = catalog
+        .entries()
+        .map(|(t, c)| format!("{t}={c}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    feed_service.set_workflow(workflow, catalog);
+    let options = match args.get("mimir-addr") {
+        Some(addr) => {
+            let timeout = seconds(args, "options-timeout", 60)?;
+            // The Mimir client owns its signing key, so it gets its own copy of the
+            // identity, loaded once and shared by every request.
+            feed_service.set_options_provider(options_provider(
+                ServiceIdentity::load(identity_dir, service, &wrap)?,
+                addr,
+                args.get("mimir-server").unwrap_or("mimir-server"),
+                args.get("options-purpose").unwrap_or("investigation"),
+                timeout,
+            )?);
+            format!("mimir at {addr}, timeout {timeout}s")
+        }
+        None => "unavailable (no --mimir-addr)".to_string(),
+    };
     let channel_pdp: Arc<dyn PolicyDecisionPoint + Send + Sync> = Arc::new(pdp()?);
     let gateway = apply_mesh_limits(
         Gateway::new(
@@ -358,11 +438,56 @@ fn run(args: &Args, limits: &MeshLimits, picture_limits: PictureLimits) -> Resul
                 ),
             ),
             ("feed_markings", &describe_feed_markings(&feed_markings)),
+            ("options", &options),
+            ("action_types", &action_types),
             ("recovered_audit_entries", &recovered.to_string()),
             ("entities", &entities.to_string()),
         ],
     );
     serve_mesh_with(service, listener, gateway, metrics, limits.listener)
+}
+
+/// A Mimir option provider per request, over one PQ-mTLS client to `addr`
+/// authenticated as this service, at the clearance its certificate grants, declaring
+/// the marking of the picture the prompt holds. [RF-CA-10] [VLD-ANB-MIDGARD-0034]
+fn options_provider(
+    identity: ServiceIdentity,
+    addr: &str,
+    server: &str,
+    purpose: &str,
+    timeout: u64,
+) -> Result<OptionsProviderFactory, String> {
+    let signing_key = Arc::try_unwrap(identity.signing_key)
+        .map_err(|_| "the identity key is shared".to_string())?;
+    let posture = identity.cert.terms.clearance.clone();
+    let client = Arc::new(
+        PqMtlsClient::new(MimirEndpoint {
+            addr: addr.to_string(),
+            server: ServiceId(server.to_string()),
+            anchor: identity.anchor,
+            cert: identity.cert,
+            signing_key,
+            purpose: purpose.to_string(),
+            posture,
+        })
+        .with_timeout(std::time::Duration::from_secs(timeout.max(1))),
+    );
+    let purpose = purpose.to_string();
+    Ok(Arc::new(move |marking| -> Box<dyn OptionProvider + Send> {
+        Box::new(
+            MimirOptionProvider::new(SharedMimir(client.clone()), marking)
+                .with_purpose(purpose.clone()),
+        )
+    }))
+}
+
+/// One Mimir client, shared by every request's provider.
+struct SharedMimir(Arc<PqMtlsClient>);
+
+impl Inference for SharedMimir {
+    fn infer(&self, request: InferenceRequest) -> Result<Completion, BridgeError> {
+        self.0.infer(request)
+    }
 }
 
 /// A whole number of seconds from `--flag`, or `default` when it is not given.

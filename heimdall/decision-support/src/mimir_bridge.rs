@@ -12,7 +12,7 @@ use mimir_bridge::{Inference, InferenceRequest, Marking, WorkloadClass};
 
 use crate::error::DecisionError;
 use crate::prompt::AssembledPrompt;
-use crate::provider::OptionProvider;
+use crate::provider::{ModelTrace, OptionProvider};
 
 /// An [`OptionProvider`] backed by a live Mimir [`Inference`] transport (typically a
 /// `mimir_bridge::PqMtlsClient`).
@@ -56,6 +56,15 @@ impl<I: Inference> MimirOptionProvider<I> {
 
 impl<I: Inference> OptionProvider for MimirOptionProvider<I> {
     fn generate(&self, prompt: &AssembledPrompt) -> Result<String, DecisionError> {
+        self.generate_traced(prompt).map(|(text, _)| text)
+    }
+
+    /// The completion, with the served model's id and Mimir's audit sequence for the
+    /// call. [RF-CA-10]
+    fn generate_traced(
+        &self,
+        prompt: &AssembledPrompt,
+    ) -> Result<(String, Option<ModelTrace>), DecisionError> {
         let request = InferenceRequest {
             purpose: self.purpose.clone(),
             system_prompt: prompt.system_text(),
@@ -70,7 +79,11 @@ impl<I: Inference> OptionProvider for MimirOptionProvider<I> {
             .inference
             .infer(request)
             .map_err(|e| DecisionError::Infer(e.to_string()))?;
-        Ok(completion.text)
+        let trace = ModelTrace {
+            model_id: completion.model_id,
+            audit_seq: completion.audit_seq,
+        };
+        Ok((completion.text, Some(trace)))
     }
 }
 
@@ -130,6 +143,27 @@ mod tests {
         assert!(
             req.prompt.contains("entity:A123"),
             "the assembled A.8 prompt was sent"
+        );
+    }
+
+    #[test]
+    fn the_served_model_and_its_audit_sequence_are_traced() {
+        let mut completion = text_completion("{}");
+        completion.model_id = "granite-3.3-2b-instruct-q4km".into();
+        completion.audit_seq = 41;
+        let fake = FakeInference {
+            reply: Ok(completion),
+            seen: RefCell::new(None),
+        };
+        let provider = MimirOptionProvider::new(fake, posture());
+        let (text, trace) = provider.generate_traced(&prompt()).unwrap();
+        assert_eq!(text, "{}");
+        assert_eq!(
+            trace,
+            Some(ModelTrace {
+                model_id: "granite-3.3-2b-instruct-q4km".into(),
+                audit_seq: 41
+            })
         );
     }
 

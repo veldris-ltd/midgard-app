@@ -73,6 +73,7 @@ import type {
   HeimdallEntity,
   HeimdallFeed,
   HeimdallGateway,
+  HeimdallOptionsAnswer,
   HeimdallPicture,
   HeimdallSyncSite,
   HeimdallTrack,
@@ -328,10 +329,30 @@ export class HeimdallCore implements HeimdallGateway {
     return this.s.items('heimdall.workflows');
   }
 
-  authoriseWorkflow(id: string, humanGateToken?: string): Promise<{ auditId: string; applied: boolean }> {
+  /** The core's own gate takes the code as its gate token. */
+  authoriseWorkflow(id: string, oneTimeCode?: string): Promise<{ auditId: string; applied: boolean }> {
     return this.s.actFor('heimdall.authoriseWorkflow', `heimdall.workflows/${id}`, {
-      ...(humanGateToken ? { humanGateToken } : {}),
+      ...(oneTimeCode ? { humanGateToken: oneTimeCode } : {}),
     });
+  }
+
+  /** Denying, options and proposals run in the enclosure's heimdall-feed, which the
+   *  client does not reach: each says so rather than pretending. */
+  rejectWorkflow(_id: string, _oneTimeCode?: string): Promise<{ auditId: string }> {
+    return Promise.reject(new GatewayError(501, 'Denying a workflow is done in the enclosure, not in the client'));
+  }
+
+  requestOptions(_decisionPoint: string): Promise<HeimdallOptionsAnswer> {
+    return Promise.resolve({
+      status: 'unavailable',
+      id: '',
+      options: [],
+      reason: 'decision support runs in the enclosure, not in the client',
+    });
+  }
+
+  proposeFromOption(_optionsId: string, _rank: number, _actionType: string): Promise<{ id: string }> {
+    return Promise.reject(new GatewayError(501, 'Proposing a workflow is done in the enclosure, not in the client'));
   }
 
   listDecisions(): Promise<HeimdallDecision[]> {

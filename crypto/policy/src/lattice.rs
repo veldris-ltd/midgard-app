@@ -20,6 +20,21 @@ pub fn join(a: &Marking, b: &Marking) -> Marking {
     }
 }
 
+/// The greatest clearance both `a` and `b` hold: the lower level and only the
+/// compartments both hold. A service acting for someone else is cleared for no more
+/// than this of its own clearance and theirs, so relaying a request never raises
+/// what it may read. Commutative, associative and idempotent.
+pub fn meet(a: &Clearance, b: &Clearance) -> Clearance {
+    Clearance {
+        level: a.level.min(b.level),
+        compartments: a
+            .compartments
+            .intersection(&b.compartments)
+            .cloned()
+            .collect(),
+    }
+}
+
 /// The compartments required by `marking` that `clearance` lacks.
 pub fn missing_compartments(clearance: &Clearance, marking: &Marking) -> Vec<Compartment> {
     marking
@@ -46,6 +61,20 @@ mod tests {
             level,
             compartments: comps.iter().map(|c| Compartment(c.to_string())).collect(),
         }
+    }
+
+    #[test]
+    fn meet_is_the_greatest_lower_bound() {
+        let a = cl(ClassificationLevel::TOP_SECRET, &["A", "B"]);
+        let b = cl(ClassificationLevel::SECRET, &["B", "C"]);
+        let m = meet(&a, &b);
+        assert_eq!(m, cl(ClassificationLevel::SECRET, &["B"]));
+        assert_eq!(meet(&b, &a), m);
+        assert_eq!(meet(&a, &a), a);
+        // Whatever the meet dominates, both dominate.
+        let marking = mk(ClassificationLevel::SECRET, &["B"]);
+        assert!(dominates(&m, &marking) && dominates(&a, &marking) && dominates(&b, &marking));
+        assert!(!dominates(&m, &mk(ClassificationLevel::SECRET, &["A"])));
     }
 
     #[test]

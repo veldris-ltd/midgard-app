@@ -27,8 +27,8 @@ talks to it over its own listener.
 | Status | Rows |
 |---|---|
 | `production` | 0 |
-| `operable` | 25 |
-| `reference` | 19 |
+| `operable` | 26 |
+| `reference` | 18 |
 | `spec` | 5 |
 | `external` | 1 |
 | **Total** | **50** |
@@ -181,10 +181,10 @@ Edge admission and every object-fabric call are written to one append-only ledge
 - Source:
   - [`crypto/audit-writer/src/ledger.rs:5`](../../crypto/audit-writer/src/ledger.rs)
   - [`crypto/audit-writer/src/checkpoint.rs:1`](../../crypto/audit-writer/src/checkpoint.rs)
-  - [`services/http-gateway/src/enclosure.rs:856`](../../services/http-gateway/src/enclosure.rs)
+  - [`services/http-gateway/src/enclosure.rs:864`](../../services/http-gateway/src/enclosure.rs)
   - [`crypto/audit-writer/src/record.rs:114`](../../crypto/audit-writer/src/record.rs)
-  - [`services/http-gateway/src/lib.rs:566`](../../services/http-gateway/src/lib.rs)
-  - [`services/http-gateway/src/lib.rs:1370`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:571`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1481`](../../services/http-gateway/src/lib.rs)
   - [`crypto/audit-writer/src/file.rs:23`](../../crypto/audit-writer/src/file.rs)
   - [`mimir/model-server/src/handler.rs:91`](../../mimir/model-server/src/handler.rs)
 - Tests:
@@ -227,7 +227,7 @@ Edge admission and every object-fabric call are written to one append-only ledge
 The object fabric serves typed objects, links and actions through the HTTP edge. Markings (a band and compartments) and purposes are enforced per object at query time, and an object a caller may not read is absent from the result.
 
 - Source:
-  - [`services/http-gateway/src/enclosure.rs:368`](../../services/http-gateway/src/enclosure.rs)
+  - [`services/http-gateway/src/enclosure.rs:376`](../../services/http-gateway/src/enclosure.rs)
 - Tests:
   - [`services/http-gateway/tests/fabric_edge.rs::mandatory_access_control_hides_objects_outside_the_callers_compartments`](../../services/http-gateway/tests/fabric_edge.rs)
   - [`services/http-gateway/tests/secured_edge.rs::above_clearance_query_is_denied_403_and_audited`](../../services/http-gateway/tests/secured_edge.rs)
@@ -288,9 +288,9 @@ An action the ontology marks as human-gated runs only with an approval granted t
 **Limit.** Approvals are bounded (256 total, 16 open per requester, pending entries expire after 24 hours); a full queue refuses new requests with 429.
 
 - Source:
-  - [`services/http-gateway/src/enclosure.rs:1057`](../../services/http-gateway/src/enclosure.rs)
-  - [`services/http-gateway/src/enclosure.rs:785`](../../services/http-gateway/src/enclosure.rs)
-  - [`services/http-gateway/src/enclosure.rs:1077:fn redeemable`](../../services/http-gateway/src/enclosure.rs)
+  - [`services/http-gateway/src/enclosure.rs:1097`](../../services/http-gateway/src/enclosure.rs)
+  - [`services/http-gateway/src/enclosure.rs:793`](../../services/http-gateway/src/enclosure.rs)
+  - [`services/http-gateway/src/enclosure.rs:1117:fn redeemable`](../../services/http-gateway/src/enclosure.rs)
 - Tests:
   - [`services/http-gateway/tests/fabric_edge.rs::a_gated_action_without_a_human_gate_token_is_refused_and_changes_nothing`](../../services/http-gateway/tests/fabric_edge.rs)
   - [`services/http-gateway/tests/fabric_edge.rs::an_approval_is_bound_to_its_requester_action_and_object_and_redeems_once`](../../services/http-gateway/tests/fabric_edge.rs)
@@ -929,14 +929,14 @@ heimdall-feed accepts an observation only over PQ-mTLS, only from the feed whose
 **Limit.** A timestamp inside the accepted window is still the feed's own assertion. A feed that restarts its sequence below its last is refused until it continues above it or is re-registered.
 
 - Source:
-  - [`heimdall/feed-server/src/lib.rs:337`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:346`](../../heimdall/feed-server/src/lib.rs)
   - [`heimdall/store/src/picture_store.rs:115`](../../heimdall/store/src/picture_store.rs)
-  - [`heimdall/feed-server/src/lib.rs:754`](../../heimdall/feed-server/src/lib.rs)
-  - [`heimdall/feed-server/src/lib.rs:324`](../../heimdall/feed-server/src/lib.rs)
-  - [`heimdall/feed-server/src/lib.rs:384`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:804`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:333`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:395`](../../heimdall/feed-server/src/lib.rs)
   - [`heimdall/feed-gateway/src/authenticator.rs:138`](../../heimdall/feed-gateway/src/authenticator.rs)
   - [`heimdall/feed-gateway/src/replay.rs:105`](../../heimdall/feed-gateway/src/replay.rs)
-  - [`heimdall/feed-server/src/lib.rs:178`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:187`](../../heimdall/feed-server/src/lib.rs)
 - Tests:
   - [`heimdall/picture-sync/tests/rc_26.rs::rc_26_unsigned_feed_is_rejected_at_the_boundary`](../../heimdall/picture-sync/tests/rc_26.rs)
   - [`heimdall/feed-server/tests/limits.rs::a_flood_of_distinct_keys_ten_times_the_cap_keeps_the_picture_bounded`](../../heimdall/feed-server/tests/limits.rs)
@@ -971,13 +971,13 @@ heimdall-feed accepts an observation only over PQ-mTLS, only from the feed whose
 
 Each feed's observations carry the marking its operator declares for that feed (heimdall-feed --feed-markings), never below the service's resource marking; each tracked entity carries the join of the markings of every feed behind it, sealed with it and in its replicated bytes, and never lowered: a picture sealed before markings is raised to its feeds' markings at start, and a merge keeps the join of both copies' markings. A picture read over PQ-mTLS returns, and counts, only the entities the reader's certified clearance dominates, and says each one's marking.
 
-**Limit.** A marking is declared per feed, not per observation: a source with data at several sensitivities needs a certified identity for each. Lowering a feed's declared marking does not lower what it has already fed. The picture's layer names are shown to every permitted reader. The Heimdall console does not read the live picture yet.
+**Limit.** A marking is declared per feed, not per observation: a source with data at several sensitivities needs a certified identity for each. Lowering a feed's declared marking does not lower what it has already fed. The picture's layer names are shown to every permitted reader. The Heimdall console reads the live picture only when built with VITE_GATEWAY=http, through the gateway's relay.
 
 - Source:
-  - [`heimdall/feed-server/src/lib.rs:992`](../../heimdall/feed-server/src/lib.rs)
-  - [`heimdall/feed-server/src/lib.rs:714`](../../heimdall/feed-server/src/lib.rs)
-  - [`heimdall/feed-server/src/lib.rs:1034`](../../heimdall/feed-server/src/lib.rs)
-  - [`heimdall/feed-server/src/lib.rs:246`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:1043`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/decide.rs:123`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/lib.rs:1085`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:255`](../../heimdall/feed-server/src/lib.rs)
   - [`heimdall/fusion/src/engine.rs:113`](../../heimdall/fusion/src/engine.rs)
   - [`heimdall/fusion/src/engine.rs:60`](../../heimdall/fusion/src/engine.rs)
   - [`heimdall/picture/src/delta.rs:73`](../../heimdall/picture/src/delta.rs)
@@ -1013,33 +1013,60 @@ Replication of the common picture between nodes over PQ-mTLS.
 - Tests:
   - [`heimdall/picture-sync/tests/rc_26.rs::rc_26_feed_over_pqmtls_converges_across_two_nodes`](../../heimdall/picture-sync/tests/rc_26.rs)
 
-### `heimdall-decision-support` (reference)
+### `heimdall-decision-support` (operable)
 
-Decision support: ranked options, each cited and grounded against the picture, and workflows in which a person authorises a consequential action and the decision is audited.
+heimdall-feed serves decision support and the human-gated workflow. RequestOptions asks Mimir over PQ-mTLS for ranked options over only the entities the caller's clearance dominates, declaring their joined marking; one option that cites nothing or cites what that picture does not hold refuses the whole answer, audited; no option is an explicit insufficient-evidence answer; Mimir down, refusing or past its time budget is a typed unavailable answer while picture reads carry on; and each answer's lineage (prompt id and version, a digest of the picture the prompt held, the model and Mimir's audit sequence, the caller and the time) is a signed ledger entry. An option becomes a proposal only at a person's request; an action's class comes from the deployment's catalogue; whoever proposed an action cannot decide it, also after a restart; a proposal is seen, decided and executed only by callers cleared for what it cites; and no action runs without a recorded human decision. The gateway relays the Heimdall console's requests for the signed-in user, who reads at the meet of their clearance and the gateway's certificate's, and a decision needs their one-time code first.
 
-**Until it is operable, say:** "Advisory option generation (ranked options, each cited and grounded against the operating picture) is implemented and tested as a library (AC-H-3, EV-A8): ungrounded options are rejected, and only a grounded option can become a proposed action. In the workflow library an action's class comes from the deployment's catalogue, and no action runs without a recorded human decision. The running feed gateway fuses and serves the picture; it does not yet generate options or host the workflow."
+**Limit.** No effector is registered for any action type, so an authorised action is refused at execution and stays authorised. The option sets offered are held in memory for proposing: after a restart, ask again. The running-service tests answer options as unavailable; grounding and refusal are proved against the service in-process with a stand-in model, and no recorded run with the Granite model exists yet. heimdall-feed takes the relaying gateway's word for who the user is and which roles they hold, bounded by the gateway certificate's clearance. The Heimdall console uses it only when built with VITE_GATEWAY=http.
 
-**Milestone.** RF-CA-10: a running service generates options and hosts the workflow.
-
-- Criteria: AC-H-3, AC-H-4
+- Criteria: AC-H-3, AC-H-4, AC-RF-CA-10b, AC-RF-CA-10c, AC-RF-CA-10d, AC-RF-CA-10e
 - Source:
-  - [`heimdall/decision-support/src/adapter.rs:62`](../../heimdall/decision-support/src/adapter.rs)
-  - [`heimdall/workflow/src/engine.rs:131`](../../heimdall/workflow/src/engine.rs)
-  - [`heimdall/decision-support/src/prompt.rs:42`](../../heimdall/decision-support/src/prompt.rs)
-  - [`heimdall/decision-support/src/adapter.rs:69`](../../heimdall/decision-support/src/adapter.rs)
-  - [`heimdall/decision-support/src/options.rs:140`](../../heimdall/decision-support/src/options.rs)
-  - [`heimdall/workflow/src/engine.rs:182`](../../heimdall/workflow/src/engine.rs)
+  - [`heimdall/feed-server/src/decide.rs:414`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/decide.rs:180`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/decide.rs:243`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/decide.rs:380`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/decide.rs:750`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/decide.rs:890`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/decide.rs:909`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/decision-support/src/adapter.rs:125`](../../heimdall/decision-support/src/adapter.rs)
+  - [`heimdall/decision-support/src/mimir_bridge.rs:64`](../../heimdall/decision-support/src/mimir_bridge.rs)
+  - [`heimdall/workflow/src/engine.rs:149`](../../heimdall/workflow/src/engine.rs)
+  - [`heimdall/workflow/src/engine.rs:255`](../../heimdall/workflow/src/engine.rs)
   - [`heimdall/workflow/src/catalog.rs:89`](../../heimdall/workflow/src/catalog.rs)
+  - [`services/http-gateway/src/heimdall_relay.rs:102`](../../services/http-gateway/src/heimdall_relay.rs)
+  - [`services/http-gateway/src/lib.rs:1395`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1343`](../../services/http-gateway/src/lib.rs)
+  - [`crypto/policy/src/lattice.rs:27`](../../crypto/policy/src/lattice.rs)
+  - [`mimir/bridge/src/lib.rs:153`](../../mimir/bridge/src/lib.rs)
+  - [`heimdall/feed-server/src/main.rs:453`](../../heimdall/feed-server/src/main.rs)
 - Tests:
   - [`heimdall/decision-support/tests/ac_h_3.rs::ac_h_3_options_are_ranked_and_cite_evidence`](../../heimdall/decision-support/tests/ac_h_3.rs)
+  - [`heimdall/decision-support/tests/strict_options.rs::one_uncited_option_refuses_the_whole_response`](../../heimdall/decision-support/tests/strict_options.rs)
+  - [`heimdall/decision-support/tests/strict_options.rs::one_citation_the_picture_does_not_hold_refuses_the_whole_response`](../../heimdall/decision-support/tests/strict_options.rs)
+  - [`heimdall/decision-support/tests/strict_options.rs::no_option_is_insufficient_evidence`](../../heimdall/decision-support/tests/strict_options.rs)
+  - [`heimdall/decision-support/tests/strict_options.rs::the_lineage_names_the_prompt_and_the_picture_it_held`](../../heimdall/decision-support/tests/strict_options.rs)
+  - [`heimdall/decision-support/src/mimir_bridge.rs::the_served_model_and_its_audit_sequence_are_traced`](../../heimdall/decision-support/src/mimir_bridge.rs)
   - [`heimdall/workflow/tests/ac_h_4.rs::ac_h_4_consequential_action_needs_human_authorisation_and_is_audited`](../../heimdall/workflow/tests/ac_h_4.rs)
-  - [`heimdall/decision-support/tests/prompt_delimiting.rs::injected_entity_field_stays_inside_the_picture_block`](../../heimdall/decision-support/tests/prompt_delimiting.rs)
-  - [`heimdall/decision-support/tests/ac_h_3.rs::ev_a8_grounded_catches_invented_evidence`](../../heimdall/decision-support/tests/ac_h_3.rs)
-  - [`heimdall/decision-support/tests/ac_h_3.rs::misranked_options_fail_parse`](../../heimdall/decision-support/tests/ac_h_3.rs)
-  - [`heimdall/workflow/tests/ac_h_4.rs::informational_action_still_needs_a_recorded_human_decision`](../../heimdall/workflow/tests/ac_h_4.rs)
+  - [`heimdall/workflow/tests/ac_h_4.rs::the_proposer_cannot_decide_their_own_action`](../../heimdall/workflow/tests/ac_h_4.rs)
   - [`heimdall/workflow/tests/ac_h_4.rs::unknown_action_type_is_refused_at_proposal`](../../heimdall/workflow/tests/ac_h_4.rs)
   - [`heimdall/workflow/tests/ac_h_4.rs::proposer_cannot_assert_the_class`](../../heimdall/workflow/tests/ac_h_4.rs)
-  - [`heimdall/workflow/tests/ac_h_4.rs::ac_h_3_and_4_option_to_audited_action_lineage`](../../heimdall/workflow/tests/ac_h_4.rs)
+  - [`heimdall/store/tests/durable_restart.rs::in_flight_workflows_survive_restart`](../../heimdall/store/tests/durable_restart.rs)
+  - [`heimdall/feed-server/tests/decide.rs::options_are_generated_only_from_what_the_caller_may_read`](../../heimdall/feed-server/tests/decide.rs)
+  - [`heimdall/feed-server/tests/decide.rs::an_ungrounded_response_is_refused_whole_and_audited`](../../heimdall/feed-server/tests/decide.rs)
+  - [`heimdall/feed-server/tests/decide.rs::unavailable_is_explicit_and_the_picture_is_unaffected`](../../heimdall/feed-server/tests/decide.rs)
+  - [`heimdall/feed-server/tests/decide.rs::the_lineage_reconstructs_the_response`](../../heimdall/feed-server/tests/decide.rs)
+  - [`heimdall/feed-server/tests/decide.rs::an_option_becomes_a_proposal_someone_else_decides`](../../heimdall/feed-server/tests/decide.rs)
+  - [`heimdall/feed-server/tests/decide.rs::a_proposal_is_seen_only_by_those_cleared_for_what_it_cites`](../../heimdall/feed-server/tests/decide.rs)
+  - [`heimdall/feed-server/tests/decide.rs::a_relayed_user_reads_at_the_meet_of_their_clearance_and_the_relays`](../../heimdall/feed-server/tests/decide.rs)
+  - [`heimdall/feed-server/tests/decide.rs::no_path_from_an_option_to_the_fabric`](../../heimdall/feed-server/tests/decide.rs)
+  - [`services/http-gateway/tests/heimdall_relay.rs::a_decision_steps_up_before_it_reaches_heimdall`](../../services/http-gateway/tests/heimdall_relay.rs)
+  - [`services/http-gateway/tests/heimdall_relay.rs::a_picture_read_is_relayed_for_the_user_and_answered_as_heimdall_answers`](../../services/http-gateway/tests/heimdall_relay.rs)
+  - [`services/http-gateway/tests/heimdall_relay.rs::deciding_is_an_approval_at_the_edge_and_executing_is_applying`](../../services/http-gateway/tests/heimdall_relay.rs)
+  - [`crypto/policy/src/lattice.rs::meet_is_the_greatest_lower_bound`](../../crypto/policy/src/lattice.rs)
+- Service tests:
+  - [`heimdall/feed-server/tests/serve.rs::the_workflow_is_served_and_survives_a_restart`](../../heimdall/feed-server/tests/serve.rs)
+  - [`deploy/compose/smoke.sh:52`](../../deploy/compose/smoke.sh)
+  - [`deploy/compose/smoke.sh:58`](../../deploy/compose/smoke.sh)
 
 ## Clients
 

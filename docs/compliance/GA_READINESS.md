@@ -86,7 +86,7 @@ they must be run and shown green (or the two external items completed) before GA
 
 | # | Gate | Where | Blocking? |
 |---|------|-------|-----------|
-| 0 | The register's 19 **PARTIAL** rows, ten of them High severity | `RESIDUAL_RISK_REGISTER.md`, carried by `RF-*` items | **Yes** for the High-severity rows |
+| 0 | The register's 16 **PARTIAL** rows, seven of them High severity | `RESIDUAL_RISK_REGISTER.md`, carried by `RF-*` items | **Yes** for the High-severity rows |
 | A | Acceptance suites (`verify-core`, `verify-mimir`, `verify-forge`, `verify-bifrost`, `verify-heimdall`, `verify-admin`, `verify-clients`) under `--network none` | `deploy/acceptance/verify-*.sh` | **Yes** — Definition-of-Done matrices AC-M/MI/F/B/H/AD/C |
 | B | Shell audits + accessibility (`verify-shell-audits`, `verify-shells-accessibility`) | `deploy/acceptance/` | **Yes** (RT-49) — fails closed until run on device. Waived for the pre-releases `0.1.0-rc.1`, `0.1.0-rc.2`, `0.1.0-rc.3` and `0.1.0-rc.4` only, each by the owner (`clients/shells/audit-waivers.txt`); a final release cannot be waived |
 | C | Per-artefact release gate `just gate <pkg>` for each deployable | `justfile` | **Yes** — nothing ships unsigned/unverified |

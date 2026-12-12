@@ -11,6 +11,8 @@ export type { GatewayClient } from './client';
 export { HumanGateRequiredError, GatewayError } from './errors';
 export { createHttpGateway } from './http/HttpGateway';
 export type { HttpGatewayOptions } from './http/HttpGateway';
+export { createHeimdallHttpGateway } from './http/HeimdallHttp';
+export type { HeimdallHttpOptions } from './http/HeimdallHttp';
 export { login, logout, whoami, sessionPolicy } from './http/login';
 export { assertSafeBaseUrl, gatewayBaseUrl, DEFAULT_GATEWAY_URL } from './http/baseUrl';
 export type { LoginCredentials, LoginResult, Session } from './http/login';

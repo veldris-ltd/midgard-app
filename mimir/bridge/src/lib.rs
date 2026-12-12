@@ -81,7 +81,8 @@ pub use client::{MimirEndpoint, PqMtlsClient};
 
 #[cfg(feature = "backend-fips")]
 mod client {
-    use std::net::TcpStream;
+    use std::net::{TcpStream, ToSocketAddrs};
+    use std::time::Duration;
 
     use gateway::RECORD_AAD;
     use policy::Purpose;
@@ -124,6 +125,7 @@ mod client {
     pub struct PqMtlsClient {
         provider: CryptoProvider,
         endpoint: MimirEndpoint,
+        timeout: Option<Duration>,
     }
 
     impl PqMtlsClient {
@@ -132,20 +134,42 @@ mod client {
             Self {
                 provider: fips_provider(),
                 endpoint,
+                timeout: None,
             }
         }
 
         /// A client with an explicit provider (for callers that already hold one).
         pub fn with_provider(provider: CryptoProvider, endpoint: MimirEndpoint) -> Self {
-            Self { provider, endpoint }
+            Self {
+                provider,
+                endpoint,
+                timeout: None,
+            }
+        }
+
+        /// Give up on a call that has not been answered within `timeout`: the call
+        /// fails as a transport error, so a caller's latency budget holds even when the
+        /// gateway is slow. [RF-CA-10]
+        pub fn with_timeout(mut self, timeout: Duration) -> Self {
+            self.timeout = Some(timeout);
+            self
         }
     }
 
     impl Inference for PqMtlsClient {
         fn infer(&self, request: InferenceRequest) -> Result<Completion, BridgeError> {
             let e = &self.endpoint;
-            let stream = TcpStream::connect(&e.addr)
-                .map_err(|err| BridgeError::Transport(format!("connect {}: {err}", e.addr)))?;
+            let stream = match self.timeout {
+                Some(t) => connect_within(&e.addr, t)?,
+                None => TcpStream::connect(&e.addr)
+                    .map_err(|err| BridgeError::Transport(format!("connect {}: {err}", e.addr)))?,
+            };
+            if let Some(t) = self.timeout {
+                stream
+                    .set_read_timeout(Some(t))
+                    .and_then(|()| stream.set_write_timeout(Some(t)))
+                    .map_err(|err| BridgeError::Transport(format!("timeout: {err}")))?;
+            }
             let mut ch = TcpChannel::new(stream);
             let mut rng = OsRng;
             let init = Initiator::new(
@@ -187,5 +211,20 @@ mod client {
                 InferenceResponse::Denied { reason, .. } => Err(BridgeError::Denied(reason)),
             }
         }
+    }
+
+    /// Connect to `addr` within `timeout`, trying each address it resolves to.
+    fn connect_within(addr: &str, timeout: Duration) -> Result<TcpStream, BridgeError> {
+        let mut last = format!("connect {addr}: no address");
+        let addrs = addr
+            .to_socket_addrs()
+            .map_err(|err| BridgeError::Transport(format!("connect {addr}: {err}")))?;
+        for a in addrs {
+            match TcpStream::connect_timeout(&a, timeout) {
+                Ok(s) => return Ok(s),
+                Err(err) => last = format!("connect {addr}: {err}"),
+            }
+        }
+        Err(BridgeError::Transport(last))
     }
 }

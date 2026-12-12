@@ -4,6 +4,10 @@
     { "id": "consumer-channel", "role": "inference-consumer", "action": "OpenChannel",
       "resource": "*", "effect": "permit" },
     { "id": "consumer-infer", "role": "inference-consumer", "action": "Infer",
+      "resource": "*", "effect": "permit" },
+    { "id": "heimdall-channel", "role": "feed-gateway", "action": "OpenChannel",
+      "resource": "*", "effect": "permit" },
+    { "id": "heimdall-infer", "role": "feed-gateway", "action": "Infer",
       "resource": "*", "effect": "permit" }
   ]
 }

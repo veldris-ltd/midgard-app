@@ -138,7 +138,13 @@ VITE_GATEWAY=http pnpm --filter @midgard/console-midgard dev -- --strictPort
 
 ### The other consoles
 
-Six more consoles exist and run, but only against their in-browser mock gateways (`@midgard/sdk/mock`), under a demonstration banner and with no sign-in: the edge exposes neither their routes nor their origins:
+The Heimdall console also runs against the edge: built with `VITE_GATEWAY=http`, it signs in and reads the picture, options and workflows the gateway relays to heimdall-feed (`--heimdall-addr`, set in compose) for the signed-in user. Add its origin to the gateway with `--allow-origin http://127.0.0.1:5176`. A user reads no higher than the gateway's mesh certificate is cleared for (`mg-admin mesh issue --service http-gateway --clearance ...`):
+
+```bash
+VITE_GATEWAY=http pnpm --filter @midgard/console-heimdall dev   # :5176
+```
+
+Six more consoles exist and run, but only against their in-browser mock gateways (`@midgard/sdk/mock`), under a demonstration banner and with no sign-in: the edge exposes neither their routes nor their origins (Heimdall too, when built with `VITE_GATEWAY=mock`):
 
 ```bash
 VITE_GATEWAY=mock pnpm --filter @midgard/console-forge    dev   # :5174
@@ -340,6 +346,8 @@ just compose-up
   Refusals are audited too. Observations that share an entity key fuse into one tracked entity. The picture is sealed at rest after each change and recovered on restart. Analysts read it as JSON.
 
   Each feed's observations are marked as `--feed-markings` declares (for example `--feed-markings "feed-source-1=restricted:OPS-N"`; a feed not named is marked at `--resource-marking`, default `open`). An entity carries the join of the markings of every feed behind it, and an analyst reads only the entities their certificate's clearance dominates: issue the analyst to match, with `mg-admin mesh issue --clearance restricted --compartments OPS-N` (a certificate issued without them is open, and reads only what is marked open). A marking only rises; lowering a feed's declaration later leaves what it already fed as marked.
+
+  It also answers options and serves the human-gated workflow. With `--mimir-addr mimir-server:7720` (set in compose), `RequestOptions` asks Mimir for ranked, cited options over only the entities the caller may read; one ungrounded option refuses the whole answer, and with Mimir down the answer is `unavailable` while the picture still reads. The analyst asks and proposes with `heimdall-options` (`docker compose ... run --rm options --ask "What should we do about AC-1?"`, then `--propose cue-sensor --from <id> --rank 1`); someone else, holding a role the policy lets decide (`workflow-decider`, or a signed-in `approver`), runs `--authorise <workflow id>`. The proposer cannot decide their own action. The action types that may be proposed are in the state directory's `actions.catalog` (from `deploy/compose/heimdall-actions.catalog`). No effector is registered yet, so execution is refused and audited.
 - **`forge-worker`** runs the jobs in `deploy/compose/forge/jobs.json`: each at start, then at its own interval. A run does four things:
   1. It reads a CSV source through Forge's file connector, under the air-gapped sandbox.
   2. It commits the rows to the worker's sealed, content-addressed dataset store with ingest lineage. An unchanged source is the same version.
@@ -455,7 +463,7 @@ On Kubernetes, the chart's `modelServing` values for `mimir-server` run the same
 | **A feed is a mesh identity** | A source's feed id is the service its certificate names, and it signs with its mesh key. Separate feed-device keys are not supported. |
 | **The fleet manager only records** | It reports drift but does not push upgrades: nothing drives the rollout orchestrator from it yet. A channel removed from `channels.json` stays declared. |
 | **One real model, on CPU** | Without the Granite override, `mimir-server` serves the deterministic reference backend. Granite on llama.cpp has run end to end. vLLM on GPUs is wired in the code and the chart but has not been run, because no GPU was available, so the 800 ms first-token target is unproven. Until the key ceremony commits `deploy/trust/model-signing.pub`, a real model is served only under a development key (`stage-model.sh --development`). |
-| **Nothing calls Mimir yet** | The gateway does not route AI requests to `mimir-server`. Only `mimir-probe` does. |
+| **Little calls Mimir yet** | The gateway does not route AI requests to `mimir-server`. Only `mimir-probe` and heimdall-feed's options do. |
 | **Not the release image** | The image is built from source and unsigned. |
 | **Certificates are renewed by hand** | Certificates expire after 30 days. Nothing in compose renews them yet: run `mg-admin mesh renew --within 10` for each service (see [docs/ops/PKI.md](../ops/PKI.md)) and restart it, or the service stops at expiry. |
 

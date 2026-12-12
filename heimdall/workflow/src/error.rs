@@ -29,6 +29,8 @@ pub enum WorkflowError {
     UnknownActionType(String),
     /// An action-type catalogue file could not be parsed (carries the reason).
     Catalogue(String),
+    /// Whoever proposed the action tried to decide it; nothing was audited. [RF-H-4]
+    SelfDecision(String),
 }
 
 impl std::fmt::Display for WorkflowError {
@@ -50,6 +52,10 @@ impl std::fmt::Display for WorkflowError {
                 write!(f, "action type '{t}' is not in the action-type catalogue")
             }
             WorkflowError::Catalogue(m) => write!(f, "action-type catalogue error: {m}"),
+            WorkflowError::SelfDecision(id) => write!(
+                f,
+                "action '{id}' was proposed by the same person: someone else must decide it"
+            ),
         }
     }
 }
