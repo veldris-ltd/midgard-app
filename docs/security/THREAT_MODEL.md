@@ -107,6 +107,14 @@ the trust boundaries, with each threat mapped to the implemented, tested control
   copies the compiler leaves in registers or on the stack, and the internal state of
   the RustCrypto hash and HMAC types, are not wiped; the software KMS root exposes the
   root in memory unless a hardware root is used (`services/kms/RESIDUAL_RISK.md`).
+- *Threat (fused picture):* an analyst permitted to read the Heimdall picture reading
+  tracks built from feeds they are not cleared for, or a replica lowering a track's
+  marking. *Controls:* `heimdall-feed --feed-markings` declares each feed's marking
+  (never below `--resource-marking`); each entity carries the join of its feeds'
+  markings, in its sealed and replicated bytes, and a merge keeps the join of both
+  copies' markings; `ReadPicture` returns and counts only the entities the reader's
+  certified clearance dominates. *Residual:* markings are per feed, not per
+  observation; layer names are shown to every permitted reader. [NFR-SEC-2]
 - *Threat (map tiles):* the Heimdall console's map tiles egressing from the enclosure.
   *Controls:* the tile source is fixed at build time and fails closed: `none` by
   default (the signed build), `mirror` (one HTTPS origin inside the enclosure), or an

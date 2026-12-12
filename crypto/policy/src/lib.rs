@@ -18,7 +18,7 @@ pub mod policy;
 pub use crate::policy::{PolicySet, Rule, RuleId, Selector};
 pub use decision::{Decision, DecisionReason, Obligation};
 pub use error::PolicyError;
-pub use lattice::{dominates, missing_compartments};
+pub use lattice::{dominates, join, missing_compartments};
 pub use model::{
     AccessRequest, Action, ClassificationLevel, Clearance, Compartment, Effect, Marking, Purpose,
     Resource, ResourceId, Role, Subject, SubjectId,

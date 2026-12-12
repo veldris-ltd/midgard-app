@@ -96,6 +96,7 @@ fn entity(id: &str, layer: &str, feed: &str, label: &str, last_seen: u64) -> Tra
             rationale: "rule".into(),
         }),
         latest_attrs: BTreeMap::new(),
+        marking: heimdall_picture::open_marking(),
     }
 }
 

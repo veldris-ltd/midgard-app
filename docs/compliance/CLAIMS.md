@@ -27,11 +27,11 @@ talks to it over its own listener.
 | Status | Rows |
 |---|---|
 | `production` | 0 |
-| `operable` | 24 |
+| `operable` | 25 |
 | `reference` | 19 |
 | `spec` | 5 |
 | `external` | 1 |
-| **Total** | **49** |
+| **Total** | **50** |
 
 No document is listed as wording a capability above its status.
 
@@ -926,17 +926,17 @@ mg-bundle packs gate-verified artefacts into one signed bundle and imports it of
 
 heimdall-feed accepts an observation only over PQ-mTLS, only from the feed whose certified identity it carries (or one the feed registry delegates to it), and only with a valid signature over bytes that include the feed's monotonic sequence. Once the signature verifies, an observation is accepted only if its sequence is above the feed's last, its time is within a bounded window around the server's receipt time and its id is not among the feed's last 4,096; each feed's last sequence is sealed at rest, so a replay is refused across requests and restarts, and the picture exposes per-entity staleness. Observations that share an entity key fuse into one tracked entity, and the picture is sealed at rest and recovered at restart. The picture is bounded (entity, per-feed and attribute caps with stale-track eviction), persisted as a sealed per-entity journal with compaction, read in pages that never exceed the mesh frame cap, and Ingest is rate limited per identity.
 
-**Limit.** Observations carry no marking, and a timestamp inside the accepted window is still the feed's own assertion. A feed that restarts its sequence below its last is refused until it continues above it or is re-registered.
+**Limit.** A timestamp inside the accepted window is still the feed's own assertion. A feed that restarts its sequence below its last is refused until it continues above it or is re-registered.
 
 - Source:
-  - [`heimdall/feed-server/src/lib.rs:312`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:337`](../../heimdall/feed-server/src/lib.rs)
   - [`heimdall/store/src/picture_store.rs:115`](../../heimdall/store/src/picture_store.rs)
-  - [`heimdall/feed-server/src/lib.rs:725`](../../heimdall/feed-server/src/lib.rs)
-  - [`heimdall/feed-server/src/lib.rs:299`](../../heimdall/feed-server/src/lib.rs)
-  - [`heimdall/feed-server/src/lib.rs:359`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:754`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:324`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:384`](../../heimdall/feed-server/src/lib.rs)
   - [`heimdall/feed-gateway/src/authenticator.rs:138`](../../heimdall/feed-gateway/src/authenticator.rs)
   - [`heimdall/feed-gateway/src/replay.rs:105`](../../heimdall/feed-gateway/src/replay.rs)
-  - [`heimdall/feed-server/src/lib.rs:169`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:178`](../../heimdall/feed-server/src/lib.rs)
 - Tests:
   - [`heimdall/picture-sync/tests/rc_26.rs::rc_26_unsigned_feed_is_rejected_at_the_boundary`](../../heimdall/picture-sync/tests/rc_26.rs)
   - [`heimdall/feed-server/tests/limits.rs::a_flood_of_distinct_keys_ten_times_the_cap_keeps_the_picture_bounded`](../../heimdall/feed-server/tests/limits.rs)
@@ -966,6 +966,38 @@ heimdall-feed accepts an observation only over PQ-mTLS, only from the feed whose
 - Stated at:
   - [`docs/launch/pipeline/build-deck.js:391`](../../docs/launch/pipeline/build-deck.js)
   - [`docs/launch/pipeline/build-deck.js:393`](../../docs/launch/pipeline/build-deck.js)
+
+### `heimdall-feed-markings` (operable)
+
+Each feed's observations carry the marking its operator declares for that feed (heimdall-feed --feed-markings), never below the service's resource marking; each tracked entity carries the join of the markings of every feed behind it, sealed with it and in its replicated bytes, and never lowered: a picture sealed before markings is raised to its feeds' markings at start, and a merge keeps the join of both copies' markings. A picture read over PQ-mTLS returns, and counts, only the entities the reader's certified clearance dominates, and says each one's marking.
+
+**Limit.** A marking is declared per feed, not per observation: a source with data at several sensitivities needs a certified identity for each. Lowering a feed's declared marking does not lower what it has already fed. The picture's layer names are shown to every permitted reader. The Heimdall console does not read the live picture yet.
+
+- Source:
+  - [`heimdall/feed-server/src/lib.rs:992`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:714`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:1034`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:246`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/fusion/src/engine.rs:113`](../../heimdall/fusion/src/engine.rs)
+  - [`heimdall/fusion/src/engine.rs:60`](../../heimdall/fusion/src/engine.rs)
+  - [`heimdall/picture/src/delta.rs:73`](../../heimdall/picture/src/delta.rs)
+  - [`heimdall/picture/src/codec.rs:118`](../../heimdall/picture/src/codec.rs)
+  - [`heimdall/picture/src/marking.rs:63`](../../heimdall/picture/src/marking.rs)
+  - [`heimdall/fusion/src/fabric_sync.rs:65`](../../heimdall/fusion/src/fabric_sync.rs)
+  - [`crypto/policy/src/lattice.rs:16`](../../crypto/policy/src/lattice.rs)
+  - [`services/runtime/src/client.rs:53`](../../services/runtime/src/client.rs)
+- Tests:
+  - [`heimdall/fusion/tests/ac_h_1_6_7.rs::an_entity_carries_the_join_of_its_feeds_markings`](../../heimdall/fusion/tests/ac_h_1_6_7.rs)
+  - [`heimdall/picture/src/delta.rs::a_merge_never_lowers_a_marking_and_still_converges`](../../heimdall/picture/src/delta.rs)
+  - [`heimdall/picture/src/codec.rs::the_layout_before_markings_decodes_as_open`](../../heimdall/picture/src/codec.rs)
+  - [`heimdall/picture/src/codec.rs::the_marking_is_in_the_canonical_bytes`](../../heimdall/picture/src/codec.rs)
+  - [`heimdall/picture/src/marking.rs::an_entity_is_marked_for_every_feed_behind_it`](../../heimdall/picture/src/marking.rs)
+  - [`heimdall/picture/src/marking.rs::an_undeclared_feed_is_at_the_floor_and_a_declared_one_never_below_it`](../../heimdall/picture/src/marking.rs)
+  - [`heimdall/feed-server/src/lib.rs::feed_markings_are_declared_above_the_floor`](../../heimdall/feed-server/src/lib.rs)
+  - [`crypto/policy/src/lattice.rs::join_is_the_least_upper_bound`](../../crypto/policy/src/lattice.rs)
+- Service tests:
+  - [`heimdall/feed-server/tests/serve.rs::analysts_read_only_the_entities_their_clearance_dominates`](../../heimdall/feed-server/tests/serve.rs)
+  - [`heimdall/feed-server/tests/serve.rs::a_bad_feed_marking_stops_the_service`](../../heimdall/feed-server/tests/serve.rs)
 
 ### `heimdall-picture-replication` (reference)
 

@@ -24,6 +24,13 @@
 //! Each feed's last sequence is sealed at rest ([`SequenceFile`]) before the
 //! observation is fused, so a restart does not reopen the replay window.
 //!
+//! Each feed's observations carry the marking declared for that feed
+//! ([`FeedMarkings`], set by whoever runs the service, never by the feed), and each
+//! entity the join of the markings of every feed behind it. A picture read returns
+//! only the entities the reader's certified clearance dominates, so being permitted
+//! to read the picture is not being cleared for all of it; `total` counts only what
+//! the reader may see. [NFR-SEC-2]
+//!
 //! A refusal at 3, 4 or 5 is audited too, with a reason code and the entity key.
 //! Admitted observations are fused and each changed entity is appended to the sealed
 //! picture journal, so a restart recovers it. [RC-13] The picture records when each entity was last
@@ -52,14 +59,16 @@ use heimdall_feed_gateway::{
 };
 use heimdall_fusion::FusionEngine;
 use heimdall_picture::{
-    Attr, ClassificationSource, EntityId, FeedId, LayerId, Picture, PictureDelta, PictureLimits,
-    TrackedEntity,
+    Attr, ClassificationSource, EntityId, FeedId, FeedMarkings, LayerId, Picture, PictureDelta,
+    PictureLimits, TrackedEntity,
 };
 use heimdall_store::{DurablePicture, StoreError};
-use policy::{Purpose, Resource};
+use policy::{dominates, Clearance, Marking, Purpose, Resource};
 use pq_mtls::{Authorization, WorkloadIdentity};
 use pqc_agility::SharedProvider;
 use service_runtime::json::{self, Json};
+use service_runtime::marking::band;
+use service_runtime::mesh::certified_clearance;
 use service_runtime::mesh_context;
 use service_runtime::sync::{lock_resource, recover_noting, RECOVERED_POISONED_LOCK};
 use telemetry::{Logger, MetricsRegistry, StdoutJsonSink};
@@ -227,6 +236,22 @@ impl PictureState {
     /// The limits the picture is held to.
     pub fn limits(&self) -> PictureLimits {
         self.limits
+    }
+
+    /// Mark each feed's observations as `markings` declares, and raise every held
+    /// entity to at least the join of its feeds' markings, durably. A picture sealed
+    /// before markings were carried opens with every entity open; this brings it up.
+    /// A marking is never lowered: declaring a feed lower later leaves what it already
+    /// fed as marked. [NFR-SEC-2]
+    pub fn with_feed_markings(mut self, markings: FeedMarkings) -> Result<Self, StoreError> {
+        let engine = std::mem::take(&mut self.engine);
+        self.engine = engine.with_feed_markings(markings);
+        for id in self.engine.raise_markings() {
+            if let Some(entity) = self.engine.picture().entity(&id).cloned() {
+                self.durable.upsert_entity(entity)?;
+            }
+        }
+        Ok(self)
     }
 
     /// Keep each feed's last admitted sequence in `file`, resuming from the
@@ -646,7 +671,10 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
     /// A page of the picture as JSON: layers with visibility, and the tracked
     /// entities from `offset` in id order, at most `limit` of them (default
     /// [`DEFAULT_PAGE_LIMIT`], at most [`MAX_PAGE_LIMIT`]), leaving out entities on
-    /// hidden layers unless `includeHidden`. The limit is halved until the body fits
+    /// hidden layers unless `includeHidden`, and always leaving out entities whose
+    /// marking the clearance the channel certified for `peer` does not dominate: they
+    /// are not counted in `total` either, so a page does not say they exist.
+    /// [NFR-SEC-2] The limit is halved until the body fits
     /// in [`MAX_PAGE_BODY`]; the page says `total`, `offset`, the `limit` it used and
     /// whether it is `truncated` (more follow). [VLD-ANB-MIDGARD-0017]
     pub fn read_picture(
@@ -683,7 +711,8 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
             Ok(page) => page,
             Err(e) => return self.reply(READ_PICTURE, outcome::MALFORMED, &e),
         };
-        let body = picture_page(self.state().picture(), &page, now, &self.limits);
+        let clearance = certified_clearance(authorization);
+        let body = picture_page(self.state().picture(), &page, &clearance, now, &self.limits);
         self.reply(READ_PICTURE, outcome::ACCEPTED, &body)
     }
 
@@ -846,12 +875,24 @@ fn entity_json(
         ),
         ("observations", count(entity.track.observation_count)),
         ("classification", classification),
+        ("marking", marking_json(&entity.marking)),
         ("attributes", Json::Obj(attributes)),
     ];
     if omit_attributes {
         fields.push(("attributesOmitted", Json::Bool(true)));
     }
     Json::obj(fields)
+}
+
+/// A marking as a picture page carries it: its band and its compartments.
+fn marking_json(marking: &Marking) -> Json {
+    Json::obj(vec![
+        ("band", Json::s(band(marking.level))),
+        (
+            "compartments",
+            Json::Arr(marking.compartments.iter().map(|c| Json::s(&c.0)).collect()),
+        ),
+    ])
 }
 
 /// What a [`READ_PICTURE`] request asks for.
@@ -928,8 +969,15 @@ impl PageRequest {
 
 /// The JSON body of one picture page, at most [`MAX_PAGE_BODY`] bytes: the limit is
 /// halved until it fits. An entity too large to fit on a page by itself is sent
-/// with its attributes left out and `attributesOmitted` set.
-fn picture_page(picture: &Picture, page: &PageRequest, now: u64, limits: &IngestLimits) -> String {
+/// with its attributes left out and `attributesOmitted` set. Only entities whose
+/// marking `clearance` dominates are counted or sent. [NFR-SEC-2]
+fn picture_page(
+    picture: &Picture,
+    page: &PageRequest,
+    clearance: &Clearance,
+    now: u64,
+    limits: &IngestLimits,
+) -> String {
     let layers: Vec<Json> = picture
         .layers()
         .map(|layer| {
@@ -940,7 +988,10 @@ fn picture_page(picture: &Picture, page: &PageRequest, now: u64, limits: &Ingest
             ])
         })
         .collect();
-    let shown = |e: &&TrackedEntity| page.include_hidden || picture.is_layer_visible(&e.layer);
+    let shown = |e: &&TrackedEntity| {
+        dominates(clearance, &e.marking)
+            && (page.include_hidden || picture.is_layer_visible(&e.layer))
+    };
     let total = picture.entities().filter(shown).count();
     let encode = |limit: usize, omit_attributes: bool| {
         let entities: Vec<Json> = picture
@@ -974,6 +1025,54 @@ fn picture_page(picture: &Picture, page: &PageRequest, now: u64, limits: &Ingest
         body = encode(1, true);
     }
     body
+}
+
+/// The feed markings `--feed-markings` declares: `FEED=BAND[:COMPARTMENT,...]` entries
+/// separated by `;`, each joined with `floor` (the service's resource marking), which
+/// every undeclared feed is marked at. A feed named twice, an entry with no `=` or no
+/// feed, and a marking that does not parse are refused. [NFR-SEC-2]
+pub fn parse_feed_markings(floor: Marking, spec: &str) -> Result<FeedMarkings, String> {
+    let mut markings = FeedMarkings::with_floor(floor);
+    let mut seen = BTreeSet::new();
+    for entry in spec.split(';').map(str::trim).filter(|e| !e.is_empty()) {
+        let (feed, marking) = entry
+            .split_once('=')
+            .ok_or_else(|| format!("'{entry}' is not FEED=BAND[:COMPARTMENT,...]"))?;
+        let feed = feed.trim();
+        if feed.is_empty() {
+            return Err(format!("'{entry}' names no feed"));
+        }
+        if !seen.insert(feed.to_string()) {
+            return Err(format!("feed '{feed}' is marked twice"));
+        }
+        let marking = service_runtime::marking::parse_marking(marking.trim())
+            .map_err(|e| format!("feed '{feed}': {e}"))?;
+        markings = markings.declare(feed, marking);
+    }
+    Ok(markings)
+}
+
+/// Feed markings as one line for the service's log: the floor, then each declared feed.
+pub fn describe_feed_markings(markings: &FeedMarkings) -> String {
+    let show = |m: &Marking| {
+        let mut s = band(m.level).to_string();
+        if !m.compartments.is_empty() {
+            s.push(':');
+            s.push_str(
+                &m.compartments
+                    .iter()
+                    .map(|c| c.0.as_str())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+        }
+        s
+    };
+    let mut line = format!("floor {}", show(markings.floor()));
+    for (feed, m) in markings.declared() {
+        line.push_str(&format!("; {feed}={}", show(m)));
+    }
+    line
 }
 
 /// Parse `key=value,key=value` observation attributes: `true`/`false` are booleans, a
@@ -1024,6 +1123,38 @@ fn record_recovery<S: LedgerStore>(governance: &mut Governance<S>, name: &str, n
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feed_markings_are_declared_above_the_floor() {
+        use service_runtime::marking::{open_marking, parse_marking};
+        let floor = parse_marking("internal").unwrap();
+        let m =
+            parse_feed_markings(floor.clone(), " radar-1=restricted:OPS-N ; ais=open ;").unwrap();
+        assert_eq!(
+            m.for_feed("radar-1"),
+            parse_marking("restricted:OPS-N").unwrap()
+        );
+        assert_eq!(m.for_feed("ais"), floor, "never below the floor");
+        assert_eq!(m.for_feed("other"), floor);
+        assert_eq!(
+            describe_feed_markings(&m),
+            "floor internal; ais=internal; radar-1=restricted:OPS-N"
+        );
+        assert!(parse_feed_markings(open_marking(), "")
+            .unwrap()
+            .declared()
+            .next()
+            .is_none());
+        for bad in [
+            "radar-1",
+            "=open",
+            "radar-1=secret",
+            "radar-1=open;radar-1=internal",
+            "radar-1=internal:",
+        ] {
+            assert!(parse_feed_markings(open_marking(), bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn attributes_are_typed_from_text() {

@@ -4,7 +4,8 @@
 
 use heimdall_classify::Classifier;
 use heimdall_feed_gateway::VerifiedObservation;
-use heimdall_picture::{EntityId, Picture, Track, TrackedEntity};
+use heimdall_picture::{EntityId, FeedMarkings, Picture, Track, TrackedEntity};
+use policy::join;
 
 use crate::layering::LayerPolicy;
 
@@ -12,11 +13,14 @@ use crate::layering::LayerPolicy;
 /// observation's `entity_key`: observations sharing a key — even across different
 /// feeds — fuse into one [`TrackedEntity`]. An optional classifier labels each
 /// entity as it updates (rules-based by default; Mimir-backed later, same seam).
+/// Every entity is marked with the join of its feeds' markings ([`FeedMarkings`];
+/// every feed open unless declared). [NFR-SEC-2]
 #[derive(Default)]
 pub struct FusionEngine {
     picture: Picture,
     layering: LayerPolicy,
     classifier: Option<Box<dyn Classifier>>,
+    markings: FeedMarkings,
 }
 
 impl FusionEngine {
@@ -38,6 +42,40 @@ impl FusionEngine {
         self
     }
 
+    /// Mark each feed's observations as `markings` declares. [NFR-SEC-2]
+    pub fn with_feed_markings(mut self, markings: FeedMarkings) -> Self {
+        self.markings = markings;
+        self
+    }
+
+    /// The markings each feed's observations carry.
+    pub fn feed_markings(&self) -> &FeedMarkings {
+        &self.markings
+    }
+
+    /// Raise every entity's marking to at least the join of its sources' markings, as
+    /// declared now, returning the ids of the entities raised. A recovered picture
+    /// written before markings were carried, or before a feed was declared higher, is
+    /// brought up to them; an entity already marked higher stays so. [NFR-SEC-2]
+    pub fn raise_markings(&mut self) -> Vec<EntityId> {
+        let raised: Vec<TrackedEntity> = self
+            .picture
+            .entities()
+            .filter_map(|e| {
+                let marking = join(&e.marking, &self.markings.for_sources(&e.sources));
+                (marking != e.marking).then(|| TrackedEntity {
+                    marking,
+                    ..e.clone()
+                })
+            })
+            .collect();
+        let ids = raised.iter().map(|e| e.id.clone()).collect();
+        for entity in raised {
+            self.picture.upsert_entity(entity);
+        }
+        ids
+    }
+
     /// The current picture.
     pub fn picture(&self) -> &Picture {
         &self.picture
@@ -54,11 +92,13 @@ impl FusionEngine {
     /// newer observation, then classify. Which observation is newer is still decided
     /// by `observed_at`, so out-of-order feeds keep a monotone track; `received_at`
     /// is recorded beside it. The engine does no clock I/O and does not bound
-    /// `observed_at`: the service that receives the observation does. [FR-H-1]
-    /// [FR-H-2] [VLD-ANB-MIDGARD-0015]
+    /// `observed_at`: the service that receives the observation does. The entity's
+    /// marking is joined with the observing feed's, whether or not the observation is
+    /// the newest. [FR-H-1] [FR-H-2] [VLD-ANB-MIDGARD-0015] [NFR-SEC-2]
     pub fn ingest(&mut self, obs: &VerifiedObservation, received_at: u64) -> EntityId {
         let o = obs.observation();
         let entity_id = EntityId(o.entity_key.clone());
+        let feed_marking = self.markings.for_feed(&o.feed_id.0);
         let (layer_id, layer) = self.layering.layer_for(&o.kind);
         self.picture.ensure_layer(layer);
 
@@ -70,6 +110,7 @@ impl FusionEngine {
                 let is_newer = o.observed_at >= e.track.last_seen;
                 e.track.observe(o.observed_at, received_at);
                 e.sources.insert(o.feed_id.0.clone());
+                e.marking = join(&e.marking, &feed_marking);
                 if is_newer {
                     e.kind = o.kind.clone();
                     e.layer = layer_id.clone();
@@ -89,6 +130,7 @@ impl FusionEngine {
                     track: Track::opened_at(o.observed_at, received_at),
                     classification: None,
                     latest_attrs: o.attrs.clone(),
+                    marking: feed_marking,
                 }
             }
         };

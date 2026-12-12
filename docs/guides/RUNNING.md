@@ -338,6 +338,8 @@ just compose-up
   - the decision is audited
 
   Refusals are audited too. Observations that share an entity key fuse into one tracked entity. The picture is sealed at rest after each change and recovered on restart. Analysts read it as JSON.
+
+  Each feed's observations are marked as `--feed-markings` declares (for example `--feed-markings "feed-source-1=restricted:OPS-N"`; a feed not named is marked at `--resource-marking`, default `open`). An entity carries the join of the markings of every feed behind it, and an analyst reads only the entities their certificate's clearance dominates: issue the analyst to match, with `mg-admin mesh issue --clearance restricted --compartments OPS-N` (a certificate issued without them is open, and reads only what is marked open). A marking only rises; lowering a feed's declaration later leaves what it already fed as marked.
 - **`forge-worker`** runs the jobs in `deploy/compose/forge/jobs.json`: each at start, then at its own interval. A run does four things:
   1. It reads a CSV source through Forge's file connector, under the air-gapped sandbox.
   2. It commits the rows to the worker's sealed, content-addressed dataset store with ingest lineage. An unchanged source is the same version.

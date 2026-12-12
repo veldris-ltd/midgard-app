@@ -9,6 +9,17 @@ pub fn dominates(clearance: &Clearance, marking: &Marking) -> bool {
     clearance.level >= marking.level && marking.compartments.is_subset(&clearance.compartments)
 }
 
+/// The least marking that dominates both `a` and `b`: the higher level and every
+/// compartment either requires. Data fused from two sources carries this, so a
+/// reader must be cleared for everything that went into it. Commutative,
+/// associative and idempotent, so the order sources arrive in does not change it.
+pub fn join(a: &Marking, b: &Marking) -> Marking {
+    Marking {
+        level: a.level.max(b.level),
+        compartments: a.compartments.union(&b.compartments).cloned().collect(),
+    }
+}
+
 /// The compartments required by `marking` that `clearance` lacks.
 pub fn missing_compartments(clearance: &Clearance, marking: &Marking) -> Vec<Compartment> {
     marking
@@ -60,6 +71,21 @@ mod tests {
             missing_compartments(&c, &m),
             vec![Compartment("B".to_string())]
         );
+    }
+
+    #[test]
+    fn join_is_the_least_upper_bound() {
+        let a = mk(ClassificationLevel::SECRET, &["A"]);
+        let b = mk(ClassificationLevel::CONFIDENTIAL, &["B"]);
+        let j = join(&a, &b);
+        assert_eq!(j, mk(ClassificationLevel::SECRET, &["A", "B"]));
+        assert_eq!(join(&b, &a), j);
+        assert_eq!(join(&j, &a), j);
+        // A clearance for the join reads both; one for either alone does not read the join.
+        let both = cl(ClassificationLevel::SECRET, &["A", "B"]);
+        assert!(dominates(&both, &j));
+        assert!(!dominates(&cl(ClassificationLevel::SECRET, &["A"]), &j));
+        assert!(!dominates(&cl(ClassificationLevel::TOP_SECRET, &["B"]), &j));
     }
 
     #[test]
