@@ -290,3 +290,105 @@ fn received_at_is_recorded_separately_from_observed_at() {
     assert_eq!(a123.track.last_received, 5_010);
     assert_eq!(a123.latest_attrs["speed"], Attr::Float(490.0));
 }
+
+fn marking(level: ClassificationLevel, compartments: &[&str]) -> Marking {
+    Marking {
+        level,
+        compartments: compartments
+            .iter()
+            .map(|c| policy::Compartment(c.to_string()))
+            .collect(),
+    }
+}
+
+/// Each feed's observations carry the marking declared for it, and an entity fused
+/// from two feeds carries the join of both: the higher level and every compartment.
+/// An older observation still adds its feed's marking, a marking is never lowered,
+/// and the projected fabric object is marked no lower than the entity. A recovered
+/// entity is raised to its feeds' markings as declared now. [NFR-SEC-2] [FR-H-2]
+#[test]
+fn an_entity_carries_the_join_of_its_feeds_markings() {
+    let h = Harness::new();
+    let markings = heimdall_picture::FeedMarkings::default()
+        .declare(
+            "radar",
+            marking(ClassificationLevel::CONFIDENTIAL, &["AIR"]),
+        )
+        .declare("sonar", marking(ClassificationLevel::SECRET, &["SUB"]));
+    let mut engine = FusionEngine::new().with_feed_markings(markings.clone());
+
+    engine.ingest(
+        &h.verified("radar", obs("radar", "air-track", "A123", 100, 480.0)),
+        100,
+    );
+    let a123 = engine.picture().entity(&EntityId("A123".into())).unwrap();
+    assert_eq!(
+        a123.marking,
+        marking(ClassificationLevel::CONFIDENTIAL, &["AIR"])
+    );
+
+    // Older than what the entity holds, so its attributes are not taken, but the
+    // feed has still contributed: its marking is joined in.
+    engine.ingest(
+        &h.verified("sonar", obs("sonar", "air-track", "A123", 90, 300.0)),
+        101,
+    );
+    let joined = marking(ClassificationLevel::SECRET, &["AIR", "SUB"]);
+    let a123 = engine.picture().entity(&EntityId("A123".into())).unwrap();
+    assert_eq!(a123.latest_attrs["speed"], Attr::Float(480.0));
+    assert_eq!(a123.marking, joined);
+
+    // A later observation from the lower feed does not lower it.
+    engine.ingest(
+        &h.verified("radar", obs("radar", "air-track", "A123", 110, 490.0)),
+        102,
+    );
+    assert_eq!(
+        engine
+            .picture()
+            .entity(&EntityId("A123".into()))
+            .unwrap()
+            .marking,
+        joined
+    );
+
+    // Projected with an open floor, the object is marked as the entity.
+    let mut store = InMemoryStore::new();
+    sync_to_fabric(
+        engine.picture(),
+        &mut store,
+        &heimdall_picture::open_marking(),
+        &BTreeSet::new(),
+    );
+    assert_eq!(store.get_object("A123").unwrap().marking, joined);
+
+    // A picture held before the feeds were marked: raised to them on recovery.
+    let mut recovered = FusionEngine::new().with_feed_markings(markings);
+    heimdall_picture::PictureDelta::snapshot(&{
+        let mut e = FusionEngine::new();
+        e.ingest(
+            &h.verified("radar", obs("radar", "air-track", "B7", 100, 200.0)),
+            100,
+        );
+        e.picture().clone()
+    })
+    .merge_into(recovered.picture_mut());
+    assert_eq!(
+        recovered
+            .picture()
+            .entity(&EntityId("B7".into()))
+            .unwrap()
+            .marking,
+        heimdall_picture::open_marking()
+    );
+    assert_eq!(recovered.raise_markings(), vec![EntityId("B7".into())]);
+    assert_eq!(
+        recovered
+            .picture()
+            .entity(&EntityId("B7".into()))
+            .unwrap()
+            .marking,
+        marking(ClassificationLevel::CONFIDENTIAL, &["AIR"])
+    );
+    assert!(recovered.raise_markings().is_empty());
+}

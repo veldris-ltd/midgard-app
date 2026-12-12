@@ -174,6 +174,7 @@ mod tests {
             track: Track::opened_at(1, 1),
             classification: None,
             latest_attrs: map,
+            marking: heimdall_picture::open_marking(),
         }
     }
 

@@ -10,6 +10,7 @@
 //!               [--max-attr-bytes N] [--evict-after SECONDS]
 //!               [--max-observation-skew S] [--max-observation-age S] [--stale-after S]
 //!               [--resource-marking BAND[:COMPARTMENT,...]]
+//!               [--feed-markings FEED=BAND[:COMPARTMENT,...];...]
 //! heimdall-feed --identity-dir DIR --state-dir DIR --compact [--service NAME]
 //! ```
 //!
@@ -58,6 +59,15 @@
 //! The service's resources are marked `--resource-marking` (a band, optionally with
 //! compartments; default `open`): a peer is authorised against it at the clearance its
 //! certificate grants. [VLD-ANB-MIDGARD-0063]
+//!
+//! `--feed-markings` declares what each feed's observations are marked at, as
+//! `FEED=BAND[:COMPARTMENT,...]` entries separated by `;` (for example
+//! `radar-1=restricted:OPS-N;ais=internal`). A feed not named is marked at
+//! `--resource-marking`, and none is marked below it. Each entity carries the join of
+//! the markings of every feed behind it, and a picture read returns only the entities
+//! the reader's certified clearance dominates. On start every held entity is raised to
+//! its feeds' markings, so a picture sealed before markings were carried is marked
+//! before it is read; a marking is never lowered. [NFR-SEC-2]
 
 use std::net::TcpListener;
 use std::path::Path;
@@ -65,7 +75,10 @@ use std::sync::{Arc, RwLock};
 
 use gateway::Gateway;
 use governance::Governance;
-use heimdall_feed_server::{FeedService, IngestLimits, PictureState, SequenceFile};
+use heimdall_feed_server::{
+    describe_feed_markings, parse_feed_markings, FeedService, IngestLimits, PictureState,
+    SequenceFile,
+};
 use heimdall_picture::PictureLimits;
 use heimdall_store::DurablePicture;
 use policy::{DefaultPdp, PolicyDecisionPoint, Purpose, Resource, ResourceId};
@@ -80,7 +93,8 @@ use telemetry::{HealthRegistry, Logger, MetricsRegistry, StdoutJsonSink, Toggle}
 
 const USAGE: &str = "usage: heimdall-feed --identity-dir DIR [--keystore-passphrase-file PATH] \
                      --state-dir DIR [--service NAME] \
-                     [--purpose P] [--resource-marking BAND[:COMPARTMENT,...]] [--bind ADDR] \
+                     [--purpose P] [--resource-marking BAND[:COMPARTMENT,...]] \
+                     [--feed-markings FEED=BAND[:COMPARTMENT,...];...] [--bind ADDR] \
                      [--health-bind ADDR] \
                      [--max-connections N] [--idle-timeout SECONDS] [--rate-burst N] \
                      [--rate-per-sec N] [--requests-per-conn N] [--max-entities N] \
@@ -105,6 +119,7 @@ fn main() {
             "service",
             "purpose",
             "resource-marking",
+            "feed-markings",
             "bind",
             "health-bind",
             "max-connections",
@@ -229,6 +244,9 @@ fn run(args: &Args, limits: &MeshLimits, picture_limits: PictureLimits) -> Resul
         Some(spec) => parse_marking(spec).map_err(|e| format!("--resource-marking: {e}"))?,
         None => open_marking(),
     };
+    let feed_markings =
+        parse_feed_markings(marking.clone(), args.get("feed-markings").unwrap_or(""))
+            .map_err(|e| format!("--feed-markings: {e}"))?;
     let logger = Logger::new(service, &StdoutJsonSink);
 
     let state_ready = Arc::new(Toggle::new("picture", false));
@@ -279,7 +297,9 @@ fn run(args: &Args, limits: &MeshLimits, picture_limits: PictureLimits) -> Resul
     .map_err(|e| format!("the feed sequences do not open: {e:?}"))?;
     let state = PictureState::recover(durable)
         .with_limits(picture_limits)
-        .with_sequences(sequence_file, sequences);
+        .with_sequences(sequence_file, sequences)
+        .with_feed_markings(feed_markings.clone())
+        .map_err(|e| format!("the picture's markings were not raised: {e:?}"))?;
     let entities = state.picture().entity_count();
     state_ready.set(true);
 
@@ -337,6 +357,7 @@ fn run(args: &Args, limits: &MeshLimits, picture_limits: PictureLimits) -> Resul
                     picture_limits.evict_after
                 ),
             ),
+            ("feed_markings", &describe_feed_markings(&feed_markings)),
             ("recovered_audit_entries", &recovered.to_string()),
             ("entities", &entities.to_string()),
         ],

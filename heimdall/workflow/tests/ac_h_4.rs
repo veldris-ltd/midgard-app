@@ -509,5 +509,6 @@ fn tracked(id: &str, feed: &str) -> TrackedEntity {
             rationale: "speed".into(),
         }),
         latest_attrs: BTreeMap::new(),
+        marking: heimdall_picture::open_marking(),
     }
 }

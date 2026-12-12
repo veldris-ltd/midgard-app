@@ -19,6 +19,19 @@ CONTRIBUTING.md for the version policy.
   step-up-locked)`, and each decision names its step-up. The development gateway's
   demo logins have no authenticator, so it waives the code and records that it did.
   The Midgard console asks for the code beside the approvals. [NFR-AI-1] [RF-UID-3]
+- **Heimdall's picture is marked per entity, and each reader sees only what they are
+  cleared for.** `heimdall-feed --feed-markings "radar-1=restricted:OPS-N;ais=internal"`
+  declares what each feed's observations are marked at; a feed not named is marked at
+  `--resource-marking`, and none below it. Each tracked entity carries the join of the
+  markings of every feed behind it (the higher band, every compartment), and a
+  `ReadPicture` returns only the entities the reader's certified clearance dominates;
+  `total` counts only those, and each entity says its `marking`. A marking only rises:
+  a picture sealed before markings opens with every entity open and is raised to its
+  feeds' markings when the service starts, and replicating a copy marked lower does
+  not lower it. `heimdall-source --picture` now asks for the channel at the clearance
+  its certificate grants (`client::call_cleared`); every other mesh call still asks for
+  the open posture. The sealed picture's layout is version 3; versions 1 and 2 still
+  open. [NFR-SEC-2] [FR-H-1]
 
 ### Changed
 - **A requester may approve their own request, with that code** (owner decision,

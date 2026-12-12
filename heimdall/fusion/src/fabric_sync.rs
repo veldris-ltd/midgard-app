@@ -9,16 +9,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use fabric::object::ObjectInstance;
 use fabric::store::ObjectStore;
 use fabric::value::Value;
-use policy::{Marking, Purpose};
+use policy::{join, Marking, Purpose};
 
 use heimdall_picture::{Attr, Picture, TrackedEntity};
 
 /// The fabric object type projected tracked entities become.
 pub const ENTITY_TYPE_ID: &str = "heimdall.tracked_entity";
 
-/// Project one tracked entity into a fabric object instance, stamping the supplied
-/// marking and purposes. Track state and the current classification are carried as
-/// properties so the fabric view is self-describing.
+/// Project one tracked entity into a fabric object instance, stamped with the join of
+/// the supplied marking and the entity's own, so an object is never marked below the
+/// feeds behind it, and the supplied purposes. Track state and the current
+/// classification are carried as properties so the fabric view is self-describing.
+/// [NFR-SEC-2]
 pub fn project_entity(
     entity: &TrackedEntity,
     marking: Marking,
@@ -60,14 +62,14 @@ pub fn project_entity(
         id: entity.id.0.clone(),
         type_id: ENTITY_TYPE_ID.to_string(),
         properties,
-        marking,
+        marking: join(&marking, &entity.marking),
         allowed_purposes,
     }
 }
 
 /// Project every entity in a picture into `store`, returning the number written.
-/// The same marking and purposes are applied to all — callers project per-marking
-/// slices when entities carry differing sensitivities. [FR-H-2] [NFR-SEC-2]
+/// `marking` is a floor: each object is marked with its join with the entity's own
+/// marking. The same purposes are applied to all. [FR-H-2] [NFR-SEC-2]
 pub fn sync_to_fabric<S: ObjectStore>(
     picture: &Picture,
     store: &mut S,
