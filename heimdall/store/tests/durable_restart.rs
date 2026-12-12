@@ -526,8 +526,21 @@ fn in_flight_workflows_survive_restart() {
         Some(&WorkflowState::Proposed)
     );
     // The recovered proposal keeps its cited evidence.
-    let rec = wf.engine().record("t-100").unwrap();
+    let rec = wf.engine().record("t-100").unwrap().clone();
     assert_eq!(rec.action.citations, vec!["entity:v1", "feed:radar"]);
+    // Who proposed is read back from the recovered ledger, so the proposer still
+    // cannot decide their own action after a restart. [RF-H-4]
+    assert_eq!(
+        wf.engine().proposer_of("t-200").as_deref(),
+        Some("operator-1")
+    );
+    match wf.authorise("t-200", "operator-1", true, "2026-07-24T00:03:00Z") {
+        Err(heimdall_store::StoreError::Workflow(m)) => assert_eq!(
+            m,
+            heimdall_workflow::WorkflowError::SelfDecision("t-200".into()).to_string()
+        ),
+        other => panic!("the proposer decided their own action: {other:?}"),
+    }
     assert_eq!(
         rec.audit_seqs.len(),
         2,

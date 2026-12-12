@@ -196,6 +196,26 @@ spec:
                 values: ["forge-worker"]
 ---
 # Source: midgard/templates/workload.yaml
+# The service ports http-gateway may reach.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-http-gateway-egress
+  namespace: midgard-enclosure
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: http-gateway
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: heimdall-feed
+      ports:
+        - { protocol: TCP, port: 7730 }
+---
+# Source: midgard/templates/workload.yaml
 # Who may reach mimir-server, port by port.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -215,7 +235,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
-                values: ["mimir-probe"]
+                values: ["mimir-probe","heimdall-feed"]
     - ports:
         - { protocol: TCP, port: 9090 }
       from:
@@ -275,7 +295,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
-                values: ["feed-source","picture-analyst"]
+                values: ["feed-source","picture-analyst","http-gateway"]
     - ports:
         - { protocol: TCP, port: 9090 }
       from:
@@ -284,6 +304,26 @@ spec:
               - key: app.kubernetes.io/name
                 operator: In
                 values: ["metrics-scraper"]
+---
+# Source: midgard/templates/workload.yaml
+# The service ports heimdall-feed may reach.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-heimdall-feed-egress
+  namespace: midgard-enclosure
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: heimdall-feed
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mimir-server
+      ports:
+        - { protocol: TCP, port: 7720 }
 ---
 # Source: midgard/templates/workload.yaml
 # Who may reach forge-worker, port by port.
@@ -545,7 +585,7 @@ spec:
                 fieldRef: { fieldPath: status.podIP }
             - name: MIDGARD_KEYSTORE_PASSPHRASE_FILE
               value: /keystore-passphrase/passphrase
-          args: ["--state-dir","/state","--bind","0.0.0.0:7710","--allow-non-loopback","--mesh-bind","0.0.0.0:7711","--mesh-identity-dir","/identity"]
+          args: ["--state-dir","/state","--bind","0.0.0.0:7710","--allow-non-loopback","--mesh-bind","0.0.0.0:7711","--mesh-identity-dir","/identity","--heimdall-addr","heimdall-feed:7730"]
           ports:
             - name: http
               containerPort: 7710
@@ -1022,7 +1062,7 @@ spec:
                 fieldRef: { fieldPath: status.podIP }
             - name: MIDGARD_KEYSTORE_PASSPHRASE_FILE
               value: /keystore-passphrase/passphrase
-          args: ["--identity-dir","/identity","--state-dir","/state","--bind","0.0.0.0:7730","--health-bind","$(POD_IP):9090"]
+          args: ["--identity-dir","/identity","--state-dir","/state","--bind","0.0.0.0:7730","--health-bind","$(POD_IP):9090","--mimir-addr","mimir-server:7720"]
           ports:
             - name: mesh
               containerPort: 7730

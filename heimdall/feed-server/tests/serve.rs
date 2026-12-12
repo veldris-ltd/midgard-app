@@ -709,3 +709,148 @@ fn a_bad_feed_marking_stops_the_service() {
         text(&out.stderr)
     );
 }
+
+/// The rules the decision test runs the service under: analysts read, ask and propose;
+/// commanders decide and execute.
+const DECIDE_POLICY: &str = r#"{
+  "version": 1,
+  "rules": [
+    { "id": "source-channel", "role": "feed-source", "action": "OpenChannel",
+      "resource": "*", "effect": "permit" },
+    { "id": "source-ingest", "role": "feed-source", "action": "Ingest",
+      "resource": "*", "effect": "permit" },
+    { "id": "a-channel", "role": "picture-reader", "action": "OpenChannel",
+      "resource": "*", "effect": "permit" },
+    { "id": "a-options", "role": "picture-reader", "action": "RequestOptions",
+      "resource": "*", "effect": "permit" },
+    { "id": "a-list", "role": "picture-reader", "action": "ReadWorkflows",
+      "resource": "*", "effect": "permit" },
+    { "id": "a-propose", "role": "picture-reader", "action": "ProposeAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "a-decide", "role": "picture-reader", "action": "DecideAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "d-channel", "role": "workflow-decider", "action": "OpenChannel",
+      "resource": "*", "effect": "permit" },
+    { "id": "d-list", "role": "workflow-decider", "action": "ReadWorkflows",
+      "resource": "*", "effect": "permit" },
+    { "id": "d-decide", "role": "workflow-decider", "action": "DecideAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "d-execute", "role": "workflow-decider", "action": "ExecuteAction",
+      "resource": "*", "effect": "permit" }
+  ]
+}"#;
+
+fn options(dir: &Path, service: &str, addr: &str, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_heimdall-options"))
+        .env(
+            "MIDGARD_KEYSTORE_PASSPHRASE_FILE",
+            attest::keystore::test_support::shared_test_passphrase_file(),
+        )
+        .args([
+            "--identity-dir",
+            &dir.display().to_string(),
+            "--service",
+            service,
+            "--addr",
+            addr,
+        ])
+        .args(args)
+        .output()
+        .expect("heimdall-options runs")
+}
+
+/// The running service: with no Mimir configured an options request is a typed
+/// `unavailable` and the picture still reads; an analyst proposes an action citing what
+/// they may read; they cannot authorise it, a commander can; the workflow, its sealed
+/// ledger and who proposed survive a restart; and execution with no effector is refused
+/// and the action stays authorised. [RF-CA-10] [RF-H-4] [NFR-AI-1]
+#[test]
+fn the_workflow_is_served_and_survives_a_restart() {
+    let root = scratch("workflow");
+    let idp = Idp::generate("midgard-idp", &mut OsRng).unwrap();
+    let server_identity = root.join("server");
+    let clients = root.join("clients");
+    let state = root.join("state");
+    issue(&idp, &server_identity, "heimdall-feed", &["feed-gateway"]);
+    issue(&idp, &clients, "radar-1", &["feed-source"]);
+    issue(&idp, &clients, "analyst", &["picture-reader"]);
+    issue(&idp, &clients, "commander", &["workflow-decider"]);
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("policy.json"), DECIDE_POLICY).unwrap();
+    std::fs::write(state.join("actions.catalog"), "cue-sensor consequential\n").unwrap();
+
+    let server = start(&server_identity, &state);
+    let out = source(
+        &clients,
+        "radar-1",
+        &server.mesh,
+        &[
+            "--kind",
+            "air-track",
+            "--entity",
+            "AC-9",
+            "--observed-at",
+            "100",
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let answer = options(&clients, "analyst", &server.mesh, &["--ask", "What now?"]);
+    assert!(answer.status.success(), "{}", text(&answer.stderr));
+    let answer = parse(text(&answer.stdout).trim()).unwrap();
+    assert_eq!(answer.str_field("status"), Some("unavailable"));
+
+    let proposed = options(
+        &clients,
+        "analyst",
+        &server.mesh,
+        &[
+            "--propose",
+            "cue-sensor",
+            "--rationale",
+            "look closer",
+            "--cite",
+            "entity:AC-9",
+        ],
+    );
+    assert!(proposed.status.success(), "{}", text(&proposed.stderr));
+    let id = parse(text(&proposed.stdout).trim())
+        .unwrap()
+        .str_field("id")
+        .unwrap()
+        .to_string();
+
+    let own = options(&clients, "analyst", &server.mesh, &["--authorise", &id]);
+    assert!(!own.status.success());
+    assert!(
+        text(&own.stderr).contains("same person"),
+        "{}",
+        text(&own.stderr)
+    );
+    drop(server);
+
+    // After a restart the proposal, and who made it, are still there.
+    let server = start(&server_identity, &state);
+    let own = options(&clients, "analyst", &server.mesh, &["--authorise", &id]);
+    assert!(
+        text(&own.stderr).contains("same person"),
+        "{}",
+        text(&own.stderr)
+    );
+    let decided = options(&clients, "commander", &server.mesh, &["--authorise", &id]);
+    assert!(decided.status.success(), "{}", text(&decided.stderr));
+
+    let run = options(&clients, "commander", &server.mesh, &["--execute", &id]);
+    assert!(!run.status.success());
+    assert!(
+        text(&run.stderr).starts_with("heimdall-options: refused:"),
+        "{}",
+        text(&run.stderr)
+    );
+    let list = options(&clients, "commander", &server.mesh, &["--list"]);
+    let list = text(&list.stdout);
+    assert!(list.contains(&format!(r#""id":"{id}""#)), "{list}");
+    assert!(list.contains(r#""state":"authorised""#), "{list}");
+    assert!(list.contains(r#""proposer":"analyst""#), "{list}");
+    assert!(list.contains(r#""decidedBy":"commander""#), "{list}");
+}

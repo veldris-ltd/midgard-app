@@ -113,6 +113,9 @@ services:
       - 0.0.0.0:7711
       - --mesh-identity-dir
       - /mesh-identity
+      # The Heimdall console's routes, relayed for the signed-in user. [RF-H-4]
+      - --heimdall-addr
+      - heimdall-feed:7730
     depends_on:
       init:
         condition: service_completed_successfully
@@ -272,6 +275,9 @@ services:
       - 0.0.0.0:7730
       - --health-bind
       - 0.0.0.0:9090
+      # Options from Mimir; answered `unavailable` while it is down. [RF-CA-10]
+      - --mimir-addr
+      - mimir-server:7720
     depends_on:
       init:
         condition: service_completed_successfully
@@ -322,6 +328,28 @@ services:
       - --addr
       - heimdall-feed:7730
       - --picture
+    depends_on:
+      heimdall-feed:
+        condition: service_healthy
+    volumes:
+      - heimdall-clients:/identity:ro
+      - heimdall-clients-passphrase:/keystore-passphrase:ro
+    networks: [mesh]
+
+  # The analyst asking for options, or listing and proposing workflows:
+  #   docker compose ... run --rm options --ask "What should we do about AC-1?"
+  options:
+    <<: *service
+    profiles: [heimdall]
+    entrypoint:
+      - heimdall-options
+      - --identity-dir
+      - /identity
+      - --service
+      - picture-analyst
+      - --addr
+      - heimdall-feed:7730
+    command: ["--list"]
     depends_on:
       heimdall-feed:
         condition: service_healthy

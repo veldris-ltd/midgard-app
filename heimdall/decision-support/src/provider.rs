@@ -8,10 +8,30 @@
 use crate::error::DecisionError;
 use crate::prompt::AssembledPrompt;
 
+/// What served a completion: the model artefact and the sequence of the call in the
+/// inference plane's own ledger, so an option set can be traced to the model and the
+/// audited call that produced it. [RF-CA-10]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelTrace {
+    /// The served model's artefact id.
+    pub model_id: String,
+    /// The audit sequence the inference plane recorded the call at.
+    pub audit_seq: u64,
+}
+
 /// Turns an assembled A.8 prompt into a raw model JSON option set.
 pub trait OptionProvider {
     /// Produce the model's raw JSON completion for `prompt`, or fail closed.
     fn generate(&self, prompt: &AssembledPrompt) -> Result<String, DecisionError>;
+
+    /// [`OptionProvider::generate`], with what served it when the provider knows. A
+    /// provider that does not, such as the mock, says `None`.
+    fn generate_traced(
+        &self,
+        prompt: &AssembledPrompt,
+    ) -> Result<(String, Option<ModelTrace>), DecisionError> {
+        self.generate(prompt).map(|text| (text, None))
+    }
 }
 
 /// A deterministic provider returning a fixed JSON response — the Mimir stand-in for

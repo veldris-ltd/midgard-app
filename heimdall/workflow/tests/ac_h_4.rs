@@ -512,3 +512,27 @@ fn tracked(id: &str, feed: &str) -> TrackedEntity {
         marking: heimdall_picture::open_marking(),
     }
 }
+
+/// Separation of duties: whoever proposed an action cannot decide it, either way,
+/// and the refusal changes nothing; someone else can. [RF-H-4] [NFR-AI-1]
+#[test]
+fn the_proposer_cannot_decide_their_own_action() {
+    let (mut wf, _) = engine();
+    wf.propose(
+        "analyst",
+        ProposedAction::new("act-sod", "dispatch-asset", "intercept"),
+        "t0",
+    )
+    .unwrap();
+    let before = wf.audit_entries().len();
+    for approve in [true, false] {
+        assert_eq!(
+            wf.authorise("act-sod", "analyst", approve, "t1"),
+            Err(WorkflowError::SelfDecision("act-sod".into()))
+        );
+    }
+    assert_eq!(wf.audit_entries().len(), before, "nothing audited");
+    assert_eq!(wf.state_of("act-sod"), Some(&WorkflowState::Proposed));
+    assert_eq!(wf.proposer_of("act-sod").as_deref(), Some("analyst"));
+    wf.authorise("act-sod", "cdr-jones", true, "t2").unwrap();
+}

@@ -1,8 +1,8 @@
 import * as React from 'react';
 import {
   Badge,
+  Button,
   Card,
-  HumanGate,
   Icon,
   IconButton,
   MarkingChip,
@@ -12,8 +12,13 @@ import {
   Switch,
 } from '@midgard/design-system';
 import { useAsync, useGateway } from '@midgard/ui-shared';
-import { HumanGateRequiredError } from '@midgard/sdk';
-import type { HeimdallGateway, HeimdallPictureLayerId, HeimdallPictureView, HeimdallPictureTrack } from '@midgard/sdk';
+import type {
+  HeimdallGateway,
+  HeimdallOptionsAnswer,
+  HeimdallPictureLayerId,
+  HeimdallPictureView,
+  HeimdallPictureTrack,
+} from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
 import { TrackTooltip, headingLabel, rangeNm } from '../app/TrackTooltip';
 import { ViewSwitch, usePictureView } from '../app/ViewSwitch';
@@ -75,11 +80,20 @@ class GlobeBoundary extends React.Component<{ children: React.ReactNode; what?: 
 }
 
 type LayerState = Record<HeimdallPictureLayerId, boolean>;
-type GateState = { rank: number; state: 'pending' | 'authorised' | 'rejected'; auditId?: string } | null;
+/** What proposing an option did: the workflow it opened, or why it could not. */
+type Proposal = { rank: number; id?: string; error?: string } | null;
 
-/** Advisory option rank → the human-gated workflow it would open. Rank 3 (hold)
- *  opens no workflow — the operator simply defers. */
-const WORKFLOW_FOR_RANK: Record<number, string | undefined> = { 1: 'W-0912', 2: 'W-0913', 3: undefined };
+/** The action types an option may be proposed as: the deployment's catalogue
+ *  (deploy/compose/heimdall-actions.catalog) decides which are allowed. */
+const ACTION_TYPES = ['cue-sensor', 'dispatch-asset', 'annotate-track'] as const;
+
+/** What each options status means to the operator. */
+const ANSWER_NOTE: Record<HeimdallOptionsAnswer['status'], string> = {
+  options: '',
+  'insufficient-evidence': 'NO OPTION · THE PICTURE DOES NOT SUPPORT ONE',
+  rejected: 'REFUSED · AN OPTION WAS NOT GROUNDED IN THE PICTURE',
+  unavailable: 'DECISION SUPPORT UNAVAILABLE · THE PICTURE IS UNAFFECTED',
+};
 
 export function OperatingPictureScreen() {
   const gateway = useGateway<HeimdallGateway>();
@@ -99,7 +113,9 @@ export function OperatingPictureScreen() {
   const [sel, setSel] = React.useState('E-0871');
   const [chosen, setChosen] = React.useState(1);
   const [hover, setHover] = React.useState<string | null>(null);
-  const [gate, setGate] = React.useState<GateState>(null);
+  const [answer, setAnswer] = React.useState<{ track: string; answer: HeimdallOptionsAnswer } | null>(null);
+  const [actionType, setActionType] = React.useState<(typeof ACTION_TYPES)[number]>('cue-sensor');
+  const [proposal, setProposal] = React.useState<Proposal>(null);
   const [busy, setBusy] = React.useState(false);
   const [view, setView] = usePictureView();
 
@@ -112,23 +128,43 @@ export function OperatingPictureScreen() {
 
   // Stable while the switches are unchanged, so the globe re-places tracks only when one moves.
   const layerOn = React.useCallback((id: HeimdallPictureLayerId) => layers?.[id] !== false, [layers]);
-  const select = React.useCallback((id: string) => { setSel(id); setGate(null); }, []);
+  const select = React.useCallback((id: string) => { setSel(id); setProposal(null); }, []);
   const setLayer = (id: HeimdallPictureLayerId, v: boolean) => setLayers((l) => ({ ...(l ?? ({} as LayerState)), [id]: v }));
 
   const e = tracks.find((t) => t.id === sel);
   // The 2D reference layout draws what falls on it; a user's point off it is on MAP and 3D.
   const visible = tracks.filter((t) => layerOn(t.layer) && Number.isFinite(t.x) && Number.isFinite(t.y));
-  const options = e?.options ?? [];
+  // The options asked for on this track; before any is asked, the ones it carries.
+  const asked = answer && e && answer.track === e.id ? answer.answer : null;
+  const options = asked ? asked.options : (e?.options ?? []);
+  const entity = picture?.entities.find((x) => x.id === e?.id);
 
-  const authorise = async () => {
-    const wfId = WORKFLOW_FOR_RANK[chosen];
-    if (!wfId) return;
+  /** Ask decision support for options on the focused track. They are advisory, and
+   *  built only from what the user may read. [RF-CA-10] */
+  const ask = async () => {
+    if (!e) return;
+    setBusy(true);
+    setProposal(null);
+    try {
+      const res = await gateway.requestOptions(`How should we handle ${e.id} (${e.cls})?`);
+      setAnswer({ track: e.id, answer: res });
+      setChosen(res.options[0]?.rank ?? 1);
+    } catch (err) {
+      setAnswer({ track: e.id, answer: { status: 'unavailable', id: '', options: [], reason: err instanceof Error ? err.message : String(err) } });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Propose the chosen option as an action; someone else decides it on Workflows.
+   *  [RF-H-4] [NFR-AI-1] */
+  const propose = async () => {
     setBusy(true);
     try {
-      const res = await gateway.authoriseWorkflow(wfId, `HG-${Date.now().toString(36)}`);
-      setGate({ rank: chosen, state: 'authorised', auditId: res.auditId });
+      const res = await gateway.proposeFromOption(asked?.id ?? 'opt-demo', chosen, actionType);
+      setProposal({ rank: chosen, id: res.id });
     } catch (err) {
-      if (err instanceof HumanGateRequiredError) setGate({ rank: chosen, state: 'pending' });
+      setProposal({ rank: chosen, error: err instanceof Error ? err.message : String(err) });
     } finally {
       setBusy(false);
     }
@@ -142,7 +178,9 @@ export function OperatingPictureScreen() {
         <Icon name="crosshair" size={17} color={e.track === 'anomalous' ? 'var(--warn)' : 'var(--accent)'} />
         <h2 style={{ fontSize: 'var(--fs-h4)', minWidth: 0 }}>{e.id}</h2>
         <Badge tone={e.track === 'anomalous' ? 'warn' : 'neutral'}>{e.cls}</Badge>
-        <span style={{ marginLeft: 'auto' }}><MarkingChip level="confidential" compartment="OPS-N" /></span>
+        <span style={{ marginLeft: 'auto' }}>
+          <MarkingChip level={entity?.marking ?? 'confidential'} compartment={entity ? (entity.compartment ?? undefined) : 'OPS-N'} />
+        </span>
       </div>
       <Card size="sm">
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
@@ -150,6 +188,18 @@ export function OperatingPictureScreen() {
           <StatBlock value={e.track === 'anomalous' ? 'ANOM' : 'STABLE'} label="TRACK STATE" size="sm" />
         </div>
       </Card>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <Button size="sm" variant="secondary" onClick={busy ? undefined : ask} disabled={busy}>
+          {asked ? 'Ask again' : 'Ask for options'}
+        </Button>
+        {asked && asked.status !== 'options' && (
+          <span role="status" style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.1em', color: 'var(--warn)' }}>
+            {ANSWER_NOTE[asked.status]}
+            {asked.reason ? ` · ${asked.reason}` : ''}
+          </span>
+        )}
+      </div>
 
       {options.length > 0 && (
         <div>
@@ -160,7 +210,7 @@ export function OperatingPictureScreen() {
                 key={o.rank}
                 size="sm"
                 interactive
-                onClick={() => { setChosen(o.rank); setGate(null); }}
+                onClick={() => { setChosen(o.rank); setProposal(null); }}
                 style={{ borderColor: chosen === o.rank ? 'var(--accent)' : undefined }}
               >
                 <div style={{ display: 'flex', gap: 9, alignItems: 'baseline' }}>
@@ -184,20 +234,32 @@ export function OperatingPictureScreen() {
       )}
 
       {options.length > 0 && (
-        WORKFLOW_FOR_RANK[chosen] ? (
-          <HumanGate
-            title={`Authorise option ${String(chosen).padStart(2, '0')} · ${e.id}`}
-            detail="HUMAN AUTHORISATION REQUIRED · AI IS ADVISORY"
-            state={gate?.state ?? 'pending'}
-            auditId={gate?.auditId}
-            onAuthorise={busy ? undefined : authorise}
-            onReject={() => setGate({ rank: chosen, state: 'rejected' })}
-          />
-        ) : (
-          <div style={{ padding: '12px 14px', background: 'var(--surface-inset)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.12em', color: 'var(--text-faint)' }}>
-            HOLD · NO ACTION · PASSIVE FUSION CONTINUES
+        <div style={{ padding: '12px 14px', background: 'var(--surface-inset)', border: '1px solid var(--warn)', borderRadius: 'var(--radius-md)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.1em', color: 'var(--warn)' }}>
+            AI IS ADVISORY · A PROPOSAL IS DECIDED BY SOMEONE ELSE, ON WORKFLOWS
           </div>
-        )
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <label style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+              Action{' '}
+              <select value={actionType} onChange={(ev) => setActionType(ev.target.value as (typeof ACTION_TYPES)[number])}>
+                {ACTION_TYPES.map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+            </label>
+            <Button size="sm" onClick={busy ? undefined : propose} disabled={busy || proposal?.id !== undefined}>
+              {`Propose option ${String(chosen).padStart(2, '0')}`}
+            </Button>
+          </div>
+          {proposal?.id && (
+            <span role="status" style={{ fontFamily: 'var(--font-mono)', fontSize: 10, letterSpacing: '0.08em', color: 'var(--secure)' }}>
+              PROPOSED · {proposal.id} · AWAITING ANOTHER PERSON&apos;S DECISION
+            </span>
+          )}
+          {proposal?.error && (
+            <span role="alert" style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>{proposal.error}</span>
+          )}
+        </div>
       )}
 
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 'auto' }}>

@@ -5,7 +5,9 @@
 //!                [--checkpoint-mirror DIR] [--bind ADDR] [--allow-non-loopback]
 //!                [--allow-origin URL]... [--mesh-bind ADDR --mesh-identity-dir DIR
 //!                 [--mesh-service NAME] [--mesh-purpose P]
-//!                 [--mesh-sync-clearance BAND[:COMPARTMENT,...]]]
+//!                 [--mesh-sync-clearance BAND[:COMPARTMENT,...]]
+//!                 [--heimdall-addr HOST:PORT [--heimdall-server NAME]
+//!                  [--heimdall-purpose P]]]
 //!       Serve the enclosure in DIR, created by `mg-admin init`: persisted keys, the
 //!       durable store, ledger and identity directory, and DIR/policy.json. Nothing
 //!       is seeded and there is no built-in login. Each --allow-origin adds a browser
@@ -41,6 +43,14 @@
 //!       --mesh-identity-dir (NAME defaults to `http-gateway`); policy.json decides
 //!       who may open the channel and `SyncRecords`, under --mesh-purpose (default
 //!       `data-integration`).
+//!
+//!       With --heimdall-addr, the Heimdall routes (`/api/v1/heimdall/...`: the
+//!       picture, options and the workflow) are relayed for the signed-in user to
+//!       heimdall-feed there over PQ-mTLS, as the mesh identity; heimdall-feed must hold
+//!       --heimdall-server (default `heimdall-feed`) and its policy must let that
+//!       identity's roles `Relay`. Calls declare --heimdall-purpose (default
+//!       `situational-awareness`). A decision needs the user's one-time code first, as
+//!       an approval does. Without it the routes answer 503. [RF-CA-10] [RF-H-4]
 //!
 //!       --max-connections (edge default 256, mesh door 128) and --idle-timeout
 //!       (seconds, default 30) bound both listeners. --edge-rate-per-sec (default 50; 0
@@ -127,6 +137,9 @@ fn main() {
         trusted_proxies,
         mesh_sync_clearance,
         two_person_approvals,
+        heimdall_addr,
+        heimdall_server,
+        heimdall_purpose,
     } = args;
 
     // Fail closed before touching anything: no passphrase, no keystore. [VLD-ANB-MIDGARD-0007]
@@ -205,6 +218,29 @@ fn main() {
     let (mut gateway, _lock) = served.into_parts();
     if let Some(clearance) = mesh_sync_clearance {
         gateway = gateway.with_sync_clearance(clearance);
+    }
+    // The Heimdall routes are relayed as the gateway's mesh identity, loaded again for
+    // the relay so it owns its key. [RF-H-4]
+    if let (Some(addr), Some(identity_dir)) = (&heimdall_addr, &mesh_identity_dir) {
+        match ServiceIdentity::load(identity_dir, &mesh_service, &wrap) {
+            Ok(identity) => {
+                eprintln!(
+                    "http-gateway: relaying Heimdall to {heimdall_server} at {addr} as {mesh_service}"
+                );
+                gateway = gateway.with_heimdall(Arc::new(
+                    http_gateway::heimdall_relay::MeshHeimdall::new(
+                        identity,
+                        addr.clone(),
+                        heimdall_server.clone(),
+                        heimdall_purpose.clone(),
+                    ),
+                ));
+            }
+            Err(e) => {
+                eprintln!("http-gateway: cannot relay Heimdall: {e}");
+                exit(1);
+            }
+        }
     }
     let gateway = Arc::new(
         gateway

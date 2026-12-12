@@ -36,7 +36,7 @@ RELEASE_DIR="" RELEASE_VERSION="${MIDGARD_RELEASE_VERSION:-}" RELEASE_URL="${MID
 # The binaries the services' image carries, each a release artefact <bin>-linux-<arch>.
 # (pqmtls-probe, which the source build adds, is the Kubernetes acceptance probe's;
 # nothing in the compose deployment runs it.)
-RELEASE_BINS="http-gateway mg-admin mimir-server mimir-probe bifrost-fleet bifrost-agent heimdall-feed heimdall-source forge-worker forge-egress mg-model"
+RELEASE_BINS="http-gateway mg-admin mimir-server mimir-probe bifrost-fleet bifrost-agent heimdall-feed heimdall-source heimdall-options forge-worker forge-egress mg-model"
 # The console the release signed: the HTTP-gateway console, built for this server's
 # loopback gateway.
 RELEASE_CONSOLE=midgard-console-midgard.ui.tar
@@ -1859,6 +1859,7 @@ services:
   heimdall-feed:
     entrypoint: [heimdall-feed, --identity-dir, /identity, --state-dir, /state,
                  --bind, "0.0.0.0:7730", --health-bind, "0.0.0.0:9090",
+                 --mimir-addr, "mimir-server:7720",
                  --max-observation-age, "$1"]
 EOF
         rc=0

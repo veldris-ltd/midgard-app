@@ -26,6 +26,7 @@ pub mod boot;
 pub mod cli;
 pub mod data;
 pub mod enclosure;
+pub mod heimdall_relay;
 pub mod http;
 pub mod login_throttle;
 pub mod mesh_sync;
@@ -260,6 +261,9 @@ pub struct SecuredGateway<S: ObjectStore = InMemoryStore, L: LedgerStore = InMem
     /// dominated by it. Configuration, not a certificate attribute. [FR-F-4]
     /// [VLD-ANB-MIDGARD-0001]
     sync_clearance: Clearance,
+    /// The way to `heimdall-feed` the Heimdall routes are relayed through; `None`
+    /// answers them 503. [RF-CA-10] [RF-H-4]
+    heimdall: Option<Arc<dyn heimdall_relay::HeimdallTransport>>,
     /// Password hasher: writes Argon2id, verifies legacy PBKDF2 and re-hashes it on login (RT-29).
     hasher: Pbkdf2Hasher,
     // ---- observability (in-enclosure; nothing egresses) [RC-33] ----
@@ -378,6 +382,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 level: ClassificationLevel::TOP_SECRET,
                 compartments: BTreeSet::new(),
             },
+            heimdall: None,
             hasher: Pbkdf2Hasher::production(),
             metrics,
             health,
@@ -673,6 +678,14 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// [FR-F-4] [VLD-ANB-MIDGARD-0001]
     pub fn with_sync_clearance(mut self, clearance: Clearance) -> Self {
         self.sync_clearance = clearance;
+        self
+    }
+
+    /// Relay the Heimdall routes (`/api/v1/heimdall/...`) to `heimdall-feed` through
+    /// `transport`, for the signed-in user. See [`heimdall_relay`]. [RF-CA-10]
+    /// [RF-H-4]
+    pub fn with_heimdall(mut self, transport: Arc<dyn heimdall_relay::HeimdallTransport>) -> Self {
+        self.heimdall = Some(transport);
         self
     }
 
@@ -1313,25 +1326,42 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         body: &str,
         now: u64,
     ) -> Result<Json, EdgeError> {
+        match self.check_step_up(ctx, body, now)? {
+            Ok(step_up) => self.lock().decide_approval(ctx, id, approve, step_up, now),
+            Err((reason, refusal)) => {
+                Err(self.lock().refuse_decision(ctx, id, reason, refusal, now))
+            }
+        }
+    }
+
+    /// Check the step-up a decision's `body` carries for `ctx.subject`: its `totp` is a
+    /// one-time code from their own authenticator, checked and spent like a login's.
+    /// The outer error is a body that does not parse; the inner one a refusal, with its
+    /// reason code, for the caller to record against what was being decided.
+    /// [NFR-AI-1] [RF-UID-3]
+    #[allow(clippy::type_complexity)]
+    fn check_step_up(
+        &self,
+        ctx: &GovContext,
+        body: &str,
+        now: u64,
+    ) -> Result<Result<StepUp, (&'static str, EdgeError)>, EdgeError> {
         let code = if body.trim().is_empty() {
             None
         } else {
             let body = parse(body).map_err(|e| EdgeError::bad_request(&e))?;
             body.str_field("totp").map(str::to_string)
         };
-        let refuse = |reason: &str, status: u16, message: &str| {
-            let refusal = EdgeError::new(status, message);
-            Err(self.lock().refuse_decision(ctx, id, reason, refusal, now))
+        let refuse = |reason: &'static str, status: u16, message: &str| {
+            Ok(Err((reason, EdgeError::new(status, message))))
         };
-        let step_up = match code {
-            None if !self.step_up_required => StepUp::WaivedDevelopment,
-            None => {
-                return refuse(
-                    "step-up-missing",
-                    403,
-                    "deciding an approval needs a one-time code from your authenticator",
-                )
-            }
+        match code {
+            None if !self.step_up_required => Ok(Ok(StepUp::WaivedDevelopment)),
+            None => refuse(
+                "step-up-missing",
+                403,
+                "a decision needs a one-time code from your authenticator",
+            ),
             Some(code) => {
                 if self.step_up_locked(&ctx.subject, now) {
                     return refuse(
@@ -1344,23 +1374,104 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                     Ok(()) => {
                         self.recover(&self.step_up_failures, "step-up failures")
                             .remove(&ctx.subject);
-                        StepUp::Totp
+                        Ok(Ok(StepUp::Totp))
                     }
-                    Err(StepUpRefused::NotEnrolled) => {
-                        return refuse(
-                            "step-up-not-enrolled",
-                            403,
-                            "deciding an approval needs an authenticator; ask an administrator to set one up for you",
-                        )
-                    }
+                    Err(StepUpRefused::NotEnrolled) => refuse(
+                        "step-up-not-enrolled",
+                        403,
+                        "a decision needs an authenticator; ask an administrator to set one up for you",
+                    ),
                     Err(StepUpRefused::Code) => {
                         self.note_step_up_failure(&ctx.subject, now);
-                        return refuse("step-up-refused", 403, "one-time code refused");
+                        refuse("step-up-refused", 403, "one-time code refused")
                     }
                 }
             }
+        }
+    }
+
+    /// Serve a Heimdall route by relaying it to `heimdall-feed` for the signed-in
+    /// user; a decision steps up first. See [`heimdall_relay`]. [RF-CA-10] [RF-H-4]
+    fn serve_heimdall(&self, req: &Request, claims: &TokenClaims, now: u64) -> Response {
+        use heimdall_relay::{page_payload, relay, unavailable, workflow_step, RelayedUser};
+        let Some(transport) = self.heimdall.as_ref() else {
+            return unavailable("this gateway is not connected to Heimdall");
         };
-        self.lock().decide_approval(ctx, id, approve, step_up, now)
+        let mut clearance = enclosure::band(claims.level).to_string();
+        if !claims.compartments.is_empty() {
+            clearance.push(':');
+            clearance.push_str(
+                &claims
+                    .compartments
+                    .iter()
+                    .map(|c| c.0.as_str())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+        }
+        let user = RelayedUser {
+            subject: &claims.subject,
+            roles: claims.roles.iter().map(|r| r.0.as_str()).collect(),
+            clearance,
+        };
+        let not_found = || {
+            Response::json(
+                404,
+                Json::obj(vec![("error", Json::s("no such Heimdall route"))]).encode(),
+            )
+        };
+        match (req.method.as_str(), req.path.as_str()) {
+            ("GET", "/api/v1/heimdall/picture") => {
+                let page = page_payload(
+                    req.query_param("offset"),
+                    req.query_param("limit"),
+                    req.query_param("includeHidden"),
+                );
+                relay(transport, &user, "ReadPicture", &page, None)
+            }
+            ("POST", "/api/v1/heimdall/options") => {
+                relay(transport, &user, "RequestOptions", &req.body, None)
+            }
+            ("GET", "/api/v1/heimdall/workflows") => {
+                relay(transport, &user, "ListWorkflows", "", None)
+            }
+            ("POST", "/api/v1/heimdall/workflows") => {
+                relay(transport, &user, "ProposeAction", &req.body, None)
+            }
+            ("POST", path) => match workflow_step(path) {
+                Some((id, "execute")) => {
+                    let body = Json::obj(vec![("id", Json::s(id))]).encode();
+                    relay(transport, &user, "ExecuteAction", &body, None)
+                }
+                Some((id, step)) => {
+                    let ctx = gov_context(claims);
+                    let step_up = match self.check_step_up(&ctx, &req.body, now) {
+                        Err(e) => return edge_response(e),
+                        Ok(Err((reason, refusal))) => {
+                            let refusal = self
+                                .lock()
+                                .refuse_heimdall_decision(&ctx, id, reason, refusal, now);
+                            return edge_response(refusal);
+                        }
+                        Ok(Ok(step_up)) => step_up,
+                    };
+                    let body = Json::obj(vec![
+                        ("id", Json::s(id)),
+                        ("approve", Json::Bool(step == "authorise")),
+                    ])
+                    .encode();
+                    relay(
+                        transport,
+                        &user,
+                        "DecideAction",
+                        &body,
+                        Some(step_up.relay_name()),
+                    )
+                }
+                None => not_found(),
+            },
+            _ => not_found(),
+        }
     }
 
     /// Check `code` against `subject`'s enrolled TOTP secret, with one step of skew,
@@ -1687,6 +1798,9 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// governance routes are answered by the enclosure, scoped to the caller; anything
     /// else falls through to the static platform read models. [AC-M-4]
     fn serve(&self, req: &Request, claims: &TokenClaims, audit_seq: u64, now: u64) -> Response {
+        if req.path.starts_with("/api/v1/heimdall/") {
+            return self.serve_heimdall(req, claims, now);
+        }
         let ctx = gov_context(claims);
         let result = match (req.method.as_str(), req.path.as_str()) {
             ("GET", "/api/v1/object-types") => Ok(self.lock().object_types(&ctx, now)),
@@ -1921,6 +2035,23 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 audit_resource(path),
                 self.marking_for("__actions__"),
                 "Approve",
+            ),
+            // Deciding a Heimdall action is an approval, and proposing, asking for
+            // options or executing is applying; heimdall-feed then authorises each under
+            // its own policy, for the user's roles. [RF-H-4]
+            ("POST", path)
+                if heimdall_relay::workflow_step(path).is_some_and(|(_, s)| s != "execute") =>
+            {
+                (
+                    audit_resource(path),
+                    self.marking_for("__actions__"),
+                    "Approve",
+                )
+            }
+            ("POST", path) if path.starts_with("/api/v1/heimdall/") => (
+                audit_resource(path),
+                self.marking_for("__actions__"),
+                "Apply",
             ),
             // Reading the ledger is its own permission, so a generic Read on `*` does
             // not admit it. [VLD-ANB-MIDGARD-0031]
@@ -2474,7 +2605,24 @@ const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/v1/observability"),
     ("GET", "/api/v1/resilience"),
     ("GET", "/api/v1/sdk-surface"),
+    ("GET", "/api/v1/heimdall/picture"),
+    ("POST", "/api/v1/heimdall/options"),
+    ("GET", "/api/v1/heimdall/workflows"),
+    ("POST", "/api/v1/heimdall/workflows"),
 ];
+
+/// An edge error as the response the client gets: its status and JSON body, with any
+/// retry-after and detail.
+fn edge_response(e: EdgeError) -> Response {
+    let mut resp = Response::json(e.status, e.body.encode());
+    if let Some(seconds) = e.retry_after {
+        resp = resp.with_retry_after(seconds);
+    }
+    match e.detail {
+        Some(detail) => resp.with_detail(detail),
+        None => resp,
+    }
+}
 
 /// The metrics label for a request: the template of the route it matched, with an
 /// approval id collapsed to `{id}`, `OPTIONS` for a preflight and `other` for anything
@@ -2488,8 +2636,14 @@ fn route_label(method: &str, path: &str) -> &'static str {
         return template;
     }
     match (method, approval_decision(path)) {
-        ("POST", Some((_, true))) => "/api/v1/approvals/{id}/approve",
-        ("POST", Some((_, false))) => "/api/v1/approvals/{id}/reject",
+        ("POST", Some((_, true))) => return "/api/v1/approvals/{id}/approve",
+        ("POST", Some((_, false))) => return "/api/v1/approvals/{id}/reject",
+        _ => {}
+    }
+    match (method, heimdall_relay::workflow_step(path)) {
+        ("POST", Some((_, "authorise"))) => "/api/v1/heimdall/workflows/{id}/authorise",
+        ("POST", Some((_, "deny"))) => "/api/v1/heimdall/workflows/{id}/deny",
+        ("POST", Some((_, "execute"))) => "/api/v1/heimdall/workflows/{id}/execute",
         _ => "other",
     }
 }

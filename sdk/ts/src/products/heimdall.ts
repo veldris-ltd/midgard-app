@@ -81,6 +81,19 @@ export interface HeimdallOption {
   cites: string[];
 }
 
+/** What a request for options got back. Options are advisory: `options` lists them
+ *  only when `status` is `options`, every one grounded in the part of the picture the
+ *  requester may read; `rejected` means the model's answer was refused whole (one
+ *  option cited nothing, or cited what the picture does not hold); `unavailable` means
+ *  decision support could not answer and the picture is unaffected. `id` names the
+ *  answer, to propose from and in the ledger. [RF-CA-10] */
+export interface HeimdallOptionsAnswer {
+  status: 'options' | 'insufficient-evidence' | 'rejected' | 'unavailable';
+  id: string;
+  options: HeimdallOption[];
+  reason?: string;
+}
+
 /** A positioned track on the operating-picture canvas (blueprint-grid region).
  *  Coordinates are percentages within the picture region; `hdg` in degrees. */
 export interface HeimdallTrack {
@@ -171,10 +184,12 @@ export interface HeimdallPicture {
  * (mock today, an HTTP/gRPC-web bridge over the enclosure's PQ-mTLS crates
  * tomorrow) without touching UI code.
  *
- * The key flow is `authoriseWorkflow`: a consequential action that is
- * human-gated. Called without a gate token for a gated workflow it throws
- * `HumanGateRequiredError` (the same class the Midgard fabric throws); with a
- * token it emits a PQ-signed `AuditRecord` and returns its id.
+ * The key flow is `authoriseWorkflow`: an action awaiting a human decision is
+ * decided by someone other than whoever proposed it, with a fresh one-time code from
+ * their own authenticator. Called without one for a gated workflow it throws
+ * `HumanGateRequiredError` (the same class the Midgard fabric throws); with one it
+ * records a PQ-signed decision and returns its audit id. `rejectWorkflow` records a
+ * denial the same way. [NFR-AI-1] [RF-H-4]
  */
 export interface HeimdallGateway {
   /** The active policy context (subject/purpose/clearance/roles) for this session. */
@@ -194,9 +209,17 @@ export interface HeimdallGateway {
   // Decide -------------------------------------------------------------------
   /** Human-gated action workflows (queue / approvals / execution). */
   listWorkflows(): Promise<HeimdallWorkflow[]>;
-  /** Authorise a workflow. Gated workflows require a `humanGateToken`; the mock
-   *  rejects gated calls without one. Returns a PQ-signed audit id. */
-  authoriseWorkflow(id: string, humanGateToken?: string): Promise<{ auditId: string; applied: boolean }>;
+  /** Authorise a workflow, with the decider's one-time code. Gated workflows refuse a
+   *  call without one. Returns the decision's PQ-signed audit id. */
+  authoriseWorkflow(id: string, oneTimeCode?: string): Promise<{ auditId: string; applied: boolean }>;
+  /** Deny a workflow, with the decider's one-time code; recorded like an
+   *  authorisation. */
+  rejectWorkflow(id: string, oneTimeCode?: string): Promise<{ auditId: string }>;
+  /** Ask decision support for ranked, cited options on `decisionPoint`. */
+  requestOptions(decisionPoint: string): Promise<HeimdallOptionsAnswer>;
+  /** Propose option `rank` of answer `optionsId` as an action of `actionType`; someone
+   *  else then decides it. */
+  proposeFromOption(optionsId: string, rank: number, actionType: string): Promise<{ id: string }>;
   /** Signed, replayable decision records. */
   listDecisions(): Promise<HeimdallDecision[]>;
 

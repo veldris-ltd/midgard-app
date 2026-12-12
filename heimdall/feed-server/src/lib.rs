@@ -68,12 +68,17 @@ use pq_mtls::{Authorization, WorkloadIdentity};
 use pqc_agility::SharedProvider;
 use service_runtime::json::{self, Json};
 use service_runtime::marking::band;
-use service_runtime::mesh::certified_clearance;
 use service_runtime::mesh_context;
 use service_runtime::sync::{lock_resource, recover_noting, RECOVERED_POISONED_LOCK};
 use telemetry::{Logger, MetricsRegistry, StdoutJsonSink};
 
+pub mod decide;
 pub mod sequences;
+pub use decide::{
+    marking_spec, readable_picture, Caller, OptionsProviderFactory, ACTION_DECIDE, ACTION_EXECUTE,
+    ACTION_PROPOSE, ACTION_READ_WORKFLOWS, ACTION_RELAY, ACTION_REQUEST_OPTIONS, DECIDE_ACTION,
+    EXECUTE_ACTION, LIST_WORKFLOWS, PROPOSE_ACTION, RELAY, REQUEST_OPTIONS,
+};
 pub use sequences::SequenceFile;
 
 /// The method a source submits one encoded signed observation with.
@@ -105,6 +110,10 @@ pub mod outcome {
     pub const MALFORMED: u8 = 2;
     /// It could not be audited or persisted.
     pub const FAILED: u8 = 3;
+    /// Understood and permitted, but refused by the workflow: an action not awaiting
+    /// this step, one its proposer tried to decide, an unknown action or type, or a
+    /// citation that does not resolve. [RF-H-4]
+    pub const REFUSED: u8 = 4;
 }
 
 /// What fusing an observation did.
@@ -393,6 +402,7 @@ pub struct FeedService<S: LedgerStore> {
     metrics: Arc<MetricsRegistry>,
     limits: IngestLimits,
     replay: Arc<ReplayGuard>,
+    decide: decide::Decide,
 }
 
 impl<S: LedgerStore + Send + 'static> FeedService<S> {
@@ -436,6 +446,7 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
             clock,
             metrics,
             limits,
+            decide: decide::Decide::default(),
         })
     }
 
@@ -444,23 +455,40 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
         self.governance().audit_entries().to_vec()
     }
 
-    /// The router the PQ-mTLS gateway serves: [`INGEST`] and [`READ_PICTURE`].
+    /// The router the PQ-mTLS gateway serves: [`INGEST`], [`READ_PICTURE`], the
+    /// decision-support and workflow methods ([`REQUEST_OPTIONS`],
+    /// [`LIST_WORKFLOWS`], [`PROPOSE_ACTION`], [`DECIDE_ACTION`],
+    /// [`EXECUTE_ACTION`]) for the calling workload, and [`RELAY`] for a user the
+    /// gateway signed in.
     pub fn router(self: &Arc<Self>) -> Router {
-        let service = self.clone();
-        let ingest: Arc<dyn RequestHandler> = Arc::new(Authorised(
-            move |peer: &WorkloadIdentity, auth: &Authorization, body: &[u8]| {
-                service.ingest(peer, auth, body)
-            },
-        ));
-        let service = self.clone();
-        let read: Arc<dyn RequestHandler> = Arc::new(Authorised(
-            move |peer: &WorkloadIdentity, auth: &Authorization, body: &[u8]| {
-                service.read_picture(peer, auth, body)
-            },
-        ));
+        type Direct<S> = fn(&FeedService<S>, &Caller, &[u8]) -> Vec<u8>;
+        let handler = |f: fn(&Self, &WorkloadIdentity, &Authorization, &[u8]) -> Vec<u8>| {
+            let service = self.clone();
+            let h: Arc<dyn RequestHandler> = Arc::new(Authorised(
+                move |peer: &WorkloadIdentity, auth: &Authorization, body: &[u8]| {
+                    f(&service, peer, auth, body)
+                },
+            ));
+            h
+        };
+        let direct = |f: Direct<S>| {
+            let service = self.clone();
+            let h: Arc<dyn RequestHandler> = Arc::new(Authorised(
+                move |peer: &WorkloadIdentity, auth: &Authorization, body: &[u8]| {
+                    f(&service, &Caller::direct(peer, auth), body)
+                },
+            ));
+            h
+        };
         Router::new()
-            .route(INGEST, ingest)
-            .route(READ_PICTURE, read)
+            .route(INGEST, handler(Self::ingest))
+            .route(READ_PICTURE, handler(Self::read_picture))
+            .route(RELAY, handler(Self::relay))
+            .route(REQUEST_OPTIONS, direct(Self::request_options_as))
+            .route(LIST_WORKFLOWS, direct(Self::list_workflows_as))
+            .route(PROPOSE_ACTION, direct(Self::propose_as))
+            .route(DECIDE_ACTION, direct(Self::decide_as))
+            .route(EXECUTE_ACTION, direct(Self::execute_as))
     }
 
     /// Admit, fuse and persist one signed observation from `peer`, which the channel
@@ -683,12 +711,29 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
         authorization: &Authorization,
         request: &[u8],
     ) -> Vec<u8> {
+        self.read_picture_as(&Caller::direct(peer, authorization), request)
+    }
+
+    /// [`FeedService::read_picture`] for `caller`, a workload or a relayed user, at
+    /// the clearance it reads at. [NFR-SEC-2]
+    pub fn read_picture_as(&self, caller: &Caller, request: &[u8]) -> Vec<u8> {
         let now = (self.clock)();
-        match self.governance().authorize(
-            &mesh_context(peer, authorization, &self.purpose),
+        let context = governance::GovContext {
+            subject: caller.subject.clone(),
+            roles: caller.roles.clone(),
+            clearance: caller.clearance.clone(),
+            purpose: self.purpose.clone(),
+        };
+        let audit = AuditContext {
+            source: caller.relayed_by.as_ref().map(|r| format!("relay:{r}")),
+            ..AuditContext::default()
+        };
+        match self.governance().authorize_with(
+            &context,
             &self.resource,
             ACTION_READ_PICTURE,
             now,
+            audit,
         ) {
             Ok(d) if d.permitted => {}
             Ok(_) => {
@@ -711,8 +756,13 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
             Ok(page) => page,
             Err(e) => return self.reply(READ_PICTURE, outcome::MALFORMED, &e),
         };
-        let clearance = certified_clearance(authorization);
-        let body = picture_page(self.state().picture(), &page, &clearance, now, &self.limits);
+        let body = picture_page(
+            self.state().picture(),
+            &page,
+            &caller.clearance,
+            now,
+            &self.limits,
+        );
         self.reply(READ_PICTURE, outcome::ACCEPTED, &body)
     }
 
@@ -787,6 +837,7 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
             outcome::ACCEPTED => "accepted",
             outcome::DENIED => "denied",
             outcome::MALFORMED => "malformed",
+            outcome::REFUSED => "refused",
             _ => "failed",
         };
         self.metrics.inc(
@@ -1054,23 +1105,9 @@ pub fn parse_feed_markings(floor: Marking, spec: &str) -> Result<FeedMarkings, S
 
 /// Feed markings as one line for the service's log: the floor, then each declared feed.
 pub fn describe_feed_markings(markings: &FeedMarkings) -> String {
-    let show = |m: &Marking| {
-        let mut s = band(m.level).to_string();
-        if !m.compartments.is_empty() {
-            s.push(':');
-            s.push_str(
-                &m.compartments
-                    .iter()
-                    .map(|c| c.0.as_str())
-                    .collect::<Vec<_>>()
-                    .join(","),
-            );
-        }
-        s
-    };
-    let mut line = format!("floor {}", show(markings.floor()));
+    let mut line = format!("floor {}", marking_spec(markings.floor()));
     for (feed, m) in markings.declared() {
-        line.push_str(&format!("; {feed}={}", show(m)));
+        line.push_str(&format!("; {feed}={}", marking_spec(m)));
     }
     line
 }

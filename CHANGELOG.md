@@ -32,8 +32,42 @@ CONTRIBUTING.md for the version policy.
   its certificate grants (`client::call_cleared`); every other mesh call still asks for
   the open posture. The sealed picture's layout is version 3; versions 1 and 2 still
   open. [NFR-SEC-2] [FR-H-1]
+- **Heimdall serves options and its human-gated workflow, and the console uses
+  them.** `heimdall-feed --mimir-addr mimir-server:7720` answers `RequestOptions` from
+  Mimir over PQ-mTLS. The prompt holds only the entities the caller's clearance
+  dominates; one option that cites nothing, or cites what that picture does not hold,
+  refuses the whole answer (`rejected`, audited); no option is `insufficient-evidence`;
+  Mimir down, refusing or past `--options-timeout` is `unavailable`, and picture reads
+  carry on. Each answer's lineage — prompt id and version, a digest of the picture the
+  prompt held, the model and Mimir's audit sequence, the caller and the time — is a
+  signed ledger entry, and the answer's id is its sequence. `ProposeAction`,
+  `DecideAction`, `ExecuteAction` and `ListWorkflows` serve the workflow from
+  `--state-dir`'s `workflow/`, with the action types in `actions.catalog` (or
+  `--action-catalog`); whoever proposed an action cannot decide it, and a proposal is
+  seen only by callers cleared for what it cites. No effector is registered yet, so an
+  authorised action fails closed at execution and stays authorised.
+  `http-gateway --heimdall-addr heimdall-feed:7730` relays `/api/v1/heimdall/...`
+  (picture, options, workflows) for the signed-in user: heimdall-feed authorises and
+  audits each as `user:<subject>` by the user's roles, at the meet of their clearance
+  and the gateway's certificate's; deciding needs the user's one-time code first, as
+  an approval does. The Heimdall console, built with `VITE_GATEWAY=http`, reads the
+  real picture, asks for options, proposes one, and authorises or rejects with a code;
+  its made-up gate tokens and its Reject that changed nothing are gone. New client:
+  `heimdall-options`. **Upgrading:** the shipped policies gain rules that an existing
+  install's own `policy.json` files do not have: in heimdall-feed's, `RequestOptions`,
+  `ReadWorkflows`, `ProposeAction`, `DecideAction`, `ExecuteAction` for the roles that
+  use them and `OpenChannel` and `Relay` for `fabric-gateway`; in mimir-server's,
+  `OpenChannel` and `Infer` for `feed-gateway` (see `deploy/compose/heimdall-policy.json`
+  and `mimir-policy.json`). A relayed user reads no higher than the gateway's
+  certificate is cleared for, open unless it was issued with `--clearance`.
+  [RF-CA-10] [RF-H-4] [NFR-AI-1] [NFR-SEC-2]
 
 ### Changed
+- **The Heimdall console's workflow calls take a one-time code.**
+  `HeimdallGateway.authoriseWorkflow(id, oneTimeCode?)` takes the decider's code
+  instead of a gate token, and the interface gains `rejectWorkflow`, `requestOptions`
+  and `proposeFromOption`. In the Windows client, which does not reach heimdall-feed,
+  rejecting and proposing say so (501) and options are `unavailable`. [RF-H-4]
 - **A requester may approve their own request, with that code** (owner decision,
   11 Dec 2026); the ledger marks the decision as self-approved. `http-gateway
   --two-person-approvals` keeps the two-person rule. Administrator enrolment is

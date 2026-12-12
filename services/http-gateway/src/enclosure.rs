@@ -155,6 +155,14 @@ pub enum StepUp {
 }
 
 impl StepUp {
+    /// How a relayed decision tells `heimdall-feed` the user stepped up. [RF-H-4]
+    pub fn relay_name(self) -> &'static str {
+        match self {
+            StepUp::Totp => "totp",
+            StepUp::WaivedDevelopment => "waived-development",
+        }
+    }
+
     /// How the decision's ledger row names the step-up.
     fn label(self) -> &'static str {
         match self {
@@ -990,6 +998,38 @@ impl<S: ObjectStore, L: LedgerStore> Enclosure<S, L> {
         }
         let target = a.target.clone();
         self.refused(ctx, "Approve", reason, Some(id), &target, now, refusal)
+    }
+
+    /// Record that deciding Heimdall workflow `id` was refused at the edge (its
+    /// step-up), as `REFUSED Approve (<reason>)` on `heimdall-workflow:<id>`, and
+    /// return the refusal. The workflow is heimdall-feed's, not a fabric object, so
+    /// the row names no fabric target and shows in the ledger view like the edge's own
+    /// row for the request. [RF-H-4] [NFR-AI-1]
+    pub fn refuse_heimdall_decision(
+        &mut self,
+        ctx: &PolicyContext,
+        id: &str,
+        reason: &str,
+        refusal: EdgeError,
+        now: u64,
+    ) -> EdgeError {
+        let id: String = id.chars().filter(|c| !c.is_control()).take(64).collect();
+        let context = AuditContext {
+            outcome: Outcome::Refused,
+            reason: Some(reason.to_string()),
+            approval_id: Some(id.clone()),
+            ..AuditContext::default()
+        };
+        match self.fabric.governance_mut().record_event_with(
+            &ctx.subject,
+            &format!("REFUSED Approve ({reason})"),
+            &format!("heimdall-workflow:{id}"),
+            now,
+            context,
+        ) {
+            Ok(_) => refusal,
+            Err(e) => EdgeError::internal(format!("refusal not audited: {e}")),
+        }
     }
 
     /// Record a refusal in the ledger before it is returned: the edge has already

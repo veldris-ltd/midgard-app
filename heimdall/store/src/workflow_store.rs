@@ -88,6 +88,32 @@ impl DurableWorkflow {
         })
     }
 
+    /// Open the durable workflow over an audit `writer` its host has already opened
+    /// and verified (a service's own ledger, signed with its audit key), keeping the
+    /// in-flight state snapshot at `state_path` sealed under `state_sealer`. The
+    /// snapshot is read back if it exists. [RC-13] [RF-H-4]
+    pub fn with_writer(
+        writer: AuditWriter<FileLedger>,
+        state_path: impl AsRef<Path>,
+        state_sealer: Box<dyn Sealer>,
+    ) -> Result<Self, StoreError> {
+        let state_path = state_path.as_ref().to_path_buf();
+        let actions = if state_path.exists() {
+            let sealed = std::fs::read(&state_path).map_err(io)?;
+            let plaintext = state_sealer
+                .unseal(STATE_AAD, &sealed)
+                .map_err(|e| StoreError::Seal(e.to_string()))?;
+            decode_actions(&plaintext)?
+        } else {
+            BTreeMap::new()
+        };
+        Ok(Self {
+            engine: WorkflowEngine::restore(writer, actions),
+            state_path,
+            state_sealer,
+        })
+    }
+
     /// Use `catalog` as the deployment's action-type catalogue (builder). Until one
     /// is supplied every proposal is refused; recovered records are re-classified
     /// from it, so a class read back from the snapshot is never trusted over the

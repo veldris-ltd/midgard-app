@@ -44,6 +44,7 @@ RUN --mount=type=cache,target=/src/target,id=midgard-compose-target \
           target/release/mimir-server target/release/mimir-probe \
           target/release/bifrost-fleet target/release/bifrost-agent \
           target/release/heimdall-feed target/release/heimdall-source \
+          target/release/heimdall-options \
           target/release/forge-worker target/release/forge-egress \
           target/release/mg-model /out/
 
@@ -87,6 +88,7 @@ COPY deploy/compose/init.sh /usr/local/bin/midgard-init
 COPY deploy/compose/ready.sh /usr/local/bin/midgard-ready
 COPY deploy/compose/mimir-policy.json deploy/compose/fleet-policy.json \
      deploy/compose/fleet-channels.json deploy/compose/heimdall-policy.json \
+     deploy/compose/heimdall-actions.catalog \
      deploy/compose/core-ontology.json deploy/compose/core-policy.json /etc/midgard/
 COPY deploy/compose/forge/ /etc/midgard/forge/
 # The pinned public trust set, read-only: mimir-server's --model-trust is

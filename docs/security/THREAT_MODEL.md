@@ -115,6 +115,14 @@ the trust boundaries, with each threat mapped to the implemented, tested control
   copies' markings; `ReadPicture` returns and counts only the entities the reader's
   certified clearance dominates. *Residual:* markings are per feed, not per
   observation; layer names are shown to every permitted reader. [NFR-SEC-2]
+- *Threat (options):* a cleared analyst's options, or the prompt behind them, carrying
+  tracks a lower-cleared analyst may not read; or a model citing evidence it was not
+  given. *Controls:* `RequestOptions` builds the prompt only from the entities the
+  caller's clearance dominates and declares their joined marking to Mimir, which
+  refuses a marking its model is not accredited for; one option citing what that
+  picture does not hold refuses the whole answer; an option set is proposed only by a
+  caller cleared for what it cites, and a proposal is listed, decided and executed only
+  by callers cleared for its marking. [RF-CA-10] [NFR-SEC-2]
 - *Threat (map tiles):* the Heimdall console's map tiles egressing from the enclosure.
   *Controls:* the tile source is fixed at build time and fails closed: `none` by
   default (the signed build), `mirror` (one HTTPS origin inside the enclosure), or an
@@ -155,6 +163,16 @@ the trust boundaries, with each threat mapped to the implemented, tested control
   time-boxed token (RT-31); **break-glass** is time-boxed, alerted, capability-scoped,
   and auto-expiring with mandatory review (RT-32). Deny-by-default PDP; read-up
   blocked by clearance dominance.
+- *Threat (relay):* a peer speaking to `heimdall-feed` for a user it did not
+  authenticate, or for more than the user may read. *Controls:* only a peer whose
+  roles policy permits `Relay` may name a user (the gateway's `fabric-gateway` in the
+  shipped policy); the user reads at the meet of their clearance and the clearance
+  the channel certified for the relaying peer; each request is authorised and audited
+  as `user:<subject>` by the user's roles, with the relay recorded; a relayed decision
+  must carry the step-up the gateway checked, and whoever proposed an action cannot
+  decide it. *Residual:* `heimdall-feed` trusts the relaying peer's word for who the
+  user is and which roles they hold, bounded by that peer's certified clearance, so a
+  compromised gateway can act for any user up to it. [RF-H-4] [NFR-AI-1]
 
 ## Cross-cutting posture
 

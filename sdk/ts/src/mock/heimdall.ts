@@ -17,6 +17,7 @@ import type {
   HeimdallSyncSite,
   HeimdallPicture,
   HeimdallGateway,
+  HeimdallOptionsAnswer,
 } from '../products/heimdall';
 
 // ---- fixtures (compact, deterministic) --------------------------------------
@@ -191,9 +192,9 @@ export class HeimdallMock implements HeimdallGateway {
     return this.wait(WORKFLOWS.map((w) => ({ ...w })));
   }
 
-  async authoriseWorkflow(id: string, humanGateToken?: string): Promise<{ auditId: string; applied: boolean }> {
+  async authoriseWorkflow(id: string, oneTimeCode?: string): Promise<{ auditId: string; applied: boolean }> {
     const wf = WORKFLOWS.find((w) => w.id === id);
-    if (wf?.humanGated && !humanGateToken) {
+    if (wf?.humanGated && !oneTimeCode) {
       throw new HumanGateRequiredError(wf.title);
     }
     const audit = this.emit({
@@ -203,6 +204,36 @@ export class HeimdallMock implements HeimdallGateway {
       pqSignature: 'ML-DSA ✓',
     });
     return this.wait({ auditId: audit.id, applied: true });
+  }
+
+  async rejectWorkflow(id: string, oneTimeCode?: string): Promise<{ auditId: string }> {
+    const wf = WORKFLOWS.find((w) => w.id === id);
+    if (wf?.humanGated && !oneTimeCode) {
+      throw new HumanGateRequiredError(wf.title);
+    }
+    const audit = this.emit({
+      actor: this.ctx.subject,
+      action: `Deny · ${wf?.title ?? id}`,
+      resource: `workflow/${id}`,
+      pqSignature: 'ML-DSA ✓',
+    });
+    return this.wait({ auditId: audit.id });
+  }
+
+  /** The demonstration's options: the focused track's, as fixtures hold them. */
+  requestOptions(_decisionPoint: string): Promise<HeimdallOptionsAnswer> {
+    const options = TRACKS.flatMap((t) => t.options ?? []);
+    return this.wait({ status: options.length ? 'options' : 'insufficient-evidence', id: 'opt-demo', options });
+  }
+
+  proposeFromOption(optionsId: string, rank: number, actionType: string): Promise<{ id: string }> {
+    this.emit({
+      actor: this.ctx.subject,
+      action: `Propose · ${actionType} (option ${rank} of ${optionsId})`,
+      resource: 'workflow/new',
+      pqSignature: 'ML-DSA ✓',
+    });
+    return this.wait({ id: `W-${1000 + rank}` });
   }
 
   listDecisions(): Promise<HeimdallDecision[]> {
