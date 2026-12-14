@@ -11,7 +11,7 @@ a deliberately accepted residual, and what remains open.
 **Grading.** Every row is graded against the RF item that carries it in the
 [completion plan](../dev/markdown/SAD_09_Completion_Plan.md). A row is **PARTIAL**
 when the control it cites exists only as a tested library that no running service
-uses, runs against a stand-in, or has a known defect. Ten of the fifteen High-severity
+uses, runs against a stand-in, or has a known defect. Five of the fifteen High-severity
 rows are PARTIAL.
 
 ## Status legend

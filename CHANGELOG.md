@@ -9,6 +9,87 @@ CONTRIBUTING.md for the version policy.
 
 ## [Unreleased]
 
+## [0.1.0-rc.5] — release candidate
+
+The fifth release candidate. `v0.1.0-rc.4` was published as a pre-release on
+2026-12-08. rc.5 is the first release built for both Linux architectures, x86_64 and
+aarch64. It adds a server installer that installs the signed release, with a browser
+wizard, host hardening, upgrades and optional publishing over HTTPS, and it fixes the
+advisories the 8 December refresh found. It closes five High residual risks: a second
+factor on every human-gate decision, Heimdall marked per entity, Heimdall's options and
+workflow served for real, Mimir's governed agent loop in the gateway, and every
+administration change as one guarded transaction, with a sealed enclosure taking no
+offline changes to who may do what. It also carries the Windows client's source, which
+this release does not build or sign. **Upgrading from rc.4 changes three `policy.json`
+files and seals an enclosure with two administrators**: see "Upgrading from rc.4" in
+`docs/releases/v0.1.0-rc.5.md`. **A release candidate is not a supported release**; GA
+remains blocked as under 0.1.0-rc.1. See `docs/releases/v0.1.0-rc.5.md`.
+
+### Added
+- **Releases for x86_64 and aarch64.** Every Rust binary is gated once per Linux
+  architecture, cross-compiled on the one signing runner. The toolchain image carries
+  both targets and a linker for the architecture that is not the runner's, and
+  `mg-repro --target` proves each build reproducible for its target. Binaries are
+  named `<bin>-linux-<arch>`. Each service image is one image index for both
+  architectures, and the air-gap bundle carries both. rc.4's binaries were aarch64
+  only. [RC-33] [NFR-AVA-1]
+- **`get.sh`: install the signed release on a server, compiled nowhere.** The release
+  publishes `get.sh` and the installer kit. `get.sh` downloads the release for the
+  server's architecture, verifies every signature with `mg-verify` against the release
+  trust anchor, and runs `mg-install --release`, which builds the images from the
+  verified binaries and the console from its signed bundle. Building from a source
+  checkout stays an option. [RC-33]
+- **A browser wizard and a full-screen terminal UI for the installer**
+  (`mg-install wizard`, `mg-install tui`), over one engine and the answers file. The
+  wizard is served on the server's loopback address, reached through an SSH tunnel
+  with a one-time link, and styled with the design system. `mg-install describe`
+  prints what both read. [RC-33]
+- **Host details and checks** (`mg-install check`, `check --report`): 27 checks for
+  problems, signs of compromise and the hardening baseline, with a written report.
+  [RC-33] [NFR-SEC-1]
+- **Host hardening** (`mg-install harden`): eight modules (operating system updates,
+  SSH, firewall, automatic updates, intrusion protection, kernel, audit, time), each
+  shown before and after, recorded, and undone by `harden --undo`. SSH and firewall
+  changes revert by themselves unless confirmed from a new SSH session within five
+  minutes. [RC-33] [NFR-SEC-1]
+- **Upgrades in place**, with a checked backup first and the previous release kept;
+  a failed upgrade puts it back. `mg-install restore` puts back any backup, and
+  `mg-install history` lists every installer run in a chained record that shows
+  removal or alteration. [RC-33] [NFR-AVA-1] [NFR-AUD-1]
+- **Publishing on a domain over HTTPS** (`mg-install publish`, `unpublish`):
+  optional. nginx serves the console and the gateway on one `https://` origin, with a
+  Let's Encrypt or the owner's certificate, TLS 1.2 and 1.3 only. The firewall opens
+  443, and port 80 only while a certificate is issued. A console built for the tunnel
+  finds the gateway on its own origin when served over `https://`
+  (`gatewayBaseUrl` in the SDK). [RC-33] [NFR-SEC-1]
+- **The Windows client's source** (`clients/shells/desktop-tauri`): a Tauri 2 app over
+  the shared core with the six consoles, Heimdall in 3D, Your Data, Windows Hello
+  before every unseal, the idle lock, Reset this device, and Microsoft Store packages
+  for x64 and ARM64 (`packaging/package.sh`) on the app's own Rust 1.98.1. This
+  release does not build or sign it; it is not a release artefact. [RF-CL-5]
+
+### Changed
+- **The weekly advisory refresh on GitHub no longer pushes or opens a pull request.**
+  When a snapshot moves, it uploads both as a run artifact and opens an issue for a
+  maintainer to commit them with a signed commit. [AC-P4.5]
+- **The apps' demo data follows `v0.1.0-rc.4`**, the release the consoles' mocks
+  were extracted from. [AC-C-13] [FR-C-5]
+- **AA contrast in every console** in light mode: the accent text and the greys, as the
+  Windows client's accessibility audit found. [AC-C-11] [DD-7]
+- **The Mimir console's gateway interface gains the agent's calls** (`agentTurn`,
+  `listAgentActions`, `decideAgentApproval`, `executeAgentAction`,
+  `withdrawAgentAction`, `undoAgentAction`). In the Windows client a turn is refused
+  as unavailable and the steps say so (501). [RF-MI-4]
+- **The Heimdall console's workflow calls take a one-time code.**
+  `HeimdallGateway.authoriseWorkflow(id, oneTimeCode?)` takes the decider's code
+  instead of a gate token, and the interface gains `rejectWorkflow`, `requestOptions`
+  and `proposeFromOption`. In the Windows client, which does not reach heimdall-feed,
+  rejecting and proposing say so (501) and options are `unavailable`. [RF-H-4]
+- **A requester may approve their own request, with that code** (owner decision,
+  11 Dec 2026); the ledger marks the decision as self-approved. `http-gateway
+  --two-person-approvals` keeps the two-person rule. Administrator enrolment is
+  unchanged: it is always two people. [NFR-AI-1]
+
 ### Security
 - **Every human-gate decision needs a fresh second factor.** Approving or rejecting an
   approval at the gateway now needs a one-time code from the decider's own
@@ -61,7 +142,6 @@ CONTRIBUTING.md for the version policy.
   and `mimir-policy.json`). A relayed user reads no higher than the gateway's
   certificate is cleared for, open unless it was issued with `--clearance`.
   [RF-CA-10] [RF-H-4] [NFR-AI-1] [NFR-SEC-2]
-
 - **Mimir's governed agent loop runs in the gateway, and nothing it proposes runs
   without a person.** `http-gateway --mimir-addr mimir-server:7720` hosts it on
   `/api/v1/agent/...`. `POST /agent/turn {message}` grounds the question in the
@@ -82,7 +162,6 @@ CONTRIBUTING.md for the version policy.
   memory. **Upgrading:** mimir-server's `policy.json` needs `OpenChannel` and `Infer`
   for `fabric-gateway` (see `deploy/compose/mimir-policy.json`). [RF-MI-4] [NFR-AI-1]
   [FR-MI-3]
-
 - **Administration runs as one guarded transaction, and a sealed enclosure takes no
   offline changes to who may do what.** Principal enrolment at the gateway now runs
   through the guarded-action orchestrator: the request is simulated against the served
@@ -104,23 +183,16 @@ CONTRIBUTING.md for the version policy.
   administrators' online enrolment, and note that a new mesh identity (a new feed, or a
   service a later release adds) is then not issued offline. [RF-AD-1] [RF-IAM-5]
   [FR-AD-5]
+- `serde_json` 1.0.157 (RUSTSEC-2026-0649, -0650, -0659), and `react-router` 7.18.5 in
+  every console UI (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj). `curve25519-dalek` 4.1.3
+  (RUSTSEC-2026-0620, the AVX-512 backend on a nightly compiler only) has an owned
+  exception expiring 2027-03-08. [AC-P4.5] [AC-RF-SC-4d]
 
-### Changed
-- **The Mimir console's gateway interface gains the agent's calls** (`agentTurn`,
-  `listAgentActions`, `decideAgentApproval`, `executeAgentAction`,
-  `withdrawAgentAction`, `undoAgentAction`). In the Windows client a turn is refused
-  as unavailable and the steps say so (501). [RF-MI-4]
-- **The Heimdall console's workflow calls take a one-time code.**
-  `HeimdallGateway.authoriseWorkflow(id, oneTimeCode?)` takes the decider's code
-  instead of a gate token, and the interface gains `rejectWorkflow`, `requestOptions`
-  and `proposeFromOption`. In the Windows client, which does not reach heimdall-feed,
-  rejecting and proposing say so (501) and options are `unavailable`. [RF-H-4]
-- **A requester may approve their own request, with that code** (owner decision,
-  11 Dec 2026); the ledger marks the decision as self-approved. `http-gateway
-  --two-person-approvals` keeps the two-person rule. Administrator enrolment is
-  unchanged: it is always two people. [NFR-AI-1]
+### Fixed
+- The gateway's busy-login test proves the refusal with every check held open, rather
+  than racing a burst, which failed now and then on a loaded runner.
 
-## [0.1.0-rc.4] — release candidate
+## [0.1.0-rc.4] — release candidate, published 2026-12-08
 
 The fourth release candidate. `v0.1.0-rc.3` was published as a pre-release on
 2026-11-12, the first candidate to complete a release run. rc.4 adds the Heimdall
