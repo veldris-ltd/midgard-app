@@ -45,12 +45,23 @@ usage:
                [--checkpoint-mirror DIR] [--bind ADDR]
                [--allow-non-loopback] [--allow-origin URL]...
                [--mesh-bind ADDR --mesh-identity-dir DIR [--mesh-service NAME] [--mesh-purpose P]
-                [--mesh-sync-clearance BAND[:COMPARTMENT,...]]]
+                [--mesh-sync-clearance BAND[:COMPARTMENT,...]]
+                [--heimdall-addr HOST:PORT [--heimdall-server NAME] [--heimdall-purpose P]]
+                [--mimir-addr HOST:PORT [--mimir-server NAME] [--agent-purpose P]
+                 [--agent-max-tokens N]]]
                [--max-connections N] [--idle-timeout SECONDS] [--edge-rate-per-sec N]
                [--rate-burst N] [--rate-per-sec N] [--requests-per-conn N]
                [--login-burst N] [--login-per-sec N] [--trusted-proxy IP]...
+               [--two-person-approvals]
       --mesh-sync-clearance: the highest marking a mesh sync may write (default: the
       highest band, no compartments)
+      --heimdall-addr: relay the Heimdall routes to heimdall-feed there, as the mesh
+      identity, which must hold --heimdall-server (default heimdall-feed); calls declare
+      --heimdall-purpose (default situational-awareness). Without it they answer 503
+      --mimir-addr: host the governed agent loop on /api/v1/agent/..., its model served
+      by mimir-server there over PQ-mTLS, as the mesh identity (--mimir-server, default
+      mimir-server); calls declare --agent-purpose (default investigation) and allow
+      --agent-max-tokens (default 1024). Without it the agent routes answer 503
       --max-connections (edge default 256, mesh door 128) and --idle-timeout (default 30)
       bound each listener; --edge-rate-per-sec (default 50, 0 is off) is how fast one
       address may open connections to the edge; --rate-burst (default 100),
@@ -58,7 +69,9 @@ usage:
       certified peer of the mesh door; --login-burst (default 20, 0 is off) and
       --login-per-sec (default 0.5) limit login and administration attempts from one
       address; --trusted-proxy IP (repeatable) is a reverse proxy whose
-      X-Forwarded-For names that address, ignored from any other peer
+      X-Forwarded-For names that address, ignored from any other peer;
+      --two-person-approvals: no one decides their own human-gate approval, even with
+      the one-time code every decision needs (by default a requester may, with it)
   http-gateway --dev [ADDR]
       development mode: seeded in-memory data and the published demo logins,
       on a loopback ADDR only (default 127.0.0.1:7710)
@@ -126,6 +139,23 @@ pub struct ServeArgs {
     /// The highest marking a mesh sync may write. `None` keeps the gateway's default:
     /// the highest band, no compartments. [VLD-ANB-MIDGARD-0001]
     pub mesh_sync_clearance: Option<Clearance>,
+    /// Whether no one may decide their own human-gate approval, even with a second
+    /// factor (`--two-person-approvals`). [NFR-AI-1]
+    pub two_person_approvals: bool,
+    /// Where `heimdall-feed` is, if the Heimdall routes are relayed. [RF-H-4]
+    pub heimdall_addr: Option<String>,
+    /// The mesh identity `heimdall-feed` must hold.
+    pub heimdall_server: String,
+    /// The purpose relayed calls declare.
+    pub heimdall_purpose: String,
+    /// Where mimir-server is, if this gateway hosts the agent loop. [RF-MI-4]
+    pub mimir_addr: Option<String>,
+    /// The mesh identity mimir-server must hold.
+    pub mimir_server: String,
+    /// The purpose agent model calls declare.
+    pub agent_purpose: String,
+    /// The completion budget of one agent model call.
+    pub agent_max_tokens: u32,
 }
 
 /// The options that tune the listeners' limits, given to [`limits`].
@@ -196,12 +226,24 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
         login_per_sec: LOGIN_SOURCE_PER_SEC,
         trusted_proxies: Vec::new(),
         mesh_sync_clearance: None,
+        two_person_approvals: false,
+        heimdall_addr: None,
+        heimdall_server: "heimdall-feed".to_string(),
+        heimdall_purpose: "situational-awareness".to_string(),
+        mimir_addr: None,
+        mimir_server: "mimir-server".to_string(),
+        agent_purpose: "investigation".to_string(),
+        agent_max_tokens: 1024,
     };
     let mut limit_flags = Vec::new();
     let mut args = argv.iter();
     while let Some(flag) = args.next() {
         if flag == "--allow-non-loopback" {
             serve.bind_policy = BindPolicy::AllowNonLoopback;
+            continue;
+        }
+        if flag == "--two-person-approvals" {
+            serve.two_person_approvals = true;
             continue;
         }
         let Some(value) = args.next().filter(|v| !v.starts_with("--")) else {
@@ -228,6 +270,17 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
             "--mesh-identity-dir" => serve.mesh_identity_dir = Some(value.clone()),
             "--mesh-service" => serve.mesh_service = value.clone(),
             "--mesh-purpose" => serve.mesh_purpose = value.clone(),
+            "--heimdall-addr" => serve.heimdall_addr = Some(value.clone()),
+            "--heimdall-server" => serve.heimdall_server = value.clone(),
+            "--heimdall-purpose" => serve.heimdall_purpose = value.clone(),
+            "--mimir-addr" => serve.mimir_addr = Some(value.clone()),
+            "--mimir-server" => serve.mimir_server = value.clone(),
+            "--agent-purpose" => serve.agent_purpose = value.clone(),
+            "--agent-max-tokens" => {
+                serve.agent_max_tokens = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| {
+                    format!("--agent-max-tokens takes a whole number above 0, not \"{value}\"")
+                })?
+            }
             "--login-burst" => serve.login_burst = non_negative(flag, value)?,
             "--login-per-sec" => serve.login_per_sec = non_negative(flag, value)?,
             "--trusted-proxy" => serve.trusted_proxies.push(
@@ -249,6 +302,12 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
     };
     if serve.mesh_bind.is_some() != serve.mesh_identity_dir.is_some() {
         return Err("--mesh-bind and --mesh-identity-dir go together".into());
+    }
+    if serve.mimir_addr.is_some() && serve.mesh_identity_dir.is_none() {
+        return Err("--mimir-addr needs the mesh identity (--mesh-identity-dir)".into());
+    }
+    if serve.heimdall_addr.is_some() && serve.mesh_identity_dir.is_none() {
+        return Err("--heimdall-addr needs the mesh identity (--mesh-identity-dir)".into());
     }
     // Refused here, before the state directory is opened or locked, as a usage error.
     check_bind(&serve.bind, serve.bind_policy)?;
@@ -339,4 +398,32 @@ pub fn loopback_addr(addr: &str) -> Result<SocketAddr, String> {
         ));
     }
     Ok(first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn serve(extra: &[&str]) -> ServeArgs {
+        let mut argv: Vec<String> = ["--state-dir", "/var/lib/midgard"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        argv.extend(extra.iter().map(|s| s.to_string()));
+        match parse(&argv) {
+            Ok(Command::Serve(args)) => *args,
+            other => panic!("expected a serve command, got {other:?}"),
+        }
+    }
+
+    /// A requester may decide their own approval with a second factor unless the
+    /// deployment says two people. [NFR-AI-1]
+    #[test]
+    fn two_person_approvals_are_off_unless_asked_for() {
+        assert!(!serve(&[]).two_person_approvals);
+        assert!(serve(&["--two-person-approvals"]).two_person_approvals);
+        assert!(
+            serve(&["--two-person-approvals", "--bind", "127.0.0.1:7710"]).two_person_approvals
+        );
+    }
 }

@@ -17,7 +17,7 @@ public enum MGToken {
     public static let grey100: UInt32 = 0xE9EBEE
     public static let grey300: UInt32 = 0xB6BCC4
     public static let grey400: UInt32 = 0x9199A3
-    public static let grey500: UInt32 = 0x6B7279
+    public static let grey500: UInt32 = 0x858C93
     public static let grey600: UInt32 = 0x4A4F56
     public static let midgard300: UInt32 = 0xF26B70
     public static let midgard500: UInt32 = 0xCA1D25
@@ -64,7 +64,7 @@ public enum MGToken {
     public static let textHeading: UInt32 = 0xFFFFFF
     public static let textBody: UInt32 = 0xB6BCC4
     public static let textMuted: UInt32 = 0x9199A3
-    public static let textFaint: UInt32 = 0x6B7279
+    public static let textFaint: UInt32 = 0x858C93
     public static let textOnAccent: UInt32 = 0xFFFFFF
     public static let accent: UInt32 = 0xCA1D25
     public static let accentHover: UInt32 = 0xF26B70
@@ -87,11 +87,11 @@ public enum MGToken {
         public static let textHeading: (UInt32, Double) = (0x0A0B0D, 1)
         public static let textBody: (UInt32, Double) = (0x383D44, 1)
         public static let textMuted: (UInt32, Double) = (0x5C636B, 1)
-        public static let textFaint: (UInt32, Double) = (0x8A9099, 1)
+        public static let textFaint: (UInt32, Double) = (0x646B72, 1)
         public static let grey100: (UInt32, Double) = (0x101114, 1)
         public static let grey300: (UInt32, Double) = (0x383D44, 1)
         public static let grey400: (UInt32, Double) = (0x5C636B, 1)
-        public static let grey500: (UInt32, Double) = (0x8A9099, 1)
+        public static let grey500: (UInt32, Double) = (0x646B72, 1)
         public static let grey600: (UInt32, Double) = (0xB6BCC4, 1)
         public static let border: (UInt32, Double) = (0xD6D9DE, 1)
         public static let borderStrong: (UInt32, Double) = (0xBFC4CB, 1)

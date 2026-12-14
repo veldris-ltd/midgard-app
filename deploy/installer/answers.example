@@ -36,6 +36,12 @@ OPERATOR_TOTP=yes
 ADMIN_1=a.jones
 ADMIN_2=b.patel
 
+# Who approves a human-gated action. Every approval needs a fresh code from the
+# approver's authenticator. no: the person who asked may approve their own with it.
+# yes: someone else must (add approvers after the install with mg-install add-user).
+# Default: the profile's recommendation (yes for military, no for the others).
+# TWO_PERSON_APPROVALS=no
+
 # The full Midgard sample datasets, for data and feeds not in the repository. Leave it
 # out to use the openly licensed set in samples/.
 # SAMPLES_ZIP=/root/midgard-sample-datasets.zip
@@ -50,6 +56,41 @@ INSTALL_DOCKER=no
 
 # Install Python 3 from the distribution's packages if it is missing: yes or no.
 INSTALL_PYTHON=no
+
+# When a host check fails (a problem, or a sign of compromise), the install stops unless
+# this is yes: set it only once you have read the report (mg-install check --report)
+# and looked into each failed check.
+# HOST_CHECKS_REVIEWED=yes
+
+# Hardening modules to apply once Midgard runs, space separated: any of updates ssh
+# firewall auto-updates intrusion kernel audit time. Leave the line out for none. Every
+# change is recorded, and sudo mg-install harden --undo puts it back. ssh and firewall
+# revert by themselves after five minutes unless confirmed from a NEW SSH session with
+# sudo mg-install harden --confirm. See "Hardening the host" in the README.
+# HARDEN=kernel audit time auto-updates intrusion
+# A time of day when automatic updates may reboot the server, if one needs it.
+# HARDEN_REBOOT_TIME=03:30
+
+# Publishing Midgard on a domain over HTTPS (optional; without PUBLISH_DOMAIN it is reached
+# through an SSH tunnel only). The domain's DNS must point at this server. A Let's Encrypt
+# certificate needs port 80 to reach the server while it is issued and renewed, and
+# PUBLISH_ACME_TOS=yes to say you accept the Let's Encrypt Subscriber Agreement
+# (https://letsencrypt.org/repository/). Your own certificate: PEM files, the certificate
+# then its chain, and an unencrypted key. See "Publishing on a domain over HTTPS" in the
+# README. A failed publish is put back and reported; it does not fail the install.
+# PUBLISH_DOMAIN=midgard.example.com
+# PUBLISH_CERTIFICATE=letsencrypt
+# PUBLISH_EMAIL=you@example.com
+# PUBLISH_ACME_TOS=yes
+# PUBLISH_CERTIFICATE=own
+# PUBLISH_CERT_FILE=/root/midgard.crt
+# PUBLISH_KEY_FILE=/root/midgard.key
+
+# Upgrading an install made from another release or commit: where the checked backup
+# taken first goes (default /var/backups/midgard), and whether to put the previous
+# release back from it when a step or check fails (default yes).
+# BACKUP_DIR=/var/backups/midgard
+# RESTORE_ON_FAILURE=yes
 
 # Must be yes for an unattended install to change anything.
 CONFIRM=yes

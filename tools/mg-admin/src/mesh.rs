@@ -296,6 +296,12 @@ pub(crate) fn mesh_issue(o: &Options) -> Result<String, Failure> {
     let identity_wrap = RootWrap::Passphrase(&identity_passphrase);
 
     let _lock = StateLock::acquire(&state, "mg-admin mesh issue").map_err(Failure::Run)?;
+    crate::admin::refuse_when_sealed(
+        &state,
+        &wrap,
+        "issuing a new mesh identity",
+        "a sealed enclosure renews, upgrades and revokes the identities it has",
+    )?;
     let idp = issuer(&state, &wrap)?;
     let crl = current_crl(&state, &idp)?;
 

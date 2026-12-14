@@ -14,7 +14,7 @@ use std::thread;
 use audit_writer::{verify_chain, AuditWriter, FileLedger, LedgerId};
 use fabric::{DurableObjectStore, PolicyContext};
 use governance::{Governance, GOV_SIG_ALG};
-use http_gateway::enclosure::Enclosure;
+use http_gateway::enclosure::{Enclosure, StepUp};
 use http_gateway::http::Request;
 use http_gateway::json::Json;
 use http_gateway::{demo_approver, demo_operator, dev_login_policy, SecuredGateway};
@@ -135,7 +135,7 @@ fn approved_gate(enclosure: &mut DurableEnclosure, action: &str, target: &str) -
         .unwrap_or_else(|e| panic!("approval request refused: {}", e.body.encode()));
     let id = requested.str_field("id").expect("approval id").to_string();
     enclosure
-        .decide_approval(&approver(), &id, true, NOW)
+        .decide_approval(&approver(), &id, true, StepUp::Totp, NOW)
         .unwrap_or_else(|e| panic!("approval refused: {}", e.body.encode()));
     id
 }
@@ -262,23 +262,47 @@ fn an_action_and_its_lineage_survive_a_restart() {
 }
 
 #[test]
-fn the_requester_cannot_decide_their_own_approval() {
-    let dir = scratch("two-person");
+fn the_requester_decides_their_own_only_with_a_verified_second_factor() {
+    let dir = scratch("self-approval");
     let mut enclosure = boot(&dir);
     enclosure.seed_dev_objects(PURPOSE);
-    let requested = enclosure
-        .request_approval(&operator(), "Ground aircraft", "aircraft/AC-2214", NOW)
-        .unwrap_or_else(|e| panic!("approval request refused: {}", e.body.encode()));
-    let id = requested.str_field("id").expect("approval id").to_string();
-
-    // Whatever roles the requester holds, the two-person rule is the enclosure's own.
-    let own = enclosure.decide_approval(&operator(), &id, true, NOW);
-    assert_eq!(own.err().map(|e| e.status), Some(403));
-    assert!(
+    let request = |enclosure: &mut Enclosure<_, _>| {
+        let requested = enclosure
+            .request_approval(&operator(), "Ground aircraft", "aircraft/AC-2214", NOW)
+            .unwrap_or_else(|e| panic!("approval request refused: {}", e.body.encode()));
+        requested.str_field("id").expect("approval id").to_string()
+    };
+    let pending = |enclosure: &Enclosure<_, _>, id: &str| {
         enclosure
             .approvals(&operator(), NOW)
             .encode()
-            .contains(r#""status":"pending""#),
+            .contains(&format!(r#""id":"{id}","#))
+    };
+
+    // Without a verified second factor (only the development gateway waives it), no one
+    // decides their own request. [NFR-AI-1]
+    let id = request(&mut enclosure);
+    let own = enclosure.decide_approval(&operator(), &id, true, StepUp::WaivedDevelopment, NOW);
+    assert_eq!(own.err().map(|e| e.status), Some(403));
+    assert!(pending(&enclosure, &id));
+
+    // With one, they may (the owner's decision of 11 Dec 2026), and it reads as theirs.
+    let mine = enclosure
+        .decide_approval(&operator(), &id, true, StepUp::Totp, NOW)
+        .unwrap_or_else(|e| panic!("self-approval with a code refused: {}", e.body.encode()));
+    assert_eq!(mine.str_field("status"), Some("approved"));
+    assert_eq!(
+        mine.str_field("approver"),
+        Some(operator().subject.as_str())
+    );
+
+    // A deployment that wants two people refuses it, code or not.
+    enclosure.set_two_person_approvals(true);
+    let id = request(&mut enclosure);
+    let own = enclosure.decide_approval(&operator(), &id, true, StepUp::Totp, NOW);
+    assert_eq!(own.err().map(|e| e.status), Some(403));
+    assert!(
+        pending(&enclosure, &id),
         "a refused decision leaves the approval pending"
     );
     drop(enclosure);

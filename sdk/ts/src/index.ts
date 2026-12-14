@@ -11,8 +11,12 @@ export type { GatewayClient } from './client';
 export { HumanGateRequiredError, GatewayError } from './errors';
 export { createHttpGateway } from './http/HttpGateway';
 export type { HttpGatewayOptions } from './http/HttpGateway';
+export { createHeimdallHttpGateway } from './http/HeimdallHttp';
+export type { HeimdallHttpOptions } from './http/HeimdallHttp';
+export { createMimirHttpGateway } from './http/MimirHttp';
+export type { MimirHttpOptions } from './http/MimirHttp';
 export { login, logout, whoami, sessionPolicy } from './http/login';
-export { assertSafeBaseUrl } from './http/baseUrl';
+export { assertSafeBaseUrl, gatewayBaseUrl, DEFAULT_GATEWAY_URL } from './http/baseUrl';
 export type { LoginCredentials, LoginResult, Session } from './http/login';
 
 // Per-product gateway slices (one interface and its domain types each; the mocks are
@@ -22,5 +26,6 @@ export * from './products/forge';
 export * from './products/mimir';
 export * from './products/bifrost';
 export * from './products/heimdall';
+export * from './products/heimdallPicture';
 export * from './products/admin';
 export * from './products/clients';

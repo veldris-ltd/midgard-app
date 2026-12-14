@@ -126,8 +126,11 @@ impl<S: LedgerStore> WorkflowEngine<S> {
     }
 
     /// **The human gate.** A human authorises or denies a proposed action; the
-    /// decision and its actor are audited. Only valid while the action is `Proposed`.
-    /// [FR-H-5] [NFR-AI-1]
+    /// decision and its actor are audited. Only valid while the action is `Proposed`,
+    /// and only by someone other than whoever proposed it: the proposer deciding their
+    /// own action is [`WorkflowError::SelfDecision`], refused before anything is
+    /// audited, so one person cannot carry an action from proposal to execution
+    /// alone. [FR-H-5] [NFR-AI-1] [RF-H-4]
     pub fn authorise(
         &mut self,
         ticket: &str,
@@ -141,6 +144,9 @@ impl<S: LedgerStore> WorkflowEngine<S> {
                 return Err(WorkflowError::NotPending(ticket.to_string()))
             }
             Some(_) => {}
+        }
+        if self.proposer_of(ticket).as_deref() == Some(human) {
+            return Err(WorkflowError::SelfDecision(ticket.to_string()));
         }
         let phase = if approve {
             "authorise-action"
@@ -241,6 +247,18 @@ impl<S: LedgerStore> WorkflowEngine<S> {
                 Err(WorkflowError::Actuation(e.to_string()))
             }
         }
+    }
+
+    /// Who proposed `ticket`: the actor of its sealed `propose-action` entry, which
+    /// is the first of its lineage. Read from the ledger, not from the record, so a
+    /// restored engine knows it too.
+    pub fn proposer_of(&self, ticket: &str) -> Option<String> {
+        let seq = *self.actions.get(ticket)?.audit_seqs.first()?;
+        self.writer
+            .entries()
+            .iter()
+            .find(|e| e.seq == seq)
+            .map(|e| e.record.actor.0.clone())
     }
 
     /// The current state of an action.

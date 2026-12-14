@@ -72,7 +72,7 @@ fn config_store() -> ConfigStore {
     ConfigStore::new(Box::new(FipsSig::new(ALG)), sk, vk)
 }
 
-fn orchestrator() -> GuardedActionOrchestrator<InMemoryLedger> {
+fn orchestrator() -> GuardedActionOrchestrator<PrivilegeService<InMemoryLedger>> {
     GuardedActionOrchestrator::new(privilege(), config_store(), TTL)
 }
 
@@ -109,7 +109,8 @@ fn bind(dir: &mut IdentityDirectory, admin: &str, role: &str, scope: &ResourceSc
         scope: scope.clone(),
         not_before: 0,
         not_after: 1_000_000,
-    });
+    })
+    .expect("the binding holds no conflicting roles");
 }
 
 fn request(
@@ -137,7 +138,7 @@ fn new_state(key: &str, value: &str) -> ConfigState {
     s
 }
 
-fn chain_ok(orc: &GuardedActionOrchestrator<InMemoryLedger>) -> bool {
+fn chain_ok(orc: &GuardedActionOrchestrator<PrivilegeService<InMemoryLedger>>) -> bool {
     let vk = orc.privilege().verifying_key().clone();
     verify_chain(
         orc.privilege().audit_entries(),

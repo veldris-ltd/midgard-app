@@ -9,6 +9,25 @@ sudo deploy/installer/mg-install
 
 That is the whole install. The rest of this page explains each screen, the choices behind it and what to do afterwards.
 
+**Three ways through the same screens.** In a terminal, `mg-install` first asks how you would like to answer them. The install itself is the same whichever you choose.
+
+| | Start it with | What you get |
+|---|---|---|
+| In your browser (recommended) | `sudo mg-install wizard` | The screens in the Midgard design system, in the browser on your own computer. The server prints an SSH tunnel command and a one-time link: run the command on your computer, then open the link there. The wizard listens on the server's loopback address only, on a random port, and answers only that link's key. It stops 30 minutes after you last used it, but never while an install runs. |
+| Full screen in the terminal | `sudo mg-install tui` | The same screens in the SSH session, for a server you reach with no browser. Arrow keys move, Space chooses, F10 (or Ctrl+N) continues, Esc goes back. |
+| Line by line | `sudo mg-install lines` | The screens as questions, one after another, as before. |
+
+Both the wizard and the full-screen terminal need Python 3.8 or later, as the host checks do. With either, the first user's password goes only to the server, into a file only root can read, deleted when the install ends. The authenticator key is shown once and never written down. `mg-install describe` prints, as JSON, what all three show: the server, its checks, the profiles, the products and the feeds. It changes nothing.
+
+**From a signed release instead.** Each release from 0.1.0-rc.5 publishes `get.sh` with its assets. Download it from the release page and run it:
+
+```bash
+curl -fsSLO https://github.com/veldris-ltd/midgard-app/releases/download/v<version>/get.sh
+sudo bash get.sh                     # or: sudo bash get.sh --answers FILE
+```
+
+`get.sh` downloads this release's `mg-verify` for the server's architecture and refuses it unless its SHA-256 is the one the release wrote into `get.sh`. With that `mg-verify` and the release's public key (also inside `get.sh`), it verifies the installer kit's signature, provenance and bill of materials, unpacks it, and runs `mg-install --release`. The screens are the same as below. The difference is the install step: nothing is compiled. Each of the services' binaries and the web console is downloaded, verified with `mg-verify` the same way, and only then put into the images. The release's files are kept in `/var/lib/midgard-release/<version>`. For a server with no route to GitHub, fill that folder with the release's assets first (or name another one with `MIDGARD_RELEASE_DIR`). `get.sh` then uses the files already there and checks them just the same. [RC-33]
+
 > **Status.** Midgard has no tagged release yet. The installer builds the services from the source checkout you run it from, on the server itself. The images are not signed release images. That is suitable for evaluation, pilots and training; production use waits on the release and on the items in [GA_READINESS.md](../../docs/compliance/GA_READINESS.md). What each product does today, and how far, is in the [claims ledger](../../docs/compliance/CLAIMS.md).
 
 ---
@@ -23,11 +42,14 @@ That is the whole install. The rest of this page explains each screen, the choic
 6. [Opening Midgard from your computer](#opening-midgard-from-your-computer)
 7. [After the install](#after-the-install)
 8. [Unattended installs](#unattended-installs)
-9. [Servers running Plesk](#servers-running-plesk)
-10. [Air-gapped sites and Kubernetes](#air-gapped-sites-and-kubernetes)
-11. [What the installer changes on the server](#what-the-installer-changes-on-the-server)
-12. [Security model](#security-model)
-13. [Troubleshooting](#troubleshooting)
+9. [The host checks](#the-host-checks)
+10. [Hardening the host](#hardening-the-host)
+11. [Publishing on a domain over HTTPS](#publishing-on-a-domain-over-https)
+12. [Servers running Plesk](#servers-running-plesk)
+13. [Air-gapped sites and Kubernetes](#air-gapped-sites-and-kubernetes)
+14. [What the installer changes on the server](#what-the-installer-changes-on-the-server)
+15. [Security model](#security-model)
+16. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -47,6 +69,14 @@ Check a server without changing anything:
 
 ```bash
 deploy/installer/mg-install check
+```
+
+That shows the server check and the quick [host checks](#the-host-checks). For every
+check, the slow ones too, and a written report (Markdown and JSON):
+
+```bash
+sudo deploy/installer/mg-install check --report        # to /var/log/midgard
+sudo deploy/installer/mg-install check --report ~/     # or a folder of your own
 ```
 
 ## Choosing a server
@@ -89,6 +119,8 @@ What will happen, how long it takes, and the status note above.
 
 The measurements and a line for each check: architecture, distribution, sizing tier, free disk, Docker, ports 7710 and 5173, Plesk, a GEX131, a GPU, and internet access for the build. A red ✗ stops the install and says what to fix. If Docker is missing, the installer offers to install Docker Engine and the Compose plugin from Docker's own package repository (on Plesk servers it suggests Plesk's Docker extension first).
 
+Then the quick [host checks](#the-host-checks): problems, signs of compromise and the hardening baseline, each with what to do. A failed one asks you to confirm you have looked into it before going on.
+
 ### 3. What will you use it for?
 
 Pick the closest [profile](#use-case-profiles). The installer then shows the guidance for that use (regulation to consider, data handling, what Midgard does not do) and whether the server meets the size the profile is designed for.
@@ -113,6 +145,8 @@ If Mimir is installed, choose its model:
 
 Then choose whether to install the **web console**. It is built on the server and served on the loopback address next to the gateway.
 
+Last, **access**. Midgard is reached through an SSH tunnel, and nothing is opened to the internet. In the browser wizard and the full-screen terminal you can also publish it on a domain name over HTTPS, with a Let's Encrypt certificate or your own: see [Publishing on a domain over HTTPS](#publishing-on-a-domain-over-https).
+
 ### 6. Data and feeds
 
 Forge always loads the profile's own fictional records. The military and utilities profiles also load recorded datasets from the [Midgard sample datasets](../../samples/README.md). Give the path of `midgard-sample-datasets.zip` to use the full set, or press Enter for the openly licensed part in this repository.
@@ -121,7 +155,8 @@ If Heimdall is installed, choose the feed families to replay into its operating 
 
 ### 7. People
 
-- **The first user** gets the role `operator` (read, and run actions) with the profile's clearance and purposes. Their password is asked for at the install step, used once and never stored. Regulated profiles require a second factor: an authenticator app code at every sign-in.
+- **The first user** gets the roles `operator` (read, and run actions) and `approver` (approve human-gated actions) with the profile's clearance and purposes. Their password is asked for at the install step, used once and never stored. Regulated profiles require a second factor: an authenticator app code at every sign-in.
+- **Approving actions.** Some actions are human-gated: someone asks, and a person approves before it runs. Every approval needs a fresh code from the approver's authenticator app. Choose whether the person who asked may approve their own request with their code (**one person**), or someone else must (**two people**, the gateway's `--two-person-approvals`). Each profile recommends one: two people for Military, one for the others. With two people, add at least one more person who can approve after the install (`sudo mg-install add-user`, role `approver`). Either way, every decision is in the audit ledger, and a self-approval is marked as one. `TWO_PERSON_APPROVALS=yes|no` in an answers file.
 - **Two administrators**, for regulated profiles. Enrolling anyone new while Midgard runs then needs dual control: one administrator requests, a different one approves. Each administrator gets a post-quantum passkey file (ML-DSA-65).
 
 ### 8. Review
@@ -133,9 +168,9 @@ A summary of every choice. Confirm, and the install starts.
 Each step shows one line and a tick. The detail goes to `/opt/midgard/install.log`.
 
 1. Copy the source to `/opt/midgard/src`, and unpack the sample datasets zip if you gave one.
-2. Build the pinned Rust toolchain image (first time only), then the Midgard services, offline against the vendored dependencies.
+2. Build the pinned Rust toolchain image (first time only), then the Midgard services, offline against the vendored dependencies. From a signed release, verify each service binary with `mg-verify` and build the services' image from those binaries instead; nothing is compiled.
 3. Write this server's configuration: the profile's schema, policy and Forge jobs, joined with the sample configuration's where the profile loads recorded datasets. Then close the gateway's network off from outside the server: a firewall rule in Docker's `DOCKER-USER` chain, and a system service that restores it at boot.
-4. Build the web console.
+4. Build the web console. From a signed release, verify the release's console bundle and serve it as signed; the security headers are written for its inline scripts.
 5. Fetch, verify and sign the model.
 6. Create the enclosure: its issuer and audit keys, and a mesh identity and certificate for each service.
 7. Enrol the first user. **If they have a second factor, the screen shows a QR code (when `qrencode` is installed) and the key, once. Scan it then: it is not saved anywhere.**
@@ -218,6 +253,8 @@ Then open **http://localhost:5173** in your browser and sign in with the first u
 
 Both ports must be forwarded: the console runs in your browser and talks to the gateway at `127.0.0.1:7710`. The gateway accepts the console only from `http://localhost:5173` and `http://127.0.0.1:5173`.
 
+If Midgard is [published on a domain](#publishing-on-a-domain-over-https), open `https://your-domain/` instead, with no tunnel. The tunnel keeps working as well.
+
 ## After the install
 
 The installer links itself as `/usr/local/bin/mg-install`, so from any folder:
@@ -246,7 +283,7 @@ sudo mg-install handed-over
 
 ### Add people
 
-`sudo mg-install add-user` asks for the name, role (`operator` reads and runs actions, `viewer` only reads), clearance, purposes, second factor and password, then enrols them. The gateway stops for a few seconds while it does. With administrators set up, people can instead be enrolled while Midgard runs, under dual control: see [Administrators and online enrolment](../../README.md#administrators-and-online-enrolment).
+`sudo mg-install add-user` asks for the name, role (`operator and approver` runs actions and approves them; `operator` runs actions that someone else approves; `approver` reads and approves; `viewer` only reads), clearance, purposes, second factor and password, then enrols them. Anyone who can approve always gets an authenticator: every approval needs a code from it. The gateway stops for a few seconds while it does. That is how people are added while the enclosure is still being set up. **Once it has its two administrators it is sealed:** who may do what then changes only online, under dual control, and `add-user` prints the two `mg-admin enrol` commands instead: one administrator requests the enrolment, the other approves it and hands the new user an activation code (see [Administrators and online enrolment](../../README.md#administrators-and-online-enrolment)). A sealed enclosure also issues no new mesh identity offline, so choose the Heimdall feeds at install: a feed added later needs a fresh enclosure. [RF-AD-1]
 
 ### Load your own data
 
@@ -283,15 +320,41 @@ sudo mg-install start
 
 Every store re-verifies its signed chain when it opens, so a damaged or altered archive is refused at start rather than served. The design behind this is in [BACKUP_RESTORE.md](../../docs/ops/BACKUP_RESTORE.md).
 
-### Update
+### Upgrade
 
-Get the newer source on the server, then run its installer. It copies the new source over `/opt/midgard/src`, rebuilds, and restarts with the same choices and the same data:
+Run the newer release's `get.sh`, or get the newer source and run its installer:
 
 ```bash
-cd ~/midgard && git pull && sudo deploy/installer/mg-install
+sudo bash get.sh                                            # a newer signed release
+cd ~/midgard && git pull && sudo deploy/installer/mg-install   # or a newer checkout
 ```
 
-Choose **Check and repair it, with the same choices**.
+The installer sees that Midgard was installed from another release or commit and offers **Upgrade it to …** (in the browser wizard, the first card). An upgrade:
+
+1. Stops the services, archives every volume to `/var/backups/midgard/pre-upgrade-<time>/` (or `BACKUP_DIR` in an answers file), and checks the backup: every archive matches its `SHA256SUMS` and reads back whole. Nothing goes further on a backup that fails its check.
+2. Keeps the running release beside the new one: its images tagged `:rollback`, and its files in `src.rollback` and `site.rollback`.
+3. Runs the same steps as an install, with the same choices and the same data. They carry out every step of [UPGRADING.md](../../docs/ops/UPGRADING.md), then every check at the end.
+4. If any step or check fails, offers to put the previous release back: the volumes from the backup, its images, files and choices, then starts it and checks the gateway answers. In an answers file, `RESTORE_ON_FAILURE=yes` is the default.
+
+A backup is the only way back: the new release rewrites the audit ledgers and keystores in a form an earlier one cannot open ([UPGRADING.md, Rolling back](../../docs/ops/UPGRADING.md#rolling-back)). Anything recorded after the backup is lost with a restore.
+
+To put a backup back later:
+
+```bash
+sudo mg-install restore /var/backups/midgard/<time>
+```
+
+A pre-upgrade backup brings its release back with it. Any other backup puts back the volumes only, under the release installed now.
+
+### Install history
+
+Every install, repair, upgrade and restore leaves a record in `/opt/midgard/history/` when it ends, whether it worked or not. A record holds when it ran and who ran it (the `sudo` user), the release or commit it went from and to, the choices, each step with its result and time, and any hardening change left waiting for confirmation. It never holds a secret.
+
+```bash
+sudo mg-install history
+```
+
+Each record carries the SHA-256 of the one before it, so an altered or removed record breaks the chain at that point. Each record's hash also goes to the system journal (`journalctl -t midgard-install`), which catches a change to the newest record too. The browser wizard and the full-screen terminal show the history, and whether it holds, when they find an install. The wizard also shows each service's health and its log. A service re-verifies its signed audit ledger, its certificate and its revocation list every time it starts, and refuses to start if anything is wrong, so running and healthy means that check passed.
 
 ## Unattended installs
 
@@ -307,12 +370,113 @@ The password file must be a regular file, not a symbolic link, owned by root wit
 
 [`answers.example`](answers.example) lists every key. The file is read as `KEY=VALUE` lines and never executed. An unattended install changes nothing unless the file says `CONFIRM=yes`. It prints the first user's authenticator key once, in its output: if you capture that output to a file, treat the file as a secret and delete it once the key is in the app.
 
+## The host checks
+
+The server screen, `mg-install check` and `check --report` read the host and change
+nothing (`deploy/installer/hostcheck.py`). First its details: hardware, disks and their
+health, RAID, GPU, TPM, firmware and Secure Boot, the OS and the date its support ends,
+the kernel, what listens on the network, who can use `sudo`, SSH's settings, the security
+module, Docker and pending updates. Then each check, marked ✓ passed, ! to look at,
+✗ failed or – skipped (with why), in three groups:
+
+| Group | Checks |
+|---|---|
+| **Problems** | the OS is supported and still updated; enough memory; the disks are healthy (SMART, with `smartmontools`); no memory errors (ECC); the kernel is untainted; the clock is synchronised; no security updates waiting; Docker does not listen on the network; Midgard's ports are free |
+| **Signs of compromise** | system files match their packages (`debsums` or `rpm -Va`); every set-user-ID program belongs to a package; no program runs from a deleted file or a temporary folder; only expected programs listen on the network; kernel modules come from the kernel's own tree; no recent changes to scheduled jobs or administrators' SSH keys; no sustained password guessing; only root has user ID 0; no unknown program holds the processor |
+| **Hardening baseline** | SSH refuses passwords and root; a host firewall is on; security updates install themselves; password guessing is blocked; kernel and network settings meet a CIS-style baseline; the audit daemon runs; a security module (AppArmor or SELinux) confines programs |
+
+The package, set-user-ID and processor checks are slow and run with `--report`. Some
+reads need root: without it those checks are skipped, and say so.
+
+A sign of compromise is an **indicator, not proof**: a reinstalled package, a vendor
+driver or a program updated while it ran can trip one. A failed check therefore stops the
+install until you confirm you have looked into it (`HOST_CHECKS_REVIEWED=yes` in an answers
+file). The baseline is only read here; a later version of the installer will offer to set
+each part of it, showing every change first.
+
+The guided install keeps its report in a temporary folder until the install starts, then
+in `/opt/midgard/reports/` (readable by root only: it names accounts and ports).
+
+With `MG_EVENTS` set to a file, the installer also writes each screen and each install
+step to it as one JSON object per line (`screen`, `step-start`, `step-done`,
+`step-failed`), for a program that follows the install. No event holds a secret.
+
+## Hardening the host
+
+Eight modules tighten the server around Midgard. The browser wizard and the full-screen terminal show them on their Hardening screen, every module with something to do switched on, and each change shown before and after. They are applied last, once Midgard runs and every check has passed. On their own:
+
+```bash
+sudo mg-install harden                    # what each module would change; changes nothing
+sudo mg-install harden --apply kernel audit time
+sudo mg-install harden --undo             # put back everything hardening changed, newest first
+sudo mg-install harden --undo ssh         # or one module
+sudo mg-install harden --status
+```
+
+| Module | What it does | Debian, Ubuntu | Red Hat, Rocky, Alma |
+|---|---|---|---|
+| `updates` | Installs the updates waiting now. A reboot is offered, never forced. Not undone: an older package is not put back | `apt-get upgrade` | `dnf upgrade` |
+| `ssh` | Keys only: no root and no password sign-in, modern key exchange, ciphers and MACs. Refused unless the person running it has a key in `~/.ssh/authorized_keys` and is not root | `/etc/ssh/sshd_config.d/10-midgard-hardening.conf`, checked by `sshd -t` | the same |
+| `firewall` | nftables, default-deny inbound, SSH allowed on every port sshd listens on. Its own table only: Docker's rules and any other are kept. Left alone where ufw or firewalld is on | `/etc/midgard/firewall.nft`, checked by `nft -c`, loaded at boot by `midgard-firewall.service` | the same |
+| `auto-updates` | Security updates installed daily, with an optional reboot window (`HARDEN_REBOOT_TIME=03:30`) | `unattended-upgrades` | `dnf-automatic` |
+| `intrusion` | Blocks addresses that keep guessing SSH passwords | `sshguard` | `fail2ban` (from EPEL: the module says so when EPEL is off) |
+| `kernel` | The sysctl baseline the host checks look for: no source routing or redirects, SYN cookies, strict reverse-path filtering, restricted kernel pointers and `dmesg`, protected links, full address-space randomisation. IP forwarding is not touched: Docker needs it | `/etc/sysctl.d/60-midgard-hardening.conf` | the same |
+| `audit` | `auditd`, recording changes to Midgard's folders, Docker, sudo and SSH | `auditd` | `audit` |
+| `time` | `chrony`, unless another time service already keeps the clock in sync | `chrony` | `chrony` |
+
+**Undo.** Each change is recorded as it is made, in `/var/lib/midgard/harden/` (root only): a file's earlier content, the packages a module added (purged again on undo), each service's earlier state, and each kernel setting's earlier value. A module that fails part-way is put back at once.
+
+**SSH and the firewall can lock you out**, so they carry a net. Before either is applied, a revert is scheduled for five minutes later. To keep the change, open a **new** SSH session to the server, which proves you can still sign in, and run there:
+
+```bash
+sudo mg-install harden --confirm
+```
+
+Run from the session the change was made in, `--confirm` refuses: that session is already in, so it proves nothing. If the new session cannot get in, do nothing, and the change undoes itself. A session the installer cannot tell apart from a new one (no audit session id, and no sshd above it) gets no SSH or firewall change at all. In an answers file, `HARDEN=` lists the modules to apply (for example `HARDEN=kernel audit time auto-updates`), and SSH and the firewall wait for the same confirmation.
+
+## Publishing on a domain over HTTPS
+
+Optional. For people who cannot use an SSH tunnel, Midgard can also be served on a domain name, such as `https://midgard.example.com/`. nginx on the server serves the console and the gateway on that one address:
+
+| Address | Goes to |
+|---|---|
+| `https://DOMAIN/` | the console, `127.0.0.1:5173` |
+| `https://DOMAIN/api/v1/` | the gateway, `127.0.0.1:7710` |
+| `http://DOMAIN/` | a redirect to `https://`, and Let's Encrypt's challenge only |
+
+Choose it on the **AI and access** screen of the wizard or the terminal UI, or on its own once Midgard is installed:
+
+```bash
+# A Let's Encrypt certificate, issued now and renewed by itself
+sudo mg-install publish --domain midgard.example.com --accept-acme-terms [--email you@example.com]
+# Or your own certificate: PEM files, the certificate followed by its chain, and an unencrypted key
+sudo mg-install publish --domain midgard.example.com --certificate own \
+    --cert-file /root/midgard.crt --key-file /root/midgard.key
+sudo mg-install publish --plan --domain midgard.example.com --accept-acme-terms   # what would change
+sudo mg-install publish                   # published or not, and when the certificate expires
+sudo mg-install unpublish                 # back to the tunnel only, the server as it was
+```
+
+Before you start, point the domain's DNS (an `A` record, and `AAAA` for IPv6) at the server. For Let's Encrypt, port 80 must reach the server from the internet while the certificate is issued and every time it is renewed. `--accept-acme-terms` (`PUBLISH_ACME_TOS=yes` in an answers file) says you accept the [Let's Encrypt Subscriber Agreement](https://letsencrypt.org/repository/). Without `--email`, Let's Encrypt cannot warn you before a certificate expires.
+
+**What it sets up.**
+
+- **nginx**, from the distribution, with one site, `/etc/nginx/conf.d/midgard.conf`: TLS 1.2 and 1.3 only, forward-secret AEAD ciphers, no session tickets, `Strict-Transport-Security` for two years, no nginx version in replies, and bodies over 1 MiB stopped, as the gateway stops them. The console's own security headers pass through unchanged. On Debian and Ubuntu, nginx's welcome site is switched off.
+- **The certificate.** Let's Encrypt's comes from `certbot` (from EPEL on Red Hat family servers), and its timer renews it. A renewal reloads nginx. Your own is checked before anything changes: it must name the domain, match its key, and have more than 14 days left. It is then copied to `/etc/midgard/tls/`, with the key readable by root only. You renew it yourself: copy the new files over and run `sudo systemctl reload nginx`.
+- **The firewall.** If the installer's firewall module is on, 443 is opened for as long as Midgard is published. Port 80 is opened only while certbot issues or renews a certificate (its hooks add it to the firewall's `acme` set and take it out again). If ufw or firewalld runs the firewall, publishing leaves it alone and says so: open 443 there, and 80 for Let's Encrypt.
+- **The gateway** is told nginx's address (`--trusted-proxy`, the `midgard_edge` network's own address, through which a program on the server reaches the gateway's loopback port). Each person's sign-in attempts are then counted on their own address, which nginx sets in `X-Forwarded-For` (replacing anything the browser sent), and not all together on nginx's.
+- **The console** finds the gateway on its own address: served over `https://`, a console built for the tunnel sends its requests to `https://DOMAIN/api/v1/`, so the browser talks only to the address it loaded the page from.
+
+Every change is recorded in `/var/lib/midgard/publish/` (root only), and `unpublish` puts back each of them, newest first: the site, nginx's welcome site, the certificate (`certbot delete`), the packages publishing added, the firewall's rules, and the gateway's settings. If publishing fails part-way, for example because Let's Encrypt cannot reach the server, everything it did is put back at once, and Midgard stays on the tunnel. In an install, a failed publish is reported and does not fail the install.
+
+Publishing refuses on a Plesk server (publish through Plesk, below), and when another web server already listens on port 80 or 443. It publishes one domain: to move to another, unpublish first.
+
 ## Servers running Plesk
 
 The installer detects Plesk and leaves it alone. Midgard listens only on `127.0.0.1`, so it does not touch Plesk's web server or ports 80 and 443. On a Plesk server:
 
 - Install Docker through Plesk (Extensions, Docker) rather than letting the installer add Docker's repository, so Plesk keeps managing it.
-- Reach Midgard through the SSH tunnel as above. If you later publish it on a domain, do it through that domain's Apache and nginx settings in Plesk with a TLS certificate, never by hand-editing Apache's configuration. The gateway warns that anything beyond loopback must sit behind TLS termination.
+- Reach Midgard through the SSH tunnel as above. `mg-install publish` refuses on a Plesk server, because Plesk runs the web server. To publish Midgard on a domain, do it through that domain's Apache and nginx settings in Plesk with a TLS certificate, never by hand-editing Apache's configuration: proxy `/` to `127.0.0.1:5173` and `/api/v1/` to `127.0.0.1:7710` on one domain, so the console finds the gateway on its own address. The gateway warns that anything beyond loopback must sit behind TLS termination.
 - Plesk servers are often shared. The reference engine is the lightest choice for Mimir; Granite needs about 4 GB of memory more. Leaving Heimdall out avoids the feed replay.
 
 ## Air-gapped sites and Kubernetes
@@ -331,6 +495,8 @@ So you know exactly what it did, and what to remove by hand if you ever need to:
 | Docker Engine and the Compose plugin, and Docker's package repository; Python 3 from the distribution's packages | only if you said yes on screen 2 |
 | The full sample datasets, unpacked | `/opt/midgard/samples-full`, only if you gave the zip |
 | The source, the site configuration, the log, the report, `install.env` (choices only, no secrets) | `/opt/midgard` (change it with `MG_INSTALL_DIR`) |
+| The host check's report from the install | `/opt/midgard/reports/`, mode 0700 |
+| The report from `check --report` | `/var/log/midgard/` (as root) or the folder you give, mode 0700 |
 | Administrator passkeys, until handed over | `/opt/midgard/admin-passkeys`, mode 0700 |
 | The command `mg-install` | a link at `/usr/local/bin/mg-install` |
 | Images | `midgard-acceptance:1.82.0`, `midgard/dev:local`, `midgard/console:local`, and the pinned llama.cpp image with Granite |
@@ -339,8 +505,10 @@ So you know exactly what it did, and what to remove by hand if you ever need to:
 | A firewall rule | two rules in Docker's `DOCKER-USER` chain (and ip6tables' if Docker manages one), tagged `midgard-edge-egress`, that stop anything on `midgard_edge` reaching outside the server; `sudo iptables -S DOCKER-USER` shows them |
 | A system service | `midgard-edge-egress.service` in `/etc/systemd/system`, enabled, which runs `/usr/local/sbin/midgard-edge-egress` to put the rules back after a reboot or a Docker restart |
 | Listening ports | `127.0.0.1:7710` (gateway) and `127.0.0.1:5173` (console) only |
+| Only if published on a domain | nginx and its site `/etc/nginx/conf.d/midgard.conf` (listening on 80 and 443); certbot, its certificate in `/etc/letsencrypt/` and its timer, or your certificate in `/etc/midgard/tls/`; `/etc/midgard/publish.json`; the journal `/var/lib/midgard/publish/`; `/var/lib/midgard/acme/` for the challenge. `sudo mg-install unpublish` removes them all |
+| Only if hardened | see [Hardening the host](#hardening-the-host); the journal `/var/lib/midgard/harden/` |
 
-It changes no other firewall rule, no web server, no system service other than Docker and its own, and no user account. `sudo mg-install uninstall` removes the firewall rules and the service.
+Without publishing or hardening, it changes no other firewall rule, no web server, no system service other than Docker and its own, and no user account. `sudo mg-install uninstall` removes the firewall rules and the service; `uninstall --purge` also unpublishes.
 
 **The install folder.** `MG_INSTALL_DIR` (or `INSTALL_DIR` in an answers file) must be a folder of Midgard's own: an absolute path at least two levels deep, such as `/opt/midgard` or `/srv/midgard`, with no `..`, that is not a symbolic link, is not the repository you run the installer from or inside it, and whose parent is owned by root and not writable by everyone. Every command refuses anything else before it touches the folder, so a typo such as `/` or `/srv` cannot become the folder that is filled, or deleted, as root. `uninstall --purge` also requires the folder to hold the installer's `install.env` and to be owned by root, and checks this before it deletes anything. An install made in a one-level folder such as `/midgard` is refused until it is moved to, say, `/opt/midgard`.
 
@@ -350,7 +518,7 @@ It changes no other firewall rule, no web server, no system service other than D
 
 What the install protects, and what it does not yet:
 
-- **Nothing is exposed.** Only loopback ports are published. The services talk to one another on an internal Docker network with no route out, over post-quantum mutual TLS, each with its own certificate from the enclosure's issuer. The gateway and console are also on `midgard_edge`, only so their loopback ports can be published: it does no masquerade and no container-to-container traffic, and the installer's firewall rule drops anything sent from it to any other interface, so nothing on it is routed out of the server even if the server forwards traffic. [VLD-ANB-MIDGARD-0061]
+- **Nothing is exposed unless you publish it.** Only loopback ports are published. [Publishing on a domain](#publishing-on-a-domain-over-https) adds nginx on 443, with TLS 1.2 or 1.3 in front of the gateway, and nothing else. The services talk to one another on an internal Docker network with no route out, over post-quantum mutual TLS, each with its own certificate from the enclosure's issuer. The gateway and console are also on `midgard_edge`, only so their loopback ports can be published: it does no masquerade and no container-to-container traffic, and the installer's firewall rule drops anything sent from it to any other interface, so nothing on it is routed out of the server even if the server forwards traffic. [VLD-ANB-MIDGARD-0061]
 - **Hardened containers.** Every Midgard container runs as a non-root user, with a read-only root filesystem, no Linux capabilities and `no-new-privileges`, under memory, processor, process and open-file limits, and mounts only its own volumes. No service sees the enclosure's keys except the gateway's state.
 - **Encrypted, signed state.** Stores are sealed at rest (AES-256-GCM under ML-KEM-1024-wrapped keys) and every audit ledger is signed with ML-DSA and re-verified at start.
 - **Secrets stay out of files.** Passwords are typed when used and never stored or logged; the authenticator key is shown once; the install log and report hold no secrets.
@@ -363,7 +531,7 @@ Not yet, and why it matters:
 - **Key custody is in software.** The enclosure's keys are sealed files in a Docker volume, not in an HSM. Protect the server, and its backups, accordingly.
 - **The model-signing key is a development key** kept on the same server, until the key ceremony commits `deploy/trust/model-signing.pub`. Its public half is kept in a volume of its own (`midgard-model-trust`), never beside the weights. In production the key stays in a separate staging enclave, and Mimir trusts only the committed anchor.
 - **Certificates do not expire.** To rotate a service's identity, remove its identity files from its volume and re-run the installer.
-- **The tunnel is the transport security for the console.** The gateway speaks plain HTTP on loopback; the SSH tunnel encrypts it between your computer and the server.
+- **The tunnel, or nginx's TLS, is the transport security for the console.** The gateway speaks plain HTTP on loopback; the SSH tunnel encrypts it between your computer and the server, and when Midgard is published, nginx's TLS does. Published, the console's sign-in page is reachable by anyone who can reach port 443: the gateway's per-address limit on sign-in attempts, the strong first-user password and the authenticator code are what stand between it and a guesser. Publish only if people need it, and harden the host.
 
 ## Troubleshooting
 
@@ -383,4 +551,4 @@ Not yet, and why it matters:
 | The console loads but sign-in does nothing | Both ports must be forwarded, and the browser must use `http://localhost:5173` or `http://127.0.0.1:5173` exactly. |
 | The authenticator code is refused | The server's and phone's clocks must agree within 30 seconds. Check the server with `timedatectl`. |
 | Signed out after an hour | Expected: a session lasts an hour, and survives restarts. Sign in again. |
-| Forget the first user's authenticator | Enrol a new user with `sudo mg-install add-user`. An enrolled user is never replaced. |
+| Forget the first user's authenticator | Enrol a new user: with `sudo mg-install add-user` before the enclosure has its two administrators, or by the two administrators' online enrolment after. An enrolled user is never replaced. |

@@ -12,6 +12,8 @@
 .hg-map-marker[data-layer='maritime'] .dot { border-radius: 2px; }
 .hg-map-marker[data-layer='ground'] .dot { border-radius: 1px; width: 10px; height: 10px; }
 .hg-map-marker[data-tone='warn'] .dot { background: var(--warn); }
+/* A point of the user's own layers: neutral, apart from signed tracks. */
+.hg-map-marker[data-tone='user'] .dot { background: var(--text-muted); }
 .hg-map-marker[data-selected='true'] .dot {
   box-shadow: 0 0 0 4px var(--accent-tint), 0 0 0 5px var(--accent);
 }

@@ -23,6 +23,13 @@
 //! [`GroundedOption`] can become a workflow action, so invented evidence cannot
 //! reach the audit lineage. A response with duplicate or gapped ranks fails to
 //! parse. [FR-H-4] [VLD-ANB-MIDGARD-0079]
+//!
+//! ## Strict, for the running service
+//! [`request_strict_options`] is what `heimdall-feed` serves: one ungrounded option
+//! refuses the whole response ([`OptionsVerdict::Rejected`]), no option at all is
+//! [`OptionsVerdict::InsufficientEvidence`], and each verdict comes with its
+//! [`OptionsLineage`] — prompt id and version, a digest of the picture the prompt
+//! held, and the model and its audited call — for the ledger. [RF-CA-10]
 
 pub mod adapter;
 pub mod error;
@@ -33,7 +40,10 @@ pub mod options;
 pub mod prompt;
 pub mod provider;
 
-pub use adapter::{request_options, AdvisoryOptions, RejectedOption};
+pub use adapter::{
+    request_options, request_strict_options, AdvisoryOptions, OptionsLineage, OptionsVerdict,
+    RejectedOption, StrictOptions, A8_PROMPT_ID,
+};
 pub use error::DecisionError;
 pub use evals::{
     ev_a8_advisory, ev_a8_cited, ev_a8_grounded, ev_a8_insuff, ev_a8_neutral, ev_a8_ranked,
@@ -42,4 +52,4 @@ pub use evals::{
 pub use mimir_bridge::MimirOptionProvider;
 pub use options::{Citation, CitationKind, CourseOfAction, GroundedOption, OptionSet};
 pub use prompt::{assemble, render_picture, AssembledPrompt};
-pub use provider::{MockOptionProvider, OptionProvider, UnavailableOptionProvider};
+pub use provider::{MockOptionProvider, ModelTrace, OptionProvider, UnavailableOptionProvider};

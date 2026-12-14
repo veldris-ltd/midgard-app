@@ -50,7 +50,8 @@ jobs:
           - { shell: apple, runner: macos-15 }
           - { shell: android, runner: ubuntu-24.04 }
           - { shell: linux-gtk, runner: ubuntu-24.04 }
-          - { shell: desktop-tauri, runner: ubuntu-24.04 }
+          # The Windows client builds and runs on Windows only (TPM and DPAPI, WebView2).
+          - { shell: desktop-tauri, runner: windows-latest }
           - { shell: web, runner: ubuntu-24.04 }
           - { shell: extension, runner: ubuntu-24.04 }
     steps:

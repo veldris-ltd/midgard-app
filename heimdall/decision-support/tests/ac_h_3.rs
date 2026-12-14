@@ -50,6 +50,7 @@ fn entity(id: &str, kind: &str, layer: &str, feed: &str, label: &str) -> Tracked
             rationale: "rule".into(),
         }),
         latest_attrs: BTreeMap::new(),
+        marking: heimdall_picture::open_marking(),
     }
 }
 

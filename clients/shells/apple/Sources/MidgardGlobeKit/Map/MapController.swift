@@ -14,7 +14,8 @@ struct MapPalette {
         typealias C = SIMD4<Double>
         let p = dark ? GlobePalette.dark : GlobePalette.light
         let muted: C = dark ? GlobePalette.rgba(0x9199A3) : GlobePalette.rgba(0x5C636B)
-        let faint: C = dark ? GlobePalette.rgba(0x6B7279) : GlobePalette.rgba(0x8A9099)
+        // The web's --text-faint (ui/design-system/src/tokens/colors.css), decoration only here.
+        let faint: C = dark ? GlobePalette.rgba(0x858C93) : GlobePalette.rgba(0x646B72)
         let page: C = dark ? GlobePalette.rgba(0x0A0B0D) : GlobePalette.rgba(0xEFF0F3)
         func mix(_ a: C, _ b: C, _ t: Double) -> C { C(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, 1) }
         func cg(_ c: C, _ a: Double = 1) -> CGColor {

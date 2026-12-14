@@ -7,6 +7,7 @@
 
 use crate::binding::{AdminId, ResourceScope, RoleBinding};
 use crate::capability::Capability;
+use crate::error::IdentityError;
 use crate::role::{AdminRole, RoleCatalog};
 
 /// The roles-and-bindings directory the panel authorises admins against.
@@ -30,9 +31,33 @@ impl IdentityDirectory {
         &self.catalog
     }
 
-    /// Grant a role to an admin (scoped and expiring).
-    pub fn bind(&mut self, binding: RoleBinding) {
+    /// Grant a role to an admin (scoped and expiring). Refused, binding nothing, if
+    /// it conflicts with a role the same admin holds in any scope at any time the two
+    /// windows share. [RF-IAM-5]
+    pub fn bind(&mut self, binding: RoleBinding) -> Result<(), IdentityError> {
+        self.check_conflict(&binding)?;
         self.bindings.push(binding);
+        Ok(())
+    }
+
+    /// Whether `binding` conflicts with a role its admin already holds while it is
+    /// valid. [RF-IAM-5]
+    pub fn check_conflict(&self, binding: &RoleBinding) -> Result<(), IdentityError> {
+        for held in self.bindings.iter().filter(|b| b.admin == binding.admin) {
+            let overlap =
+                held.not_before < binding.not_after && binding.not_before < held.not_after;
+            if !overlap {
+                continue;
+            }
+            if let Some(why) = self.catalog.conflict(&held.role, &binding.role) {
+                return Err(IdentityError::RoleConflict {
+                    held: held.role.clone(),
+                    requested: binding.role.clone(),
+                    why,
+                });
+            }
+        }
+        Ok(())
     }
 
     /// The distinct roles an admin holds that are active and cover `scope` at

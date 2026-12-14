@@ -4,6 +4,7 @@ import {
   Card,
   HumanGate,
   Icon,
+  Input,
   ProvenanceTag,
   SectionLabel,
   StatBlock,
@@ -16,7 +17,7 @@ import { HumanGateRequiredError } from '@midgard/sdk';
 import type { HeimdallGateway, HeimdallWorkflow } from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
 
-type GateState = { state: 'pending' | 'authorised' | 'rejected'; auditId?: string };
+type GateState = { state: 'pending' | 'authorised' | 'rejected'; auditId?: string; error?: string };
 
 export function WorkflowsScreen() {
   const gateway = useGateway<HeimdallGateway>();
@@ -31,17 +32,30 @@ export function WorkflowsScreen() {
   const w = rows[idx];
   const pendingGate = rows.filter((r) => r.humanGated).length;
 
+  // Every decision needs a fresh one-time code from the decider's own authenticator,
+  // and someone other than whoever proposed the action. The code is used once, then
+  // cleared. [NFR-AI-1] [RF-H-4]
+  const [code, setCode] = React.useState('');
+
   const select = (i: number) => { setSel(i); setGate(null); };
 
-  const authorise = async () => {
+  const decide = async (approve: boolean) => {
     if (!w) return;
     setBusy(true);
     try {
-      const res = await gateway.authoriseWorkflow(w.id, `HG-${Date.now().toString(36)}`);
-      setGate({ state: 'authorised', auditId: res.auditId });
+      const oneTimeCode = code.trim() || undefined;
+      if (approve) {
+        const res = await gateway.authoriseWorkflow(w.id, oneTimeCode);
+        setGate({ state: 'authorised', auditId: res.auditId });
+      } else {
+        const res = await gateway.rejectWorkflow(w.id, oneTimeCode);
+        setGate({ state: 'rejected', auditId: res.auditId });
+      }
     } catch (err) {
-      if (err instanceof HumanGateRequiredError) setGate({ state: 'pending' });
+      const message = err instanceof Error ? err.message : String(err);
+      setGate({ state: 'pending', error: err instanceof HumanGateRequiredError ? `A one-time code is needed: ${message}` : message });
     } finally {
+      setCode('');
       setBusy(false);
     }
   };
@@ -83,14 +97,31 @@ export function WorkflowsScreen() {
           </div>
         ))}
       </div>
-      {gatedPending ? (
-        <HumanGate
-          title={`${w.id} · authorise`}
-          detail="HUMAN AUTHORISATION REQUIRED · AI IS ADVISORY"
-          state={gate?.state ?? 'pending'}
-          onAuthorise={busy ? undefined : authorise}
-          onReject={() => setGate({ state: 'rejected' })}
-        />
+      {gatedPending && gate?.state !== 'rejected' ? (
+        <>
+          <Input
+            label="Authenticator code"
+            hint="Needed to authorise or reject: the 6-digit code your authenticator app shows now. The person who proposed the action cannot decide it."
+            value={code}
+            onChange={(ev) => setCode(ev.target.value.replace(/\D/g, '').slice(0, 8))}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            mono
+            fullWidth
+          />
+          <HumanGate
+            title={`${w.id} · decide`}
+            detail="HUMAN AUTHORISATION REQUIRED · AI IS ADVISORY"
+            state={gate?.state ?? 'pending'}
+            onAuthorise={busy ? undefined : () => void decide(true)}
+            onReject={busy ? undefined : () => void decide(false)}
+          />
+          {gate?.error && (
+            <div role="alert" style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>{gate.error}</div>
+          )}
+        </>
+      ) : gate?.state === 'rejected' ? (
+        <HumanGate title={`${w.id} · decide`} state="rejected" auditId={gate.auditId} />
       ) : (
         <div style={{ padding: '12px 14px', background: 'var(--surface-inset)', border: '1px solid var(--secure)', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', gap: 9 }}>
           <Icon name="shield-check" size={16} color="var(--secure)" />

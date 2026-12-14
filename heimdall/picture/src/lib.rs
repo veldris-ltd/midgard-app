@@ -14,8 +14,13 @@
 //! and PQ-mTLS replication ([FR-H-6]) rest on a stable signing preimage.
 //! [NFR-PRV-1]
 //!
+//! ## Markings
+//! Every [`TrackedEntity`] carries a policy [`Marking`]: the join of the markings
+//! declared for the feeds behind it ([`FeedMarkings`]). A picture read leaves out
+//! what the reader is not cleared for. [NFR-SEC-2]
+//!
 //! ## No crypto here
-//! This crate is pure `std`: it defines *what* is signed and replicated, never
+//! This crate is `std` and the zero-dependency `policy` model: it defines *what* is signed and replicated, never
 //! *how*. The post-quantum signatures live in `heimdall-feed-gateway` and
 //! `heimdall-picture-sync`, which sign/verify over these canonical bytes.
 
@@ -26,6 +31,7 @@ pub mod error;
 pub mod id;
 pub mod layer;
 pub mod limits;
+pub mod marking;
 pub mod observation;
 pub mod picture;
 
@@ -35,5 +41,7 @@ pub use error::PictureError;
 pub use id::{EntityId, FeedId, LayerId, ObservationId};
 pub use layer::Layer;
 pub use limits::PictureLimits;
+pub use marking::{open_marking, FeedMarkings};
 pub use observation::{Attr, Observation};
 pub use picture::Picture;
+pub use policy::Marking;

@@ -53,6 +53,9 @@ pub enum FabricError {
     /// The durable object store failed to persist or recover (I/O, seal/unseal,
     /// or a malformed/tampered on-disk record). Fail closed. [RC-10]
     Store(String),
+    /// An undo was refused: an object the action changed has changed again since,
+    /// so putting the earlier version back would lose that change. [RF-MI-4]
+    ChangedSince(String),
 }
 
 impl std::fmt::Display for FabricError {
@@ -85,6 +88,7 @@ impl std::fmt::Display for FabricError {
             Denied => write!(f, "denied by policy"),
             Audit(s) => write!(f, "audit error: {s}"),
             Store(s) => write!(f, "object store error: {s}"),
+            ChangedSince(id) => write!(f, "{id} has changed since the action ran"),
         }
     }
 }

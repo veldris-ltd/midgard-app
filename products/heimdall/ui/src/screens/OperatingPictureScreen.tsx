@@ -1,8 +1,8 @@
 import * as React from 'react';
 import {
   Badge,
+  Button,
   Card,
-  HumanGate,
   Icon,
   IconButton,
   MarkingChip,
@@ -12,15 +12,52 @@ import {
   Switch,
 } from '@midgard/design-system';
 import { useAsync, useGateway } from '@midgard/ui-shared';
-import { HumanGateRequiredError } from '@midgard/sdk';
-import type { HeimdallGateway, HeimdallLayerId, HeimdallPicture, HeimdallTrack } from '@midgard/sdk';
+import type {
+  HeimdallGateway,
+  HeimdallOptionsAnswer,
+  HeimdallPictureLayerId,
+  HeimdallPictureView,
+  HeimdallPictureTrack,
+} from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
-import { TrackTooltip, rangeNm } from '../app/TrackTooltip';
+import { TrackTooltip, headingLabel, rangeNm } from '../app/TrackTooltip';
 import { ViewSwitch, usePictureView } from '../app/ViewSwitch';
 import '../app/picture.css';
 
 /* The 3D globe, with three.js and the bundled outlines, is its own chunk, fetched
  * from the console's own files only when 3D is opened. [FR-H-1] */
+/** How often the picture is read again in the Windows client, for the user's layers. */
+const USER_LAYER_REFRESH_MS = 10_000;
+
+/** A point of the user's own layers: what it is and where, never a track's confidence or
+ *  options. File and feed points are UNVERIFIED FEED; imported objects are IMPORTED. */
+function UserPointPanel({ track: t }: { track: HeimdallPictureTrack }) {
+  const unverified = t.origin !== 'objects';
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <Icon name="crosshair" size={17} color="var(--text-muted)" />
+        <h2 style={{ fontSize: 'var(--fs-h4)', minWidth: 0 }}>{t.id}</h2>
+        <Badge tone={unverified ? 'warn' : 'neutral'}>{unverified ? 'UNVERIFIED FEED' : 'IMPORTED'}</Badge>
+      </div>
+      <Card size="sm">
+        <div style={{ display: 'grid', gap: 6, fontSize: 'var(--fs-sm)' }}>
+          <span>{t.cls}</span>
+          <span style={{ fontFamily: 'var(--font-mono)' }}>
+            {t.lat?.toFixed(4)}, {t.lon?.toFixed(4)}
+          </span>
+          {t.observedAt !== undefined && <span>Observed {new Date(t.observedAt * 1000).toISOString().replace('T', ' ').slice(0, 19)} UTC</span>}
+          <span style={{ color: 'var(--text-muted)' }}>
+            {unverified
+              ? 'Not signed by a certified mesh identity: shown apart, never fused into signed tracks.'
+              : 'From your imported files: not live, and not a signed track.'}
+          </span>
+        </div>
+      </Card>
+    </>
+  );
+}
+
 const GlobeView = React.lazy(() => import('../globe/GlobeView'));
 /* The 2D geographic map, likewise its own chunk, and only in a build with map tiles
  * (`VITE_HEIMDALL_TILE_SOURCE` mirror or public). [FR-H-1] [NFR-PRV-1] */
@@ -42,25 +79,43 @@ class GlobeBoundary extends React.Component<{ children: React.ReactNode; what?: 
   }
 }
 
-type LayerState = Record<HeimdallLayerId, boolean>;
-type GateState = { rank: number; state: 'pending' | 'authorised' | 'rejected'; auditId?: string } | null;
+type LayerState = Record<HeimdallPictureLayerId, boolean>;
+/** What proposing an option did: the workflow it opened, or why it could not. */
+type Proposal = { rank: number; id?: string; error?: string } | null;
 
-/** Advisory option rank → the human-gated workflow it would open. Rank 3 (hold)
- *  opens no workflow — the operator simply defers. */
-const WORKFLOW_FOR_RANK: Record<number, string | undefined> = { 1: 'W-0912', 2: 'W-0913', 3: undefined };
+/** The action types an option may be proposed as: the deployment's catalogue
+ *  (deploy/compose/heimdall-actions.catalog) decides which are allowed. */
+const ACTION_TYPES = ['cue-sensor', 'dispatch-asset', 'annotate-track'] as const;
+
+/** What each options status means to the operator. */
+const ANSWER_NOTE: Record<HeimdallOptionsAnswer['status'], string> = {
+  options: '',
+  'insufficient-evidence': 'NO OPTION · THE PICTURE DOES NOT SUPPORT ONE',
+  rejected: 'REFUSED · AN OPTION WAS NOT GROUNDED IN THE PICTURE',
+  unavailable: 'DECISION SUPPORT UNAVAILABLE · THE PICTURE IS UNAFFECTED',
+};
 
 export function OperatingPictureScreen() {
   const gateway = useGateway<HeimdallGateway>();
-  const { data: picture } = useAsync<HeimdallPicture, HeimdallGateway>((c) => c.getPicture(), []);
+  const { data: picture, reload } = useAsync<HeimdallPictureView, HeimdallGateway>((c) => c.getPicture(), []);
+  // In the Windows client, the user's own layers change as their feeds answer: read the
+  // picture again while it is open, as the Mac app redraws them. [FR-H-1]
+  React.useEffect(() => {
+    if (import.meta.env.VITE_GATEWAY !== 'core') return undefined;
+    const timer = setInterval(reload, USER_LAYER_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [reload]);
 
   const layerDefs = picture?.layers ?? [];
-  const tracks: HeimdallTrack[] = picture?.tracks ?? [];
+  const tracks: HeimdallPictureTrack[] = picture?.tracks ?? [];
 
   const [layers, setLayers] = React.useState<LayerState | null>(null);
   const [sel, setSel] = React.useState('E-0871');
   const [chosen, setChosen] = React.useState(1);
   const [hover, setHover] = React.useState<string | null>(null);
-  const [gate, setGate] = React.useState<GateState>(null);
+  const [answer, setAnswer] = React.useState<{ track: string; answer: HeimdallOptionsAnswer } | null>(null);
+  const [actionType, setActionType] = React.useState<(typeof ACTION_TYPES)[number]>('cue-sensor');
+  const [proposal, setProposal] = React.useState<Proposal>(null);
   const [busy, setBusy] = React.useState(false);
   const [view, setView] = usePictureView();
 
@@ -72,35 +127,60 @@ export function OperatingPictureScreen() {
   }, [layerDefs, layers]);
 
   // Stable while the switches are unchanged, so the globe re-places tracks only when one moves.
-  const layerOn = React.useCallback((id: HeimdallLayerId) => layers?.[id] !== false, [layers]);
-  const select = React.useCallback((id: string) => { setSel(id); setGate(null); }, []);
-  const setLayer = (id: HeimdallLayerId, v: boolean) => setLayers((l) => ({ ...(l ?? ({} as LayerState)), [id]: v }));
+  const layerOn = React.useCallback((id: HeimdallPictureLayerId) => layers?.[id] !== false, [layers]);
+  const select = React.useCallback((id: string) => { setSel(id); setProposal(null); }, []);
+  const setLayer = (id: HeimdallPictureLayerId, v: boolean) => setLayers((l) => ({ ...(l ?? ({} as LayerState)), [id]: v }));
 
   const e = tracks.find((t) => t.id === sel);
-  const visible = tracks.filter((t) => layerOn(t.layer));
-  const options = e?.options ?? [];
+  // The 2D reference layout draws what falls on it; a user's point off it is on MAP and 3D.
+  const visible = tracks.filter((t) => layerOn(t.layer) && Number.isFinite(t.x) && Number.isFinite(t.y));
+  // The options asked for on this track; before any is asked, the ones it carries.
+  const asked = answer && e && answer.track === e.id ? answer.answer : null;
+  const options = asked ? asked.options : (e?.options ?? []);
+  const entity = picture?.entities.find((x) => x.id === e?.id);
 
-  const authorise = async () => {
-    const wfId = WORKFLOW_FOR_RANK[chosen];
-    if (!wfId) return;
+  /** Ask decision support for options on the focused track. They are advisory, and
+   *  built only from what the user may read. [RF-CA-10] */
+  const ask = async () => {
+    if (!e) return;
     setBusy(true);
+    setProposal(null);
     try {
-      const res = await gateway.authoriseWorkflow(wfId, `HG-${Date.now().toString(36)}`);
-      setGate({ rank: chosen, state: 'authorised', auditId: res.auditId });
+      const res = await gateway.requestOptions(`How should we handle ${e.id} (${e.cls})?`);
+      setAnswer({ track: e.id, answer: res });
+      setChosen(res.options[0]?.rank ?? 1);
     } catch (err) {
-      if (err instanceof HumanGateRequiredError) setGate({ rank: chosen, state: 'pending' });
+      setAnswer({ track: e.id, answer: { status: 'unavailable', id: '', options: [], reason: err instanceof Error ? err.message : String(err) } });
     } finally {
       setBusy(false);
     }
   };
 
-  const aside = e ? (
+  /** Propose the chosen option as an action; someone else decides it on Workflows.
+   *  [RF-H-4] [NFR-AI-1] */
+  const propose = async () => {
+    setBusy(true);
+    try {
+      const res = await gateway.proposeFromOption(asked?.id ?? 'opt-demo', chosen, actionType);
+      setProposal({ rank: chosen, id: res.id });
+    } catch (err) {
+      setProposal({ rank: chosen, error: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const aside = e?.origin ? (
+    <UserPointPanel track={e} />
+  ) : e ? (
     <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <Icon name="crosshair" size={17} color={e.track === 'anomalous' ? 'var(--warn)' : 'var(--accent)'} />
         <h2 style={{ fontSize: 'var(--fs-h4)', minWidth: 0 }}>{e.id}</h2>
         <Badge tone={e.track === 'anomalous' ? 'warn' : 'neutral'}>{e.cls}</Badge>
-        <span style={{ marginLeft: 'auto' }}><MarkingChip level="confidential" compartment="OPS-N" /></span>
+        <span style={{ marginLeft: 'auto' }}>
+          <MarkingChip level={entity?.marking ?? 'confidential'} compartment={entity ? (entity.compartment ?? undefined) : 'OPS-N'} />
+        </span>
       </div>
       <Card size="sm">
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
@@ -108,6 +188,18 @@ export function OperatingPictureScreen() {
           <StatBlock value={e.track === 'anomalous' ? 'ANOM' : 'STABLE'} label="TRACK STATE" size="sm" />
         </div>
       </Card>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <Button size="sm" variant="secondary" onClick={busy ? undefined : ask} disabled={busy}>
+          {asked ? 'Ask again' : 'Ask for options'}
+        </Button>
+        {asked && asked.status !== 'options' && (
+          <span role="status" style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.1em', color: 'var(--warn)' }}>
+            {ANSWER_NOTE[asked.status]}
+            {asked.reason ? ` · ${asked.reason}` : ''}
+          </span>
+        )}
+      </div>
 
       {options.length > 0 && (
         <div>
@@ -118,7 +210,7 @@ export function OperatingPictureScreen() {
                 key={o.rank}
                 size="sm"
                 interactive
-                onClick={() => { setChosen(o.rank); setGate(null); }}
+                onClick={() => { setChosen(o.rank); setProposal(null); }}
                 style={{ borderColor: chosen === o.rank ? 'var(--accent)' : undefined }}
               >
                 <div style={{ display: 'flex', gap: 9, alignItems: 'baseline' }}>
@@ -142,20 +234,32 @@ export function OperatingPictureScreen() {
       )}
 
       {options.length > 0 && (
-        WORKFLOW_FOR_RANK[chosen] ? (
-          <HumanGate
-            title={`Authorise option ${String(chosen).padStart(2, '0')} · ${e.id}`}
-            detail="HUMAN AUTHORISATION REQUIRED · AI IS ADVISORY"
-            state={gate?.state ?? 'pending'}
-            auditId={gate?.auditId}
-            onAuthorise={busy ? undefined : authorise}
-            onReject={() => setGate({ rank: chosen, state: 'rejected' })}
-          />
-        ) : (
-          <div style={{ padding: '12px 14px', background: 'var(--surface-inset)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.12em', color: 'var(--text-faint)' }}>
-            HOLD · NO ACTION · PASSIVE FUSION CONTINUES
+        <div style={{ padding: '12px 14px', background: 'var(--surface-inset)', border: '1px solid var(--warn)', borderRadius: 'var(--radius-md)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.1em', color: 'var(--warn)' }}>
+            AI IS ADVISORY · A PROPOSAL IS DECIDED BY SOMEONE ELSE, ON WORKFLOWS
           </div>
-        )
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <label style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+              Action{' '}
+              <select value={actionType} onChange={(ev) => setActionType(ev.target.value as (typeof ACTION_TYPES)[number])}>
+                {ACTION_TYPES.map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+            </label>
+            <Button size="sm" onClick={busy ? undefined : propose} disabled={busy || proposal?.id !== undefined}>
+              {`Propose option ${String(chosen).padStart(2, '0')}`}
+            </Button>
+          </div>
+          {proposal?.id && (
+            <span role="status" style={{ fontFamily: 'var(--font-mono)', fontSize: 10, letterSpacing: '0.08em', color: 'var(--secure)' }}>
+              PROPOSED · {proposal.id} · AWAITING ANOTHER PERSON&apos;S DECISION
+            </span>
+          )}
+          {proposal?.error && (
+            <span role="alert" style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>{proposal.error}</span>
+          )}
+        </div>
       )}
 
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 'auto' }}>
@@ -248,7 +352,8 @@ export function OperatingPictureScreen() {
       {visible.map((en) => {
         const anomalous = en.track === 'anomalous';
         const selected = en.id === sel;
-        const color = anomalous ? 'var(--warn)' : 'var(--accent)';
+        // The user's own points in a neutral tone: never mistaken for signed tracks.
+        const color = en.origin ? 'var(--text-muted)' : anomalous ? 'var(--warn)' : 'var(--accent)';
         const rad = (en.hdg * Math.PI) / 180;
         const vlen = Math.min(46, 12 + en.spd / 14);
         return (
@@ -259,7 +364,8 @@ export function OperatingPictureScreen() {
             onMouseLeave={() => setHover(null)}
             onFocus={() => setHover(en.id)}
             onBlur={() => setHover(null)}
-            aria-label={`${en.id} · ${en.cls} · heading ${en.hdg} degrees`}
+            // The visible label first, as it reads on screen, then the class. [FR-H-1]
+            aria-label={`${en.id}${anomalous ? ' ⚠' : ''}${headingLabel(en)} · ${en.cls}${anomalous ? ' · anomalous' : ''}`}
             style={{ all: 'unset', position: 'absolute', left: en.x + '%', top: en.y + '%', transform: 'translate(-50%,-50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, cursor: 'pointer' }}
           >
             <span style={{ position: 'relative', width: 14, height: 14 }}>
@@ -278,7 +384,7 @@ export function OperatingPictureScreen() {
                   position: 'absolute', left: '50%', bottom: '50%', width: 2, height: vlen,
                   background: `linear-gradient(to top, ${color}, transparent)`,
                   transformOrigin: 'bottom center', transform: `translateX(-50%) rotate(${en.hdg}deg)`,
-                  opacity: 0.9, pointerEvents: 'none',
+                  opacity: Number.isFinite(en.hdg) ? 0.9 : 0, pointerEvents: 'none',
                 }}
               />
               <span
@@ -291,7 +397,7 @@ export function OperatingPictureScreen() {
               />
             </span>
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.08em', color: selected ? 'var(--grey-100)' : 'var(--text-faint)', whiteSpace: 'nowrap' }}>
-              {en.id}{anomalous ? ' ⚠' : ''} · {en.hdg}°
+              {en.id}{anomalous ? ' ⚠' : ''}{headingLabel(en)}
             </span>
           </button>
         );
@@ -313,8 +419,8 @@ export function OperatingPictureScreen() {
       {focus && (
         <div style={{ position: 'absolute', top: 12, right: 14, pointerEvents: 'none', textAlign: 'right', fontFamily: 'var(--font-mono)', display: 'flex', flexDirection: 'column', gap: 3 }}>
           <span style={{ fontSize: 8, letterSpacing: '0.14em', color: 'var(--accent-hover)' }}>FOCUS · {focus.id}</span>
-          <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>{String(focus.hdg).padStart(3, '0')}° · {focus.spd} KT · {focus.alt}</span>
-          <span style={{ fontSize: 9, color: 'var(--text-faint)' }}>{focusRng} NM · {focus.feeds} FEEDS · {focus.track.toUpperCase()}</span>
+          <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>{focus.origin ? focus.cls : `${String(focus.hdg).padStart(3, '0')}° · ${focus.spd} KT · ${focus.alt}`}</span>
+          <span style={{ fontSize: 9, color: 'var(--text-faint)' }}>{focus.origin ? (focus.origin === 'objects' ? 'IMPORTED · NOT LIVE' : 'UNVERIFIED FEED') : `${focusRng} NM · ${focus.feeds} FEEDS · ${focus.track.toUpperCase()}`}</span>
         </div>
       )}
       </>

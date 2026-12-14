@@ -1,0 +1,867 @@
+//! RF-CA-10 and RF-H-4, in the service: options generated only from what the caller
+//! may read, refused whole when ungrounded, explicit when Mimir cannot answer, and
+//! recorded with their lineage; the human-gated workflow, where the proposer cannot
+//! decide and a proposal is seen only by those cleared for what it cites; and the
+//! relay that carries a signed-in user at the meet of their clearance and the
+//! gateway's. [AC-RF-CA-10a] [AC-RF-CA-10b] [AC-RF-CA-10c] [AC-RF-CA-10d]
+//! [AC-RF-CA-10e] [NFR-AI-1] [NFR-SEC-2]
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+
+use audit_writer::{AuditError, LedgerId, Outcome, Sealer};
+use governance::Governance;
+use heimdall_decision_support::{
+    AssembledPrompt, DecisionError, ModelTrace, OptionProvider, UnavailableOptionProvider,
+};
+use heimdall_feed_gateway::{encode_signed_observation, sign_observation, FeedSequencer};
+use heimdall_feed_server::{
+    outcome, parse_feed_markings, FeedService, IngestLimits, OptionsProviderFactory, PictureState,
+    SequenceFile, DECIDE_ACTION, LIST_WORKFLOWS, READ_PICTURE, REQUEST_OPTIONS,
+};
+use heimdall_picture::{FeedId, Observation};
+use heimdall_store::{DurablePicture, DurableWorkflow};
+use heimdall_workflow::{ActionClass, ActionTypeCatalog};
+use iam::IDP_SIG_ALG;
+use policy::{
+    ClassificationLevel, Compartment, DefaultPdp, Marking, Purpose, Resource, ResourceId, Role,
+};
+use pq_mtls::{Authorization, Posture, ServiceId, WorkloadIdentity};
+use pqc_agility::backend::fips::{provider as fips_provider, FipsSig};
+use pqc_agility::{OsRng, SignatureScheme, SigningKey};
+use service_runtime::json::{parse, Json};
+use service_runtime::marking::open_marking;
+use service_runtime::policy_file::parse_policy;
+use telemetry::MetricsRegistry;
+
+const POLICY: &str = r#"{
+  "version": 1,
+  "rules": [
+    { "id": "source-ingest", "role": "feed-source", "action": "Ingest",
+      "resource": "*", "effect": "permit" },
+    { "id": "r-read", "role": "picture-reader", "action": "ReadPicture",
+      "resource": "*", "effect": "permit" },
+    { "id": "r-options", "role": "picture-reader", "action": "RequestOptions",
+      "resource": "*", "effect": "permit" },
+    { "id": "r-list", "role": "picture-reader", "action": "ReadWorkflows",
+      "resource": "*", "effect": "permit" },
+    { "id": "r-propose", "role": "picture-reader", "action": "ProposeAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "r-decide", "role": "picture-reader", "action": "DecideAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "d-list", "role": "workflow-decider", "action": "ReadWorkflows",
+      "resource": "*", "effect": "permit" },
+    { "id": "d-decide", "role": "workflow-decider", "action": "DecideAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "d-execute", "role": "workflow-decider", "action": "ExecuteAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "relay", "role": "heimdall-relay", "action": "Relay",
+      "resource": "*", "effect": "permit" },
+    { "id": "op-read", "role": "operator", "action": "ReadPicture",
+      "resource": "*", "effect": "permit" },
+    { "id": "op-options", "role": "operator", "action": "RequestOptions",
+      "resource": "*", "effect": "permit" },
+    { "id": "op-propose", "role": "operator", "action": "ProposeAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "ap-list", "role": "approver", "action": "ReadWorkflows",
+      "resource": "*", "effect": "permit" },
+    { "id": "ap-decide", "role": "approver", "action": "DecideAction",
+      "resource": "*", "effect": "permit" }
+  ]
+}"#;
+
+const PURPOSE: &str = "situational-awareness";
+const NOW: u64 = 1_800_000_000;
+
+/// Binds the AAD without a KEM backend: these tests are about decisions, not sealing.
+struct AadSealer;
+impl Sealer for AadSealer {
+    fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, AuditError> {
+        let mut o = (aad.len() as u32).to_le_bytes().to_vec();
+        o.extend_from_slice(aad);
+        o.extend_from_slice(plaintext);
+        Ok(o)
+    }
+    fn unseal(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, AuditError> {
+        let n = sealed
+            .get(..4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+            .ok_or_else(|| AuditError::Store("short".into()))?;
+        if sealed.get(4..4 + n) != Some(aad) {
+            return Err(AuditError::Store("aad mismatch".into()));
+        }
+        Ok(sealed[4 + n..].to_vec())
+    }
+}
+
+/// What the stand-in model was asked: the marking declared and the prompt body.
+type Seen = Arc<Mutex<Vec<(Marking, String)>>>;
+
+/// A stand-in for Mimir: records each prompt and answers `response`, as model
+/// `granite-test` at Mimir audit sequence 7.
+struct Recording {
+    seen: Seen,
+    marking: Marking,
+    response: Arc<Mutex<String>>,
+}
+
+impl OptionProvider for Recording {
+    fn generate(&self, prompt: &AssembledPrompt) -> Result<String, DecisionError> {
+        self.generate_traced(prompt).map(|(t, _)| t)
+    }
+    fn generate_traced(
+        &self,
+        prompt: &AssembledPrompt,
+    ) -> Result<(String, Option<ModelTrace>), DecisionError> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push((self.marking.clone(), prompt.full_text()));
+        Ok((
+            self.response.lock().unwrap().clone(),
+            Some(ModelTrace {
+                model_id: "granite-test".into(),
+                audit_seq: 7,
+            }),
+        ))
+    }
+}
+
+struct Peer {
+    identity: WorkloadIdentity,
+    channel: Authorization,
+}
+
+fn peer(service: &str, role: &str, level: ClassificationLevel, compartments: &[&str]) -> Peer {
+    let (verifying_key, _) = FipsSig::new(IDP_SIG_ALG).keypair(&mut OsRng).unwrap();
+    Peer {
+        identity: WorkloadIdentity {
+            id: ServiceId(service.into()),
+            roles: [Role(role.into())].into_iter().collect(),
+            sig_alg: IDP_SIG_ALG,
+            verifying_key,
+        },
+        channel: Authorization {
+            clearance: Posture {
+                level,
+                compartments: compartments
+                    .iter()
+                    .map(|c| Compartment(c.to_string()))
+                    .collect(),
+            },
+            purpose: Purpose(PURPOSE.into()),
+            purposes: None,
+        },
+    }
+}
+
+struct Source {
+    peer: Peer,
+    key: SigningKey,
+    sequence: FeedSequencer,
+}
+
+fn source(feed: &str) -> Source {
+    let (verifying_key, key) = FipsSig::new(IDP_SIG_ALG).keypair(&mut OsRng).unwrap();
+    Source {
+        peer: Peer {
+            identity: WorkloadIdentity {
+                id: ServiceId(feed.into()),
+                roles: [Role("feed-source".into())].into_iter().collect(),
+                sig_alg: IDP_SIG_ALG,
+                verifying_key,
+            },
+            channel: Authorization {
+                clearance: Posture::unclassified(),
+                purpose: Purpose(PURPOSE.into()),
+                purposes: None,
+            },
+        },
+        key,
+        sequence: FeedSequencer::new(),
+    }
+}
+
+struct Fixture {
+    service: Arc<FeedService<audit_writer::InMemoryLedger>>,
+    seen: Seen,
+    response: Arc<Mutex<String>>,
+    dir: PathBuf,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A service whose `radar-1` observations are marked restricted:OPS-N and whose `ais`
+/// observations are open, holding entity `R` from radar-1 and `O` from ais, with the
+/// stand-in model, the workflow and a catalogue of `cue-sensor` (consequential) and
+/// `annotate-track` (informational).
+fn fixture(tag: &str) -> Fixture {
+    fixture_with(tag, Provider::Recording)
+}
+
+/// Which Mimir the fixture's service asks.
+enum Provider {
+    /// The recording stand-in.
+    Recording,
+    /// One that fails as an unreachable Mimir does.
+    Unreachable,
+    /// None configured.
+    None,
+}
+
+fn fixture_with(tag: &str, provider: Provider) -> Fixture {
+    let uniq = Box::into_raw(Box::new(0u8)) as usize;
+    let dir = std::env::temp_dir().join(format!(
+        "heimdall-feed-decide-{tag}-{}-{uniq}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let durable = DurablePicture::open(dir.join("picture.sealed"), Box::new(AadSealer)).unwrap();
+    let (file, sequences) =
+        SequenceFile::open(dir.join("feed-sequences.sealed"), Box::new(AadSealer)).unwrap();
+    let markings = parse_feed_markings(open_marking(), "radar-1=restricted:OPS-N").unwrap();
+    let state = PictureState::recover(durable)
+        .with_sequences(file, sequences)
+        .with_feed_markings(markings)
+        .unwrap();
+    let governance =
+        Governance::new(DefaultPdp::new(parse_policy(POLICY).unwrap()), &mut OsRng).unwrap();
+    let clock = Arc::new(AtomicU64::new(NOW));
+    let service = FeedService::new(
+        state,
+        governance,
+        Arc::new(RwLock::new(fips_provider())),
+        Resource {
+            id: ResourceId("heimdall-feed".into()),
+            marking: open_marking(),
+            allowed_purposes: [Purpose(PURPOSE.into())].into_iter().collect(),
+        },
+        Purpose(PURPOSE.into()),
+        Arc::new(move || clock.load(Ordering::SeqCst)),
+        Arc::new(MetricsRegistry::new()),
+        IngestLimits::default(),
+    );
+    let (vk, sk) = FipsSig::new(IDP_SIG_ALG).keypair(&mut OsRng).unwrap();
+    let workflow = DurableWorkflow::open(
+        dir.join("workflow"),
+        Box::new(AadSealer),
+        Box::new(AadSealer),
+        Box::new(FipsSig::new(IDP_SIG_ALG)),
+        sk,
+        vk,
+        LedgerId("heimdall-workflow-audit".into()),
+    )
+    .unwrap();
+    service.set_workflow(
+        workflow,
+        ActionTypeCatalog::new()
+            .with("cue-sensor", ActionClass::Consequential)
+            .with("annotate-track", ActionClass::Informational),
+    );
+    let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+    let response = Arc::new(Mutex::new(String::new()));
+    let (s, r) = (seen.clone(), response.clone());
+    match provider {
+        Provider::Recording => service.set_options_provider(Arc::new(move |marking| {
+            Box::new(Recording {
+                seen: s.clone(),
+                marking,
+                response: r.clone(),
+            })
+        })),
+        Provider::Unreachable => {
+            let factory: OptionsProviderFactory = Arc::new(|_| Box::new(UnavailableOptionProvider));
+            service.set_options_provider(factory)
+        }
+        Provider::None => {}
+    }
+
+    let f = Fixture {
+        service,
+        seen,
+        response,
+        dir,
+    };
+    for (feed, entity) in [("radar-1", "R"), ("ais", "O")] {
+        let s = source(feed);
+        let obs = Observation::new(
+            format!("{feed}-{entity}"),
+            FeedId(feed.into()),
+            "air-track",
+            entity,
+            NOW,
+        )
+        .with_sequence(s.sequence.next());
+        let signed = sign_observation(&FipsSig::new(IDP_SIG_ALG), &s.key, obs).unwrap();
+        let reply = f.service.ingest(
+            &s.peer.identity,
+            &s.peer.channel,
+            &encode_signed_observation(&signed),
+        );
+        assert_eq!(reply[0], outcome::ACCEPTED, "{}", text(&reply));
+    }
+    f
+}
+
+fn text(reply: &[u8]) -> String {
+    String::from_utf8_lossy(&reply[1..]).into_owned()
+}
+
+fn json(reply: &[u8]) -> Json {
+    assert_eq!(reply[0], outcome::ACCEPTED, "{}", text(reply));
+    parse(&text(reply)).expect("JSON")
+}
+
+fn open_analyst() -> Peer {
+    peer(
+        "analyst-open",
+        "picture-reader",
+        ClassificationLevel::UNCLASSIFIED,
+        &[],
+    )
+}
+
+fn cleared_analyst() -> Peer {
+    peer(
+        "analyst-ops",
+        "picture-reader",
+        ClassificationLevel::SECRET,
+        &["OPS-N"],
+    )
+}
+
+fn commander() -> Peer {
+    peer(
+        "commander",
+        "workflow-decider",
+        ClassificationLevel::SECRET,
+        &["OPS-N"],
+    )
+}
+
+impl Fixture {
+    fn answer(&self, response: &str) {
+        *self.response.lock().unwrap() = response.to_string();
+    }
+
+    fn call(&self, who: &Peer, method: &str, body: &str) -> Vec<u8> {
+        let caller = heimdall_feed_server::Caller::direct(&who.identity, &who.channel);
+        match method {
+            REQUEST_OPTIONS => self.service.request_options_as(&caller, body.as_bytes()),
+            LIST_WORKFLOWS => self.service.list_workflows_as(&caller, body.as_bytes()),
+            "ProposeAction" => self.service.propose_as(&caller, body.as_bytes()),
+            DECIDE_ACTION => self.service.decide_as(&caller, body.as_bytes()),
+            "ExecuteAction" => self.service.execute_as(&caller, body.as_bytes()),
+            READ_PICTURE => self.service.read_picture_as(&caller, body.as_bytes()),
+            other => panic!("{other}"),
+        }
+    }
+
+    fn ask(&self, who: &Peer) -> Json {
+        json(&self.call(who, REQUEST_OPTIONS, r#"{"decisionPoint": "What now?"}"#))
+    }
+
+    fn last_prompt(&self) -> (Marking, String) {
+        self.seen
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .expect("the model was asked")
+    }
+
+    fn workflow_ids(&self, who: &Peer) -> Vec<String> {
+        let list = json(&self.call(who, LIST_WORKFLOWS, ""));
+        match list.get("workflows") {
+            Some(Json::Arr(rows)) => rows
+                .iter()
+                .map(|r| r.str_field("id").unwrap().to_string())
+                .collect(),
+            _ => panic!("no workflows"),
+        }
+    }
+
+    fn last_entry(&self) -> audit_writer::SealedEntry {
+        self.service.audit_entries().last().cloned().unwrap()
+    }
+}
+
+fn one_option(cite: &str) -> String {
+    format!(
+        r#"{{"options": [{{"rank": 1, "title": "Cue the sensor", "summary": "Look closer.",
+            "citations": ["{cite}"], "expected_effect": "a tighter track",
+            "risks": ["tasking cost"]}}], "unsupported": null}}"#
+    )
+}
+
+/// AC-RF-CA-10d: an entity above the caller's clearance is in neither the prompt nor
+/// any citation, and the prompt declares the marking of what it holds.
+#[test]
+fn options_are_generated_only_from_what_the_caller_may_read() {
+    let f = fixture("bounded");
+    f.answer(&one_option("entity:O"));
+
+    let open = f.ask(&open_analyst());
+    assert_eq!(open.str_field("status"), Some("options"), "{open:?}");
+    let (marking, prompt) = f.last_prompt();
+    assert!(prompt.contains("entity:O"), "{prompt}");
+    assert!(
+        !prompt.contains("entity:R"),
+        "R is above the reader: {prompt}"
+    );
+    assert!(!prompt.contains("radar-1"), "nor its feed: {prompt}");
+    assert_eq!(marking, open_marking());
+
+    let cleared = f.ask(&cleared_analyst());
+    assert_eq!(cleared.str_field("status"), Some("options"));
+    let (marking, prompt) = f.last_prompt();
+    assert!(
+        prompt.contains("entity:R") && prompt.contains("entity:O"),
+        "{prompt}"
+    );
+    assert_eq!(marking.level, ClassificationLevel::SECRET);
+    assert!(marking.compartments.contains(&Compartment("OPS-N".into())));
+
+    // A model that cites what the open reader may not read is refused whole.
+    f.answer(&one_option("entity:R"));
+    let refused = f.ask(&open_analyst());
+    assert_eq!(refused.str_field("status"), Some("rejected"));
+    assert_eq!(refused.str_field("reason"), Some("unresolved"));
+    assert!(refused.get("options").is_none(), "no option is offered");
+}
+
+/// AC-RF-CA-10b: one uncited option refuses the response, and the refusal is audited.
+#[test]
+fn an_ungrounded_response_is_refused_whole_and_audited() {
+    let f = fixture("ungrounded");
+    f.answer(
+        r#"{"options": [
+            {"rank": 1, "title": "Good", "summary": "s", "citations": ["entity:O"],
+             "expected_effect": "e", "risks": ["r"]},
+            {"rank": 2, "title": "Bare", "summary": "s", "citations": [],
+             "expected_effect": "e", "risks": ["r"]}], "unsupported": null}"#,
+    );
+    let refused = f.ask(&cleared_analyst());
+    assert_eq!(refused.str_field("status"), Some("rejected"));
+    assert_eq!(refused.str_field("reason"), Some("uncited"));
+    let entry = f.last_entry();
+    assert_eq!(entry.record.action.0, "RequestOptions: rejected");
+    assert_eq!(entry.record.context.outcome, Outcome::Refused);
+    assert_eq!(entry.record.context.reason.as_deref(), Some("uncited"));
+    assert_eq!(
+        refused.str_field("id"),
+        Some(format!("opt-{}", entry.seq).as_str())
+    );
+
+    f.answer("not json at all");
+    assert_eq!(
+        f.ask(&cleared_analyst()).str_field("reason"),
+        Some("malformed")
+    );
+
+    f.answer(r#"{"options": [], "unsupported": "the picture does not bear on it"}"#);
+    let none = f.ask(&cleared_analyst());
+    assert_eq!(none.str_field("status"), Some("insufficient-evidence"));
+    assert_eq!(
+        none.str_field("reason"),
+        Some("the picture does not bear on it")
+    );
+}
+
+/// AC-RF-CA-10c: with Mimir unreachable, or not configured, the answer is a typed
+/// `unavailable`, recorded, and the picture is still read.
+#[test]
+fn unavailable_is_explicit_and_the_picture_is_unaffected() {
+    for (tag, provider) in [
+        ("unreachable", Provider::Unreachable),
+        ("unconfigured", Provider::None),
+    ] {
+        let f = fixture_with(tag, provider);
+        let reply = f.ask(&open_analyst());
+        assert_eq!(
+            reply.str_field("status"),
+            Some("unavailable"),
+            "{tag}: {reply:?}"
+        );
+        assert!(reply.get("options").is_none());
+        let entry = f.last_entry();
+        assert_eq!(entry.record.action.0, "RequestOptions: unavailable");
+        assert_eq!(entry.record.context.outcome, Outcome::Failed);
+        assert_eq!(
+            reply.str_field("id"),
+            Some(format!("opt-{}", entry.seq).as_str())
+        );
+
+        let picture = json(&f.call(&open_analyst(), READ_PICTURE, ""));
+        assert_eq!(
+            picture.get("total"),
+            Some(&Json::Int(1)),
+            "{tag}: {picture:?}"
+        );
+    }
+}
+
+/// AC-RF-CA-10e: the ledger entry names the prompt and its version, the picture the
+/// prompt held, the model and Mimir's sequence, the caller and the time.
+#[test]
+fn the_lineage_reconstructs_the_response() {
+    let f = fixture("lineage");
+    f.answer(&one_option("entity:O"));
+    let offered = f.ask(&open_analyst());
+    let entry = f.last_entry();
+    assert_eq!(
+        offered.str_field("id"),
+        Some(format!("opt-{}", entry.seq).as_str())
+    );
+    assert_eq!(entry.record.action.0, "RequestOptions: options");
+    assert_eq!(entry.record.actor.0, "analyst-open");
+    assert_eq!(entry.record.ts.0, NOW.to_string());
+    let line = entry.record.context.target.clone().unwrap();
+    for part in [
+        "prompt=A.8@sha256:",
+        ";picture=sha256:",
+        ";entities=1;",
+        ";decision-point=sha256:",
+        ";model=granite-test;mimir-seq=7",
+    ] {
+        assert!(line.contains(part), "{part} in {line}");
+    }
+    let lineage = offered.get("lineage").unwrap();
+    assert_eq!(lineage.str_field("model"), Some("granite-test"));
+    assert_eq!(lineage.get("mimirAuditSeq"), Some(&Json::Int(7)));
+    assert_eq!(lineage.get("entities"), Some(&Json::Int(1)));
+}
+
+/// RF-H-4: an offered option becomes a proposal; its proposer cannot decide it;
+/// someone else can; execution with no effector fails closed and stays authorised.
+#[test]
+fn an_option_becomes_a_proposal_someone_else_decides() {
+    let f = fixture("workflow");
+    f.answer(&one_option("entity:R"));
+    let analyst = cleared_analyst();
+    let offered = f.ask(&analyst);
+    let options_id = offered.str_field("id").unwrap().to_string();
+
+    let proposed = json(&f.call(
+        &analyst,
+        "ProposeAction",
+        &format!(r#"{{"actionType": "cue-sensor", "options": "{options_id}", "rank": 1}}"#),
+    ));
+    let id = proposed.str_field("id").unwrap().to_string();
+    assert!(id.starts_with("wf-"));
+
+    let row = json(&f.call(&commander(), LIST_WORKFLOWS, ""));
+    let row = match row.get("workflows") {
+        Some(Json::Arr(rows)) => rows[0].clone(),
+        _ => panic!(),
+    };
+    assert_eq!(row.str_field("state"), Some("proposed"));
+    assert_eq!(row.str_field("proposer"), Some("analyst-ops"));
+    assert_eq!(row.str_field("class"), Some("consequential"));
+    assert_eq!(
+        row.str_field("option"),
+        Some(format!("{options_id}#1").as_str())
+    );
+    assert_eq!(row.str_field("rationale"), Some("Look closer."));
+
+    // The proposer cannot decide their own action.
+    let own = f.call(
+        &analyst,
+        DECIDE_ACTION,
+        &format!(r#"{{"id": "{id}", "approve": true}}"#),
+    );
+    assert_eq!(own[0], outcome::REFUSED, "{}", text(&own));
+    assert!(text(&own).contains("same person"), "{}", text(&own));
+
+    let decided = json(&f.call(
+        &commander(),
+        DECIDE_ACTION,
+        &format!(r#"{{"id": "{id}", "approve": true}}"#),
+    ));
+    assert_eq!(decided.str_field("state"), Some("authorised"));
+    let entry = f.last_entry();
+    assert_eq!(entry.record.action.0, "DecideAction: authorise");
+    assert_eq!(entry.record.context.approver.as_deref(), Some("commander"));
+
+    // No effector is registered: execution fails closed and the action stays
+    // authorised.
+    let run = f.call(
+        &commander(),
+        "ExecuteAction",
+        &format!(r#"{{"id": "{id}"}}"#),
+    );
+    assert_eq!(run[0], outcome::REFUSED, "{}", text(&run));
+    let again = json(&f.call(&commander(), LIST_WORKFLOWS, ""));
+    assert!(
+        again.encode().contains(r#""state":"authorised""#),
+        "{again:?}"
+    );
+
+    // An option set the service does not hold, or an unknown action type, is refused.
+    let stale = f.call(
+        &analyst,
+        "ProposeAction",
+        r#"{"actionType": "cue-sensor", "options": "opt-99999", "rank": 1}"#,
+    );
+    assert_eq!(stale[0], outcome::REFUSED);
+    let unknown = f.call(
+        &analyst,
+        "ProposeAction",
+        &format!(r#"{{"actionType": "launch", "options": "{options_id}", "rank": 1}}"#),
+    );
+    assert_eq!(unknown[0], outcome::REFUSED, "{}", text(&unknown));
+}
+
+/// A proposal is marked with what it cites: only callers cleared for that marking see
+/// it, decide it or build on its option; a citation the proposer may not read is
+/// refused.
+#[test]
+fn a_proposal_is_seen_only_by_those_cleared_for_what_it_cites() {
+    let f = fixture("marked");
+    let analyst = cleared_analyst();
+    let marked = json(&f.call(
+        &analyst,
+        "ProposeAction",
+        r#"{"actionType": "annotate-track", "rationale": "note it", "citations": ["entity:R"]}"#,
+    ));
+    let id = marked.str_field("id").unwrap().to_string();
+    let open = json(&f.call(
+        &analyst,
+        "ProposeAction",
+        r#"{"actionType": "annotate-track", "rationale": "note it", "citations": ["feed:ais"]}"#,
+    ));
+    let open_id = open.str_field("id").unwrap().to_string();
+
+    let low = peer(
+        "commander-low",
+        "workflow-decider",
+        ClassificationLevel::UNCLASSIFIED,
+        &[],
+    );
+    assert_eq!(f.workflow_ids(&low), vec![open_id.clone()]);
+    let mut both = f.workflow_ids(&commander());
+    both.sort();
+    let mut expected = vec![id.clone(), open_id];
+    expected.sort();
+    assert_eq!(both, expected);
+    let hidden = f.call(
+        &low,
+        DECIDE_ACTION,
+        &format!(r#"{{"id": "{id}", "approve": true}}"#),
+    );
+    assert_eq!(hidden[0], outcome::REFUSED);
+    assert!(
+        text(&hidden).contains("unknown action"),
+        "{}",
+        text(&hidden)
+    );
+
+    // The open analyst cannot cite R, which it may not read.
+    let above = f.call(
+        &open_analyst(),
+        "ProposeAction",
+        r#"{"actionType": "annotate-track", "rationale": "x", "citations": ["entity:R"]}"#,
+    );
+    assert_eq!(above[0], outcome::REFUSED, "{}", text(&above));
+
+    // Nor build on an option that cites it.
+    f.answer(&one_option("entity:R"));
+    let offered = f.ask(&analyst);
+    let options_id = offered.str_field("id").unwrap();
+    let borrowed = f.call(
+        &open_analyst(),
+        "ProposeAction",
+        &format!(r#"{{"actionType": "cue-sensor", "options": "{options_id}", "rank": 1}}"#),
+    );
+    assert_eq!(borrowed[0], outcome::REFUSED);
+}
+
+fn relay_body(
+    user: &str,
+    roles: &[&str],
+    clearance: &str,
+    method: &str,
+    payload: &str,
+    step_up: Option<&str>,
+) -> Vec<u8> {
+    let mut fields = vec![
+        (
+            "user",
+            Json::obj(vec![
+                ("subject", Json::s(user)),
+                (
+                    "roles",
+                    Json::Arr(roles.iter().map(|r| Json::s(r)).collect()),
+                ),
+                ("clearance", Json::s(clearance)),
+            ]),
+        ),
+        ("method", Json::s(method)),
+        ("payload", Json::s(payload)),
+    ];
+    if let Some(s) = step_up {
+        fields.push(("stepUp", Json::s(s)));
+    }
+    Json::obj(fields).encode().into_bytes()
+}
+
+/// The relay: only a peer policy permits to relay may; the user is audited as
+/// `user:<subject>`, relayed by the gateway, at the meet of their clearance and the
+/// gateway's; a relayed decision must have stepped up; ingest is never relayed.
+#[test]
+fn a_relayed_user_reads_at_the_meet_of_their_clearance_and_the_relays() {
+    let f = fixture("relay");
+    let gateway_open = peer(
+        "http-gateway",
+        "heimdall-relay",
+        ClassificationLevel::UNCLASSIFIED,
+        &[],
+    );
+    let gateway = peer(
+        "http-gateway",
+        "heimdall-relay",
+        ClassificationLevel::SECRET,
+        &["OPS-N"],
+    );
+    let relay = |g: &Peer, body: Vec<u8>| f.service.relay(&g.identity, &g.channel, &body);
+    let total = |reply: Vec<u8>| json(&reply).get("total").cloned();
+
+    // A user cleared for R, through a gateway that is not: they read only O.
+    let read = relay_body(
+        "alice",
+        &["operator"],
+        "restricted:OPS-N",
+        READ_PICTURE,
+        "",
+        None,
+    );
+    assert_eq!(
+        total(relay(&gateway_open, read.clone())),
+        Some(Json::Int(1))
+    );
+    // Through a gateway cleared for it: both.
+    assert_eq!(total(relay(&gateway, read)), Some(Json::Int(2)));
+    let entry = f.last_entry();
+    assert_eq!(entry.record.actor.0, "user:alice");
+    assert_eq!(entry.record.action.0, "PERMIT ReadPicture");
+    assert_eq!(
+        entry.record.context.source.as_deref(),
+        Some("relay:http-gateway")
+    );
+    // An open user through a cleared gateway: only O.
+    let low = relay_body("bob", &["operator"], "open", READ_PICTURE, "", None);
+    assert_eq!(total(relay(&gateway, low)), Some(Json::Int(1)));
+
+    // A peer that may not relay is refused, and so is relaying ingest.
+    let analyst = cleared_analyst();
+    let refused = f.service.relay(
+        &analyst.identity,
+        &analyst.channel,
+        &relay_body("alice", &["operator"], "open", READ_PICTURE, "", None),
+    );
+    assert_eq!(refused[0], outcome::DENIED);
+    let ingest = relay(
+        &gateway,
+        relay_body("alice", &["operator"], "open", "Ingest", "", None),
+    );
+    assert_eq!(ingest[0], outcome::MALFORMED);
+
+    // A relayed user proposes; another decides, and only after stepping up.
+    let proposed = json(&relay(
+        &gateway,
+        relay_body(
+            "alice",
+            &["operator"],
+            "restricted:OPS-N",
+            "ProposeAction",
+            r#"{"actionType": "cue-sensor", "rationale": "look", "citations": ["entity:R"]}"#,
+            None,
+        ),
+    ));
+    let id = proposed.str_field("id").unwrap().to_string();
+    let decide = format!(r#"{{"id": "{id}", "approve": true}}"#);
+    let unstepped = relay(
+        &gateway,
+        relay_body(
+            "carol",
+            &["approver"],
+            "restricted:OPS-N",
+            DECIDE_ACTION,
+            &decide,
+            None,
+        ),
+    );
+    assert_eq!(unstepped[0], outcome::DENIED, "{}", text(&unstepped));
+    let own = relay(
+        &gateway,
+        relay_body(
+            "alice",
+            &["approver"],
+            "restricted:OPS-N",
+            DECIDE_ACTION,
+            &decide,
+            Some("totp"),
+        ),
+    );
+    assert_eq!(own[0], outcome::REFUSED, "{}", text(&own));
+    let decided = json(&relay(
+        &gateway,
+        relay_body(
+            "carol",
+            &["approver"],
+            "restricted:OPS-N",
+            DECIDE_ACTION,
+            &decide,
+            Some("totp"),
+        ),
+    ));
+    assert_eq!(decided.str_field("state"), Some("authorised"));
+    let entry = f.last_entry();
+    assert_eq!(entry.record.actor.0, "user:carol");
+    assert_eq!(entry.record.context.reason.as_deref(), Some("step-up:totp"));
+    assert_eq!(
+        entry.record.context.source.as_deref(),
+        Some("relay:http-gateway")
+    );
+
+    // The user's roles are what policy checks: an operator may not decide.
+    let operator = relay(
+        &gateway,
+        relay_body(
+            "dave",
+            &["operator"],
+            "restricted:OPS-N",
+            DECIDE_ACTION,
+            &decide,
+            Some("totp"),
+        ),
+    );
+    assert_eq!(operator[0], outcome::DENIED);
+}
+
+/// AC-RF-H-4a, by construction: heimdall-feed depends on nothing that writes the
+/// fabric or runs the governed loop, so no option can reach a fabric mutation from
+/// here; an option is acted on only through the human-gated workflow.
+#[test]
+fn no_path_from_an_option_to_the_fabric() {
+    let manifest =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).unwrap();
+    let deps: Vec<&str> = manifest
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.contains("path ="))
+        .collect();
+    for forbidden in ["fabric", "agent-runtime", "http-gateway", "forge"] {
+        assert!(
+            !deps
+                .iter()
+                .any(|l| l.split('=').next().unwrap_or("").contains(forbidden)),
+            "heimdall-feed depends on {forbidden}: {deps:?}"
+        );
+    }
+}

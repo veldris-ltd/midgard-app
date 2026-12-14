@@ -169,6 +169,39 @@ impl FromJson for HeimdallOption {
     }
 }
 
+/// `HeimdallOptionsAnswer`, from `sdk/ts/src/products/heimdall.ts`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeimdallOptionsAnswer {
+    /// One of: `'options' | 'insufficient-evidence' | 'rejected' | 'unavailable'`.
+    pub status: String,
+    /// `id`.
+    pub id: String,
+    /// `options`.
+    pub options: Vec<HeimdallOption>,
+    /// `reason`.
+    pub reason: Option<String>,
+}
+
+impl FromJson for HeimdallOptionsAnswer {
+    fn from_json(v: &Json, path: &str) -> Result<Self, DecodeError> {
+        let o = object(v, path, &["status", "id", "options", "reason"])?;
+        Ok(Self {
+            status: field(o, "status", path)?,
+            id: field(o, "id", path)?,
+            options: field(o, "options", path)?,
+            reason: opt_field(o, "reason", path)?,
+        })
+    }
+}
+
+/// The values `HeimdallOptionsAnswer.status` may take, in contract order.
+pub const HEIMDALL_OPTIONS_ANSWER_STATUS_VALUES: &[&str] = &[
+    "options",
+    "insufficient-evidence",
+    "rejected",
+    "unavailable",
+];
+
 /// `HeimdallTrack`, from `sdk/ts/src/products/heimdall.ts`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeimdallTrack {

@@ -1,0 +1,7 @@
+# Cargo settings for the Windows client's workspace, passed by cargo.sh with --config.
+# [RF-CL-5]
+#
+# Resolve to versions that build with this workspace's rust-version (its pinned
+# toolchain, rust-toolchain.toml here), not merely the newest.
+[resolver]
+incompatible-rust-versions = "fallback"

@@ -24,6 +24,10 @@ fabric = { path = "../../services/fabric" }
 # The governed loop writes PQ-signed audit lineage for every gate decision and
 # halt through the governance spine (INV-6). [NFR-PQ-3]
 governance = { path = "../../services/governance" }
+# The agent model served by Mimir over PQ-mTLS, and the JSON its output contract is
+# read with. [RF-MI-4]
+mimir-bridge = { path = "../bridge" }
+ontology-import = { path = "../../services/ontology-import" }
 # The OS CSPRNG each assembly draws its DATA-block boundary from; the AC-MI-2 test
 # also generates the governance spine's audit key with it. [VLD-ANB-MIDGARD-0080]
 pqc-agility = { path = "../../crypto/pqc-agility", features = ["backend-fips"] }

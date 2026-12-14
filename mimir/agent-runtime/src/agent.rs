@@ -170,6 +170,10 @@ pub struct ModelInput<'a> {
     pub tools: &'a [String],
     /// The reference model's action decision, if any.
     pub intent: Option<ActionIntent>,
+    /// The clearance of the person the turn is for: it bounds the grounding, and so
+    /// everything the prompt can hold. A model served elsewhere declares it.
+    /// [VLD-ANB-MIDGARD-0034]
+    pub clearance: &'a policy::Clearance,
 }
 
 /// The reasoning seam. A real model is served behind this; [`ReferenceAgent`] is

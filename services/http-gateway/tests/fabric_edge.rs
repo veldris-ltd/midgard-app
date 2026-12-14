@@ -1015,7 +1015,8 @@ fn the_ledger_binds_request_decision_and_redemption_to_the_approval() {
     let lifecycle = [
         ("APPROVAL requested", DEMO_USERNAME, None),
         (
-            "APPROVAL approved",
+            // The development gateway waives step-up, and its ledger says so.
+            "APPROVAL approved (step-up waived: development gateway)",
             DEMO_APPROVER_USERNAME,
             Some(DEMO_APPROVER_USERNAME),
         ),

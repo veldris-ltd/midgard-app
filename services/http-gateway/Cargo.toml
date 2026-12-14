@@ -36,6 +36,10 @@ governance = { path = "../governance" }
 # The object fabric the edge serves — typed queries, search-around, governed
 # actions — and the audit-writer primitives it re-verifies ledger rows with.
 fabric = { path = "../fabric" }
+# The governed agent loop, hosted here: proposals suspend as approvals and resume
+# after a person decides; Mimir serves the model over PQ-mTLS. [RF-MI-4]
+agent-runtime = { path = "../../mimir/agent-runtime" }
+mimir-bridge = { path = "../../mimir/bridge" }
 audit-writer = { path = "../../crypto/audit-writer" }
 pqc-agility = { path = "../../crypto/pqc-agility" }
 # In-enclosure observability: /metrics, liveness/readiness, and the availability SLO
@@ -51,6 +55,12 @@ kms = { path = "../kms" }
 # [FR-AD-5] [RC-29]
 admin-identity = { path = "../../admin/identity" }
 admin-privilege = { path = "../../admin/privilege" }
+# Every governed admin change runs as one guarded transaction: submit, simulate,
+# dual control, a single-use commit token, the commit sealed in the same chain.
+# [RF-AD-1]
+admin-orchestrator = { path = "../../admin/orchestrator" }
+admin-sim = { path = "../../admin/sim" }
+admin-config = { path = "../../admin/config" }
 # The JSON codec, strict readers, policy file and directory lock the mesh services
 # share. [NFR-SEC-2] [RC-09]
 service-runtime = { path = "../runtime" }

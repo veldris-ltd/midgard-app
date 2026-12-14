@@ -760,3 +760,79 @@ fn an_action_row_carries_the_callers_audit_context() {
     assert_eq!(row.context.approval_id, None);
     assert_eq!(row.context.outcome, Outcome::Permit);
 }
+
+fn status_of(fab: &Fabric<InMemoryStore>, id: &str) -> String {
+    match fab
+        .store()
+        .get_object(id)
+        .and_then(|o| o.properties.get("status"))
+    {
+        Some(Value::Text(s)) => s.clone(),
+        _ => "<none>".into(),
+    }
+}
+
+/// RF-MI-4: an action that only replaced existing objects can be undone: the
+/// earlier version is put back, authorised and audited as the action with reason
+/// `undo`; once an object has changed again since, undo is refused and changes
+/// nothing; a second undo of the same record is refused the same way.
+#[test]
+fn an_action_that_replaced_objects_is_undone_unless_they_changed_since() {
+    let mut fab = build_fabric();
+    fab.store_mut().put_object(case("c1", "Case One", "open"));
+    let c = ctx(
+        "alice",
+        &["analyst"],
+        ClassificationLevel::SECRET,
+        "investigation",
+    );
+    let params = BTreeMap::from([("case_id".to_string(), "c1".to_string())]);
+    fab.apply_action(&c, "close_case", &params, 1000).unwrap();
+    let record = fab.take_undo().expect("replacing c1 can be undone");
+    assert!(fab.take_undo().is_none(), "taken once");
+    assert_eq!(status_of(&fab, "c1"), "closed");
+
+    let undone = fab
+        .undo_action(&c, &record, 1001, Default::default())
+        .unwrap();
+    assert!(undone.applied);
+    assert_eq!(status_of(&fab, "c1"), "open");
+    let row = fab.audit_entries().last().unwrap();
+    assert_eq!(row.record.context.reason.as_deref(), Some("undo"));
+
+    // Undone already: what the action wrote is no longer there.
+    assert!(matches!(
+        fab.undo_action(&c, &record, 1002, Default::default()),
+        Err(FabricError::ChangedSince(id)) if id == "c1"
+    ));
+
+    // Changed again after the action: undo would lose that change, so it is refused.
+    fab.apply_action(&c, "close_case", &params, 1003).unwrap();
+    let record = fab.take_undo().unwrap();
+    fab.store_mut()
+        .put_object(case("c1", "Case One", "reopened"));
+    assert!(matches!(
+        fab.undo_action(&c, &record, 1004, Default::default()),
+        Err(FabricError::ChangedSince(_))
+    ));
+    assert_eq!(status_of(&fab, "c1"), "reopened");
+
+    // Whoever may not run the action may not undo it.
+    fab.store_mut().put_object(case("c1", "Case One", "closed"));
+    let record = fabric::UndoRecord {
+        action_type_id: "close_case".into(),
+        before: vec![case("c1", "Case One", "open")],
+        after: vec![case("c1", "Case One", "closed")],
+    };
+    let outsider = ctx(
+        "eve",
+        &["visitor"],
+        ClassificationLevel::SECRET,
+        "investigation",
+    );
+    assert!(matches!(
+        fab.undo_action(&outsider, &record, 1005, Default::default()),
+        Err(FabricError::Denied)
+    ));
+    assert_eq!(status_of(&fab, "c1"), "closed");
+}

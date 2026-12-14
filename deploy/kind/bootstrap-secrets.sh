@@ -45,7 +45,7 @@ VOLUME=midgard-kind-bootstrap
 
 # What a seed may carry, relative to the state directory. Anything else in it (the
 # identity directory, the object store, admin/, journals, service ledgers) stays out.
-SEED_ALLOW=(keys trust policy.json ontology.json channels.json
+SEED_ALLOW=(keys trust policy.json ontology.json channels.json actions.catalog
             governance.ledger governance.ledger.checkpoint)
 
 # kubectl may be a Windows binary under Git Bash: hand it native paths.

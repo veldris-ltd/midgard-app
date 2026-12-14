@@ -49,6 +49,20 @@ echo "$picture"
 grep -q '"id":"AC-1"' <<<"$picture"
 grep -q '"observations":2' <<<"$picture"
 
+echo "--- options are asked for, and answered with a typed status [RF-CA-10]"
+answer="$(compose run --rm options --ask "What should we do about AC-1?")"
+echo "$answer"
+grep -Eq '"status":"(options|insufficient-evidence|rejected|unavailable)"' <<<"$answer"
+grep -q '"workflows":' <<<"$(compose run --rm options --list)"
+
+echo "--- with Mimir stopped, options are unavailable and the picture still reads"
+compose stop mimir-server
+answer="$(compose run --rm options --ask "What should we do about AC-1?")"
+echo "$answer"
+grep -q '"status":"unavailable"' <<<"$answer"
+grep -q '"id":"AC-1"' <<<"$(compose run --rm picture)"
+compose start mimir-server
+
 echo "--- the Forge worker syncs its sources into the enclosure's fabric"
 synced=""
 for _ in $(seq 1 30); do

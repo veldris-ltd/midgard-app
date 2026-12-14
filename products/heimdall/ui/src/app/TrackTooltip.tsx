@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { HeimdallTrack } from '@midgard/sdk';
+import type { HeimdallPictureTrack } from '@midgard/sdk';
 
 /* The track tooltip, shared by the 2D reference layout and the 3D globe so both show
  * the same rows. Each view places it; this only draws it. [FR-H-1] */
@@ -12,11 +12,26 @@ export const CAPABILITY: Record<string, string> = {
 };
 
 /** Range from the site, from the reference layout's x/y, as the 2D view has always shown it. */
-export function rangeNm(t: Pick<HeimdallTrack, 'x' | 'y'>): number {
+export function rangeNm(t: Pick<HeimdallPictureTrack, 'x' | 'y'>): number {
   return Math.round(Math.hypot(t.x - 50, t.y - 50) * 1.3);
 }
 
-export function tooltipRows(t: HeimdallTrack): [string, string][] {
+/** " · 221°" after a track's name; nothing for a point without a heading (the user's
+ *  own layers' points). */
+export function headingLabel(t: Pick<HeimdallPictureTrack, 'hdg'>): string {
+  return Number.isFinite(t.hdg) ? ` · ${t.hdg}°` : '';
+}
+
+export function tooltipRows(t: HeimdallPictureTrack): [string, string][] {
+  if (t.origin) {
+    // A point of the user's own layers: what and where, and that it is not a signed track.
+    return [
+      ['KIND', t.cls],
+      ['POS', `${t.lat?.toFixed(3)}, ${t.lon?.toFixed(3)}`],
+      ...(t.observedAt !== undefined ? [['SEEN', new Date(t.observedAt * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'] as [string, string]] : []),
+      ['SOURCE', t.origin === 'objects' ? 'IMPORTED · NOT LIVE' : 'UNVERIFIED FEED'],
+    ];
+  }
   return [
     ['HDG / SPD', String(t.hdg).padStart(3, '0') + '° · ' + t.spd + ' KT'],
     ['ALT', t.alt],
@@ -26,7 +41,7 @@ export function tooltipRows(t: HeimdallTrack): [string, string][] {
   ];
 }
 
-export function TrackTooltip({ track: t, selected, style }: { track: HeimdallTrack; selected: boolean; style?: React.CSSProperties }) {
+export function TrackTooltip({ track: t, selected, style }: { track: HeimdallPictureTrack; selected: boolean; style?: React.CSSProperties }) {
   return (
     <div
       role="tooltip"

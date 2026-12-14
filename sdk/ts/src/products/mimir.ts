@@ -220,6 +220,42 @@ export interface MimirFeedbackItem {
  * are `runEval` (per-case pass/fail + score, gated at 90%) and
  * `simulateGuardrail` (live self-defending interception with a refusal code).
  */
+/** An action the governed agent proposed for the signed-in user. Nothing it proposes
+ *  runs in the turn: a human-gated one waits for its approval (`approvalId`), decided
+ *  by a person with a one-time code; any other waits for the user to confirm it.
+ *  `undoable` while an executed action can still be put back. [RF-MI-4] [NFR-AI-1] */
+export interface MimirAgentProposal {
+  id: string;
+  actionType: string;
+  title: string;
+  target: string;
+  rationale: string;
+  citations: string[];
+  humanGated: boolean;
+  approvalId: string | null;
+  state: 'pending' | 'executed' | 'denied' | 'undone' | 'failed';
+  reason: string | null;
+  undoable: boolean;
+}
+
+/** A refusal the agent gave instead of an answer. */
+export interface MimirAgentRefusal {
+  code: string;
+  detail: string;
+}
+
+/** One turn of the governed agent loop: its grounded answer and citations, or its
+ *  refusal, why the loop halted if it did, and what it proposed. [RF-MI-4] */
+export interface MimirAgentTurn {
+  plan: string[];
+  answer: string | null;
+  citations: string[];
+  inferences: string[];
+  refusal: MimirAgentRefusal | null;
+  halted: string | null;
+  proposals: MimirAgentProposal[];
+}
+
 export interface MimirGateway {
   /** The active policy context (subject/purpose/clearance/roles). */
   policy(): PolicyContext;
@@ -243,6 +279,21 @@ export interface MimirGateway {
 
   // Serve --------------------------------------------------------------------
   listModels(): Promise<MimirModel[]>;
+
+  // Act ----------------------------------------------------------------------
+  /** One turn of the governed agent loop for the signed-in user. Nothing it proposes
+   *  runs in the turn. [RF-MI-4] */
+  agentTurn(message: string): Promise<MimirAgentTurn>;
+  /** The signed-in user's proposals, oldest first. */
+  listAgentActions(): Promise<MimirAgentProposal[]>;
+  /** Decide a proposal's approval, with the decider's one-time code. */
+  decideAgentApproval(approvalId: string, approve: boolean, oneTimeCode?: string): Promise<void>;
+  /** Run a proposal: a gated one once its approval is decided. */
+  executeAgentAction(id: string): Promise<MimirAgentProposal>;
+  /** Withdraw a pending proposal: recorded as refused, and it never runs. */
+  withdrawAgentAction(id: string): Promise<MimirAgentProposal>;
+  /** Put back what an executed proposal replaced, while it can be. */
+  undoAgentAction(id: string): Promise<MimirAgentProposal>;
 
   // Governance / audit -------------------------------------------------------
   /** Subscribe to the live agent audit lineage; returns an unsubscribe fn. */

@@ -26,6 +26,10 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// an identity it does not trust, or a channel its policy does not open — an unknown
 /// method and a malformed request are errors. The call ends with the record layer's
 /// end-of-stream marker. [MG-SEC-12]
+///
+/// The channel is asked for at the open posture: unclassified, no compartments, the
+/// least a caller can hold. [`call_cleared`] asks for the clearance the caller's
+/// certificate grants, for a read whose answer depends on it.
 pub fn call(
     identity: &ServiceIdentity,
     addr: &str,
@@ -33,6 +37,39 @@ pub fn call(
     purpose: &str,
     method: &str,
     payload: &[u8],
+) -> Result<Vec<u8>, String> {
+    let open = Posture {
+        level: ClassificationLevel::UNCLASSIFIED,
+        compartments: BTreeSet::new(),
+    };
+    call_at(identity, addr, server, purpose, method, payload, open)
+}
+
+/// [`call`], asking for the channel at the full clearance `identity`'s certificate
+/// grants, so a service that answers by the caller's clearance (a marked picture, for
+/// one) answers with everything the caller is cleared for. The service authorises
+/// the lower of what is asked and what the certificate grants, so this is never more
+/// than the certificate says. [NFR-SEC-2]
+pub fn call_cleared(
+    identity: &ServiceIdentity,
+    addr: &str,
+    server: &str,
+    purpose: &str,
+    method: &str,
+    payload: &[u8],
+) -> Result<Vec<u8>, String> {
+    let granted = identity.cert.terms.clearance.clone();
+    call_at(identity, addr, server, purpose, method, payload, granted)
+}
+
+fn call_at(
+    identity: &ServiceIdentity,
+    addr: &str,
+    server: &str,
+    purpose: &str,
+    method: &str,
+    payload: &[u8],
+    posture: Posture,
 ) -> Result<Vec<u8>, String> {
     let stream = TcpStream::connect(addr).map_err(|e| format!("cannot connect to {addr}: {e}"))?;
     stream
@@ -47,10 +84,7 @@ pub fn call(
         identity.anchor.clone(),
         ServiceId(server.to_string()),
         Purpose(purpose.to_string()),
-        Posture {
-            level: ClassificationLevel::UNCLASSIFIED,
-            compartments: BTreeSet::new(),
-        },
+        posture,
         &mut rng,
     );
     let mut channel = TcpChannel::new(stream);

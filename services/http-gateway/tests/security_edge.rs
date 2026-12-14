@@ -13,8 +13,8 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Barrier};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Barrier, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,8 +23,8 @@ use http_gateway::cli;
 use http_gateway::http::{Request, Response, MAX_BODY_BYTES};
 use http_gateway::json::{parse, Json};
 use http_gateway::login_throttle::{
-    LoginThrottle, FREE_FAILURES, LOGIN_SOURCE_BURST, LOGIN_SOURCE_PER_SEC, MAX_PASSWORD_BYTES,
-    MAX_TOTP_CHARS, MAX_TRACKED, MAX_USERNAME_BYTES,
+    LoginThrottle, FREE_FAILURES, LOGIN_SOURCE_BURST, LOGIN_SOURCE_PER_SEC, MAX_IN_FLIGHT,
+    MAX_PASSWORD_BYTES, MAX_TOTP_CHARS, MAX_TRACKED, MAX_USERNAME_BYTES,
 };
 use http_gateway::{
     demo_operator, dev_login_policy, EdgeLimits, ListenerLimits, SecuredGateway, DEMO_PASSWORD,
@@ -964,22 +964,6 @@ fn demo_login(password: &str) -> String {
     format!(r#"{{"username":"{DEMO_USERNAME}","password":"{password}"}}"#)
 }
 
-/// `n` wrong-password logins for the demo operator, all sent at the same moment, each
-/// on its own connection: every reply.
-fn simultaneous_wrong_logins(addr: SocketAddr, n: usize) -> Vec<Reply> {
-    let start = Arc::new(Barrier::new(n));
-    let threads: Vec<_> = (0..n)
-        .map(|_| {
-            let start = Arc::clone(&start);
-            thread::spawn(move || {
-                start.wait();
-                post_json(addr, "/api/v1/login", &demo_login("wrong"))
-            })
-        })
-        .collect();
-    threads.into_iter().map(|t| t.join().unwrap()).collect()
-}
-
 #[test]
 fn parallel_wrong_passwords_cannot_exceed_the_free_failures() {
     // [VLD-ANB-MIDGARD-0019] [AC-12.1]
@@ -1032,21 +1016,104 @@ fn parallel_wrong_passwords_cannot_exceed_the_free_failures() {
 
 #[test]
 fn a_busy_name_is_429_quickly() {
-    // [VLD-ANB-MIDGARD-0019] [AC-12.4] Logins share one directory lock, so attempts
-    // that arrive together wait on it holding their reservations: past MAX_IN_FLIGHT
-    // the rest are refused at once, before their passwords are checked.
-    let addr = unlimited_edge();
-    let replies = simultaneous_wrong_logins(addr, 8);
-    let busy: Vec<_> = replies
-        .iter()
-        .filter(|(status, _, body)| *status == 429 && body.contains("already being checked"))
-        .collect();
-    assert!(!busy.is_empty(), "{replies:?}");
-    for reply in &busy {
-        assert_eq!(header(reply, "Retry-After"), Some("1"));
+    // [VLD-ANB-MIDGARD-0019] [AC-12.4] No more than MAX_IN_FLIGHT passwords are checked
+    // for one name at once, and past that an attempt is refused at once, before its
+    // password is checked, rather than queued.
+    //
+    // Since NEW-8 a check runs without the directory lock, so a quick one can finish
+    // and free its slot before the last of a burst arrives: counting 401s in a burst
+    // measures checks in total, not at once, and raced. Here every admitted check is
+    // held at a gate between its check and its commit, still holding its reservation,
+    // so none can finish: exactly MAX_IN_FLIGHT are admitted, however the attempts
+    // arrive, and every other one must be answered while those are still held.
+    const ATTEMPTS: usize = 8;
+    let admitted = MAX_IN_FLIGHT as usize;
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let held = Arc::new(AtomicUsize::new(0));
+    let gw = SecuredGateway::dev()
+        .with_login_source_limit(0.0, 0.0)
+        .with_check_commit_hook({
+            let (gate, held) = (Arc::clone(&gate), Arc::clone(&held));
+            move |_| {
+                held.fetch_add(1, Ordering::SeqCst);
+                let (open, opened) = &*gate;
+                let deadline = Instant::now() + Duration::from_secs(60);
+                let mut open = open.lock().unwrap();
+                while !*open && Instant::now() < deadline {
+                    open = opened
+                        .wait_timeout(open, Duration::from_millis(100))
+                        .unwrap()
+                        .0;
+                }
+            }
+        });
+    let addr = spawn_gateway_with(
+        gw,
+        EdgeLimits {
+            source_burst: 0.0,
+            source_per_sec: 0.0,
+            ..EdgeLimits::default()
+        },
+    );
+
+    let start = Arc::new(Barrier::new(ATTEMPTS));
+    let (sent, replies) = mpsc::channel();
+    for _ in 0..ATTEMPTS {
+        let (start, sent) = (Arc::clone(&start), sent.clone());
+        thread::spawn(move || {
+            start.wait();
+            let _ = sent.send(post_json(addr, "/api/v1/login", &demo_login("wrong")));
+        });
     }
-    let unauthorized = replies.iter().filter(|r| r.0 == 401).count();
-    assert!(unauthorized <= 4, "{unauthorized} checked at once");
+
+    // The gate is shut: the replies that come back now are the refusals.
+    let refused: Vec<Reply> = (0..ATTEMPTS - admitted)
+        .map(|_| {
+            replies
+                .recv_timeout(Duration::from_secs(30))
+                .expect("every attempt past MAX_IN_FLIGHT is answered while the rest are held")
+        })
+        .collect();
+    let waited = Instant::now();
+    while held.load(Ordering::SeqCst) < admitted && waited.elapsed() < Duration::from_secs(30) {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        held.load(Ordering::SeqCst),
+        admitted,
+        "exactly MAX_IN_FLIGHT checks are in flight together"
+    );
+    assert!(
+        replies.recv_timeout(Duration::from_millis(300)).is_err(),
+        "a held check cannot answer before the gate opens"
+    );
+    for reply in &refused {
+        assert_eq!(reply.0, 429, "{reply:?}");
+        assert!(reply.2.contains("already being checked"), "{reply:?}");
+        assert_eq!(header(reply, "Retry-After"), Some("1"), "{reply:?}");
+    }
+
+    // Open the gate: the held checks finish, each a wrong password.
+    {
+        let (open, opened) = &*gate;
+        *open.lock().unwrap() = true;
+        opened.notify_all();
+    }
+    let checked: Vec<Reply> = (0..admitted)
+        .map(|_| {
+            replies
+                .recv_timeout(Duration::from_secs(60))
+                .expect("a held check finishes")
+        })
+        .collect();
+    for reply in &checked {
+        assert_eq!(reply.0, 401, "{reply:?}");
+    }
+    assert_eq!(
+        held.load(Ordering::SeqCst),
+        admitted,
+        "no refused attempt reached a password check"
+    );
     assert_healthy(addr);
 }
 

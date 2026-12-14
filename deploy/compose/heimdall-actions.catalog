@@ -11,8 +11,9 @@
 # needs a recorded human decision whatever the class: an informational action is
 # acknowledged by a person before it runs, like any other.
 #
-# No running service hosts the Heimdall workflow engine yet; nothing in this
-# compose stack reads this file today. [VLD-ANB-MIDGARD-0045]
+# heimdall-feed hosts the workflow engine and reads this file from its state
+# directory (actions.catalog, where init places it) or from --action-catalog.
+# [VLD-ANB-MIDGARD-0045] [RF-H-4]
 
 cue-sensor consequential
 dispatch-asset consequential

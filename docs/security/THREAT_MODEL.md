@@ -107,6 +107,22 @@ the trust boundaries, with each threat mapped to the implemented, tested control
   copies the compiler leaves in registers or on the stack, and the internal state of
   the RustCrypto hash and HMAC types, are not wiped; the software KMS root exposes the
   root in memory unless a hardware root is used (`services/kms/RESIDUAL_RISK.md`).
+- *Threat (fused picture):* an analyst permitted to read the Heimdall picture reading
+  tracks built from feeds they are not cleared for, or a replica lowering a track's
+  marking. *Controls:* `heimdall-feed --feed-markings` declares each feed's marking
+  (never below `--resource-marking`); each entity carries the join of its feeds'
+  markings, in its sealed and replicated bytes, and a merge keeps the join of both
+  copies' markings; `ReadPicture` returns and counts only the entities the reader's
+  certified clearance dominates. *Residual:* markings are per feed, not per
+  observation; layer names are shown to every permitted reader. [NFR-SEC-2]
+- *Threat (options):* a cleared analyst's options, or the prompt behind them, carrying
+  tracks a lower-cleared analyst may not read; or a model citing evidence it was not
+  given. *Controls:* `RequestOptions` builds the prompt only from the entities the
+  caller's clearance dominates and declares their joined marking to Mimir, which
+  refuses a marking its model is not accredited for; one option citing what that
+  picture does not hold refuses the whole answer; an option set is proposed only by a
+  caller cleared for what it cites, and a proposal is listed, decided and executed only
+  by callers cleared for its marking. [RF-CA-10] [NFR-SEC-2]
 - *Threat (map tiles):* the Heimdall console's map tiles egressing from the enclosure.
   *Controls:* the tile source is fixed at build time and fails closed: `none` by
   default (the signed build), `mirror` (one HTTPS origin inside the enclosure), or an
@@ -147,6 +163,37 @@ the trust boundaries, with each threat mapped to the implemented, tested control
   time-boxed token (RT-31); **break-glass** is time-boxed, alerted, capability-scoped,
   and auto-expiring with mandatory review (RT-32). Deny-by-default PDP; read-up
   blocked by clearance dominance.
+- *Threat (administration):* one administrator, or whoever holds the state directory,
+  changing who may do what alone. *Controls:* every administration change the gateway
+  serves (principal enrolment) runs through the guarded-action orchestrator: simulated
+  against the served policy, approved by a second administrator, written only under a
+  single-use commit token, and sealed in one chain; a test fails if a route or a call
+  goes around it. Once the enclosure holds its two administrators, `mg-admin` refuses
+  offline every change to who may do what. One administrator may not hold the
+  auditor's role with one that changes something, or the break-glass approver's with
+  one that requests it (`docs/security/ROLE_CONFLICTS.md`). *Residual:* someone
+  holding the host, the state directory and its passphrase can still change the files
+  without `mg-admin`. [RF-AD-1] [RF-IAM-5]
+- *Threat (relay):* a peer speaking to `heimdall-feed` for a user it did not
+  authenticate, or for more than the user may read. *Controls:* only a peer whose
+  roles policy permits `Relay` may name a user (the gateway's `fabric-gateway` in the
+  shipped policy); the user reads at the meet of their clearance and the clearance
+  the channel certified for the relaying peer; each request is authorised and audited
+  as `user:<subject>` by the user's roles, with the relay recorded; a relayed decision
+  must carry the step-up the gateway checked, and whoever proposed an action cannot
+  decide it. *Residual:* `heimdall-feed` trusts the relaying peer's word for who the
+  user is and which roles they hold, bounded by that peer's certified clearance, so a
+  compromised gateway can act for any user up to it. [RF-H-4] [NFR-AI-1]
+- *Threat (agent):* the model, steered by injected content or simply wrong, changing
+  the fabric. *Controls:* the gateway's governed loop runs a turn with the tools policy
+  gives the signed-in user, grounds it under their clearance and purpose, reads the
+  model's answer only as the output contract (anything else is a refusal), guards and
+  evaluates it, and suspends every proposed action in the ledger: a human-gated one
+  runs only after its approval is decided with a fresh one-time code, any other only
+  when the user confirms it; execution takes the same redeeming path as any gated
+  action, and an action that only replaced objects can be undone unless they changed
+  since. *Residual:* a person can approve what they do not read; proposals are held
+  in memory. [RF-MI-4] [NFR-AI-1]
 
 ## Cross-cutting posture
 

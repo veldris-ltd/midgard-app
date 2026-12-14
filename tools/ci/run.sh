@@ -71,6 +71,9 @@ release-publish|host|publish the release: a draft pre-release on the forge, or w
 release-offline|host|the whole release, in order, with no forge: release-offline <tag>
 shell-audit|host|build one client shell and audit it on this runner: shell-audit <shell> <release>
 shell-audit-gate|host|every shell has a fresh passing audit record: shell-audit-gate <release>
+windows-client|host|on Windows: build the UI of the Windows client, then format, lint, build and test it (clients/shells/desktop-tauri) and walk its six consoles once
+windows-client-scan|host|advisory and licence scan of the Cargo.lock of the Windows client, PR mode
+windows-client-package|host|on Windows: build the Microsoft Store packages of the Windows client (x64 and ARM64 MSIX and their bundle) into clients/shells/desktop-tauri/target/msix
 '
 
 in_toolchain() { bash tools/ci/in-toolchain.sh "$@"; }
@@ -337,9 +340,11 @@ job_scan() {
 # The vendored snapshots are only as good as their last refresh, so a schedule runs
 # this every week on both forges. The two downloads happen here on the runner; the
 # offline toolchain then rewrites vendor/advisory-db and vendor/advisory-db-npm from
-# them (the same just recipes a maintainer runs). If either snapshot moved, the change
-# is committed to deps/advisory-refresh-<date> and proposed as a pull or merge request
-# whose body carries the scan diff. Nothing is merged here: a person reviews it.
+# them (the same just recipes a maintainer runs). If either snapshot moved: on GitHub the
+# snapshots leave as the run's artefact and an issue, carrying the scan diff, asks a
+# maintainer to commit them signed (the workflow token cannot sign a commit that dev or
+# main accepts); on GitLab the change is committed to deps/advisory-refresh-<date> and
+# proposed as a merge request. Nothing is merged here: a person reviews it.
 RUSTSEC_REPO=https://github.com/rustsec/advisory-db.git
 NPM_OSV_EXPORT=https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip
 
@@ -426,10 +431,13 @@ job_advisory_refresh() {
 
     case "$(ci_platform)" in
         github)
-            : "${GH_TOKEN:?advisory-refresh: GH_TOKEN is not set}" "${GITHUB_REPOSITORY:?}"
-            remote="${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY.git"
-            base="${GITHUB_REF_NAME:?}"
-            user=x-access-token token=GH_TOKEN
+            # GitHub: no branch, no commit, no pull request. A commit to dev or main
+            # must be signed by a key in deploy/trust/commit_signers, which the
+            # workflow token is not, and the repository does not let Actions open
+            # pull requests. So the refreshed snapshots leave as a run artefact, and
+            # an issue asks a maintainer to commit them, signed.
+            advisory_refresh_github "$work" "$date"
+            return
             ;;
         gitlab)
             # CI_JOB_TOKEN can neither push nor open a merge request: a project access
@@ -454,26 +462,155 @@ job_advisory_refresh() {
     git -c credential.helper= -c credential.helper="$(token_helper "$user" "$token")" \
         push -q --force "$remote" "HEAD:refs/heads/$branch"
 
-    case "$(ci_platform)" in
-        github)
-            gh pr create --repo "$GITHUB_REPOSITORY" --base "$base" --head "$branch" \
-                --title "chore(advisories): refresh snapshots $date" --body-file "$work/body.md"
-            ;;
-        gitlab)
-            local header="$work/mr-token.header"
-            (umask 077 && printf 'PRIVATE-TOKEN: %s\n' "$MIDGARD_MR_TOKEN" > "$header")
-            curl --fail --silent --show-error -H @"$header" \
-                --data-urlencode "source_branch=$branch" \
-                --data-urlencode "target_branch=$base" \
-                --data-urlencode "title=chore(advisories): refresh snapshots $date" \
-                --data-urlencode "description@$work/body.md" \
-                --data-urlencode "labels=dependencies" \
-                --data-urlencode "remove_source_branch=true" \
-                "$CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests" >/dev/null
-            rm -f "$header"
-            echo "advisory-refresh: merge request opened from $branch into $base"
-            ;;
+    local header="$work/mr-token.header"
+    (umask 077 && printf 'PRIVATE-TOKEN: %s\n' "$MIDGARD_MR_TOKEN" > "$header")
+    curl --fail --silent --show-error -H @"$header" \
+        --data-urlencode "source_branch=$branch" \
+        --data-urlencode "target_branch=$base" \
+        --data-urlencode "title=chore(advisories): refresh snapshots $date" \
+        --data-urlencode "description@$work/body.md" \
+        --data-urlencode "labels=dependencies" \
+        --data-urlencode "remove_source_branch=true" \
+        "$CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests" >/dev/null
+    rm -f "$header"
+    echo "advisory-refresh: merge request opened from $branch into $base"
+}
+
+# The issue the GitHub refresh opens, or the open one it adds to: a fixed title, so a
+# week the snapshots move again while nobody has committed the last ones adds a comment
+# rather than a second issue.
+ADVISORY_ISSUE_TITLE="Advisory snapshots refreshed: commit them, signed"
+
+# advisory_refresh_github WORK DATE: pack the refreshed snapshots as the run artefact
+# (the workflow uploads WORK/out as `advisory-refresh`) and open or update the issue
+# that says how to commit them. The token is GH_TOKEN, read by gh from the environment.
+advisory_refresh_github() {
+    local work="$1" date="$2" run_url issue
+    : "${GH_TOKEN:?advisory-refresh: GH_TOKEN is not set}" "${GITHUB_REPOSITORY:?}"
+    run_url="${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-}"
+    mkdir -p "$work/out"
+    tar -cf "$work/out/advisory-snapshots.tar" vendor/advisory-db vendor/advisory-db-npm
+    cp "$work/body.md" "$work/out/body.md"
+    {
+        echo "The weekly refresh on $date moved the vendored advisory snapshots. They are the"
+        echo "artefact \`advisory-refresh\` of $run_url. Commit them with a signed commit (a"
+        echo "key in \`deploy/trust/commit_signers\`) and propose that to \`dev\`, from the"
+        echo "repository root:"
+        echo
+        echo '```bash'
+        echo "gh run download ${GITHUB_RUN_ID:-<run>} --repo $GITHUB_REPOSITORY -n advisory-refresh -D target/advisory-refresh"
+        echo "rm -rf vendor/advisory-db vendor/advisory-db-npm"
+        echo "tar -xf target/advisory-refresh/advisory-snapshots.tar"
+        echo "git add -A vendor/advisory-db vendor/advisory-db-npm"
+        echo "git commit -m \"chore(advisories): refresh snapshots $date\""
+        echo '```'
+        echo
+        echo "The archive keeps the bytes as the refresh wrote them (vendor/ is \`-text\`). Close"
+        echo "this issue once the commit is on \`dev\`; while it is open, each later refresh adds"
+        echo "a comment here with its own run, and the newest one is the one to commit."
+        echo
+        cat "$work/body.md"
+    } > "$work/issue.md"
+    issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$ADVISORY_ISSUE_TITLE\" in:title" \
+        --json number,title --jq ".[] | select(.title == \"$ADVISORY_ISSUE_TITLE\") | .number" | head -1)"
+    if [ -n "$issue" ]; then
+        gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body-file "$work/issue.md"
+        echo "advisory-refresh: the snapshots moved; added this run to issue #$issue"
+    else
+        gh issue create --repo "$GITHUB_REPOSITORY" --title "$ADVISORY_ISSUE_TITLE" --body-file "$work/issue.md"
+        echo "advisory-refresh: the snapshots moved; opened an issue to commit them"
+    fi
+}
+
+# --- the Windows client [RF-CL-5] ----------------------------------------------------
+# clients/shells/desktop-tauri is its own Cargo workspace, built only on Windows, pinned by
+# its Cargo.lock and run through its cargo.sh (docs/plans/2026-12-09-windows-client-design.md,
+# section 5). Neither job touches the main workspace's /vendor or the toolchain image.
+DESKTOP=clients/shells/desktop-tauri
+
+# The app's own pinned toolchain ($DESKTOP/rust-toolchain.toml, newer than the server's),
+# with both Windows targets for the Store's packages, installed if the runner lacks it:
+# cargo.sh names it explicitly.
+desktop_toolchain() {
+    local pinned
+    pinned="$(sed -n 's/^channel = "\(.*\)"/\1/p' "$DESKTOP/rust-toolchain.toml" | tr -d '\r')"
+    need rustup "windows-client: rustup is needed"
+    rustup toolchain list | grep -q "^$pinned" ||
+        rustup toolchain install "$pinned" --profile minimal --component rustfmt,clippy
+    rustup target add --toolchain "$pinned" x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+}
+
+job_windows_client() {
+    case "$(uname -s)" in
+        MINGW* | MSYS* | CYGWIN*) ;;
+        *) ci_error "windows-client: the Windows client builds on Windows only"; exit 1 ;;
     esac
+    desktop_toolchain
+    # The app's UI (its page and the six consoles built for it) is embedded at compile
+    # time, so it is built first, from the pinned lockfile. --ignore-scripts as in
+    # js-build: no dependency's lifecycle script runs.
+    ci_group "the app's UI"
+    need node "windows-client: node is not on PATH"
+    if ! command -v pnpm >/dev/null 2>&1; then
+        need corepack "windows-client: neither pnpm nor corepack is on PATH"
+        corepack enable pnpm
+    fi
+    pnpm install --frozen-lockfile --prefer-offline --ignore-scripts
+    bash "$DESKTOP/build-ui.sh"
+    ci_endgroup
+    ci_group "format and lint"
+    bash "$DESKTOP/cargo.sh" fmt --all -- --check
+    bash "$DESKTOP/cargo.sh" clippy --locked --all-targets -- -D warnings
+    ci_endgroup
+    ci_group "build"
+    bash "$DESKTOP/cargo.sh" build --locked
+    ci_endgroup
+    ci_group "test"
+    bash "$DESKTOP/cargo.sh" test --locked
+    ci_endgroup
+    # The start check (main.rs): the window opens, a persona signs in, and each of the six
+    # consoles opens and reads through the core. A debug build, with no Windows Hello
+    # prompt: runners have none (presence.rs).
+    ci_group "start once"
+    MIDGARD_NO_PROMPT=1 "$DESKTOP/target/debug/midgard.exe" --smoke
+    ci_endgroup
+}
+
+# The client's crates come from crates.io, not /vendor, so they are fetched into the
+# client's own git-ignored vendor/ for the licences mg-sbom reads, by a Cargo new enough
+# to parse every manifest in the lock (some crates for other platforms use edition 2024).
+# mg-sbom and mg-scan are the main workspace's, built from /vendor as usual; the main
+# workspace's own crates, which the client reaches by path, take their licences from it.
+job_windows_client_scan() {
+    local out=target/ci
+    need cargo "windows-client-scan: cargo is needed"
+    mkdir -p "$out"
+    cargo build -q --release --locked -p mg-sbom -p mg-scan
+    rm -rf "$DESKTOP/vendor"
+    MIDGARD_CARGO_TOOLCHAIN="${MIDGARD_VENDOR_TOOLCHAIN:-stable}" \
+        bash "$DESKTOP/cargo.sh" vendor --locked --versioned-dirs "$PWD/$DESKTOP/vendor" > /dev/null
+    (cd "$DESKTOP" && "$OLDPWD/target/release/mg-sbom" --member-workspace "$OLDPWD" \
+        --out "$OLDPWD/$out/desktop-tauri.sbom.cdx.json" midgard-desktop)
+    target/release/mg-scan "$out/desktop-tauri.sbom.cdx.json" --advisory-only
+}
+
+# The Microsoft Store packages (clients/shells/desktop-tauri/packaging/package.sh): the
+# app's UI, then a release build for x64 and for ARM64, each packed as an MSIX with its
+# tiles and third-party notices, and the .msixbundle of both. The Partner Center identity
+# comes from MIDGARD_MSIX_* when set; without it the packages carry a test identity.
+job_windows_client_package() {
+    case "$(uname -s)" in
+        MINGW* | MSYS* | CYGWIN*) ;;
+        *) ci_error "windows-client-package: the Windows client is packaged on Windows only"; exit 1 ;;
+    esac
+    desktop_toolchain
+    need node "windows-client-package: node is not on PATH"
+    if ! command -v pnpm >/dev/null 2>&1; then
+        need corepack "windows-client-package: neither pnpm nor corepack is on PATH"
+        corepack enable pnpm
+    fi
+    pnpm install --frozen-lockfile --prefer-offline --ignore-scripts
+    bash "$DESKTOP/packaging/package.sh" x64 arm64
 }
 
 job_acceptance() { bash tools/ci/gate-run.sh acceptance; }
@@ -557,6 +694,9 @@ job_release() {
 # The chart is rendered from the lock's digests, also on the host (helm), and the
 # values file and the rendering are signed beside it, so a release deploys each
 # service's signed image by digest and never by a tag. [VLD-ANB-MIDGARD-0012]
+# Each image holds both architectures, and a release starts every binary on both:
+# the runner emulates the one that is not its own (QEMU through binfmt_misc; docs/ops/
+# PKI.md, "Signing runner"), and an image that cannot be started there fails the job.
 job_release_images() {
     local version out=target/release-out mounts
     version="$(release_name)"
@@ -565,7 +705,8 @@ job_release_images() {
         exit 1
     }
     need "${HELM:-helm}" "release-images: helm is not on PATH; it renders the release chart"
-    bash deploy/images/build.sh --version "$version" --verified "$out" \
+    MIDGARD_IMAGES_START_ALL="${MIDGARD_IMAGES_START_ALL:-1}" \
+        bash deploy/images/build.sh --version "$version" --verified "$out" \
         --trust "${MIDGARD_TRUST_ANCHORS:-deploy/trust/release-trust.pub}" --out "$out/images"
     bash deploy/helm/set-digests.sh "$out/images/images.lock" deploy/helm/midgard/values.yaml \
         --out "$out/chart/values.yaml"
@@ -789,6 +930,7 @@ job_release_publish() {
         find "$out" -maxdepth 2 -type f \
             \( -name '*.sig' -o -name '*.att' -o -name '*.sbom.cdx.json' -o -name '*.repro.json' \
                -o -name '*.mgbundle' -o -name 'images.lock' -o -name 'release-manifest.txt' \
+               -o -name 'get.sh' \
                -o -path "$out/chart/*.yaml" \) | sort
         awk 'NF { print $4 }' "$out/artefacts.txt" | while read -r file; do echo "$out/$file"; done
     )
@@ -912,9 +1054,23 @@ job_shell_audit() {
                 --release "$release" --out "$root/audits/$release.toml" --report "$report"
             ;;
         desktop-tauri)
-            failed="$(bash clients/shells/tools/tauri-webview-axe.sh "$release")"
+            # On Windows: the app in its own WebView2, axe-core over its DevTools port,
+            # every page a user reaches (clients/shells/tools/tauri-webview-axe.sh). The
+            # app's toolchain and the consoles' packages first, as windows-client has.
+            desktop_toolchain
+            need node "shell-audit: node is needed for the desktop-tauri audit"
+            if ! command -v pnpm >/dev/null 2>&1; then
+                need corepack "shell-audit: neither pnpm nor corepack is on PATH"
+                corepack enable pnpm
+            fi
+            pnpm install --frozen-lockfile --prefer-offline --ignore-scripts
+            failed="$(bash clients/shells/tools/tauri-webview-axe.sh "$release")" || {
+                ci_error "shell-audit: the Windows client could not be audited — nothing is recorded (RC-49)"
+                exit 1
+            }
             bash clients/shells/tools/record-audit.sh "$shell" "$release" "$(ci_runner)" \
-                "WebKitGTK webview" "tauri-driver + axe-core" "$(cargo tauri --version 2>/dev/null || echo unknown)" \
+                "$(cat "${report%.json}.device")" "WebView2 DevTools + axe-core (WCAG 2.1 AA)" \
+                "axe-core $(node -p "require('./tools/ci/shell-audit/node_modules/axe-core/package.json').version")" \
                 "$report" $failed
             ;;
         linux-gtk)

@@ -6,8 +6,11 @@
 //! recovered and fusion continues on the recovered tracks. The analyst reads the
 //! picture in pages, and a source bursting past its rate limit is throttled while
 //! another is served. The same signed observation submitted in two requests is
-//! admitted once, also after a restart.
+//! admitted once, also after a restart. Each feed's observations carry its declared
+//! marking, and an analyst reads only the entities their certified clearance
+//! dominates, also after a restart raises a picture sealed before the markings.
 //! [FR-H-1] [FR-H-3] [NFR-PQ-3] [RC-13] [NFR-SEC-1] [VLD-ANB-MIDGARD-0017] [AC-59.5]
+//! [NFR-SEC-2]
 #![cfg(feature = "backend-fips")]
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -55,8 +58,21 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// What `mg-admin mesh issue` writes, for `service` under `idp`.
+/// What `mg-admin mesh issue` writes, for `service` under `idp`, certified top secret
+/// with no compartments.
 fn issue(idp: &Idp, dir: &Path, service: &str, roles: &[&str]) {
+    issue_at(
+        idp,
+        dir,
+        service,
+        roles,
+        pq_mtls::Posture::at(policy::ClassificationLevel::TOP_SECRET),
+    );
+}
+
+/// What `mg-admin mesh issue` writes, for `service` under `idp`, certified at
+/// `posture`.
+fn issue_at(idp: &Idp, dir: &Path, service: &str, roles: &[&str], posture: pq_mtls::Posture) {
     std::fs::create_dir_all(dir).unwrap();
     let key = Keystore::generate(service, IDP_SIG_ALG, &mut OsRng).unwrap();
     let audit = Keystore::generate(&format!("{service}-audit"), IDP_SIG_ALG, &mut OsRng).unwrap();
@@ -68,12 +84,7 @@ fn issue(idp: &Idp, dir: &Path, service: &str, roles: &[&str]) {
                 sig_alg: IDP_SIG_ALG,
                 verifying_key: key.verifying_key.clone(),
             },
-            pq_mtls::CertTerms::new(
-                1,
-                0,
-                u64::MAX,
-                pq_mtls::Posture::at(policy::ClassificationLevel::TOP_SECRET),
-            ),
+            pq_mtls::CertTerms::new(1, 0, u64::MAX, posture),
         )
         .unwrap();
     key.write(
@@ -200,7 +211,12 @@ fn text(bytes: &[u8]) -> String {
 /// The whole picture, as the analyst reads it: one page of at most `--page-size`
 /// entities at a time, joined by `heimdall-source`.
 fn picture(dir: &Path, addr: &str) -> Json {
-    let out = source(dir, "analyst", addr, &["--picture", "--page-size", "1"]);
+    picture_as(dir, "analyst", addr)
+}
+
+/// The whole picture, as `reader` reads it.
+fn picture_as(dir: &Path, reader: &str, addr: &str) -> Json {
+    let out = source(dir, reader, addr, &["--picture", "--page-size", "1"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     parse(text(&out.stdout).trim()).expect("the picture is JSON")
 }
@@ -504,4 +520,337 @@ fn replay_state_persists_across_requests() {
 
     drop(server);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The ids of the entities in a picture, in order.
+fn entity_ids(picture: &Json) -> Vec<String> {
+    match picture.get("entities") {
+        Some(Json::Arr(items)) => items
+            .iter()
+            .filter_map(|e| e.str_field("id").map(str::to_string))
+            .collect(),
+        _ => panic!("no entities in {}", picture.encode()),
+    }
+}
+
+/// Feeds marked as `--feed-markings` declares, read on the wire by analysts certified
+/// at different clearances: each sees exactly the entities whose marking (the join of
+/// the markings of every feed behind it) their clearance dominates, `total` counts
+/// only those, and each entity says its marking. A picture fused before the feeds were
+/// marked is raised to their markings when the service restarts with them, so a
+/// reader who saw it before no longer does. [NFR-SEC-2] [FR-H-1]
+#[test]
+fn analysts_read_only_the_entities_their_clearance_dominates() {
+    use policy::{ClassificationLevel, Compartment};
+    use pq_mtls::Posture;
+
+    let root = scratch("markings");
+    let idp = Idp::generate("midgard-idp", &mut OsRng).unwrap();
+    let server_identity = root.join("server");
+    let clients = root.join("clients");
+    let state = root.join("state");
+    issue(&idp, &server_identity, "heimdall-feed", &["feed-gateway"]);
+    for feed in ["radar-1", "radar-2", "ais"] {
+        issue(&idp, &clients, feed, &["feed-source"]);
+    }
+    let with = |level, compartments: &[&str]| Posture {
+        level,
+        compartments: compartments
+            .iter()
+            .map(|c| Compartment(c.to_string()))
+            .collect(),
+    };
+    let reader = &["picture-reader"];
+    // restricted (SECRET) with OPS-N: everything.
+    issue_at(
+        &idp,
+        &clients,
+        "cleared",
+        reader,
+        with(ClassificationLevel::SECRET, &["OPS-N"]),
+    );
+    // top secret, but without OPS-N: not radar-1's.
+    issue_at(
+        &idp,
+        &clients,
+        "no-ops-n",
+        reader,
+        with(ClassificationLevel::TOP_SECRET, &[]),
+    );
+    // internal (CONFIDENTIAL): radar-2's and the open feed's only.
+    issue_at(
+        &idp,
+        &clients,
+        "internal",
+        reader,
+        with(ClassificationLevel::CONFIDENTIAL, &[]),
+    );
+    // open (UNCLASSIFIED): the open feed's only.
+    issue_at(&idp, &clients, "open", reader, Posture::unclassified());
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("policy.json"), POLICY).unwrap();
+
+    let markings = "radar-1=restricted:OPS-N; radar-2=internal";
+    let server = start_with(&server_identity, &state, &["--feed-markings", markings]);
+    let observe = |feed: &str, entity: &str, at: &str| {
+        let out = source(
+            &clients,
+            feed,
+            &server.mesh,
+            &[
+                "--kind",
+                "air-track",
+                "--entity",
+                entity,
+                "--observed-at",
+                at,
+            ],
+        );
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    };
+    observe("radar-1", "R1", "100");
+    observe("radar-2", "R2", "100");
+    observe("ais", "OPEN", "100");
+    // Fused from both radars: restricted, OPS-N.
+    observe("radar-2", "BOTH", "100");
+    observe("radar-1", "BOTH", "101");
+
+    let cleared = picture_as(&clients, "cleared", &server.mesh);
+    assert_eq!(entity_ids(&cleared), ["BOTH", "OPEN", "R1", "R2"]);
+    assert_eq!(cleared.get("total"), Some(&Json::Int(4)));
+    let both = entity(&cleared, "BOTH").get("marking").unwrap();
+    assert_eq!(both.str_field("band"), Some("restricted"));
+    assert_eq!(
+        both.get("compartments"),
+        Some(&Json::Arr(vec![Json::s("OPS-N")]))
+    );
+    assert_eq!(
+        entity(&cleared, "OPEN")
+            .get("marking")
+            .unwrap()
+            .str_field("band"),
+        Some("open")
+    );
+
+    let no_ops_n = picture_as(&clients, "no-ops-n", &server.mesh);
+    assert_eq!(entity_ids(&no_ops_n), ["OPEN", "R2"]);
+    assert_eq!(no_ops_n.get("total"), Some(&Json::Int(2)));
+    assert_eq!(
+        entity_ids(&picture_as(&clients, "internal", &server.mesh)),
+        ["OPEN", "R2"]
+    );
+    let open = picture_as(&clients, "open", &server.mesh);
+    assert_eq!(entity_ids(&open), ["OPEN"]);
+    assert_eq!(open.get("total"), Some(&Json::Int(1)));
+    drop(server);
+
+    // A picture fused while every feed was open, then the service restarted with the
+    // feeds marked: the open reader no longer sees the ais feed's entity once ais is
+    // declared internal.
+    let server = start_with(
+        &server_identity,
+        &state,
+        &[
+            "--feed-markings",
+            "radar-1=restricted:OPS-N;radar-2=internal;ais=internal",
+        ],
+    );
+    assert_eq!(server.entities, "4");
+    assert!(entity_ids(&picture_as(&clients, "open", &server.mesh)).is_empty());
+    assert_eq!(
+        entity_ids(&picture_as(&clients, "internal", &server.mesh)),
+        ["OPEN", "R2"]
+    );
+    drop(server);
+
+    // Declared lower again, the entities already marked stay as they are.
+    let server = start(&server_identity, &state);
+    assert!(entity_ids(&picture_as(&clients, "open", &server.mesh)).is_empty());
+    assert_eq!(
+        entity_ids(&picture_as(&clients, "no-ops-n", &server.mesh)),
+        ["OPEN", "R2"]
+    );
+}
+
+/// A feed-markings declaration that does not parse stops the service before it
+/// serves, rather than leaving the feeds unmarked. [NFR-SEC-2]
+#[test]
+fn a_bad_feed_marking_stops_the_service() {
+    let root = scratch("bad-markings");
+    let idp = Idp::generate("midgard-idp", &mut OsRng).unwrap();
+    let server_identity = root.join("server");
+    let state = root.join("state");
+    issue(&idp, &server_identity, "heimdall-feed", &["feed-gateway"]);
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("policy.json"), POLICY).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_heimdall-feed"))
+        .env(
+            "MIDGARD_KEYSTORE_PASSPHRASE_FILE",
+            attest::keystore::test_support::shared_test_passphrase_file(),
+        )
+        .args([
+            "--identity-dir",
+            &server_identity.display().to_string(),
+            "--state-dir",
+            &state.display().to_string(),
+            "--bind",
+            "127.0.0.1:0",
+            "--health-bind",
+            "127.0.0.1:0",
+            "--feed-markings",
+            "radar-1=secret",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        text(&out.stderr).contains("--feed-markings: feed 'radar-1'"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+/// The rules the decision test runs the service under: analysts read, ask and propose;
+/// commanders decide and execute.
+const DECIDE_POLICY: &str = r#"{
+  "version": 1,
+  "rules": [
+    { "id": "source-channel", "role": "feed-source", "action": "OpenChannel",
+      "resource": "*", "effect": "permit" },
+    { "id": "source-ingest", "role": "feed-source", "action": "Ingest",
+      "resource": "*", "effect": "permit" },
+    { "id": "a-channel", "role": "picture-reader", "action": "OpenChannel",
+      "resource": "*", "effect": "permit" },
+    { "id": "a-options", "role": "picture-reader", "action": "RequestOptions",
+      "resource": "*", "effect": "permit" },
+    { "id": "a-list", "role": "picture-reader", "action": "ReadWorkflows",
+      "resource": "*", "effect": "permit" },
+    { "id": "a-propose", "role": "picture-reader", "action": "ProposeAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "a-decide", "role": "picture-reader", "action": "DecideAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "d-channel", "role": "workflow-decider", "action": "OpenChannel",
+      "resource": "*", "effect": "permit" },
+    { "id": "d-list", "role": "workflow-decider", "action": "ReadWorkflows",
+      "resource": "*", "effect": "permit" },
+    { "id": "d-decide", "role": "workflow-decider", "action": "DecideAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "d-execute", "role": "workflow-decider", "action": "ExecuteAction",
+      "resource": "*", "effect": "permit" }
+  ]
+}"#;
+
+fn options(dir: &Path, service: &str, addr: &str, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_heimdall-options"))
+        .env(
+            "MIDGARD_KEYSTORE_PASSPHRASE_FILE",
+            attest::keystore::test_support::shared_test_passphrase_file(),
+        )
+        .args([
+            "--identity-dir",
+            &dir.display().to_string(),
+            "--service",
+            service,
+            "--addr",
+            addr,
+        ])
+        .args(args)
+        .output()
+        .expect("heimdall-options runs")
+}
+
+/// The running service: with no Mimir configured an options request is a typed
+/// `unavailable` and the picture still reads; an analyst proposes an action citing what
+/// they may read; they cannot authorise it, a commander can; the workflow, its sealed
+/// ledger and who proposed survive a restart; and execution with no effector is refused
+/// and the action stays authorised. [RF-CA-10] [RF-H-4] [NFR-AI-1]
+#[test]
+fn the_workflow_is_served_and_survives_a_restart() {
+    let root = scratch("workflow");
+    let idp = Idp::generate("midgard-idp", &mut OsRng).unwrap();
+    let server_identity = root.join("server");
+    let clients = root.join("clients");
+    let state = root.join("state");
+    issue(&idp, &server_identity, "heimdall-feed", &["feed-gateway"]);
+    issue(&idp, &clients, "radar-1", &["feed-source"]);
+    issue(&idp, &clients, "analyst", &["picture-reader"]);
+    issue(&idp, &clients, "commander", &["workflow-decider"]);
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("policy.json"), DECIDE_POLICY).unwrap();
+    std::fs::write(state.join("actions.catalog"), "cue-sensor consequential\n").unwrap();
+
+    let server = start(&server_identity, &state);
+    let out = source(
+        &clients,
+        "radar-1",
+        &server.mesh,
+        &[
+            "--kind",
+            "air-track",
+            "--entity",
+            "AC-9",
+            "--observed-at",
+            "100",
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let answer = options(&clients, "analyst", &server.mesh, &["--ask", "What now?"]);
+    assert!(answer.status.success(), "{}", text(&answer.stderr));
+    let answer = parse(text(&answer.stdout).trim()).unwrap();
+    assert_eq!(answer.str_field("status"), Some("unavailable"));
+
+    let proposed = options(
+        &clients,
+        "analyst",
+        &server.mesh,
+        &[
+            "--propose",
+            "cue-sensor",
+            "--rationale",
+            "look closer",
+            "--cite",
+            "entity:AC-9",
+        ],
+    );
+    assert!(proposed.status.success(), "{}", text(&proposed.stderr));
+    let id = parse(text(&proposed.stdout).trim())
+        .unwrap()
+        .str_field("id")
+        .unwrap()
+        .to_string();
+
+    let own = options(&clients, "analyst", &server.mesh, &["--authorise", &id]);
+    assert!(!own.status.success());
+    assert!(
+        text(&own.stderr).contains("same person"),
+        "{}",
+        text(&own.stderr)
+    );
+    drop(server);
+
+    // After a restart the proposal, and who made it, are still there.
+    let server = start(&server_identity, &state);
+    let own = options(&clients, "analyst", &server.mesh, &["--authorise", &id]);
+    assert!(
+        text(&own.stderr).contains("same person"),
+        "{}",
+        text(&own.stderr)
+    );
+    let decided = options(&clients, "commander", &server.mesh, &["--authorise", &id]);
+    assert!(decided.status.success(), "{}", text(&decided.stderr));
+
+    let run = options(&clients, "commander", &server.mesh, &["--execute", &id]);
+    assert!(!run.status.success());
+    assert!(
+        text(&run.stderr).starts_with("heimdall-options: refused:"),
+        "{}",
+        text(&run.stderr)
+    );
+    let list = options(&clients, "commander", &server.mesh, &["--list"]);
+    let list = text(&list.stdout);
+    assert!(list.contains(&format!(r#""id":"{id}""#)), "{list}");
+    assert!(list.contains(r#""state":"authorised""#), "{list}");
+    assert!(list.contains(r#""proposer":"analyst""#), "{list}");
+    assert!(list.contains(r#""decidedBy":"commander""#), "{list}");
 }

@@ -24,6 +24,25 @@ FROM rust:1.82@sha256:d9c3c6f1264a547d84560e06ffd79ed7a799ce0bff0980b26cf10d29af
 # image default; adding the components here shares them with that resolution.
 RUN rustup component add rustfmt clippy && rustup show
 
+# Both Linux architectures a release ships, built on one runner: the Rust targets, and
+# a C linker for whichever is not this machine's (rustc links through `cc`; no crate in
+# the workspace compiles C, so the linker and its C library are all the cross build
+# needs). An aarch64 runner gets x86_64's and an x86_64 runner aarch64's, so the release
+# and its dry run cross-compile the same way on either. The linker is named for each
+# target, the native one included (Debian's gcc answers to its own triplet too).
+# [AC-M-6] [NFR-OSS-1]
+RUN rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu \
+ && apt-get update \
+ && case "$(dpkg --print-architecture)" in \
+        amd64) cross="gcc-aarch64-linux-gnu libc6-dev-arm64-cross" ;; \
+        arm64) cross="gcc-x86-64-linux-gnu libc6-dev-amd64-cross" ;; \
+        *) echo "no cross linker for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac \
+ && apt-get install -y --no-install-recommends $cross \
+ && rm -rf /var/lib/apt/lists/*
+ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+
 # The task runner the build/test/repro recipes use. Installed here (the online bake
 # step) so the image is a COMPLETE offline build environment — the role the Nix
 # devshell used to play. Pinned for a reproducible image. [NFR-OSS-1]

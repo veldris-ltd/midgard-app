@@ -21,11 +21,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 mod activation;
 pub mod admin_api;
 pub mod admin_totp;
+pub mod agent;
 pub mod approval_journal;
 pub mod boot;
 pub mod cli;
 pub mod data;
 pub mod enclosure;
+pub mod heimdall_relay;
 pub mod http;
 pub mod login_throttle;
 pub mod mesh_sync;
@@ -41,7 +43,7 @@ use service_runtime::{strict_json, BoundedListener};
 
 use audit_writer::{AuditContext, Outcome as AuditOutcome, Sealer};
 use data::State;
-use enclosure::{EdgeError, Enclosure};
+use enclosure::{EdgeError, Enclosure, StepUp};
 use fabric::{InMemoryLedger, InMemoryStore, LedgerStore, ObjectStore};
 use gateway::RateLimiter;
 use governance::{GovContext, Governance};
@@ -49,7 +51,7 @@ use http::{read_request_within, refuse_at_once, Incoming, Request, Response};
 use iam::{
     verify_token, Activation, AuthError, Credentials, Directory, DurableDirectory, Enrollment, Idp,
     InMemoryDirectory, IssueError, MfaProof, PasswordHasher, PasswordUpgrade, Pbkdf2Hasher,
-    TokenClaims, UpgradingAuthenticator, UserRecord,
+    TokenClaims, TotpSecret, UpgradingAuthenticator, UserRecord,
 };
 use json::{parse, Json};
 use login_throttle::{Outcome, Refusal};
@@ -93,6 +95,20 @@ pub const DEMO_PASSWORD: &str = "midgard-demo";
 /// The dev gateway's demo approver, the second person a human-gated action needs.
 pub const DEMO_APPROVER_USERNAME: &str = "approver";
 pub const DEMO_APPROVER_PASSWORD: &str = "midgard-approve";
+
+/// Wrong step-up codes a subject may give within [`STEP_UP_WINDOW`] before they can
+/// decide no approval until it ends. [NFR-AI-1]
+pub const STEP_UP_MAX_FAILURES: u32 = 5;
+/// The step-up lockout window, in seconds.
+pub const STEP_UP_WINDOW: u64 = 15 * 60;
+
+/// Why a step-up code was not accepted.
+enum StepUpRefused {
+    /// The decider has no authenticator enrolled.
+    NotEnrolled,
+    /// Wrong, reused or too long.
+    Code,
+}
 
 /// The action that admits `GET /api/v1/audit`: reading the ledger is its own
 /// permission, not a generic Read. [VLD-ANB-MIDGARD-0031]
@@ -218,6 +234,13 @@ pub struct SecuredGateway<S: ObjectStore = InMemoryStore, L: LedgerStore = InMem
     directory: Mutex<Logins>,
     /// Failed logins per username, and the lockouts they earn. [NFR-SEC-1]
     login_throttle: Mutex<login_throttle::LoginThrottle>,
+    /// Whether deciding an approval needs a fresh one-time code from the decider's
+    /// authenticator. Always, except on the development gateway. [NFR-AI-1]
+    step_up_required: bool,
+    /// Wrong step-up codes per subject: how many in the current window, and when it
+    /// began. Past [`STEP_UP_MAX_FAILURES`] the subject decides nothing until the
+    /// window ends, so a stolen session cannot guess its way to a decision.
+    step_up_failures: Mutex<BTreeMap<String, (u32, u64)>>,
     /// Login and administration attempts per source address, refused past their
     /// allowance before any credential is checked; `None` when turned off.
     /// [VLD-ANB-MIDGARD-0005]
@@ -239,6 +262,12 @@ pub struct SecuredGateway<S: ObjectStore = InMemoryStore, L: LedgerStore = InMem
     /// dominated by it. Configuration, not a certificate attribute. [FR-F-4]
     /// [VLD-ANB-MIDGARD-0001]
     sync_clearance: Clearance,
+    /// The way to `heimdall-feed` the Heimdall routes are relayed through; `None`
+    /// answers them 503. [RF-CA-10] [RF-H-4]
+    heimdall: Option<Arc<dyn heimdall_relay::HeimdallTransport>>,
+    /// The governed agent loop the agent routes run, if this gateway hosts one.
+    /// [RF-MI-4]
+    agent: Option<Arc<agent::AgentHost>>,
     /// Password hasher: writes Argon2id, verifies legacy PBKDF2 and re-hashes it on login (RT-29).
     hasher: Pbkdf2Hasher,
     // ---- observability (in-enclosure; nothing egresses) [RC-33] ----
@@ -341,6 +370,8 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             idp: None,
             directory: Mutex::new(Logins::InMemory(InMemoryDirectory::new())),
             login_throttle: Mutex::new(login_throttle::LoginThrottle::new()),
+            step_up_required: true,
+            step_up_failures: Mutex::new(BTreeMap::new()),
             login_sources: Some(RateLimiter::new(
                 login_throttle::LOGIN_SOURCE_BURST,
                 login_throttle::LOGIN_SOURCE_PER_SEC,
@@ -355,6 +386,8 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 level: ClassificationLevel::TOP_SECRET,
                 compartments: BTreeSet::new(),
             },
+            heimdall: None,
+            agent: None,
             hasher: Pbkdf2Hasher::production(),
             metrics,
             health,
@@ -452,6 +485,49 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 .enroll(username, enrollment)
                 .map_err(|e| e.to_string()),
         }
+    }
+
+    /// Provision a login with a TOTP second factor as well as a password, as
+    /// [`Self::provision_login`] does: the code is then needed at login and for every
+    /// approval decision. [RC-29] [NFR-AI-1]
+    pub fn provision_login_with_totp(
+        &mut self,
+        username: &str,
+        password: &str,
+        user: UserRecord,
+        totp: TotpSecret,
+    ) -> Result<(), String> {
+        let enrollment = Enrollment {
+            user,
+            credentials: Credentials {
+                password_hash: self.hasher.hash(password.as_bytes()),
+                totp: Some(totp),
+                ..Credentials::default()
+            },
+        };
+        match &mut *self.recover(&self.directory, "directory") {
+            Logins::InMemory(directory) => {
+                directory.enroll(username, enrollment);
+                Ok(())
+            }
+            Logins::Durable(directory) => directory
+                .enroll(username, enrollment)
+                .map_err(|e| e.to_string()),
+        }
+    }
+
+    /// Whether deciding an approval needs a fresh one-time code (`true`, the default).
+    /// Only the development gateway turns it off. [NFR-AI-1]
+    pub fn with_step_up_required(mut self, required: bool) -> Self {
+        self.step_up_required = required;
+        self
+    }
+
+    /// Require two people for every approval: no one decides their own request, even
+    /// with a second factor. [NFR-AI-1]
+    pub fn with_two_person_approvals(self, on: bool) -> Self {
+        self.lock().set_two_person_approvals(on);
+        self
     }
 
     /// Authenticate logins against a durable, KMS-sealed identity directory instead of
@@ -607,6 +683,33 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// [FR-F-4] [VLD-ANB-MIDGARD-0001]
     pub fn with_sync_clearance(mut self, clearance: Clearance) -> Self {
         self.sync_clearance = clearance;
+        self
+    }
+
+    /// Host Mimir's governed agent loop over `model` on the agent routes, with the
+    /// enclosure's action catalogue as the loop's. `intents` lets a turn name the
+    /// action to take, which only the reference agent reads: the development gateway
+    /// alone turns it on. See [`agent`]. [RF-MI-4]
+    pub fn with_agent(mut self, model: Box<dyn agent_runtime::AgentModel>, intents: bool) -> Self {
+        let catalog = self.lock().agent_catalog();
+        let governance = Governance::new(
+            DefaultPdp::new(PolicySet::new(Vec::new()).expect("an empty policy set")),
+            &mut OsRng,
+        )
+        .expect("the agent loop's own spine keygen");
+        let governed =
+            agent_runtime::GovernedLoop::new(governance, agent_runtime::default_gate_resource())
+                .with_model(model)
+                .with_catalog(catalog);
+        self.agent = Some(Arc::new(agent::AgentHost::new(governed, intents)));
+        self
+    }
+
+    /// Relay the Heimdall routes (`/api/v1/heimdall/...`) to `heimdall-feed` through
+    /// `transport`, for the signed-in user. See [`heimdall_relay`]. [RF-CA-10]
+    /// [RF-H-4]
+    pub fn with_heimdall(mut self, transport: Arc<dyn heimdall_relay::HeimdallTransport>) -> Self {
+        self.heimdall = Some(transport);
         self
     }
 
@@ -1040,12 +1143,12 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         // What an enrolment may grant: the roles and purposes the served policy names.
         // Read before the administration lock is taken, and released at once.
         // [VLD-ANB-MIDGARD-0002]
-        let catalogue = (req.path == "/api/v1/admin/enrolments").then(|| {
-            admin_api::RoleCatalogue::from_policy(
-                self.lock().fabric().governance().policies(),
-                LOGIN_PURPOSE,
-            )
-        });
+        // The served policy: what an enrolment may grant, and what its dry-run
+        // simulates against. Read before the administration lock is taken, and
+        // released at once. [VLD-ANB-MIDGARD-0002] [RF-AD-1]
+        let policies = self.lock().fabric().governance().policies().clone();
+        let catalogue = (req.path == "/api/v1/admin/enrolments")
+            .then(|| admin_api::RoleCatalogue::from_policy(&policies, LOGIN_PURPOSE));
 
         let outcome = {
             let mut admin = self.recover(control, "admin");
@@ -1063,7 +1166,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                         let enrolled = |subject: &str| directory.enrollment(subject).is_some();
                         let catalogue = catalogue.unwrap_or_default();
                         admin
-                            .request_enrolment(&body, &catalogue, &enrolled, now)
+                            .request_enrolment(&body, &catalogue, &policies, &enrolled, now)
                             .map(|(json, actor)| {
                                 let subject =
                                     json.str_field("subject").unwrap_or_default().to_string();
@@ -1082,7 +1185,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                         }
                     };
                     admin
-                        .approve_enrolment(&body, &self.hasher, &mut enrol, now)
+                        .approve_enrolment(&body, &policies, &self.hasher, &mut enrol, now)
                         .map(|(json, actor, subject)| {
                             (json, Some((actor, "ENROLL approved", subject)))
                         })
@@ -1232,6 +1335,471 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// [`Self::lock`]: counted, logged, and recorded in the ledger under `name`. Locks
     /// are taken administration -> directory -> enclosure, and the enclosure is taken
     /// last here too. [VLD-ANB-MIDGARD-0030]
+    /// Decide approval `id` once the decider has stepped up: the body's `totp` is a
+    /// one-time code from their own authenticator, checked and spent like a login's
+    /// (single use, shared with login), before the enclosure sees the decision. A
+    /// missing, wrong or reused code, a decider with no authenticator, and a decider
+    /// locked out by repeated wrong codes are each refused and recorded as `REFUSED
+    /// Approve (<reason>)`. On the development gateway a decision without a code goes
+    /// through, marked as such. [NFR-AI-1] [RF-UID-3]
+    fn decide_with_step_up(
+        &self,
+        ctx: &GovContext,
+        id: &str,
+        approve: bool,
+        body: &str,
+        now: u64,
+    ) -> Result<Json, EdgeError> {
+        match self.check_step_up(ctx, body, now)? {
+            Ok(step_up) => self.lock().decide_approval(ctx, id, approve, step_up, now),
+            Err((reason, refusal)) => {
+                Err(self.lock().refuse_decision(ctx, id, reason, refusal, now))
+            }
+        }
+    }
+
+    /// Check the step-up a decision's `body` carries for `ctx.subject`: its `totp` is a
+    /// one-time code from their own authenticator, checked and spent like a login's.
+    /// The outer error is a body that does not parse; the inner one a refusal, with its
+    /// reason code, for the caller to record against what was being decided.
+    /// [NFR-AI-1] [RF-UID-3]
+    #[allow(clippy::type_complexity)]
+    fn check_step_up(
+        &self,
+        ctx: &GovContext,
+        body: &str,
+        now: u64,
+    ) -> Result<Result<StepUp, (&'static str, EdgeError)>, EdgeError> {
+        let code = if body.trim().is_empty() {
+            None
+        } else {
+            let body = parse(body).map_err(|e| EdgeError::bad_request(&e))?;
+            body.str_field("totp").map(str::to_string)
+        };
+        let refuse = |reason: &'static str, status: u16, message: &str| {
+            Ok(Err((reason, EdgeError::new(status, message))))
+        };
+        match code {
+            None if !self.step_up_required => Ok(Ok(StepUp::WaivedDevelopment)),
+            None => refuse(
+                "step-up-missing",
+                403,
+                "a decision needs a one-time code from your authenticator",
+            ),
+            Some(code) => {
+                if self.step_up_locked(&ctx.subject, now) {
+                    return refuse(
+                        "step-up-locked",
+                        429,
+                        "too many wrong one-time codes; try again in a few minutes",
+                    );
+                }
+                match self.verify_step_up(&ctx.subject, &code, now) {
+                    Ok(()) => {
+                        self.recover(&self.step_up_failures, "step-up failures")
+                            .remove(&ctx.subject);
+                        Ok(Ok(StepUp::Totp))
+                    }
+                    Err(StepUpRefused::NotEnrolled) => refuse(
+                        "step-up-not-enrolled",
+                        403,
+                        "a decision needs an authenticator; ask an administrator to set one up for you",
+                    ),
+                    Err(StepUpRefused::Code) => {
+                        self.note_step_up_failure(&ctx.subject, now);
+                        refuse("step-up-refused", 403, "one-time code refused")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Serve the agent routes for the signed-in user: a turn, their proposals, and
+    /// each proposal's execute, withdraw and undo. See [`agent`]. [RF-MI-4]
+    fn serve_agent(&self, req: &Request, claims: &TokenClaims, now: u64) -> Response {
+        let Some(host) = self.agent.clone() else {
+            return edge_response(EdgeError::new(503, "this gateway does not host the agent"));
+        };
+        let ctx = gov_context(claims);
+        let result = match (req.method.as_str(), req.path.as_str()) {
+            ("POST", "/api/v1/agent/turn") => self.agent_turn(&host, &ctx, &req.body, now),
+            ("GET", "/api/v1/agent/actions") => Ok(Json::Arr(
+                host.proposals()
+                    .iter()
+                    .filter(|p| p.requester == ctx.subject)
+                    .map(|p| p.to_json(now))
+                    .collect(),
+            )),
+            ("POST", path) => match agent::proposal_step(path) {
+                Some((id, step)) => self.agent_step(&host, &ctx, id, step, now),
+                None => Err(EdgeError::new(404, "no such agent route")),
+            },
+            _ => Err(EdgeError::new(404, "no such agent route")),
+        };
+        match result {
+            Ok(json) => Response::ok(json.encode()),
+            Err(e) => edge_response(e),
+        }
+    }
+
+    /// One turn of the governed loop for `ctx`: ground with the enclosure held,
+    /// think with nothing held, gate with the enclosure held, then keep each
+    /// suspended action as a proposal, opening its approval when the action is
+    /// human-gated. Nothing the agent proposes runs here. [RF-MI-4] [NFR-AI-1]
+    fn agent_turn(
+        &self,
+        host: &agent::AgentHost,
+        ctx: &GovContext,
+        body: &str,
+        now: u64,
+    ) -> Result<Json, EdgeError> {
+        let body = parse(body).map_err(|e| EdgeError::bad_request(&e))?;
+        let message = body.str_field("message").unwrap_or("").trim().to_string();
+        if message.is_empty() || message.chars().count() > agent::MAX_MESSAGE_CHARS {
+            return Err(EdgeError::bad_request(&format!(
+                "'message' is 1 to {} characters",
+                agent::MAX_MESSAGE_CHARS
+            )));
+        }
+        let intent = match body.get("intent") {
+            None | Some(Json::Null) => None,
+            Some(i) if host.intents => {
+                let action_type = i.str_field("actionType").unwrap_or("").to_string();
+                let target = i.str_field("target").unwrap_or("").to_string();
+                Some(agent_runtime::ActionIntent {
+                    action_type,
+                    params: BTreeMap::from([("target".to_string(), target)]),
+                    rationale: i.str_field("rationale").unwrap_or("").to_string(),
+                })
+            }
+            Some(_) => {
+                return Err(EdgeError::bad_request(
+                    "the agent decides its own actions: a turn does not name one",
+                ))
+            }
+        };
+
+        let governed = host.governed.lock().unwrap_or_else(|p| p.into_inner());
+        let (task, grounding) = {
+            let mut enclosure = self.lock();
+            let task = agent_runtime::AgentTask {
+                message,
+                tools: enclosure.agent_tools(ctx),
+                intent,
+                budget: agent_runtime::StepBudget::default(),
+            };
+            let grounding = governed.ground(&task, ctx, enclosure.fabric_mut(), now);
+            (task, grounding)
+        };
+        // The model answers with nothing held.
+        let thought = governed.think(&task, ctx, &grounding);
+        let mut enclosure = self.lock();
+        let turn = {
+            let held = agent::Held::new(&mut enclosure, None);
+            let (mut env, mut sink) = (&held, &held);
+            governed.gate(thought, ctx, &mut env, &mut sink, now)
+        };
+        drop(governed);
+
+        let mut suspended = Vec::new();
+        for pending in turn.pending {
+            let target = pending
+                .action
+                .params
+                .get("target")
+                .cloned()
+                .unwrap_or_default();
+            let entry = enclosure.action_entry(&pending.action.action_type)?;
+            let (approval_id, state) = if entry.human_gated {
+                match enclosure.request_approval(ctx, &entry.id, &target, now) {
+                    Ok(a) => (
+                        a.str_field("id").map(str::to_string),
+                        agent::ProposalState::Pending,
+                    ),
+                    Err(e) => (
+                        None,
+                        agent::ProposalState::Failed {
+                            reason: e.body.str_field("error").unwrap_or("refused").to_string(),
+                        },
+                    ),
+                }
+            } else {
+                (None, agent::ProposalState::Pending)
+            };
+            suspended.push(agent::Proposal {
+                id: String::new(),
+                requester: ctx.subject.clone(),
+                action_id: entry.id,
+                action_title: entry.title,
+                target,
+                approval_id,
+                pending,
+                state,
+            });
+        }
+        drop(enclosure);
+        let proposals: Vec<Json> = suspended
+            .into_iter()
+            .map(|p| host.keep(p).to_json(now))
+            .collect();
+
+        let out = &turn.outcome.output;
+        let strings = |v: &[String]| Json::Arr(v.iter().map(|x| Json::s(x)).collect());
+        let halted = turn.outcome.halted.as_ref().map_or(Json::Null, |h| {
+            Json::Str(match h {
+                agent_runtime::HaltReason::AssemblyRejected => "assembly-rejected".into(),
+                agent_runtime::HaltReason::GuardrailBlocked(r) => format!("guardrail: {r}"),
+                agent_runtime::HaltReason::EvalFailed(id) => format!("eval-failed: {id}"),
+                agent_runtime::HaltReason::StepBudgetExhausted => "step-budget".into(),
+                agent_runtime::HaltReason::ActionRejected(r) => format!("action-rejected: {r}"),
+            })
+        });
+        let refusal = out.refusal.as_ref().map_or(Json::Null, |r| {
+            Json::obj(vec![
+                ("code", Json::s(r.code.as_str())),
+                ("detail", Json::s(&r.detail)),
+            ])
+        });
+        Ok(Json::obj(vec![
+            ("plan", strings(&out.plan)),
+            ("answer", out.answer.as_deref().map_or(Json::Null, Json::s)),
+            ("citations", strings(&out.citations)),
+            ("inferences", strings(&out.inferences)),
+            ("refusal", refusal),
+            ("halted", halted),
+            ("proposals", Json::Arr(proposals)),
+        ]))
+    }
+
+    /// Execute, withdraw or undo proposal `id` of `ctx`'s. [RF-MI-4] [NFR-AI-1]
+    fn agent_step(
+        &self,
+        host: &agent::AgentHost,
+        ctx: &GovContext,
+        id: &str,
+        step: &str,
+        now: u64,
+    ) -> Result<Json, EdgeError> {
+        use agent::ProposalState;
+        use agent_runtime::HumanDecision;
+        // Held for the whole step, so one proposal is never run twice at once.
+        let mut proposals = host.proposals();
+        let p = proposals
+            .iter_mut()
+            .find(|p| p.id == id && p.requester == ctx.subject)
+            .ok_or_else(|| EdgeError::new(404, &format!("unknown proposal: {id}")))?;
+        match (step, &p.state) {
+            ("undo", ProposalState::Executed { at, undo }) => {
+                let Some(record) = undo
+                    .clone()
+                    .filter(|_| now < at.saturating_add(agent::UNDO_WINDOW))
+                else {
+                    return Err(EdgeError::new(
+                        409,
+                        &format!(
+                            "{id} cannot be undone: it created something, or ran too long ago"
+                        ),
+                    ));
+                };
+                let mut enclosure = self.lock();
+                enclosure.undo_for_agent(ctx, &record, p.approval_id.as_deref(), &p.target, now)?;
+                enclosure.agent_record(ctx, &format!("UNDO:{}", p.action_id), now);
+                drop(enclosure);
+                p.state = ProposalState::Undone;
+                return Ok(p.to_json(now));
+            }
+            (_, ProposalState::Pending) if step != "undo" => {}
+            (_, state) => {
+                return Err(EdgeError::new(
+                    409,
+                    &format!("{id} is {}: it cannot be {step}", state_label(state)),
+                ))
+            }
+        }
+        let governed = host.governed.lock().unwrap_or_else(|p| p.into_inner());
+        let mut enclosure = self.lock();
+        // What a person decided: the user's own word on an action that needs no
+        // approval, or the approval's decision on one that does.
+        let decision = match (step, p.approval_id.as_deref()) {
+            ("withdraw", _) => Err("withdrawn by the user"),
+            (_, None) => Ok(HumanDecision::Approve),
+            (_, Some(approval)) => {
+                let status = enclosure
+                    .approval_status_of(ctx, approval, now)
+                    .unwrap_or("expired");
+                match agent::decision_of(status) {
+                    None => {
+                        return Err(EdgeError::new(
+                            409,
+                            &format!("{id} is waiting for approval {approval} to be decided"),
+                        ))
+                    }
+                    Some(d) => d,
+                }
+            }
+        };
+        let held = agent::Held::new(&mut enclosure, p.approval_id.clone());
+        let (mut env, mut sink) = (&held, &held);
+        let human = if decision.is_ok() {
+            HumanDecision::Approve
+        } else {
+            HumanDecision::Deny
+        };
+        let (outcome, _) = governed.resume(&p.pending, human, ctx, &mut env, &mut sink, now);
+        let ran = held.ran.borrow_mut().take();
+        drop(held);
+        p.state = match (decision, ran) {
+            (Err(reason), _) => ProposalState::Denied { reason },
+            (Ok(_), Some(Ok((_, undo)))) if outcome.executed => {
+                ProposalState::Executed { at: now, undo }
+            }
+            (Ok(_), Some(Err(e))) => ProposalState::Failed {
+                reason: e.body.str_field("error").unwrap_or("refused").to_string(),
+            },
+            (Ok(_), _) => ProposalState::Failed {
+                reason: "the action did not run".into(),
+            },
+        };
+        Ok(p.to_json(now))
+    }
+
+    /// Serve a Heimdall route by relaying it to `heimdall-feed` for the signed-in
+    /// user; a decision steps up first. See [`heimdall_relay`]. [RF-CA-10] [RF-H-4]
+    fn serve_heimdall(&self, req: &Request, claims: &TokenClaims, now: u64) -> Response {
+        use heimdall_relay::{page_payload, relay, unavailable, workflow_step, RelayedUser};
+        let Some(transport) = self.heimdall.as_ref() else {
+            return unavailable("this gateway is not connected to Heimdall");
+        };
+        let mut clearance = enclosure::band(claims.level).to_string();
+        if !claims.compartments.is_empty() {
+            clearance.push(':');
+            clearance.push_str(
+                &claims
+                    .compartments
+                    .iter()
+                    .map(|c| c.0.as_str())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+        }
+        let user = RelayedUser {
+            subject: &claims.subject,
+            roles: claims.roles.iter().map(|r| r.0.as_str()).collect(),
+            clearance,
+        };
+        let not_found = || {
+            Response::json(
+                404,
+                Json::obj(vec![("error", Json::s("no such Heimdall route"))]).encode(),
+            )
+        };
+        match (req.method.as_str(), req.path.as_str()) {
+            ("GET", "/api/v1/heimdall/picture") => {
+                let page = page_payload(
+                    req.query_param("offset"),
+                    req.query_param("limit"),
+                    req.query_param("includeHidden"),
+                );
+                relay(transport, &user, "ReadPicture", &page, None)
+            }
+            ("POST", "/api/v1/heimdall/options") => {
+                relay(transport, &user, "RequestOptions", &req.body, None)
+            }
+            ("GET", "/api/v1/heimdall/workflows") => {
+                relay(transport, &user, "ListWorkflows", "", None)
+            }
+            ("POST", "/api/v1/heimdall/workflows") => {
+                relay(transport, &user, "ProposeAction", &req.body, None)
+            }
+            ("POST", path) => match workflow_step(path) {
+                Some((id, "execute")) => {
+                    let body = Json::obj(vec![("id", Json::s(id))]).encode();
+                    relay(transport, &user, "ExecuteAction", &body, None)
+                }
+                Some((id, step)) => {
+                    let ctx = gov_context(claims);
+                    let step_up = match self.check_step_up(&ctx, &req.body, now) {
+                        Err(e) => return edge_response(e),
+                        Ok(Err((reason, refusal))) => {
+                            let refusal = self
+                                .lock()
+                                .refuse_heimdall_decision(&ctx, id, reason, refusal, now);
+                            return edge_response(refusal);
+                        }
+                        Ok(Ok(step_up)) => step_up,
+                    };
+                    let body = Json::obj(vec![
+                        ("id", Json::s(id)),
+                        ("approve", Json::Bool(step == "authorise")),
+                    ])
+                    .encode();
+                    relay(
+                        transport,
+                        &user,
+                        "DecideAction",
+                        &body,
+                        Some(step_up.relay_name()),
+                    )
+                }
+                None => not_found(),
+            },
+            _ => not_found(),
+        }
+    }
+
+    /// Check `code` against `subject`'s enrolled TOTP secret, with one step of skew,
+    /// refusing a step already used (at login or for another decision), then record
+    /// the step under the directory lock, provided the enrollment is still the one
+    /// checked. [VLD-ANB-MIDGARD-0026]
+    fn verify_step_up(&self, subject: &str, code: &str, now: u64) -> Result<(), StepUpRefused> {
+        if code.chars().count() > login_throttle::MAX_TOTP_CHARS {
+            return Err(StepUpRefused::Code);
+        }
+        let checked = self
+            .recover(&self.directory, "directory")
+            .enrollment(subject)
+            .cloned()
+            .ok_or(StepUpRefused::NotEnrolled)?;
+        let secret = checked
+            .credentials
+            .totp
+            .as_ref()
+            .ok_or(StepUpRefused::NotEnrolled)?;
+        let step = secret
+            .verify_step(code, now, checked.credentials.totp_last_step)
+            .ok_or(StepUpRefused::Code)?;
+        let mut directory = self.recover(&self.directory, "directory");
+        if directory.enrollment(subject) != Some(&checked) {
+            return Err(StepUpRefused::Code);
+        }
+        match directory.record_totp_step(subject, step) {
+            Ok(true) => Ok(()),
+            Ok(false) | Err(_) => Err(StepUpRefused::Code),
+        }
+    }
+
+    /// Whether `subject` has had [`STEP_UP_MAX_FAILURES`] wrong codes within the last
+    /// [`STEP_UP_WINDOW`] seconds.
+    fn step_up_locked(&self, subject: &str, now: u64) -> bool {
+        let failures = self.recover(&self.step_up_failures, "step-up failures");
+        failures.get(subject).is_some_and(|&(count, since)| {
+            count >= STEP_UP_MAX_FAILURES && now < since.saturating_add(STEP_UP_WINDOW)
+        })
+    }
+
+    fn note_step_up_failure(&self, subject: &str, now: u64) {
+        let mut failures = self.recover(&self.step_up_failures, "step-up failures");
+        // Bounded: subjects are signed-in principals, and an expired window is reset.
+        if failures.len() >= 4096 {
+            failures.retain(|_, (_, since)| now < since.saturating_add(STEP_UP_WINDOW));
+        }
+        let entry = failures.entry(subject.to_string()).or_insert((0, now));
+        if now >= entry.1.saturating_add(STEP_UP_WINDOW) {
+            *entry = (0, now);
+        }
+        entry.0 += 1;
+    }
+
     fn recover<'a, T>(&self, mutex: &'a Mutex<T>, name: &str) -> MutexGuard<'a, T> {
         let (guard, poisoned) = lock_sync::recover_noting(mutex, name, &self.metrics, &logger());
         if poisoned {
@@ -1309,7 +1877,10 @@ impl SecuredGateway {
             governance,
             vec!["http://localhost:5173".to_string()],
         )
-        .with_idp(idp, Pbkdf2Hasher::new(4096)); // dev only: deliberately cheap, never production
+        .with_idp(idp, Pbkdf2Hasher::new(4096)) // dev only: deliberately cheap, never production
+        // The demo logins have no authenticator: approvals are decided without a
+        // second factor here only, and the ledger says so on each. [NFR-AI-1]
+        .with_step_up_required(false);
         gw.provision_login(DEMO_USERNAME, DEMO_PASSWORD, demo_operator())
             .expect("the dev login provisions in memory");
         gw.provision_login(
@@ -1321,7 +1892,9 @@ impl SecuredGateway {
         gw.lock()
             .seed_dev(LOGIN_PURPOSE, now_secs())
             .expect("dev enclosure seeds");
-        gw
+        // The deterministic reference agent, which acts only on an intent the turn
+        // names: the development gateway's stand-in for Mimir. [RF-MI-4]
+        gw.with_agent(Box::new(agent_runtime::ReferenceAgent), true)
     }
 }
 
@@ -1500,6 +2073,12 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// governance routes are answered by the enclosure, scoped to the caller; anything
     /// else falls through to the static platform read models. [AC-M-4]
     fn serve(&self, req: &Request, claims: &TokenClaims, audit_seq: u64, now: u64) -> Response {
+        if req.path.starts_with("/api/v1/agent/") {
+            return self.serve_agent(req, claims, now);
+        }
+        if req.path.starts_with("/api/v1/heimdall/") {
+            return self.serve_heimdall(req, claims, now);
+        }
         let ctx = gov_context(claims);
         let result = match (req.method.as_str(), req.path.as_str()) {
             ("GET", "/api/v1/object-types") => Ok(self.lock().object_types(&ctx, now)),
@@ -1527,7 +2106,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 }),
             ("POST", path) if approval_decision(path).is_some() => {
                 let (id, approve) = approval_decision(path).expect("matched above");
-                self.lock().decide_approval(&ctx, id, approve, now)
+                self.decide_with_step_up(&ctx, id, approve, &req.body, now)
             }
             ("POST", "/api/v1/search-around") => parse(&req.body)
                 .map_err(|e| EdgeError::bad_request(&e))
@@ -1734,6 +2313,30 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 audit_resource(path),
                 self.marking_for("__actions__"),
                 "Approve",
+            ),
+            // Running, withdrawing or undoing what the agent proposed is applying; a
+            // turn only reads (its retrieval is authorised object by object). [RF-MI-4]
+            ("POST", path) if agent::proposal_step(path).is_some() => (
+                audit_resource(path),
+                self.marking_for("__actions__"),
+                "Apply",
+            ),
+            // Deciding a Heimdall action is an approval, and proposing, asking for
+            // options or executing is applying; heimdall-feed then authorises each under
+            // its own policy, for the user's roles. [RF-H-4]
+            ("POST", path)
+                if heimdall_relay::workflow_step(path).is_some_and(|(_, s)| s != "execute") =>
+            {
+                (
+                    audit_resource(path),
+                    self.marking_for("__actions__"),
+                    "Approve",
+                )
+            }
+            ("POST", path) if path.starts_with("/api/v1/heimdall/") => (
+                audit_resource(path),
+                self.marking_for("__actions__"),
+                "Apply",
             ),
             // Reading the ledger is its own permission, so a generic Read on `*` does
             // not admit it. [VLD-ANB-MIDGARD-0031]
@@ -2287,7 +2890,37 @@ const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/v1/observability"),
     ("GET", "/api/v1/resilience"),
     ("GET", "/api/v1/sdk-surface"),
+    ("POST", "/api/v1/agent/turn"),
+    ("GET", "/api/v1/agent/actions"),
+    ("GET", "/api/v1/heimdall/picture"),
+    ("POST", "/api/v1/heimdall/options"),
+    ("GET", "/api/v1/heimdall/workflows"),
+    ("POST", "/api/v1/heimdall/workflows"),
 ];
+
+/// A proposal state's name, for a refusal message.
+fn state_label(state: &agent::ProposalState) -> &'static str {
+    match state {
+        agent::ProposalState::Pending => "pending",
+        agent::ProposalState::Executed { .. } => "executed",
+        agent::ProposalState::Denied { .. } => "denied",
+        agent::ProposalState::Undone => "undone",
+        agent::ProposalState::Failed { .. } => "failed",
+    }
+}
+
+/// An edge error as the response the client gets: its status and JSON body, with any
+/// retry-after and detail.
+fn edge_response(e: EdgeError) -> Response {
+    let mut resp = Response::json(e.status, e.body.encode());
+    if let Some(seconds) = e.retry_after {
+        resp = resp.with_retry_after(seconds);
+    }
+    match e.detail {
+        Some(detail) => resp.with_detail(detail),
+        None => resp,
+    }
+}
 
 /// The metrics label for a request: the template of the route it matched, with an
 /// approval id collapsed to `{id}`, `OPTIONS` for a preflight and `other` for anything
@@ -2301,8 +2934,20 @@ fn route_label(method: &str, path: &str) -> &'static str {
         return template;
     }
     match (method, approval_decision(path)) {
-        ("POST", Some((_, true))) => "/api/v1/approvals/{id}/approve",
-        ("POST", Some((_, false))) => "/api/v1/approvals/{id}/reject",
+        ("POST", Some((_, true))) => return "/api/v1/approvals/{id}/approve",
+        ("POST", Some((_, false))) => return "/api/v1/approvals/{id}/reject",
+        _ => {}
+    }
+    match (method, agent::proposal_step(path)) {
+        ("POST", Some((_, "execute"))) => return "/api/v1/agent/actions/{id}/execute",
+        ("POST", Some((_, "withdraw"))) => return "/api/v1/agent/actions/{id}/withdraw",
+        ("POST", Some((_, "undo"))) => return "/api/v1/agent/actions/{id}/undo",
+        _ => {}
+    }
+    match (method, heimdall_relay::workflow_step(path)) {
+        ("POST", Some((_, "authorise"))) => "/api/v1/heimdall/workflows/{id}/authorise",
+        ("POST", Some((_, "deny"))) => "/api/v1/heimdall/workflows/{id}/deny",
+        ("POST", Some((_, "execute"))) => "/api/v1/heimdall/workflows/{id}/execute",
         _ => "other",
     }
 }

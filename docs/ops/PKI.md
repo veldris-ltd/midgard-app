@@ -272,6 +272,22 @@ here if any is missing:
    and signing step runs in that image with `--network none`. The runner itself only
    reaches GitHub.
 
+   **Both architectures** (from rc.5). A release gates every binary for x86_64 and
+   aarch64 and builds every image for both, on this one runner. Rebuild the toolchain
+   image after `deploy/acceptance/Dockerfile` changes (it carries both Rust targets
+   and a linker for the other architecture), and pull `RUNTIME` for both platforms
+   (`docker pull --platform linux/amd64 …` and `--platform linux/arm64 …`). The
+   `release-images` job starts every binary on both architectures, so the runner must
+   emulate the one that is not its own. Once, on the runner's Linux (WSL's Ubuntu on
+   the current runner):
+
+   ```bash
+   sudo apt-get install -y qemu-user-static binfmt-support
+   ls /proc/sys/fs/binfmt_misc/ | grep -E 'qemu-(x86_64|aarch64)'   # the other architecture is listed
+   ```
+
+   Without it, `release-images` refuses, naming this step.
+
    **The external images, for the air-gap bundle** (VLD-ANB-MIDGARD-0035). Also while
    connected, fetch every image in `deploy/images/externals.lock` (the chart's seed
    image, the Granite llama.cpp server, the HAProxy egress broker and the kind node

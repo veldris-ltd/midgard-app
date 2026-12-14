@@ -39,6 +39,7 @@ fn picture(kind: &str, label: &str, feed: &str) -> Picture {
             rationale: "rule".into(),
         }),
         latest_attrs: BTreeMap::new(),
+        marking: heimdall_picture::open_marking(),
     });
     p
 }

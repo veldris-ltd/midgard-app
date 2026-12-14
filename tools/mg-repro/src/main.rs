@@ -9,8 +9,15 @@
 //! mg-repro workspace           # the same, spelled out
 //! mg-repro <package>           # one package
 //! mg-repro --only a,b,c        # a named subset
-//! mg-repro [--jobs N] [--out repro.json] [--emit <dir>]
+//! mg-repro [--jobs N] [--target <triple>] [--out repro.json] [--emit <dir>]
 //! ```
+//!
+//! ## Cross-compiling
+//! `--target` builds for another target triple: a release builds every Linux
+//! architecture it ships on one runner (`x86_64-unknown-linux-gnu` on an aarch64
+//! machine, say). Both builds use it, so the comparison is unchanged, and the report
+//! records the triple the artefacts are for: without `--target`, the host's, as
+//! `rustc -vV` names it. A signature over a binary then says which machines it is for.
 //!
 //! ## Why two whole-workspace builds, not two per package
 //! Comparing N packages by building each twice is 2N builds; building the
@@ -90,7 +97,7 @@ const EXCEPTIONS: &str = "supply-chain/repro-exceptions.txt";
 const DEFAULT_JOBS: &str = "4";
 
 const USAGE: &str =
-    "usage: mg-repro [<package> | workspace] [--only a,b] [--jobs N] [--out repro.json] [--emit <dir>]";
+    "usage: mg-repro [<package> | workspace] [--only a,b] [--jobs N] [--target <triple>] [--out repro.json] [--emit <dir>]";
 
 /// One artefact's result across both builds.
 struct Entry {
@@ -151,6 +158,32 @@ struct Options {
     /// Where to copy the verified artefacts, so the thing that gets signed is
     /// the thing that was proven reproducible.
     emit: Option<PathBuf>,
+    /// The target triple to build for; `None` builds for the host.
+    target: Option<String>,
+}
+
+/// A target triple: three or four dash-separated parts of lower-case letters,
+/// digits and underscores (`x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`).
+fn valid_triple(t: &str) -> bool {
+    let parts: Vec<&str> = t.split('-').collect();
+    (3..=4).contains(&parts.len())
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        })
+}
+
+/// The host's target triple, from `rustc -vV`.
+fn host_triple() -> Result<String, String> {
+    let out = Command::new("rustc")
+        .arg("-vV")
+        .output()
+        .map_err(|e| format!("cannot run rustc: {e}"))?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix("host: ").map(str::to_string))
+        .ok_or_else(|| "rustc -vV names no host triple".to_string())
 }
 
 fn parse_args(argv: &[String]) -> Result<Options, String> {
@@ -158,6 +191,7 @@ fn parse_args(argv: &[String]) -> Result<Options, String> {
     let mut jobs = DEFAULT_JOBS.to_string();
     let mut out = None;
     let mut emit = None;
+    let mut target = None;
 
     let mut i = 0;
     while i < argv.len() {
@@ -190,6 +224,14 @@ fn parse_args(argv: &[String]) -> Result<Options, String> {
                 ));
                 i += 2;
             }
+            "--target" => {
+                let v = argv.get(i + 1).ok_or("--target requires a triple")?;
+                if !valid_triple(v) {
+                    return Err(format!("--target must be a target triple, got {v:?}"));
+                }
+                target = Some(v.clone());
+                i += 2;
+            }
             "--emit" => {
                 emit = Some(PathBuf::from(
                     argv.get(i + 1).ok_or("--emit requires a directory")?,
@@ -214,6 +256,7 @@ fn parse_args(argv: &[String]) -> Result<Options, String> {
         jobs,
         out,
         emit,
+        target,
     })
 }
 
@@ -294,7 +337,11 @@ fn run(opts: &Options) -> Result<ExitCode, String> {
     }
 
     if let Some(path) = &opts.out {
-        write_report(path, &report)?;
+        let triple = match &opts.target {
+            Some(t) => t.clone(),
+            None => host_triple()?,
+        };
+        write_report(path, &triple, &report)?;
         eprintln!("mg-repro: wrote {}", path.display());
     }
 
@@ -447,6 +494,9 @@ fn build(
         }
     }
     cmd.args(["-j", &opts.jobs]);
+    if let Some(triple) = &opts.target {
+        cmd.args(["--target", triple]);
+    }
     cmd.arg("--target-dir").arg(target);
 
     // `CARGO_ENCODED_RUSTFLAGS` outranks `RUSTFLAGS`, the `build.rustflags`
@@ -665,13 +715,18 @@ fn json_escape(s: &str) -> String {
 
 /// Emit the machine-readable report `mg-sign` embeds into the provenance
 /// attestation. Sorted and timestamp-free, so the report is itself reproducible.
-fn write_report(path: &Path, report: &[Entry]) -> Result<(), String> {
-    std::fs::write(path, render_report(report))
+fn write_report(path: &Path, triple: &str, report: &[Entry]) -> Result<(), String> {
+    std::fs::write(path, render_report(triple, report))
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-fn render_report(report: &[Entry]) -> String {
-    let mut s = String::from("{\n  \"packages\": [\n");
+fn render_report(triple: &str, report: &[Entry]) -> String {
+    // The triple the artefacts are built for: what the reproducibility, and so the
+    // signature over it, is about.
+    let mut s = format!(
+        "{{\n  \"target\": \"{}\",\n  \"packages\": [\n",
+        json_escape(triple)
+    );
     for (i, e) in report.iter().enumerate() {
         // Both digests are recorded, not just the first: when a run fails, the
         // report alone has to be enough to see *how* the two builds diverged,
@@ -718,6 +773,7 @@ mod tests {
             jobs: DEFAULT_JOBS.into(),
             out: None,
             emit: None,
+            target: None,
         }
     }
 
@@ -1087,8 +1143,8 @@ mod tests {
                 &"bb".repeat(32),
             ),
         ];
-        let text = render_report(&report);
-        assert_eq!(text, render_report(&report));
+        let text = render_report("x86_64-unknown-linux-gnu", &report);
+        assert_eq!(text, render_report("x86_64-unknown-linux-gnu", &report));
         assert!(!text.contains("timestamp"));
 
         // mg-sign reads it with the same strict parser, and needs these fields.
@@ -1111,15 +1167,40 @@ mod tests {
     }
 
     #[test]
+    fn report_names_the_target_and_target_is_a_checked_flag() {
+        let text = render_report("aarch64-unknown-linux-gnu", &[entry("a", "a", "aa", "aa")]);
+        let doc = json::parse(text.trim()).expect("valid JSON");
+        assert_eq!(
+            doc.get("target").and_then(Json::as_str),
+            Some("aarch64-unknown-linux-gnu")
+        );
+        let opts = parse_args(&argv(&["--target", "x86_64-unknown-linux-gnu"])).unwrap();
+        assert_eq!(opts.target.as_deref(), Some("x86_64-unknown-linux-gnu"));
+        assert_eq!(parse_args(&argv(&[])).unwrap().target, None);
+        let bad: [&[&str]; 4] = [
+            &["--target"],
+            &["--target", "x86_64"],
+            &["--target", "X86-a-b"],
+            &["--target", "a--b"],
+        ];
+        for args in bad {
+            assert!(parse_args(&argv(args)).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
     fn report_records_both_digests_so_a_failure_is_diagnosable() {
         // On a failure the report alone must show HOW the builds diverged; one
         // digest would only say THAT they did. [AC-RF-SC-3]
-        let text = render_report(&[entry(
-            "flaky",
-            "flaky.exe",
-            &"aa".repeat(32),
-            &"bb".repeat(32),
-        )]);
+        let text = render_report(
+            "x86_64-unknown-linux-gnu",
+            &[entry(
+                "flaky",
+                "flaky.exe",
+                &"aa".repeat(32),
+                &"bb".repeat(32),
+            )],
+        );
         assert!(text.contains(&format!("\"digest_run1\": \"{}\"", "aa".repeat(32))));
         assert!(text.contains(&format!("\"digest_run2\": \"{}\"", "bb".repeat(32))));
         assert!(text.contains("\"reproducible\": false"));
@@ -1127,7 +1208,10 @@ mod tests {
 
     #[test]
     fn report_stays_valid_json_whatever_an_artefact_is_called() {
-        let text = render_report(&[entry("odd\"pkg", "we\\ird \"name\".exe", "aa", "aa")]);
+        let text = render_report(
+            "x86_64-unknown-linux-gnu",
+            &[entry("odd\"pkg", "we\\ird \"name\".exe", "aa", "aa")],
+        );
         let doc = json::parse(text.trim()).expect("still valid JSON");
         let row = &doc.get("packages").and_then(Json::as_array).unwrap()[0];
         assert_eq!(row.get("package").and_then(Json::as_str), Some("odd\"pkg"));

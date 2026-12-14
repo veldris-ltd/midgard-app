@@ -501,6 +501,7 @@ fn heavy_entity(i: usize) -> TrackedEntity {
         track: Track::opened_at(i as u64, i as u64),
         classification: None,
         latest_attrs,
+        marking: heimdall_picture::open_marking(),
     }
 }
 

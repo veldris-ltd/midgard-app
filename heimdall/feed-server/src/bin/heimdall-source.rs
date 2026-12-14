@@ -25,8 +25,9 @@
 //!
 //! `--picture` reads the picture page by page (`--page-size` entities a page, default
 //! the gateway's 500; entities on hidden layers only with `--include-hidden`) and
-//! prints one JSON object: the layers, every entity, and the total.
-//! [VLD-ANB-MIDGARD-0017]
+//! prints one JSON object: the layers, every entity, and the total. It reads at the
+//! full clearance the identity's certificate grants, and the picture holds only the
+//! entities that clearance dominates. [VLD-ANB-MIDGARD-0017] [NFR-SEC-2]
 
 use heimdall_feed_gateway::{encode_signed_observation, sign_observation, FeedSequencer};
 use heimdall_feed_server::{outcome, parse_attrs, PageRequest, INGEST, READ_PICTURE};
@@ -104,8 +105,10 @@ fn run(args: &Args) -> Result<String, String> {
                     format!("--page-size must be a whole number above 0, not '{n}'")
                 })?;
         }
+        // The picture is answered by the reader's clearance, so the channel is asked for
+        // at all the certificate grants. [NFR-SEC-2]
         return read_picture(page, |request| {
-            answer(&client::call(
+            answer(&client::call_cleared(
                 &identity,
                 addr,
                 server,

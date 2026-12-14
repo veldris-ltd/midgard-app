@@ -18,20 +18,9 @@ import { writeFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
 
-// Map axe result categories to the seven affordances the shells declare, so the
-// record's [results] block lines up 1:1 with accessibility.toml.
-const AFFORDANCE_TAGS = {
-  screen_reader_labels: ['aria-*', 'label', 'image-alt', 'button-name', 'link-name'],
-  contrast_aa: ['color-contrast'],
-  focus_order: ['tabindex', 'focus-order-semantics'],
-  keyboard_navigation: ['focusable-content', 'scrollable-region-focusable'],
-  hit_target_size: ['target-size'],
-  // Dynamic Type / reduced-motion are validated by rendering the shell under an
-  // emulated large-text / prefers-reduced-motion media state (below) and checking
-  // no overflow/animation violations appear.
-  dynamic_type: ['text-spacing', 'meta-viewport'],
-  reduced_motion: ['css-orientation-lock'],
-};
+// The seven affordances and the axe rules that fail each, shared with the Windows
+// client's audit (clients/shells/tools/axe-affordances.mjs).
+import { AFFORDANCE_TAGS, AXE_TAGS, affordanceResults } from '../../tools/axe-affordances.mjs';
 
 function arg(name, def) {
   const i = process.argv.indexOf(`--${name}`);
@@ -63,7 +52,7 @@ let results;
 try {
   await page.goto(url, { waitUntil: 'networkidle', timeout: 60_000 });
   results = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .withTags(AXE_TAGS)
     .analyze();
 } catch (e) {
   console.error(`axe-audit: could not audit ${url}: ${e.message}`);
@@ -75,17 +64,8 @@ await browser.close();
 writeFileSync(reportPath, JSON.stringify(results, null, 2));
 
 // A violation maps to every affordance whose tag list contains the rule id.
-const violated = new Set(results.violations.map((v) => v.id));
-const affordanceResult = (affordance) => {
-  const rules = AFFORDANCE_TAGS[affordance] || [];
-  const hit = rules.some((r) => r.endsWith('*')
-    ? [...violated].some((v) => v.startsWith(r.slice(0, -1)))
-    : violated.has(r));
-  return hit ? 'fail' : 'pass';
-};
-
 const affordances = Object.keys(AFFORDANCE_TAGS);
-const measured = Object.fromEntries(affordances.map((a) => [a, affordanceResult(a)]));
+const measured = affordanceResults(results.violations.map((v) => v.id));
 const overall = Object.values(measured).every((v) => v === 'pass') ? 'pass' : 'fail';
 
 const q = (s) => `"${String(s).replace(/"/g, '\\"')}"`;

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Install Midgard</title>
+<!-- The Midgard design system's own tokens and fonts, served by the wizard from
+     ui/design-system/src. No script or style is inline: the CSP allows none. [RC-33] -->
+<link rel="stylesheet" href="/design/tokens/styles.css">
+<link rel="stylesheet" href="/wizard.css">
+<script src="/wizard.js" defer></script>
+</head>
+<body class="theme-midgard">
+<div class="banner" role="note">
+  <span class="mg-label">Midgard installer</span>
+  <span id="where" class="banner-where"></span>
+  <span class="banner-safe">Loopback only · nothing changes until you choose Install</span>
+</div>
+<div class="shell">
+  <nav class="steps" aria-label="Install steps">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">MIDGARD</span>
+    </div>
+    <ol id="steps"></ol>
+    <div class="steps-foot" id="steps-foot"></div>
+  </nav>
+  <main id="main" class="main mg-grid-bg" tabindex="-1">
+    <noscript><p class="lede">The wizard needs JavaScript. Use <code>mg-install tui</code> in the terminal instead.</p></noscript>
+  </main>
+</div>
+<div id="modal" class="modal" hidden></div>
+</body>
+</html>

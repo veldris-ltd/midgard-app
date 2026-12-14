@@ -17,7 +17,9 @@ use http_gateway::http::{Request, Response};
 use http_gateway::json::{parse, Json};
 use http_gateway::policy_file::render_policy;
 use http_gateway::state_dir::{StateDir, AUDIT_KEY_ID, IDP_KEY_ID, STORE_ID};
-use iam::{Credentials, DurableDirectory, Enrollment, PasswordHasher, Pbkdf2Hasher, UserRecord};
+use iam::{
+    Credentials, DurableDirectory, Enrollment, PasswordHasher, Pbkdf2Hasher, TotpSecret, UserRecord,
+};
 use kms::{Kms, KmsSealer};
 use policy::{
     Action, Clearance, Effect, Marking, PolicySet, Purpose, Role, Rule, RuleId, Selector,
@@ -100,7 +102,8 @@ fn provision(dir: &Path) -> StateDir {
     let directory_sealer = KmsSealer::new(Kms::new(fips_provider(), idp.trust_root()));
     let mut directory =
         DurableDirectory::open(state.directory(), Box::new(directory_sealer)).unwrap();
-    // Olivia operates; Victor approves her human gates.
+    // Olivia operates; Victor approves her human gates, with a code from his
+    // authenticator: every decision needs one. [NFR-AI-1]
     for (username, role) in [("olivia", "operator"), ("victor", "approver")] {
         directory
             .enroll(
@@ -116,6 +119,7 @@ fn provision(dir: &Path) -> StateDir {
                     },
                     credentials: Credentials {
                         password_hash: Pbkdf2Hasher::production().hash(PASSWORD.as_bytes()),
+                        totp: (username == "victor").then(victor_totp),
                         ..Credentials::default()
                     },
                 },
@@ -163,8 +167,18 @@ fn login(gw: &DurableGateway) -> String {
     login_as(gw, "olivia")
 }
 
+/// Victor's authenticator.
+fn victor_totp() -> TotpSecret {
+    TotpSecret::new(b"ontology-boot-victor-totp".to_vec())
+}
+
 fn login_as(gw: &DurableGateway, username: &str) -> String {
-    let body = format!(r#"{{"username":"{username}","password":"{PASSWORD}"}}"#);
+    let body = if username == "victor" {
+        let code = victor_totp().code_at(NOW);
+        format!(r#"{{"username":"{username}","password":"{PASSWORD}","totp":"{code}"}}"#)
+    } else {
+        format!(r#"{{"username":"{username}","password":"{PASSWORD}"}}"#)
+    };
     let r = call(gw, "POST", "/api/v1/login", &body, "");
     assert_eq!(r.status, 200, "{}", r.body);
     parse(&r.body)
@@ -260,7 +274,8 @@ fn a_declared_action_changes_a_stored_object_durably() {
             gw,
             "POST",
             &format!("/api/v1/approvals/{id}/approve"),
-            "",
+            // The next step's code: the one Victor signed in with is spent.
+            &format!(r#"{{"totp":"{}"}}"#, victor_totp().code_at(NOW + 30)),
             &login_as(gw, "victor"),
         );
         assert_eq!(approved.status, 200, "{}", approved.body);

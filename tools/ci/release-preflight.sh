@@ -58,6 +58,23 @@ else
     else
         bad "the toolchain image $TOOLCHAIN_IMAGE is not present; build it from deploy/acceptance/Dockerfile while connected"
     fi
+    # Both architectures a release ships: the image's two Rust targets, and this
+    # machine's emulation of the one that is not its own, for release-images to start
+    # every binary on both (docs/ops/PKI.md, "Signing runner", 1).
+    if docker image inspect "$TOOLCHAIN_IMAGE" >/dev/null 2>&1; then
+        targets="$(docker run --rm --network none "$TOOLCHAIN_IMAGE" rustup target list --installed 2>&1)"
+        if grep -qx x86_64-unknown-linux-gnu <<<"$targets" && grep -qx aarch64-unknown-linux-gnu <<<"$targets"; then
+            ok "the toolchain image builds for x86_64 and aarch64"
+        else
+            bad "$TOOLCHAIN_IMAGE lacks a Linux target ($(echo $targets)); rebuild it from deploy/acceptance/Dockerfile while connected"
+        fi
+    fi
+    case "$(uname -m)" in x86_64 | amd64) other=aarch64 ;; *) other=x86_64 ;; esac
+    if [ -e "/proc/sys/fs/binfmt_misc/qemu-$other" ]; then
+        ok "this runner can start $other binaries (QEMU through binfmt_misc)"
+    else
+        bad "this runner cannot start $other binaries; install qemu-user-static and binfmt-support (docs/ops/PKI.md, \"Signing runner\", 1)"
+    fi
     # Both stages of the service image: the toolchain base its prep stage lays files out
     # on, and the distroless RUNTIME base it runs on. [VLD-ANB-MIDGARD-0068]
     for arg in BASE RUNTIME; do

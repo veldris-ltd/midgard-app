@@ -167,6 +167,216 @@ else
 fi
 
 echo
+# ---- progress events (MG_EVENTS) and the host checks ---------------------------------
+# Each event is one JSON object per line, parsed back here; a title with quotes,
+# backslashes and a line break stays one valid string. A step run through run() writes
+# its start and its end. [RC-33]
+events="$work/events.jsonl"
+MG_EVENTS="$events" call event screen "number=2" 'title=SERVER "CHECK" \ one
+two' >/dev/null
+# LOG and INTERACTIVE_TERM after sourcing: the installer sets both when it loads.
+MG_EVENTS="$events" bash -c '. "$1"; LOG="$2"; INTERACTIVE_TERM=0
+    run "Writing the site" true; run "Failing on purpose" false' mg-install-test "$installer" "$work/install.log" \
+    >/dev/null 2>&1
+if command -v python3 >/dev/null 2>&1; then
+    if python3 - "$events" <<'PY'
+import json, sys
+lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+ev = [json.loads(l) for l in lines]
+assert ev[0]["event"] == "screen" and ev[0]["number"] == 2, ev[0]
+assert ev[0]["title"] == 'SERVER "CHECK" \\ one\ntwo', ev[0]["title"]
+names = [(e["event"], e.get("id")) for e in ev[1:]]
+assert names == [("step-start", "writing-the-site"), ("step-done", "writing-the-site"),
+                 ("step-start", "failing-on-purpose"), ("step-failed", "failing-on-purpose")], names
+assert ev[-1]["status"] == 1 and isinstance(ev[2]["seconds"], int)
+PY
+    then pass "progress events are one valid JSON object per line, for screens and for each step's start, end and failure"
+    else fail "progress events: $(cat "$events")"; fi
+    if python3 -I "$repo/deploy/installer/test_hostcheck.py" >"$work/hostcheck.out" 2>&1; then
+        pass "the host checks pass their own tests ($(grep -o 'Ran [0-9]* tests' "$work/hostcheck.out"))"
+    else
+        fail "the host checks' tests: $(tail -n 20 "$work/hostcheck.out")"
+    fi
+    # The browser wizard and the terminal UI: their engine, server and screens. [RC-33]
+    if python3 -I "$repo/deploy/installer/test_wizard.py" >"$work/wizard.out" 2>&1; then
+        pass "the wizard and the terminal UI pass their own tests ($(grep -o 'Ran [0-9]* tests' "$work/wizard.out"))"
+    else
+        fail "the wizard's tests: $(tail -n 30 "$work/wizard.out")"
+    fi
+    # Hardening: every module's plan, apply and undo, and the SSH and firewall net, on a
+    # fake server in a folder. Nothing on this machine is changed. [RC-33] [NFR-SEC-1]
+    if python3 -I "$repo/deploy/installer/test_harden.py" >"$work/harden.out" 2>&1; then
+        pass "the hardening modules pass their own tests ($(grep -o 'Ran [0-9]* tests' "$work/harden.out"))"
+    else
+        fail "the hardening tests: $(tail -n 30 "$work/harden.out")"
+    fi
+    # Publishing over HTTPS: the domain check, the nginx site, apply and unpublish, the
+    # firewall and the owner's certificate, on a fake server in a folder. [RC-33] [NFR-SEC-1]
+    if python3 -I "$repo/deploy/installer/test_publish.py" >"$work/publish.out" 2>&1; then
+        pass "publishing passes its own tests ($(grep -o 'Ran [0-9]* tests' "$work/publish.out"))"
+    else
+        fail "the publishing tests: $(tail -n 30 "$work/publish.out")"
+    fi
+    # The answers reach publish.py as its options, and only those given.
+    got="$(bash -c '. "$1"; declare -A ANSWER=([PUBLISH_DOMAIN]=midgard.example.org [PUBLISH_CERTIFICATE]=own
+             [PUBLISH_CERT_FILE]="/root/a b.crt" [PUBLISH_KEY_FILE]=/root/m.key); publish_args_from_answers
+             printf "<%s>" "${PUBLISH_ARGS[@]}"' mg-install-test "$installer" 2>&1)"
+    if [ "$got" = "<--domain><midgard.example.org><--certificate><own><--cert-file></root/a b.crt><--key-file></root/m.key>" ]; then
+        pass "the PUBLISH_* answers become publish.py's options, each one word"
+    else
+        fail "publish_args_from_answers: $got"
+    fi
+    # The gateway trusts the edge network's own address, as Docker reports it, and only
+    # an address.
+    fakebin="$(mktemp -d)"
+    printf '#!/bin/sh\ncase "$1 $2" in "network ls") echo n1 ;; "network inspect") echo "$FAKE_GW " ;; esac\n' >"$fakebin/docker"
+    chmod +x "$fakebin/docker"
+    if [ "$(PATH="$fakebin:$PATH" FAKE_GW=172.18.0.1 bash -c '. "$1"; edge_proxy_address' t "$installer")" = 172.18.0.1 ] &&
+        ! PATH="$fakebin:$PATH" FAKE_GW='172.18.0.1", --dev, "x' bash -c '. "$1"; edge_proxy_address' t "$installer" >/dev/null; then
+        pass "the proxy's address is the edge network's gateway, and nothing but an address"
+    else
+        fail "edge_proxy_address"
+    fi
+    # The gateway's extra settings: the two-person rule only when chosen, and the proxy
+    # only while published. [NFR-AI-1]
+    expect "no extra gateway settings by default" "" \
+        env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; TWO_PERSON=no; gateway_extra_args' t "$installer"
+    expect "two people adds --two-person-approvals" ", --two-person-approvals" \
+        env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; TWO_PERSON=yes; gateway_extra_args' t "$installer"
+    for p in legal medical military utilities; do
+        v="$(bash -c '. "$1"; echo "$PROFILE_TWO_PERSON"' t "$repo/deploy/installer/profiles/$p/profile.env")"
+        case "$v" in yes | no) pass "profile $p recommends two-person approvals: $v" ;;
+            *) fail "profile $p has no PROFILE_TWO_PERSON (yes or no): '$v'" ;; esac
+    done
+    pubstate="$(mktemp)"
+    printf '{"domain": "midgard.example.org"}\n' >"$pubstate"
+    expect "the published domain is read from publish.json" "midgard.example.org" \
+        env MG_PUBLISH_STATE="$pubstate" bash -c '. "$1"; published_domain' t "$installer"
+    # The install history: chained records, tampering and removal shown. [RC-33] [NFR-AUD-1]
+    if python3 -I "$repo/deploy/installer/test_history.py" >"$work/history.out" 2>&1; then
+        pass "the install history passes its own tests ($(grep -o 'Ran [0-9]* tests' "$work/history.out"))"
+    else
+        fail "the history tests: $(tail -n 30 "$work/history.out")"
+    fi
+    # A run leaves a record with its steps, whether or not MG_EVENTS is set.
+    hdir="$(mktemp -d)"
+    printf 'PROFILE="legal"\nSOURCE_COMMIT="abc"\n' >"$hdir/install.env"
+    bash -c '. "$1"; unset MG_EVENTS; INSTALL_DIR="$2"; STATE_FILE="$2/install.env"; SOURCE_COMMIT=abc
+             history_begin install ""; event step-start "id=a" "title=Copying"; event step-done "id=a" "title=Copying" "seconds=1"
+             history_end 0' mg-install-test "$installer" "$hdir" >/dev/null 2>&1
+    if python3 -I "$repo/deploy/installer/history.py" list --dir "$hdir/history" --json 2>/dev/null |
+        python3 -I -c 'import json,sys; v=json.load(sys.stdin); r=v["records"]; sys.exit(not (v["ok"] and len(r)==1 and r[0]["action"]=="install" and r[0]["steps"]==1))' &&
+        [ -z "$(ls -A "$hdir/history" | grep '^\.run-')" ]; then
+        pass "an installer run leaves one history record with its steps, and no scratch file"
+    else
+        fail "the history record of a run: $(ls -la "$hdir/history" 2>&1)"
+    fi
+    # describe: what both faces read, as one JSON document, on this machine as it is.
+    if MG_INSTALL_DIR="$work/no-install" bash "$installer" describe >"$work/describe.json" 2>"$work/describe.err" &&
+        python3 -I - "$work/describe.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+for key in ("server", "checks", "profiles", "components", "feed_families", "answer_keys", "install"):
+    assert key in d, key
+assert {p["id"] for p in d["profiles"]} == {"legal", "medical", "military", "utilities"}, d["profiles"]
+assert [c["id"] for c in d["components"]] == ["forge", "mimir", "bifrost", "heimdall"], d["components"]
+assert all(c["event"] == "check" and c["level"] in ("ok", "warn", "bad") for c in d["checks"]), d["checks"]
+assert d["checks"], "the server check's verdicts"
+assert d["install"] is None
+assert "OPERATOR_PASSWORD_FILE" in d["answer_keys"]
+assert "PUBLISH_DOMAIN" in d["answer_keys"] and "publish" in d
+PY
+    then pass "describe prints the server, its checks, the profiles, products and feeds as one JSON document"
+    else fail "describe: $(head -c 600 "$work/describe.json") $(cat "$work/describe.err")"; fi
+else
+    echo "skip  the progress-event and host-check cases: python3 is not installed"
+fi
+expect "without MG_EVENTS, no event is written" "" \
+    bash -c '. "$1"; unset MG_EVENTS; cd "$2" && event screen number=1 title=x && ls' mg-install-test "$installer" "$(mktemp -d)"
+
+# --- an install found: upgrade or repair, and the backup check ------------------------- [RC-33]
+up() { bash -c '. "$1"; RELEASE_DIR=/r; RELEASE_VERSION="$2"; STATUS="$3"; INSTALLED_SOURCE="$4"; upgrading' \
+    mg-install-test "$installer" "$@"; }
+accepts "an install from another release is upgraded" up 0.1.0-rc.5 complete release-0.1.0-rc.4
+refuses "the same release is repaired, not upgraded" bash -c '. "$1"; RELEASE_DIR=/r; RELEASE_VERSION=0.1.0-rc.5; STATUS=complete; INSTALLED_SOURCE=release-0.1.0-rc.5; upgrading || { echo repair >&2; exit 1; }' mg-install-test "$installer"
+refuses "an install that never finished is not upgraded but resumed" bash -c '. "$1"; RELEASE_DIR=/r; RELEASE_VERSION=0.1.0-rc.5; STATUS=in-progress; INSTALLED_SOURCE=release-0.1.0-rc.4; upgrading || { echo resume >&2; exit 1; }' mg-install-test "$installer"
+
+bk="$work/backup"
+mkdir -p "$bk/vol"
+echo data > "$bk/vol/f"
+tar -C "$bk/vol" -czf "$bk/midgard_core-state.tar.gz" . && rm -rf "$bk/vol"
+(cd "$bk" && sha256sum ./*.tar.gz > SHA256SUMS)
+accepts "a whole backup passes its check" call backup_verify "$bk"
+cp "$bk/midgard_core-state.tar.gz" "$work/keep.tgz"
+printf 'x' >> "$bk/midgard_core-state.tar.gz"
+refuses "an archive that changed since SHA256SUMS is refused" bash -c '. "$1"; backup_verify "$2" >&2' mg-install-test "$installer" "$bk"
+head -c 40 "$work/keep.tgz" > "$bk/midgard_core-state.tar.gz"
+(cd "$bk" && sha256sum ./*.tar.gz > SHA256SUMS)
+refuses "an archive that does not read back whole is refused, even with its sum" bash -c '. "$1"; backup_verify "$2" >&2' mg-install-test "$installer" "$bk"
+rm -f "$bk/SHA256SUMS"
+refuses "a folder with no SHA256SUMS is not a backup" bash -c '. "$1"; backup_verify "$2" >&2' mg-install-test "$installer" "$bk"
+
+# --- installing a signed release: get.sh, then mg-install --release ------------------- [RC-33]
+# A release folder as get.sh leaves it, with a stand-in mg-verify whose verdict the case
+# sets (MGV_OK=1 accepts). Nothing is downloaded: there is no release URL.
+rel="$work/release"
+mkdir -p "$rel"
+arch="$(call release_arch 2>/dev/null || echo x86_64)"
+printf '#!/bin/sh\n[ "${MGV_OK:-0}" = 1 ] || { echo "mg-verify: refused $1" >&2; exit 1; }\n' > "$rel/mg-verify-linux-$arch"
+chmod 0755 "$rel/mg-verify-linux-$arch"
+echo "ML-DSA-87 test 00" > "$rel/release-trust.pub"
+for f in http-gateway-linux-$arch http-gateway-linux-$arch.sig http-gateway-linux-$arch.att \
+         http-gateway-linux-$arch.sbom.cdx.json; do echo x > "$rel/$f"; done
+in_release() { bash -c '. "$1"; RELEASE_DIR="$2"; RELEASE_URL=""; shift 2; "$@"' mg-install-test "$installer" "$rel" "$@"; }
+
+refuses "a release artefact mg-verify refuses is not used" in_release release_verify "http-gateway-linux-$arch"
+accepts "a release artefact mg-verify accepts is" env MGV_OK=1 bash -c \
+    '. "$1"; RELEASE_DIR="$2"; RELEASE_URL=""; release_verify "http-gateway-linux-$3"' mg-install-test "$installer" "$rel" "$arch"
+refuses "a file not in the folder, with no release URL, is not fetched" in_release release_fetch mimir-server-linux-$arch
+refuses "a folder get.sh did not fill is refused" \
+    bash -c '. "$1"; RELEASE_DIR="$2"; RELEASE_VERSION=1.0.0; check_release >&2' mg-install-test "$installer" "$work"
+refuses "a release with no version is refused" \
+    bash -c '. "$1"; RELEASE_DIR="$2"; RELEASE_VERSION=""; check_release >&2' mg-install-test "$installer" "$rel"
+accepts "a folder get.sh filled, with its version, is accepted" \
+    bash -c '. "$1"; RELEASE_DIR="$2"; RELEASE_VERSION=0.1.0-rc.5; check_release' mg-install-test "$installer" "$rel"
+
+# A console bundle with anything outside dist/ is not unpacked, even once it verifies.
+mkdir -p "$work/bundle/dist" "$work/src/deploy/installer"
+echo '<script>abc</script>' > "$work/bundle/dist/index.html"
+echo x > "$work/bundle/extra"
+tar -cf "$rel/midgard-console-midgard.ui.tar" -C "$work/bundle" dist extra
+for s in sig att sbom.cdx.json; do echo x > "$rel/midgard-console-midgard.ui.tar.$s"; done
+refuses "a console bundle with more than dist/ is refused" env MGV_OK=1 bash -c \
+    '. "$1"; RELEASE_DIR="$2"; RELEASE_URL=""; INSTALL_DIR="$3"; SRC="$3/src"; build_release_console' \
+    mg-install-test "$installer" "$rel" "$work"
+
+# The console's headers without Node: console-csp.py hashes what console.Dockerfile's
+# node step hashes, and refuses what it refuses.
+csp="$repo/deploy/installer/console-csp.py"
+if command -v python3 >/dev/null 2>&1; then
+    printf '<script>abc</script><script type="module" src="/a.js"></script>' > "$work/index.html"
+    printf 'script-src __INLINE_SCRIPTS__; connect-src __GATEWAY_ORIGIN__' > "$work/headers.conf"
+    # sha256("abc"), base64: the inline script's hash; the script with src= is not hashed.
+    expect "the console's inline script is admitted by its hash, and the gateway by origin" \
+        "script-src 'sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0='; connect-src http://127.0.0.1:7710" \
+        bash -c 'python3 -I "$@" 2>/dev/null' csp "$csp" "$work/index.html" "$work/headers.conf" http://127.0.0.1:7710/api/v1
+    refuses "a plaintext gateway off loopback is refused" \
+        python3 -I "$csp" "$work/index.html" "$work/headers.conf" http://gateway.example/api/v1
+    accepts "an HTTPS gateway is accepted" \
+        python3 -I "$csp" "$work/index.html" "$work/headers.conf" https://gateway.example/api/v1
+else
+    echo "skip  the console-header cases: python3 is not installed"
+fi
+expect "the release console serves from the image console.Dockerfile pins" \
+    "$(grep '^ARG RUNTIME=' "$repo/deploy/installer/console.Dockerfile")" \
+    grep '^ARG RUNTIME=' "$repo/deploy/installer/console.release.Dockerfile"
+
+# get.sh: every placeholder in the template is one release.sh fills.
+expect "release.sh fills every placeholder get.sh.in holds" \
+    "$(grep -o '@[A-Z0-9_]*@' "$repo/deploy/installer/get.sh.in" | sort -u)" \
+    bash -c 'grep -o "s|@[A-Z0-9_]*@|" "$0" | tr -d "s|" | sort -u' "$repo/tools/ci/release.sh"
+
+echo
 if [ "$failures" -ne 0 ]; then
     echo "$failures test(s) failed."
     exit 1

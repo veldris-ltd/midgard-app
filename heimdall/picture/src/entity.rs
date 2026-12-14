@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use policy::Marking;
+
 use crate::id::{EntityId, LayerId};
 use crate::observation::Attr;
 
@@ -114,6 +116,9 @@ pub struct TrackedEntity {
     pub classification: Option<Classification>,
     /// Most-recent observed attributes.
     pub latest_attrs: BTreeMap<String, Attr>,
+    /// The join of the markings of every feed in `sources`: a reader sees the entity
+    /// only if their clearance dominates it. Never lowered. [NFR-SEC-2]
+    pub marking: Marking,
 }
 
 impl TrackedEntity {

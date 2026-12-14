@@ -3,7 +3,7 @@
 [shell]
 name = "desktop-tauri"
 technology = "Tauri 2.x + SvelteKit"
-targets = "Windows (MSI), macOS, Linux desktop"
+targets = "Windows (MSIX, Microsoft Store); macOS and Linux desktop later"
 
 # KDD-1: this shell implements NO cryptography, key handling, or sync-merge logic.
 # It links the shared Rust core and calls it for everything security-/data-related.

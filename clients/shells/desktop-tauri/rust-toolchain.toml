@@ -1,0 +1,9 @@
+# The Windows client's own pinned Rust toolchain: newer than the server's
+# (rust-toolchain.toml at the root, 1.82), so its Tauri dependencies can take the fixed
+# versions of `time` and `quick-xml` (owner decision, 9 Dec 2026). cargo.sh names it for
+# every Cargo command; rustup also honours it for Cargo run in this folder. Both Windows
+# targets, for the Store's x64 and ARM64 packages. [RF-CL-5] [NFR-OSS-1]
+[toolchain]
+channel = "1.98.1"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]

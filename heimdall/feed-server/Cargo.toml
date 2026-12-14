@@ -18,6 +18,8 @@ backend-fips = [
     "heimdall-feed-gateway/backend-fips",
     "heimdall-fusion/backend-fips",
     "heimdall-store/backend-fips",
+    "heimdall-workflow/backend-fips",
+    "mimir-bridge/backend-fips",
 ]
 
 [dependencies]
@@ -26,6 +28,11 @@ heimdall-picture = { path = "../picture" }
 heimdall-feed-gateway = { path = "../feed-gateway" }
 heimdall-fusion = { path = "../fusion" }
 heimdall-store = { path = "../store" }
+# Options from Mimir, grounded and refused whole when not, and the human-gated
+# workflow, both served. [RF-CA-10] [RF-H-4]
+heimdall-decision-support = { path = "../decision-support" }
+heimdall-workflow = { path = "../workflow" }
+mimir-bridge = { path = "../../mimir/bridge" }
 audit-writer = { path = "../../crypto/audit-writer" }
 pqc-agility = { path = "../../crypto/pqc-agility" }
 pq-mtls = { path = "../../crypto/pq-mtls" }
@@ -50,6 +57,10 @@ path = "src/main.rs"
 [[bin]]
 name = "heimdall-source"
 path = "src/bin/heimdall-source.rs"
+
+[[bin]]
+name = "heimdall-options"
+path = "src/bin/heimdall-options.rs"
 
 [lib]
 path = "src/lib.rs"

@@ -14,8 +14,8 @@
 //! plain-text file of one `<action_type> consequential|informational` pair per
 //! line. Blank lines and lines starting with `#` are ignored; a type listed twice
 //! is refused. The compose sample ships `deploy/compose/heimdall-actions.catalog`
-//! for the demo action types. No running service hosts the workflow engine yet, so
-//! nothing loads that file today; it is the file such a service is to load.
+//! for the demo action types; `heimdall-feed` loads it as `actions.catalog` from its
+//! state directory, or from `--action-catalog`. [RF-H-4]
 
 use std::collections::BTreeMap;
 

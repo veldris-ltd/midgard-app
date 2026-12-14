@@ -5,6 +5,7 @@
   "description": "Pinned tooling for the shell-audit CI job (VLD-ANB-MIDGARD-0058); see README.md",
   "license": "UNLICENSED",
   "devDependencies": {
+    "axe-core": "4.14.1",
     "http-server": "14.1.1",
     "wait-on": "8.0.5"
   }

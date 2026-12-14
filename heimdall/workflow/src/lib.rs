@@ -17,8 +17,8 @@
 //! proposal. The [`DispatchActuator`] re-checks the type and class against the same
 //! catalogue before invoking an effector. A hosting service loads its catalogue
 //! with [`ActionTypeCatalog::parse`] from a file such as
-//! `deploy/compose/heimdall-actions.catalog` (the demo action types). No running
-//! service hosts the workflow engine yet; it is implemented and tested as a library.
+//! `deploy/compose/heimdall-actions.catalog` (the demo action types). `heimdall-feed`
+//! hosts the engine, durably, and serves it over PQ-mTLS. [RF-H-4]
 //! [VLD-ANB-MIDGARD-0045]
 //!
 //! ## AI proposes, humans dispose

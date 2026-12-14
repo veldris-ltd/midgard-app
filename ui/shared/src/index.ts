@@ -18,3 +18,5 @@ export { DemonstrationBanner, DEMONSTRATION_NOTICE } from './DemonstrationBanner
 export { AccountMenu } from './AccountMenu';
 export { ModeToggle } from './ModeToggle';
 export { useResolvedMode } from './useResolvedMode';
+export { CoreAppBar, CORE_APP_BAR_HEIGHT, CORE_CONSOLES } from './CoreAppBar';
+export type { CoreAppBarProps, CoreChips } from './CoreAppBar';

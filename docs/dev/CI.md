@@ -122,12 +122,15 @@ host; build the image first with `just ci toolchain`. See [BUILD_ENV.md](BUILD_E
 | `js-build` | host | every UI bundle and npm package built twice, bit-identical; the midgard console's mock-bundle test; the Heimdall console's unit tests (`pnpm --filter @midgard/console-heimdall test`) and its tile source bundle test (`test:bundle`: `none` holds no tile code, `mirror` only its mirror, `public` the three public hosts, each built twice bit-identical, and any other setting fails), which the residual-risk register's tile entry relies on; the signed bundles are built with `VITE_HEIMDALL_TILE_SOURCE=none` |
 | `release-dry-run` | toolchain | the whole release gate, throwaway keys, nothing published |
 | `release-preflight` | host | the signing runner is provisioned |
-| `release` | toolchain | every artefact gated, admitted to Bifrost, and accounted for |
-| `release-images` | host | the verify-before-run images, each built twice to the same digest |
+| `release` | toolchain | every artefact gated, admitted to Bifrost, and accounted for; each Rust binary once per Linux architecture (x86_64 and aarch64, cross-compiled where not the runner's), as `<bin>-linux-<arch>` |
+| `release-images` | host | the verify-before-run images, each built twice to the same digest, for the runner's architecture from that architecture's binaries |
 | `release-bundle` | toolchain | the signed air-gap bundle |
 | `release-publish` | host | a draft pre-release (GitHub) or package-registry upload (GitLab) |
 | `shell-audit` | host | one client shell built and audited on a real runner |
 | `shell-audit-gate` | host | every shell has a fresh, passing audit record |
+| `windows-client` | host (Windows) | the Windows client (`clients/shells/desktop-tauri`, its own Cargo workspace, run through its `cargo.sh`): its UI built (`build-ui.sh`: the app's page and the six consoles with `VITE_GATEWAY=core`), formatting and clippy clean, built with `--locked`, its tests pass, and `midgard --smoke` signs in and opens each of the six consoles, each reading through the core |
+| `windows-client-scan` | host | advisory and licence scan of the Windows client's `Cargo.lock`, PR mode: its crates fetched into its git-ignored `vendor/`, then `mg-sbom` and `mg-scan` with the repository's policy and snapshots |
+| `windows-client-package` | host | on Windows: the Microsoft Store packages (x64 and ARM64 MSIX and their `.msixbundle`) into `clients/shells/desktop-tauri/target/msix`, with the Partner Center identity from `MIDGARD_MSIX_*` when set |
 
 ### Changing the web SDK: what the Apple apps check
 
@@ -162,8 +165,9 @@ both run in `js-build` and `release-dry-run`:
 | …that touches release machinery or a UI | `release.yml`: `js-build`, `release-dry-run` | `js-build`, `release-dry-run` |
 | a push to `main` or `dev` | `ci.yml`, plus `acceptance` | the same, plus `acceptance` |
 | a `v*` tag | `release.yml`: the release | the release |
+| a pull request or a push to `main` or `dev` that touches the Windows client, the client core or its FFI | `windows-client.yml`: `windows-client` (on `windows-latest`), `windows-client-scan`; `windows-client-package` by hand and on `main` | by hand: `MIDGARD_RELEASE_MODE` `windows-client`, on a runner tagged `windows` |
 | weekly, Mondays 03:17 UTC | `advisory-refresh.yml`: `advisory-refresh` | a pipeline schedule: `advisory-refresh`, and nothing else |
-| by hand | *Run workflow* → `mode`: `dry-run` or `release` | *Run pipeline* → `MIDGARD_RELEASE_MODE`: `dry-run`, `release` or `audit` |
+| by hand | *Run workflow* → `mode`: `dry-run` or `release`; `windows-client.yml` too | *Run pipeline* → `MIDGARD_RELEASE_MODE`: `dry-run`, `release`, `audit` or `windows-client` |
 | by hand on `main` or `dev`, no mode | — (the toolchain image is built per run) | `toolchain-publish` |
 
 ## Dependency updates
@@ -208,6 +212,8 @@ git switch <renovate-branch>
 # comment out the [source] block in .cargo/config.toml
 cargo update --package <crate> --precise <version>
 cargo vendor --versioned-dirs vendor > /dev/null
+# cargo vendor deletes everything in vendor/ that is not a crate: put the snapshots back
+git checkout -- vendor/advisory-db vendor/advisory-db-npm
 # restore the [source] block
 bash tools/ci/vendor-check.sh
 git add Cargo.lock vendor && git commit -S -m "chore(vendor): vendor <crate> <version>"
@@ -229,10 +235,36 @@ schedule on the default branch, which runs that job and nothing else. The job cl
 RustSec database and downloads the OSV npm export on the runner, runs
 `just advisory-db-refresh` and `just advisory-db-npm-refresh` from those inside the
 offline toolchain image, scans the Rust workspace and every JavaScript artefact before
-and after, and, when either snapshot moved, commits them to
-`deps/advisory-refresh-<date>` as "chore(advisories): refresh snapshots <date>" and opens
-a pull or merge request whose body is the scan diff. When nothing moved it says so and
-opens nothing (`tools/ci/tests/advisory-refresh.test.sh`).
+and after. When nothing moved it says so and does nothing more. When either snapshot
+moved:
+
+- **On GitHub** nothing is committed or pushed. `dev` and `main` take only commits
+  signed by a key in `deploy/trust/commit_signers`, which the workflow token is not, and
+  the repository does not let Actions open pull requests. The refreshed snapshots are
+  the run's artefact `advisory-refresh` (`advisory-snapshots.tar`, kept 30 days), and
+  an issue titled "Advisory snapshots refreshed: commit them, signed" carries the scan
+  diff and the commands below; while that issue is open, each later refresh adds a
+  comment to it instead of opening another. A maintainer commits them, signed, and
+  proposes that to `dev` as an ordinary pull request:
+
+  ```bash
+  gh run download <run> -n advisory-refresh -D target/advisory-refresh
+  rm -rf vendor/advisory-db vendor/advisory-db-npm
+  tar -xf target/advisory-refresh/advisory-snapshots.tar
+  git add -A vendor/advisory-db vendor/advisory-db-npm
+  git commit -S -m "chore(advisories): refresh snapshots <date>"
+  ```
+
+  The archive keeps the bytes the refresh wrote (`vendor/` is `-text`), so the commit is
+  the same on any platform. If the refreshed snapshots find a new blocking advisory,
+  the release dry run on that pull request fails until it is fixed or has an exception
+  in `supply-chain/advisories.toml`.
+- **On GitLab** the job commits them to `deps/advisory-refresh-<date>` as
+  "chore(advisories): refresh snapshots <date>" and opens a merge request whose
+  description is the scan diff.
+
+`tools/ci/tests/advisory-refresh.test.sh` checks both, and that nothing moves when
+nothing changed.
 
 Both snapshots warn at 30 days and the scan refuses them past 45
 (`fail_after_days` in each `snapshot.toml`), so a release attempted after six weeks

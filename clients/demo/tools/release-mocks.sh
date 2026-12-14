@@ -13,7 +13,7 @@
 #
 # Needs $release, and the repository root as the working directory.
 release_mocks() {
-    local scratch="$1" studio_src p
+    local scratch="$1" studio_src studio_tag p
     tag="${MIDGARD_SAMPLE_TAG:-v$release}"
     root="."
     if ! git rev-parse -q --verify "$tag^{commit}" >/dev/null && [ -z "${MIDGARD_SAMPLE_TAG:-}" ]; then
@@ -26,7 +26,13 @@ release_mocks() {
         mkdir -p "$root"
         git archive HEAD -- Cargo.toml clients/demo sdk/ts/scripts | tar -x -C "$root"
         rm -rf "$root/sdk/ts/src"
-        git archive "$tag" -- sdk/ts/src "$studio_src" | tar -x -C "$root"
+        git archive "$tag" -- sdk/ts/src | tar -x -C "$root"
+        # The Agent Studio screen is the release's, the one clients/demo/studio.json
+        # pins by blob, even when MIDGARD_SAMPLE_TAG names another commit's mocks: the
+        # screen moves on its own (an aria-label), and only the mocks are being compared.
+        studio_tag="v$release"
+        git rev-parse -q --verify "$studio_tag^{commit}" >/dev/null || studio_tag="$tag"
+        git archive "$studio_tag" -- "$studio_src" | tar -x -C "$root"
         for p in Cargo.toml clients/demo/RELEASE clients/demo/tools clients/demo/personas.json clients/demo/overlay.json \
                 clients/demo/studio.json sdk/ts/scripts; do
             cp -R "$p" "$(dirname "$root/$p")/"

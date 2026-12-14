@@ -2,15 +2,18 @@
 #
 # This file contains no build logic: `bash tools/ci/run.sh advisory-refresh` fetches the
 # RustSec database and the OSV npm export, rewrites vendor/advisory-db and
-# vendor/advisory-db-npm from them inside the offline toolchain image, scans every
-# workspace SBOM before and after, and opens a pull request with the scan diff when
-# either snapshot moved. Nothing is merged here. The GitLab pipeline runs the same job
-# from a pipeline schedule (.gitlab-ci.yml, `advisory-refresh`).
+# vendor/advisory-db-npm from them inside the offline toolchain image, and scans every
+# workspace SBOM before and after. When either snapshot moved, the refreshed snapshots
+# are this run's artefact `advisory-refresh`, and an issue (opened, or commented on if
+# one is open) carries the scan diff and the commands to commit them. A maintainer
+# commits them, signed: dev and main take only commits signed by a key in
+# deploy/trust/commit_signers, which the workflow token is not, so nothing here pushes
+# or opens a pull request. The GitLab pipeline runs the same job from a pipeline
+# schedule (.gitlab-ci.yml, `advisory-refresh`).
 #
-# Only this workflow may write: it pushes deps/advisory-refresh-<date> and opens the
-# pull request with the workflow token, passed through the environment of that one
-# step and never persisted in the checkout: the toolchain build and every other step
-# never see it. See docs/dev/CI.md, "Dependency updates".
+# The token can write issues and nothing else; it is passed through the environment
+# of the one step that calls gh and never persisted in the checkout: the toolchain
+# build and every other step never see it. See docs/dev/CI.md, "Dependency updates".
 name: advisory-refresh
 
 on:
@@ -31,8 +34,8 @@ jobs:
     name: refresh the advisory snapshots
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -44,5 +47,13 @@ jobs:
       - run: bash tools/ci/run.sh toolchain
       - run: bash tools/ci/run.sh advisory-refresh
         env:
-          # The only step that pushes or calls gh. [AC-P4.5]
+          # The only step that calls gh. [AC-P4.5]
           GH_TOKEN: ${{ github.token }}
+      # The refreshed snapshots, for a maintainer to commit signed; there is nothing to
+      # upload when neither moved.
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: advisory-refresh
+          path: target/advisory-refresh/out
+          if-no-files-found: ignore
+          retention-days: 30

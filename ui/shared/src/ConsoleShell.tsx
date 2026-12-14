@@ -9,6 +9,7 @@ import {
 } from '@midgard/design-system';
 import { NAV, type ConsoleProduct } from './nav';
 import { PanelHandle, Scrim, useMedia } from './responsive';
+import { keepScrollRegionsFocusable } from './scrollFocus';
 
 export interface ConsoleShellProps {
   product: ConsoleProduct;
@@ -53,6 +54,9 @@ export function ConsoleShell({
   const [asideOpen, setAsideOpen] = React.useState(() => localStorage.getItem('mg-aside') !== 'closed');
   const [navDrawer, setNavDrawer] = React.useState(false);
   const [asideDrawer, setAsideDrawer] = React.useState(false);
+  // Every scrolling table and panel in the console stays reachable by keyboard.
+  const frame = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => (frame.current ? keepScrollRegionsFocusable(frame.current) : undefined), []);
 
   const toggleNav = () => {
     if (isMobile) {
@@ -178,7 +182,9 @@ export function ConsoleShell({
   );
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: 'var(--bg-page)' }}>
+    // The Windows client's app bar (`CoreAppBar`) sets --midgard-app-bar to its height;
+    // everywhere else it is unset, and the frame fills the window as before. [RF-CL-5]
+    <div ref={frame} style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - var(--midgard-app-bar, 0px))', background: 'var(--bg-page)' }}>
       <ClassificationBanner level={cfg.banner.level} text={cfg.banner.text} compact={isNarrow} />
       <header
         style={{

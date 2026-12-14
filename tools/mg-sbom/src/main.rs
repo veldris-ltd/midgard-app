@@ -1,7 +1,8 @@
 //! mg-sbom — emit a deterministic CycloneDX SBOM for an artefact. [NFR-OSS-1]
 //!
 //! ```text
-//! mg-sbom [--out <path>] <artefact>                       a Rust artefact, from Cargo.lock
+//! mg-sbom [--out <path>] [--member-workspace <dir>]...
+//!         <artefact>                                      a Rust artefact, from Cargo.lock
 //! mg-sbom --pnpm-lock <pnpm-lock.yaml> --importer <dir>
 //!         [--out <path>] <artefact>                       a JS artefact, from pnpm-lock.yaml
 //! ```
@@ -32,6 +33,7 @@ fn main() -> ExitCode {
     let mut pnpm_lock: Option<String> = None;
     let mut importer: Option<String> = None;
     let mut list_packages = false;
+    let mut member_workspaces: Vec<PathBuf> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -49,6 +51,19 @@ fn main() -> ExitCode {
                 list_packages = true;
                 i += 1;
             }
+            // `--member-workspace <dir>`: another Cargo workspace whose members this
+            // lockfile reaches by path (the Windows client's, which depends on the main
+            // workspace's crates), so their licences resolve as members' do.
+            "--member-workspace" => match args.get(i + 1) {
+                Some(v) if !v.starts_with("--") => {
+                    member_workspaces.push(PathBuf::from(v));
+                    i += 2;
+                }
+                _ => {
+                    eprintln!("mg-sbom: --member-workspace requires a value");
+                    return ExitCode::from(2);
+                }
+            },
             flag @ ("--pnpm-lock" | "--importer") => match args.get(i + 1) {
                 Some(v) if !v.starts_with("--") => {
                     if flag == "--pnpm-lock" {
@@ -102,7 +117,7 @@ fn main() -> ExitCode {
         Some(a) => a,
         None => {
             eprintln!(
-                "usage: mg-sbom [--pnpm-lock <pnpm-lock.yaml> --importer <dir>] [--out <path>] <artefact-name>"
+                "usage: mg-sbom [--pnpm-lock <pnpm-lock.yaml> --importer <dir>] [--member-workspace <dir>]... [--out <path>] <artefact-name>"
             );
             return ExitCode::from(2);
         }
@@ -119,11 +134,16 @@ fn main() -> ExitCode {
             let packages = parse_lockfile(&lock);
             let root = Path::new(".");
             let (members, workspace_licence) = workspace_members(root);
+            let others: Vec<_> = member_workspaces
+                .iter()
+                .map(|d| workspace_members(d))
+                .collect();
             resolve_licences(
                 &packages,
                 &root.join("vendor"),
                 &members,
                 workspace_licence.as_deref(),
+                &others,
             )
         }
         (Some(lock_path), Some(importer)) => {
@@ -368,6 +388,7 @@ fn resolve_licences(
     vendor_dir: &Path,
     members: &BTreeMap<String, PathBuf>,
     workspace_licence: Option<&str>,
+    other_workspaces: &[(BTreeMap<String, PathBuf>, Option<String>)],
 ) -> Vec<Component> {
     packages
         .iter()
@@ -383,6 +404,16 @@ fn resolve_licences(
                         .get(name)
                         .and_then(|p| std::fs::read_to_string(p).ok())
                         .and_then(|t| licence_from_manifest(&t, workspace_licence))
+                })
+                // Only for a package with no registry source: a crate from crates.io
+                // never takes its licence from a member's manifest of the same name.
+                .or_else(|| {
+                    matches!(source, Source::Workspace).then_some(())?;
+                    other_workspaces.iter().find_map(|(m, lic)| {
+                        m.get(name)
+                            .and_then(|p| std::fs::read_to_string(p).ok())
+                            .and_then(|t| licence_from_manifest(&t, lic.as_deref()))
+                    })
                 });
             Component {
                 name: name.clone(),
@@ -725,5 +756,50 @@ dependencies = [
             licence_from_manifest("name = \"x\"\n", Some("Apache-2.0")),
             None
         );
+    }
+
+    /// A member of another workspace, reached by path (the Windows client's lockfile
+    /// names the main workspace's crates), takes its licence from that workspace; a
+    /// registry crate of the same name does not. [NFR-OSS-1] [RF-CL-5]
+    #[test]
+    fn a_member_of_another_workspace_takes_that_workspace_licence() {
+        let dir = std::env::temp_dir().join(format!("mg-sbom-member-ws-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("core")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[workspace]
+members = [\"core\"]
+
+[workspace.package]
+license = \"Apache-2.0\"
+",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("core/Cargo.toml"),
+            "[package]
+name = \"the-core\"
+license.workspace = true
+",
+        )
+        .unwrap();
+        let others = vec![workspace_members(&dir)];
+        let packages: Vec<Locked> = vec![
+            ("the-core".into(), "0.1.0".into(), None, Source::Workspace),
+            (
+                "the-core".into(),
+                "9.9.9".into(),
+                Some("00".into()),
+                Source::Registry,
+            ),
+        ];
+        let none = BTreeMap::new();
+        let comps = resolve_licences(&packages, &dir.join("vendor"), &none, None, &others);
+        assert_eq!(comps[0].licence.as_deref(), Some("Apache-2.0"));
+        assert_eq!(
+            comps[1].licence, None,
+            "a registry crate never borrows a member's licence"
+        );
+        std::fs::remove_dir_all(dir).ok();
     }
 }

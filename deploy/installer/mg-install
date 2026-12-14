@@ -5,7 +5,10 @@
 #
 #   sudo deploy/installer/mg-install                  the guided installer
 #   sudo deploy/installer/mg-install --answers FILE   the same, unattended
+#   sudo bash get.sh                                  a signed release, verified and installed
+#                                                     (mg-install --release DIR; see get.sh.in)
 #   deploy/installer/mg-install check                 check this server, change nothing
+#   deploy/installer/mg-install check --report [DIR]  every host check, and the report
 #   sudo mg-install status | start | stop | restart | logs [SERVICE]
 #   sudo mg-install add-user | backup [DIR] | uninstall [--purge]
 #
@@ -26,6 +29,18 @@ DEFAULT_DIR=/opt/midgard
 TOOLCHAIN_IMAGE=midgard-acceptance:1.82.0
 DEV_IMAGE=midgard/dev:local
 CONSOLE_IMAGE=midgard/console:local
+# Installing a signed release (mg-install --release DIR, run by the release's get.sh):
+# the folder get.sh verified mg-verify and the kit into, the release it is, and where
+# the rest of its files are downloaded from (unset: they must already be in the folder).
+RELEASE_DIR="" RELEASE_VERSION="${MIDGARD_RELEASE_VERSION:-}" RELEASE_URL="${MIDGARD_RELEASE_URL:-}"
+# The binaries the services' image carries, each a release artefact <bin>-linux-<arch>.
+# (pqmtls-probe, which the source build adds, is the Kubernetes acceptance probe's;
+# nothing in the compose deployment runs it.)
+RELEASE_BINS="http-gateway mg-admin mimir-server mimir-probe bifrost-fleet bifrost-agent heimdall-feed heimdall-source heimdall-options forge-worker forge-egress mg-model"
+# The console the release signed: the HTTP-gateway console, built for this server's
+# loopback gateway.
+RELEASE_CONSOLE=midgard-console-midgard.ui.tar
+RELEASE_CONSOLE_GATEWAY=http://127.0.0.1:7710/api/v1
 GRANITE_GGUF=granite-3.3-2b-instruct-Q4_K_M.gguf
 GRANITE_URL="https://huggingface.co/ibm-granite/granite-3.3-2b-instruct-GGUF/resolve/7cdf86ccd1f1bb3491c9b7017b033f2e51367397/$GRANITE_GGUF"
 PROFILES=(legal medical military utilities)
@@ -98,9 +113,51 @@ EOF
     printf '  %sTHE SOVEREIGN ENCLOSURE  ·  SERVER INSTALLER %s%s\n\n' "$C_MUTED" "$MG_INSTALL_VERSION" "$R"
 }
 
+# ---- progress events -------------------------------------------------------------------
+# With MG_EVENTS set to a file, every screen and every install step is also written to
+# it as one JSON object per line, for the browser wizard and the terminal UI to follow
+# (docs/plans/2026-12-09-server-installer-design.md, section 1):
+#   {"time":"…","event":"screen","number":2,"title":"SERVER CHECK"}
+#   {"time":"…","event":"step-start","id":"…","title":"…"}
+#   {"time":"…","event":"step-done","id":"…","title":"…","seconds":12}
+#   {"time":"…","event":"step-failed","id":"…","title":"…","seconds":3,"status":1,"log":"…"}
+# No event carries a secret: titles name what is done, never a password or key.
+
+# json_text TEXT: TEXT as the inside of a JSON string: backslashes, quotes, tabs and
+# line breaks escaped, other control characters dropped.
+json_text() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\t'/\\t}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\r'/}"
+    printf '%s' "$s" | tr -d '\000-\010\013-\037'
+}
+
+# step_id TITLE: a stable id for a step, from its title.
+step_id() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//; s/-$//' | cut -c1-60; }
+
+# event NAME KEY=VALUE...: append one event to MG_EVENTS. A value that is all digits
+# is written as a number.
+event() {
+    [ -n "${MG_EVENTS:-}${RUN_EVENTS:-}" ] || return 0
+    local line kv k v
+    line="{\"time\":\"$(date -u +%FT%TZ)\",\"event\":\"$(json_text "$1")\""
+    shift
+    for kv in "$@"; do
+        k="${kv%%=*}"; v="${kv#*=}"
+        if [[ "$v" =~ ^[0-9]+$ ]]; then line+=",\"$k\":$v"
+        else line+=",\"$k\":\"$(json_text "$v")\""; fi
+    done
+    [ -z "${MG_EVENTS:-}" ] || printf '%s}\n' "$line" >>"$MG_EVENTS"
+    [ -z "${RUN_EVENTS:-}" ] || printf '%s}\n' "$line" >>"$RUN_EVENTS"
+}
+
 STEP_TOTAL=9
 step() {
     local n="$1" title="$2" bar="" i
+    event screen "number=$n" "title=$title"
     for ((i = 1; i <= STEP_TOTAL; i++)); do
         if [ "$i" -le "$n" ]; then bar+="${C_MIDGARD}▰"; else bar+="${C_FAINT}▱"; fi
     done
@@ -112,9 +169,12 @@ step() {
 
 say()  { printf '  %s%s%s\n' "$C_BODY" "$*" "$R"; }
 note() { printf '  %s%s%s\n' "$C_MUTED" "$*" "$R"; }
-ok()   { printf '  %s✓%s %s\n' "$C_SECURE" "$R" "$*"; }
-warn() { printf '  %s!%s %s\n' "$C_WARN" "$R" "$*"; }
-bad()  { printf '  %s✗%s %s\n' "$C_DANGER" "$R" "$*"; }
+# With MG_CHECK_EVENTS=1 (mg-install describe), each verdict is also a `check` event, so
+# the wizard and the terminal UI show the server check's own words. [RC-33]
+verdict() { [ "${MG_CHECK_EVENTS:-0}" = 1 ] && event check "level=$1" "text=$2"; return 0; }
+ok()   { verdict ok "$*"; printf '  %s✓%s %s\n' "$C_SECURE" "$R" "$*"; }
+warn() { verdict warn "$*"; printf '  %s!%s %s\n' "$C_WARN" "$R" "$*"; }
+bad()  { verdict bad "$*"; printf '  %s✗%s %s\n' "$C_DANGER" "$R" "$*"; }
 die()  { echo; bad "$*"; echo; exit 1; }
 label() { printf '  %s%s%-22s%s' "$C_MUTED" "$B" "$1" "$R"; }
 wrap() { fold -s -w "$(( $(cols) - 6 ))" | sed 's/^/    /'; }
@@ -208,7 +268,9 @@ valid_name() { [[ "$1" =~ ^[a-z][a-z0-9._-]{1,31}$ ]]; }
 
 # Answers files are read as KEY=VALUE lines, never executed.
 ANSWER_KEYS="INSTALL_PYTHON FRESH SAMPLES_ZIP FEEDS INSTALL_DIR PROFILE COMPONENTS MODEL MODEL_FILE CONSOLE OPERATOR
-  OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 INSTALL_DOCKER CONFIRM"
+  OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 INSTALL_DOCKER HOST_CHECKS_REVIEWED HARDEN HARDEN_REBOOT_TIME
+  BACKUP_DIR RESTORE_ON_FAILURE TWO_PERSON_APPROVALS PUBLISH_DOMAIN PUBLISH_CERTIFICATE PUBLISH_CERT_FILE PUBLISH_KEY_FILE PUBLISH_EMAIL
+  PUBLISH_ACME_TOS CONFIRM"
 read_answers() {
     local line key value
     [ -r "$1" ] || die "cannot read the answers file $1"
@@ -355,7 +417,15 @@ preflight() {
         note "    GPU found. Today the installer serves the AI model on the CPU: Midgard's GPU serving path is wired in"
         note "    its Kubernetes chart but has not yet been run end to end, so it is not offered here. The GPU is left untouched."
     fi
-    if reachable https://registry-1.docker.io/v2/ && reachable https://static.rust-lang.org/; then
+    if release_mode; then
+        # From a release, only the base images come from outside: nothing is compiled.
+        if reachable https://registry-1.docker.io/v2/; then
+            ok "Docker Hub is reachable, for the images' pinned base layers."
+        else
+            bad "Cannot reach Docker Hub. The install needs it once, for the images' base layers."
+            blocking=1
+        fi
+    elif reachable https://registry-1.docker.io/v2/ && reachable https://static.rust-lang.org/; then
         ok "The internet is reachable for the build (Docker Hub and the Rust toolchain)."
     else
         bad "Cannot reach Docker Hub or static.rust-lang.org. The build needs them once, during installation."
@@ -364,14 +434,229 @@ preflight() {
     return "$blocking"
 }
 
+# ---- the host's details and checks -----------------------------------------------------
+# hostcheck.py reads the server and changes nothing: its details, then each check, in
+# three groups (problems, signs of compromise, the hardening baseline). The guided
+# install runs the quick checks on its server screen and keeps the report in a
+# temporary folder until the install starts (nothing on the server changes before the
+# review screen); `check --report` runs the slow ones too and writes the report.
+# (docs/plans/2026-12-09-server-installer-design.md, section 3)
+
+HOSTCHECK_DIR=""
+
+# host_checks [--full]: run the checks, print their summary, leave the report in
+# HOSTCHECK_DIR. Returns 1 if a check failed. Without Python, says so and returns 0.
+host_checks() {
+    if [ -z "$PYTHON_VERSION" ]; then
+        note "  The host checks need Python 3.8 or later: they run once it is installed."
+        return 0
+    fi
+    [ -n "$HOSTCHECK_DIR" ] || HOSTCHECK_DIR="$(mktemp -d)"
+    python3 -I "$HERE/hostcheck.py" "$@" --json "$HOSTCHECK_DIR/host-report.json"         --markdown "$HOSTCHECK_DIR/host-report.md"
+}
+
+# review_host_checks: after host_checks failed, the owner confirms they have looked
+# (HOST_CHECKS_REVIEWED=yes unattended); an indicator is not proof, but it is not
+# passed by default either.
+review_host_checks() {
+    echo
+    warn "A host check failed. Read it above (the full report is in $HOSTCHECK_DIR/host-report.md)."
+    say "A sign of compromise is an indicator, not proof; a problem may stop Midgard running well."
+    yes_no HOST_CHECKS_REVIEWED "I have looked into each failed check. Continue the install?" no ||
+        die "Stopped at the host checks. Nothing on this server was changed."
+}
+
+# keep_host_report: copy the report into the install folder (called once it exists).
+keep_host_report() {
+    [ -n "$HOSTCHECK_DIR" ] && [ -s "$HOSTCHECK_DIR/host-report.md" ] || return 0
+    install -d -m 0700 "$INSTALL_DIR/reports"
+    local stamp; stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+    install -m 0600 "$HOSTCHECK_DIR/host-report.md" "$INSTALL_DIR/reports/host-$stamp.md"
+    install -m 0600 "$HOSTCHECK_DIR/host-report.json" "$INSTALL_DIR/reports/host-$stamp.json"
+}
+
+# cmd_check [--report [DIR]]: the server check; with --report, every host check (the
+# slow ones too) and the report written to DIR (default /var/log/midgard as root, else
+# the current folder). Changes nothing else.
+cmd_check() {
+    banner
+    local blocking=0 dir stamp
+    preflight || blocking=1
+    echo
+    if [ "${1:-}" = --report ]; then
+        dir="${2:-}"
+        [ -n "$dir" ] || { [ "$(id -u)" = 0 ] && dir=/var/log/midgard || dir="$PWD"; }
+        [ -n "$PYTHON_VERSION" ] || die "The report needs Python 3.8 or later."
+        install -d -m 0700 "$dir"
+        stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+        HOSTCHECK_DIR="$(mktemp -d)"
+        host_checks --full || blocking=1
+        install -m 0600 "$HOSTCHECK_DIR/host-report.md" "$dir/host-report-$stamp.md"
+        install -m 0600 "$HOSTCHECK_DIR/host-report.json" "$dir/host-report-$stamp.json"
+        rm -rf "$HOSTCHECK_DIR"
+        echo
+        ok "The report: $dir/host-report-$stamp.md (and .json)."
+    else
+        host_checks || blocking=1
+        echo
+        note "  For every check, the slow ones too, and a written report: mg-install check --report"
+    fi
+    echo
+    if [ "$blocking" = 0 ]; then ok "This server can run Midgard."
+    else bad "Look at the items marked ✗ first."; return 1; fi
+}
+
+# ---- describe: what the screens show, as JSON ------------------------------------------
+# The browser wizard and the terminal UI (engine.py) read this instead of asking the
+# questions themselves: the server's facts and the server check's verdicts in its own
+# words, the quick host checks, an existing install, the profiles and their guidance, the
+# products, the feed families and the answer keys. It only reads. [RC-33]
+
+js() { printf '"%s"' "$(json_text "$1")"; }
+js_list() { # js_list WORD...: a JSON array of strings
+    local first=1 w
+    printf '['
+    for w in "$@"; do [ "$first" = 1 ] || printf ','; first=0; js "$w"; done
+    printf ']'
+}
+
+describe_profile() { # describe_profile ID: one profile as a JSON object
+    (
+        # shellcheck disable=SC1090
+        . "$HERE/profiles/$1/profile.env"
+        printf '{"id":%s,"title":%s,"summary":%s' "$(js "$1")" "$(js "$PROFILE_TITLE")" "$(js "$PROFILE_SUMMARY")"
+        # shellcheck disable=SC2086
+        printf ',"components":%s' "$(js_list $PROFILE_COMPONENTS)"
+        printf ',"model":%s,"totp":%s,"admins":%s' "$(js "$PROFILE_MODEL")" "$(js "$PROFILE_TOTP")" "${PROFILE_ADMINS:-0}"
+        printf ',"two_person":%s' "$(js "${PROFILE_TWO_PERSON:-no}")"
+        printf ',"clearance":%s,"tier":%s,"tier_name":%s' "$(js "$PROFILE_CLEARANCE")" "$(js "$PROFILE_TIER")" "$(js "$(tier_name "$PROFILE_TIER")")"
+        # shellcheck disable=SC2086
+        printf ',"samples":%s,"feeds":%s' "$(js_list $PROFILE_SAMPLES)" "$(js_list $PROFILE_FEEDS)"
+        printf ',"notes":%s}' "$(js_list "${PROFILE_NOTES[@]}")"
+    )
+}
+
+cmd_describe() {
+    local scratch rc blocking=false first p c line family present total
+    scratch="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$scratch'" RETURN
+    : >"$scratch/checks.jsonl"
+    MG_EVENTS="$scratch/checks.jsonl" MG_CHECK_EVENTS=1 preflight >/dev/null 2>&1 || blocking=true
+    HOSTCHECK_DIR="$scratch"
+    if [ -n "$PYTHON_VERSION" ]; then
+        python3 -I "$HERE/hostcheck.py" --quiet --json "$scratch/host-report.json" >/dev/null 2>&1 || true
+    fi
+    printf '{"installer":%s' "$(js "$MG_INSTALL_VERSION")"
+    if release_mode; then
+        printf ',"release":{"version":%s,"dir":%s}' "$(js "$RELEASE_VERSION")" "$(js "$RELEASE_DIR")"
+    else
+        printf ',"release":null'
+    fi
+    printf ',"server":{"os":%s,"os_id":%s,"arch":%s,"cpus":%s,"cpu_model":%s,"ram_gb":%s' \
+        "$(js "$OS_NAME")" "$(js "$OS_ID")" "$(js "$ARCH")" "${CPUS:-0}" "$(js "$CPU_MODEL")" "$(( ${RAM_MB:-0} / 1024 ))"
+    printf ',"disk_free_gb":%s,"gpu":%s,"gpu_mem":%s,"docker":%s,"compose":%s,"python":%s' \
+        "${DISK_FREE_GB:-0}" "$(js "$GPU")" "$(js "$GPU_MEM")" "$(js "$DOCKER_VERSION")" "$(js "$COMPOSE_VERSION")" "$(js "$PYTHON_VERSION")"
+    printf ',"tier":%s,"tier_name":%s,"plesk":%s,"hostname":%s}' \
+        "$(js "$TIER")" "$(js "$(tier_name "$TIER")")" "$(js "$PLESK")" "$(js "$(hostname 2>/dev/null || true)")"
+    printf ',"blocking":%s,"checks":[' "$blocking"
+    first=1
+    while IFS= read -r line; do
+        [ "$first" = 1 ] || printf ','; first=0
+        printf '%s' "$line"
+    done <"$scratch/checks.jsonl"
+    printf ']'
+    if [ -s "$scratch/host-report.json" ]; then
+        printf ',"host":'; tr -d '\n' <"$scratch/host-report.json"
+    else
+        printf ',"host":null'
+    fi
+    # Each hardening module's plan: what it would change, before and after (harden.py,
+    # which only reads here). Root only: the plans read root's files.
+    local plans=""
+    if [ -n "$PYTHON_VERSION" ] && [ "$(id -u)" = 0 ]; then
+        plans="$(python3 -I "$HERE/harden.py" plan --json --install-dir "${MG_INSTALL_DIR:-$DEFAULT_DIR}" 2>/dev/null)" || plans=""
+    fi
+    printf ',"hardening":%s' "${plans:-null}"
+    # Published on a domain or not, and the certificate's dates (publish.py).
+    local pub=""
+    if [ -n "$PYTHON_VERSION" ] && [ "$(id -u)" = 0 ]; then
+        pub="$(python3 -I "$HERE/publish.py" status --json 2>/dev/null)" || pub=""
+    fi
+    printf ',"publish":%s' "${pub:-null}"
+    # An existing install, from its install.env (choices only, never a secret).
+    local dir="${MG_INSTALL_DIR:-$DEFAULT_DIR}"
+    printf ',"default_dir":%s' "$(js "$dir")"
+    if [ -z "$(validate_install_dir "$dir" 2>&1)" ] && STATE_FILE="$dir/install.env" load_state 2>/dev/null; then
+        printf ',"install":{"dir":%s,"status":%s,"profile":%s,"installed_at":%s,"source":%s' \
+            "$(js "$dir")" "$(js "$STATUS")" "$(js "$PROFILE")" "$(js "$INSTALLED_AT")" "$(js "$SOURCE_COMMIT")"
+        # shellcheck disable=SC2086
+        printf ',"components":%s,"model":%s,"console":%s,"feeds":%s,"operator":%s' \
+            "$(js_list $COMPONENTS)" "$(js "$MODEL")" "$(js "$CONSOLE")" "$(js_list $FEEDS)" "$(js "$OPERATOR")"
+        printf ',"operator_totp":%s,"admin_1":%s,"admin_2":%s,"samples_zip":%s' \
+            "$(js "$OPERATOR_TOTP")" "$(js "$ADMIN_1")" "$(js "$ADMIN_2")" "$(js "$SAMPLES_ZIP")"
+        printf ',"two_person":%s' "$(js "${TWO_PERSON:-no}")"
+        # An upgrade: this run brings another release or commit.
+        INSTALLED_SOURCE="$SOURCE_COMMIT"
+        if upgrading; then printf ',"upgrade_to":%s' "$(js "$(new_source)")"; else printf ',"upgrade_to":null'; fi
+        # Each service as Docker sees it. A service re-verifies its signed audit ledger,
+        # certificate and revocation list when it starts and refuses to start otherwise:
+        # running and healthy is that verification's result.
+        local svc state health started first=1
+        printf ',"services":['
+        for svc in $(services_of); do
+            state="$(docker inspect -f '{{.State.Status}}' "midgard-$svc-1" 2>/dev/null || echo absent)"
+            health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "midgard-$svc-1" 2>/dev/null || true)"
+            started="$(docker inspect -f '{{.State.StartedAt}}' "midgard-$svc-1" 2>/dev/null || true)"
+            [ "$first" = 1 ] || printf ','; first=0
+            printf '{"name":%s,"state":%s,"health":%s,"started":%s}' "$(js "$svc")" "$(js "$state")" "$(js "$health")" "$(js "$started")"
+        done
+        printf ']'
+        local hist=""
+        if [ -n "$PYTHON_VERSION" ] && [ -d "$dir/history" ]; then
+            hist="$(python3 -I "$HERE/history.py" list --json --dir "$dir/history" 2>/dev/null || true)"
+        fi
+        printf ',"history":%s}' "${hist:-null}"
+    elif [ -n "$(docker volume ls -q --filter label=com.docker.compose.project=midgard 2>/dev/null)" ]; then
+        # Midgard's volumes, with no install.env to say what made them.
+        printf ',"install":{"dir":%s,"status":"orphaned","profile":"","components":[],"services":[],"history":null,"upgrade_to":null}' "$(js "$dir")"
+    else
+        printf ',"install":null'
+    fi
+    printf ',"profiles":['
+    first=1
+    for p in "${PROFILES[@]}"; do
+        [ "$first" = 1 ] || printf ','; first=0
+        describe_profile "$p"
+    done
+    printf '],"components":['
+    first=1
+    for c in "${COMPONENTS_ALL[@]}"; do
+        [ "$first" = 1 ] || printf ','; first=0
+        line="$(component_line "$c" "" | sed 's/^ *//')"
+        printf '{"id":%s,"title":%s,"description":%s}' "$(js "$c")" "$(js "${line%% *}")" "$(js "$(sed 's/^[^ ]* *//' <<<"$line")")"
+    done
+    printf '],"feed_families":['
+    first=1
+    if [ -n "$PYTHON_VERSION" ]; then
+        while read -r family present total _; do
+            [ -n "$family" ] || continue
+            [ "$first" = 1 ] || printf ','; first=0
+            printf '{"id":%s,"present":%s,"total":%s}' "$(js "$family")" "$present" "$total"
+        done < <(feed_families 2>/dev/null || true)
+    fi
+    # shellcheck disable=SC2086
+    printf '],"answer_keys":%s}\n' "$(js_list $ANSWER_KEYS)"
+}
+
 # ---- install state ---------------------------------------------------------------------
 # install.env records the choices (never a secret), so a second run resumes, and the
 # management commands know what is installed.
 
 INSTALL_DIR="" SRC="" SITE="" LOG="" STATE_FILE=""
 PROFILE="" COMPONENTS="" MODEL=reference CONSOLE=yes SAMPLES_ZIP="" FEEDS="" OPERATOR="" OPERATOR_TOTP=yes
-ADMIN_1="" ADMIN_2="" STATUS="" SOURCE_COMMIT="" INSTALLED_AT=""
-STATE_KEYS="INSTALL_DIR PROFILE COMPONENTS MODEL CONSOLE SAMPLES_ZIP FEEDS OPERATOR OPERATOR_TOTP ADMIN_1 ADMIN_2 STATUS SOURCE_COMMIT INSTALLED_AT"
+ADMIN_1="" ADMIN_2="" STATUS="" SOURCE_COMMIT="" INSTALLED_AT="" TWO_PERSON=""
+STATE_KEYS="INSTALL_DIR PROFILE COMPONENTS MODEL CONSOLE SAMPLES_ZIP FEEDS OPERATOR OPERATOR_TOTP ADMIN_1 ADMIN_2 TWO_PERSON STATUS SOURCE_COMMIT INSTALLED_AT"
 
 # validate_install_dir DIR: whether DIR may be the install folder, which the installer
 # fills as root and `uninstall --purge` deletes. Returns 0, or prints one reason to
@@ -513,6 +798,7 @@ run() {
     local title="$1"; shift
     local frames='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏' i=0 pid rc start
     start="$(date +%s)"
+    event step-start "id=$(step_id "$title")" "title=$title"
     printf '\n==== %s  %s\n' "$(date -u +%FT%TZ)" "$title" >>"$LOG"
     if [ "$INTERACTIVE_TERM" = 1 ]; then
         (set -e; "$@") >>"$LOG" 2>&1 &
@@ -529,6 +815,7 @@ run() {
         set +e; (set -e; "$@") >>"$LOG" 2>&1; rc=$?; set -e
     fi
     if [ "$rc" -ne 0 ]; then
+        event step-failed "id=$(step_id "$title")" "title=$title" "seconds=$(($(date +%s) - start))" "status=$rc" "log=$LOG"
         bad "$title failed. The last lines of $LOG:"
         echo
         tail -n 25 "$LOG" | sed 's/^/      /'
@@ -536,6 +823,7 @@ run() {
         note "  Fix the cause above, then run the installer again: finished steps are skipped."
         exit 1
     fi
+    event step-done "id=$(step_id "$title")" "title=$title" "seconds=$(($(date +%s) - start))"
     ok "$title $C_FAINT($(($(date +%s) - start))s)$R"
 }
 
@@ -781,6 +1069,10 @@ step_server() {
             die "Install Docker 24 or later with the Compose plugin, then run the installer again."
         fi
     fi
+    echo
+    say "The host's details and checks (they only read):"
+    echo
+    host_checks || review_host_checks
     pause
 }
 
@@ -1056,8 +1348,9 @@ step_people() {
     step 7 "PEOPLE"
     # shellcheck disable=SC1090
     . "$HERE/profiles/$PROFILE/profile.env"
-    say "The first user signs in to the console. They are given the role 'operator', clearance"
-    say "'$PROFILE_CLEARANCE' and the purposes '$PROFILE_PURPOSES', which this profile's schema uses."
+    say "The first user signs in to the console. They are given the roles 'operator' and"
+    say "'approver', clearance '$PROFILE_CLEARANCE' and the purposes '$PROFILE_PURPOSES', which this"
+    say "profile's schema uses: they run actions, and approve the ones a person must approve."
     echo
     while :; do
         ask OPERATOR "Username for the first user (lower case, e.g. j.smith):" "${OPERATOR:-}"
@@ -1094,7 +1387,32 @@ step_people() {
         done
         ADMIN_2="$REPLY"
     fi
+    step_approvals
     pause
+}
+
+# step_approvals: who may approve a human-gated action. Every decision needs a fresh
+# code from the decider's authenticator; the choice is whether the person who asked
+# may approve their own request with it, or someone else must. [NFR-AI-1]
+step_approvals() {
+    echo
+    printf '  %s%sAPPROVING ACTIONS%s\n' "$C_INFO" "$B" "$R"
+    say "Some actions are human-gated: someone asks, and a person must approve before it runs."
+    say "Every approval needs a fresh code from the approver's authenticator app."
+    note "  One person:  the person who asked may approve it themselves, with their code."
+    note "  Two people:  someone else must approve it, so you need at least two people who can"
+    note "               approve; add them after the install with: sudo mg-install add-user"
+    local def="${TWO_PERSON:-${PROFILE_TWO_PERSON:-no}}"
+    [ "${PROFILE_TWO_PERSON:-no}" = yes ] && ok "Two people is recommended for this use."
+    if [ "$UNATTENDED" = 1 ] && [ -n "${ANSWER[TWO_PERSON_APPROVALS]:-}" ] &&
+        [[ ! "${ANSWER[TWO_PERSON_APPROVALS]}" =~ ^(yes|no)$ ]]; then
+        die "TWO_PERSON_APPROVALS must be yes or no"
+    fi
+    if yes_no TWO_PERSON_APPROVALS "Require two people for every approval?" "$def"; then
+        TWO_PERSON=yes; else TWO_PERSON=no; fi
+    if [ "$TWO_PERSON" = yes ] && [ "$OPERATOR_TOTP" != yes ]; then
+        warn "Approvers need an authenticator app; the first user has none, so they cannot approve."
+    fi
 }
 
 step_review() {
@@ -1116,7 +1434,8 @@ step_review() {
     if has heimdall; then
         label "Heimdall feeds"; echo "${FEEDS:-none}"
     fi
-    label "First user"; echo "$OPERATOR, operator, $PROFILE_CLEARANCE, second factor: $OPERATOR_TOTP"
+    label "First user"; echo "$OPERATOR, operator and approver, $PROFILE_CLEARANCE, second factor: $OPERATOR_TOTP"
+    label "Approvals"; [ "$TWO_PERSON" = yes ] && echo "two people: someone other than the person who asked" || echo "the person who asked may approve their own, with their code"
     [ -n "$ADMIN_1" ] && { label "Administrators"; echo "$ADMIN_1 and $ADMIN_2 (IAM-Admin, dual control)"; }
     label "Listens on"; echo "127.0.0.1 only (gateway 7710$([ "$CONSOLE" = yes ] && echo ", console 5173"))"
     echo
@@ -1184,6 +1503,81 @@ EOF
 convert() { python3 -I "$SRC/samples/convert.py" "$@"; }
 
 feed_list() { has heimdall && [ -n "$FEEDS" ] && convert feeds --samples "$(samples_dir)" --families "$FEEDS"; true; }
+
+# --- Installing from a signed release ---------------------------------------------------
+# Nothing is compiled: every binary and the console are the release's own, each verified
+# by mg-verify (its signature, provenance and bill of materials, against the release key
+# get.sh wrote) before it is used. get.sh has already checked mg-verify itself against
+# the SHA-256 the release wrote into it. [RC-33] [NFR-SEC-1]
+release_mode() { [ -n "$RELEASE_DIR" ]; }
+
+release_arch() {
+    case "$(uname -m)" in
+        x86_64 | amd64) echo x86_64 ;;
+        aarch64 | arm64) echo aarch64 ;;
+        *) return 1 ;;
+    esac
+}
+
+# release_fetch FILE: into the release folder, unless it is already there.
+release_fetch() {
+    [ -s "$RELEASE_DIR/$1" ] && return 0
+    [ -n "$RELEASE_URL" ] || { echo "$1 is not in $RELEASE_DIR, and there is no release URL to download it from" >&2; return 1; }
+    curl -fsSL --proto '=https' --tlsv1.2 -o "$RELEASE_DIR/$1.part" "$RELEASE_URL/$1" || { echo "could not download $1 from $RELEASE_URL" >&2; return 1; }
+    mv "$RELEASE_DIR/$1.part" "$RELEASE_DIR/$1"
+}
+
+# release_verify FILE: fetch it with its signature, provenance and SBOM, and verify it.
+release_verify() {
+    local f
+    for f in "$1" "$1.sig" "$1.att" "$1.sbom.cdx.json"; do release_fetch "$f" || return 1; done
+    "$RELEASE_DIR/mg-verify-linux-$(release_arch)" "$RELEASE_DIR/$1" \
+        --trust-anchor "$RELEASE_DIR/release-trust.pub" || { echo "$1 does not verify against the release key" >&2; return 1; }
+}
+
+# Before anything is installed: the folder holds what get.sh verified.
+check_release() {
+    local arch
+    arch="$(release_arch)" || die "Midgard releases are for x86_64 and aarch64, not $(uname -m)."
+    [ -d "$RELEASE_DIR" ] || die "$RELEASE_DIR is not a folder."
+    [ -x "$RELEASE_DIR/mg-verify-linux-$arch" ] && [ -s "$RELEASE_DIR/release-trust.pub" ] ||
+        die "$RELEASE_DIR holds no mg-verify and release key. Install a release with its get.sh, which checks them."
+    [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
+        die "Which release this is is unknown (MIDGARD_RELEASE_VERSION). Install a release with its get.sh."
+}
+
+# The services' binaries into $SRC/bin, where the image build takes them from.
+stage_release_binaries() {
+    local arch bin
+    arch="$(release_arch)"
+    rm -rf "$SRC/bin"
+    install -d -m 0755 "$SRC/bin"
+    for bin in $RELEASE_BINS; do
+        release_verify "$bin-linux-$arch" || return 1
+        install -m 0755 "$RELEASE_DIR/$bin-linux-$arch" "$SRC/bin/$bin"
+    done
+}
+
+# The console image from the release's signed bundle: unpacked, its headers written for
+# its inline scripts, and served as console.Dockerfile serves a built one.
+build_release_console() {
+    local ctx="$INSTALL_DIR/console-release"
+    release_verify "$RELEASE_CONSOLE" || return 1
+    if tar -tf "$RELEASE_DIR/$RELEASE_CONSOLE" | grep -qv '^dist\(/\|$\)'; then
+        echo "$RELEASE_CONSOLE holds something other than dist/" >&2
+        return 1
+    fi
+    rm -rf "$ctx"
+    install -d -m 0755 "$ctx"
+    tar -xf "$RELEASE_DIR/$RELEASE_CONSOLE" -C "$ctx" --no-same-owner --no-same-permissions
+    chmod -R a+rX "$ctx"
+    cp "$SRC/deploy/installer/console.nginx.conf" "$ctx/"
+    python3 -I "$SRC/deploy/installer/console-csp.py" "$ctx/dist/index.html" \
+        "$SRC/deploy/installer/console.security-headers.conf" "$RELEASE_CONSOLE_GATEWAY" \
+        > "$ctx/console.security-headers.conf" || return 1
+    docker build -f "$SRC/deploy/installer/console.release.Dockerfile" \
+        --label "org.midgard.source=$SOURCE_COMMIT" -t "$CONSOLE_IMAGE" "$ctx"
+}
 
 build_toolchain() {
     if docker image inspect "$TOOLCHAIN_IMAGE" >/dev/null 2>&1; then
@@ -1256,7 +1650,11 @@ write_site() {
         echo "  gateway:"
         echo "    entrypoint: [http-gateway, --state-dir, /state, --bind, \"0.0.0.0:7710\", --allow-non-loopback,"
         echo "                 --mesh-bind, \"0.0.0.0:7711\", --mesh-identity-dir, /mesh-identity,"
-        echo "                 --allow-origin, \"http://localhost:5173\", --allow-origin, \"http://127.0.0.1:5173\"]"
+        # Published (mg-install publish), nginx on the host reaches the gateway through
+        # the loopback publish, so the gateway sees every client arrive from the edge
+        # network's own address: it believes that address's X-Forwarded-For, which nginx
+        # sets to the client's. [VLD-ANB-MIDGARD-0005]
+        echo "                 --allow-origin, \"http://localhost:5173\", --allow-origin, \"http://127.0.0.1:5173\"$(gateway_extra_args)]"
         service_limits gateway
         if has forge; then
             echo "  forge-worker:"
@@ -1335,7 +1733,7 @@ enrol_operator() {
     [ "$OPERATOR_TOTP" = yes ] && flags+=(--totp)
     # The output can carry the TOTP secret, so it goes to the screen only, never the log.
     if ! out="$(printf '%s\n' "$password" | dc run --rm --no-deps -T --entrypoint mg-admin init \
-        user add --state-dir /vol/core-state --subject "$OPERATOR" --roles operator \
+        user add --state-dir /vol/core-state --subject "$OPERATOR" --roles operator,approver \
         --clearance "$PROFILE_CLEARANCE" --purposes "$PROFILE_PURPOSES" "${flags[@]}" 2>&1)"; then
         unset password
         bad "Enrolling $OPERATOR failed:"
@@ -1461,6 +1859,7 @@ services:
   heimdall-feed:
     entrypoint: [heimdall-feed, --identity-dir, /identity, --state-dir, /state,
                  --bind, "0.0.0.0:7730", --health-bind, "0.0.0.0:9090",
+                 --mimir-addr, "mimir-server:7720",
                  --max-observation-age, "$1"]
 EOF
         rc=0
@@ -1615,32 +2014,245 @@ check_console_headers() {
     echo "the console sends $(xargs <<<"$names") on / and $asset"
 }
 
+# ---- the install history (history.py) -------------------------------------------------
+# Every install, repair, upgrade and restore leaves a record in INSTALL_DIR/history when
+# it ends, whether it worked or not, chained to the one before. Its steps are this run's
+# events, collected whether or not MG_EVENTS is set. [RC-33] [NFR-AUD-1]
+HISTORY_ACTION="" HISTORY_FROM="" RUN_EVENTS="" INSTALLED_SOURCE="" TARGET_SOURCE=""
+
+# The release or commit this run installs.
+new_source() {
+    local c
+    if release_mode; then
+        echo "release-$RELEASE_VERSION"
+    elif c="$(git -C "$REPO" rev-parse --short=12 HEAD 2>/dev/null)"; then
+        git -C "$REPO" diff --quiet HEAD 2>/dev/null || c+="+local-changes"
+        echo "$c"
+    else
+        echo unknown
+    fi
+}
+
+history_begin() { # history_begin ACTION [FROM]
+    HISTORY_ACTION="$1" HISTORY_FROM="${2:-}"
+    install -d -m 0700 "$INSTALL_DIR/history"
+    RUN_EVENTS="$INSTALL_DIR/history/.run-$$.jsonl"
+    : >"$RUN_EVENTS"
+    chmod 0600 "$RUN_EVENTS"
+    trap 'history_end $?' EXIT
+}
+
+history_end() {
+    local rc="$1"
+    trap - EXIT
+    if [ -n "$HISTORY_ACTION" ] && python_ok; then
+        python3 -I "$HERE/history.py" record --dir "$INSTALL_DIR/history" --action "$HISTORY_ACTION" \
+            --result "$([ "$rc" = 0 ] && echo ok || echo failed)" --events "$RUN_EVENTS" \
+            --state "$STATE_FILE" --from "$HISTORY_FROM" --to "${TARGET_SOURCE:-${SOURCE_COMMIT:-}}" >/dev/null 2>&1 || true
+    fi
+    [ -z "$RUN_EVENTS" ] || rm -f "$RUN_EVENTS"
+    HISTORY_ACTION="" RUN_EVENTS=""
+    return "$rc"
+}
+
+cmd_history() {
+    need_root
+    find_install
+    python_ok || die "The history needs Python 3.8 or later."
+    exec python3 -I "$HERE/history.py" list --dir "$INSTALL_DIR/history" ${1:+"$1"}
+}
+
+# ---- backups, kept for an upgrade, and restore ----------------------------------------
+# A backup folder holds one archive per Docker volume, their SHA256SUMS, and install.env.
+# One taken before an upgrade also names, in ROLLBACK, the release it can go back to:
+# that release's images (tagged :rollback) and files (SRC.rollback, SITE.rollback) are
+# kept beside the new ones until the next upgrade. [RC-33] [NFR-AVA-1]
+
+backup_volumes() {
+    local v
+    for v in $(docker volume ls -q --filter label=com.docker.compose.project=midgard) \
+        midgard-models midgard-model-signing midgard-model-signing-passphrase midgard-model-trust; do
+        docker volume inspect "$v" >/dev/null 2>&1 && echo "$v"
+    done | sort -u
+}
+
+# backup_to DEST [IMAGE]: archive every volume (the services are stopped first), then check it.
+backup_to() {
+    local dest="$1" image="${2:-$DEV_IMAGE}" v n=0
+    install -d -m 0700 "$dest"
+    dc stop >/dev/null 2>&1 || true
+    for v in $(backup_volumes); do
+        docker run --rm --network none -u 0 -v "$v:/v:ro" -v "$dest:/b" "$image" \
+            tar -C /v -czf "/b/$v.tar.gz" . || { echo "archiving $v failed"; return 1; }
+        n=$((n + 1))
+    done
+    [ "$n" -gt 0 ] || { echo "there are no Midgard volumes to back up"; return 1; }
+    (cd "$dest" && sha256sum ./*.tar.gz >SHA256SUMS)
+    [ -f "$STATE_FILE" ] && cp "$STATE_FILE" "$dest/install.env"
+    chmod 0600 "$dest"/*
+    backup_verify "$dest" && echo "$n volumes archived and checked in $dest"
+}
+
+# backup_verify DIR: every archive matches SHA256SUMS and reads back whole.
+backup_verify() {
+    local dir="$1" f
+    [ -s "$dir/SHA256SUMS" ] || { echo "$dir has no SHA256SUMS"; return 1; }
+    (cd "$dir" && sha256sum --quiet -c SHA256SUMS) || { echo "an archive in $dir does not match SHA256SUMS"; return 1; }
+    for f in "$dir"/*.tar.gz; do
+        [ -e "$f" ] || { echo "$dir holds no archives"; return 1; }
+        tar -tzf "$f" >/dev/null 2>&1 || { echo "$(basename "$f") does not read back whole"; return 1; }
+    done
+}
+
+# keep_rollback BACKUP: keep this release's images and files beside the new ones.
+keep_rollback() {
+    local backup="$1"
+    docker image inspect "$DEV_IMAGE" >/dev/null 2>&1 && docker tag "$DEV_IMAGE" midgard/dev:rollback
+    docker image inspect "$CONSOLE_IMAGE" >/dev/null 2>&1 && docker tag "$CONSOLE_IMAGE" midgard/console:rollback
+    rm -rf "$SRC.rollback" "$SITE.rollback"
+    cp -a "$SRC" "$SRC.rollback"
+    [ -d "$SITE" ] && cp -a "$SITE" "$SITE.rollback"
+    echo "$INSTALLED_SOURCE" >"$backup/ROLLBACK"
+    chmod 0600 "$backup/ROLLBACK"
+}
+
+# restore_volumes DIR: every volume back to its archive, emptied first.
+restore_volumes() {
+    local dir="$1" f v image=midgard/dev:rollback
+    docker image inspect "$image" >/dev/null 2>&1 || image="$DEV_IMAGE"
+    for f in "$dir"/*.tar.gz; do
+        v="$(basename "$f" .tar.gz)"
+        docker volume create "$v" >/dev/null
+        docker run --rm --network none -u 0 -v "$v:/v" -v "$dir:/b:ro" "$image" \
+            sh -c 'find /v -mindepth 1 -delete && tar -C /v -xzf "/b/$1"' sh "$(basename "$f")" ||
+            { echo "restoring $v failed"; return 1; }
+    done
+}
+
+# restore_release: the kept images, files and choices back in place.
+restore_release() {
+    docker image inspect midgard/dev:rollback >/dev/null 2>&1 && docker tag midgard/dev:rollback "$DEV_IMAGE"
+    docker image inspect midgard/console:rollback >/dev/null 2>&1 && docker tag midgard/console:rollback "$CONSOLE_IMAGE"
+    if [ -d "$SRC.rollback" ]; then rm -rf "$SRC"; mv "$SRC.rollback" "$SRC"; fi
+    if [ -d "$SITE.rollback" ]; then rm -rf "$SITE"; mv "$SITE.rollback" "$SITE"; fi
+    echo "the images and files of $(cat "$1/ROLLBACK") are back"
+}
+
+# restore_from DIR: put a backup back. From a pre-upgrade backup, the release it was
+# taken from comes back too (its images, files and choices); from any other backup, the
+# volumes only, under the release installed now.
+restore_from() {
+    local dir="$1"
+    run "Checking the backup in $dir" backup_verify "$dir"
+    run "Stopping every service" dc down --remove-orphans
+    run "Putting back every volume from the backup" restore_volumes "$dir"
+    if [ -s "$dir/ROLLBACK" ]; then
+        run "Putting back the images and files of $(cat "$dir/ROLLBACK")" restore_release "$dir"
+        cp "$dir/install.env" "$STATE_FILE"
+        load_state
+        TARGET_SOURCE="$SOURCE_COMMIT"
+    fi
+    local count; count="$(services_of | wc -w)"
+    # shellcheck disable=SC2046
+    run "Starting $count service$([ "$count" = 1 ] || echo s) and waiting until each is ready" dc up -d --wait $(services_of)
+    run "Checking the gateway answers" curl -fsS http://127.0.0.1:7710/api/v1/health
+}
+
+cmd_restore() {
+    need_root
+    find_install
+    local dir="${1:-}"
+    [ -n "$dir" ] && [ -d "$dir" ] || die "Name the backup folder to restore: sudo mg-install restore /var/backups/midgard/<time>"
+    dir="$(readlink -f "$dir")"
+    banner
+    say "Restoring the backup in $dir."
+    [ -s "$dir/ROLLBACK" ] && say "It was taken before an upgrade: $(cat "$dir/ROLLBACK") comes back with it."
+    warn "Everything recorded since the backup is lost: ledger entries, enrolments, data."
+    yes_no CONFIRM "Restore it?" no || die "Nothing was changed."
+    touch "$LOG"
+    INSTALLED_SOURCE="$SOURCE_COMMIT"
+    history_begin restore "$SOURCE_COMMIT"
+    restore_from "$dir"
+    ok "Restored. The services are running on the restored data."
+}
+
+# Whether this run upgrades the install found: complete, from another release or commit.
+upgrading() {
+    [ "$STATUS" = complete ] && [ -n "$INSTALLED_SOURCE" ] && [ "$INSTALLED_SOURCE" != unknown ] &&
+        [ "$(new_source)" != unknown ] && [ "$INSTALLED_SOURCE" != "$(new_source)" ]
+}
+
+# The upgrade: a checked backup first, this release kept, then the same steps as an
+# install, and every check after. When a step or check fails, the backup and the kept
+# release are offered back (in an answers file: RESTORE_ON_FAILURE, yes by default).
+# UPGRADING.md: the new build rewrites the ledgers and keystores one way, so a backup is
+# the only way back. [RC-33] [NFR-AVA-1]
+upgrade_now() {
+    local backup rc
+    TARGET_SOURCE="$(new_source)"
+    install -d -m 0750 "$INSTALL_DIR"
+    touch "$LOG"; chmod 0600 "$LOG"
+    history_begin upgrade "$INSTALLED_SOURCE"
+    step 9 "UPGRADING"
+    say "From $INSTALLED_SOURCE to $TARGET_SOURCE. A backup is taken and checked first."
+    echo
+    backup="${ANSWER[BACKUP_DIR]:-/var/backups/midgard}/pre-upgrade-$(date -u +%Y%m%dT%H%M%SZ)"
+    run "Backing up every volume to $backup, and checking it" backup_to "$backup"
+    run "Keeping $INSTALLED_SOURCE's images and files to go back to" keep_rollback "$backup"
+    set +e
+    (install_now)
+    rc=$?
+    set -e
+    [ "$rc" = 0 ] && exit 0
+    echo
+    bad "The upgrade to $TARGET_SOURCE stopped. Its log: $LOG"
+    if yes_no RESTORE_ON_FAILURE "Put $INSTALLED_SOURCE back from the backup taken a moment ago?" yes; then
+        restore_from "$backup"
+        ok "$INSTALLED_SOURCE is back, on the data as it was before the upgrade."
+    else
+        note "  The backup is in $backup. To put it back later: sudo mg-install restore $backup"
+    fi
+    exit 1
+}
+
 install_now() {
     step 9 "INSTALLING"
+    [ -n "$HISTORY_ACTION" ] || history_begin "$([ -n "$INSTALLED_SOURCE" ] && echo repair || echo install)" "$INSTALLED_SOURCE"
     STATUS=in-progress
     INSTALLED_AT="$(date -u +%FT%TZ)"
     install -d -m 0750 "$INSTALL_DIR"
     touch "$LOG"; chmod 0600 "$LOG"
+    keep_host_report
     note "  Progress is logged to $LOG"
     echo
-    run "Copying the Midgard source to $SRC" copy_source
+    if release_mode; then
+        run "Copying the installer kit of release $RELEASE_VERSION to $SRC" copy_source
+    else
+        run "Copying the Midgard source to $SRC" copy_source
+    fi
     if [ -n "$SAMPLES_ZIP" ]; then
         run "Unpacking the full sample datasets" extract_samples
     fi
-    if git -C "$REPO" rev-parse --short=12 HEAD >/dev/null 2>&1; then
-        SOURCE_COMMIT="$(git -C "$REPO" rev-parse --short=12 HEAD)"
-        git -C "$REPO" diff --quiet HEAD 2>/dev/null || SOURCE_COMMIT+="+local-changes"
-    fi
-    SOURCE_COMMIT="${SOURCE_COMMIT:-unknown}"
+    SOURCE_COMMIT="$(new_source)"
     save_state
-    run "Building the Rust toolchain image (first time only)" build_toolchain
+    if release_mode; then
+        run "Verifying the release's $(wc -w <<<"$RELEASE_BINS" | tr -d ' ') service binaries for $(release_arch)" stage_release_binaries
+    else
+        run "Building the Rust toolchain image (first time only)" build_toolchain
+    fi
     run "Writing this server's configuration" write_site
     run "Closing the gateway's network off from outside this server" install_edge_egress
-    run "Building the Midgard services from source" dc build init
+    if release_mode; then
+        run "Building the services' image from the verified binaries" dc build --build-arg BINARIES=release init
+    else
+        run "Building the Midgard services from source" dc build init
+    fi
     if [ "$CONSOLE" = yes ]; then
         if [ "$(docker image inspect -f '{{index .Config.Labels "org.midgard.source"}}' "$CONSOLE_IMAGE" 2>/dev/null)" = "$SOURCE_COMMIT" ] &&
             [[ "$SOURCE_COMMIT" != unknown && "$SOURCE_COMMIT" != *+local-changes ]]; then
             ok "The web console is already built from $SOURCE_COMMIT."
+        elif release_mode; then
+            run "Verifying the release's web console and building its image" build_release_console
         else
             run "Building the web console" docker build -f "$SRC/deploy/installer/console.Dockerfile" \
                 --label "org.midgard.source=$SOURCE_COMMIT" -t "$CONSOLE_IMAGE" "$SRC"
@@ -1659,10 +2271,12 @@ install_now() {
     dc stop >>"$LOG" 2>&1 || true
     run "Creating the enclosure's keys and service identities" dc run --rm init
     enrol_operator
-    enrol_admins
+    # Feed identities are issued before the administrators: two administrators seal the
+    # enclosure, and a sealed one issues no new mesh identity offline. [RF-AD-1]
     if [ -n "$(feed_list)" ]; then
         run "Issuing an identity to each Heimdall feed" issue_feed_identities
     fi
+    enrol_admins
     local count; count="$(services_of | wc -w)"
     # shellcheck disable=SC2046
     run "Starting $count service$([ "$count" = 1 ] || echo s) and waiting until each is ready" dc up -d --wait $(services_of)
@@ -1686,11 +2300,197 @@ install_now() {
     fi
     [ "$CONSOLE" = yes ] && run "Checking the web console is served" curl -fsS -o /dev/null http://127.0.0.1:5173/
     [ "$CONSOLE" = yes ] && run "Checking the web console sends its security headers" check_console_headers
+    publish_host
+    harden_host
     ln -sf "$SRC/deploy/installer/mg-install" /usr/local/bin/mg-install
     STATUS=complete
     save_state
     write_report
     finish
+}
+
+# ---- hardening (harden.py) -------------------------------------------------------------
+# The modules the answers name (HARDEN), applied last, once Midgard runs and every check
+# has passed, from the installed copy in $SRC (the SSH and firewall revert runs it five
+# minutes later). A module that cannot be applied is reported and skipped; hardening
+# never fails an install that works. [RC-33] [NFR-SEC-1]
+harden_apply() {
+    # shellcheck disable=SC2086  # module ids are single words
+    python3 -I "$SRC/deploy/installer/harden.py" apply ${ANSWER[HARDEN]} --install-dir "$INSTALL_DIR" \
+        ${ANSWER[HARDEN_REBOOT_TIME]:+--reboot-time "${ANSWER[HARDEN_REBOOT_TIME]}"} || true
+}
+
+harden_host() {
+    [ -n "${ANSWER[HARDEN]:-}" ] || return 0
+    if ! python_ok; then
+        warn "Hardening needs Python 3.8 or later: skipped. Run sudo mg-install harden once it is installed."
+        return 0
+    fi
+    run "Hardening the host: ${ANSWER[HARDEN]}" harden_apply
+    local pending
+    pending="$(python3 -I "$SRC/deploy/installer/harden.py" status --json 2>/dev/null | python3 -I -c '
+import json, sys
+p = json.load(sys.stdin).get("pending")
+print(" ".join(p["modules"]) + "|" + p["until"] if p else "")' 2>/dev/null || true)"
+    if [ -n "$pending" ]; then
+        event harden-pending "modules=${pending%%|*}" "until=${pending#*|}"
+        echo
+        warn "The ${pending%%|*} change reverts by itself at ${pending#*|} unless you confirm it."
+        say "Open a NEW SSH session to this server now, and run there:  sudo mg-install harden --confirm"
+    fi
+}
+
+cmd_harden() {
+    need_root
+    python_ok || die "Hardening needs Python 3.8 or later."
+    local h=(python3 -I "$HERE/harden.py")
+    local dir="${MG_INSTALL_DIR:-$DEFAULT_DIR}"
+    case "${1:-}" in
+        "" | --plan | plan) exec "${h[@]}" plan "${@:2}" --install-dir "$dir" ;;
+        --apply | apply) [ -n "${2:-}" ] || die "Name the modules to apply, for example: mg-install harden --apply kernel audit"
+                         exec "${h[@]}" apply "${@:2}" --install-dir "$dir" ;;
+        --undo | undo) exec "${h[@]}" undo "${@:2}" ;;
+        --confirm | confirm) exec "${h[@]}" confirm ;;
+        --status | status) exec "${h[@]}" status ;;
+        *) die "mg-install harden [--plan | --apply MODULE... | --undo [MODULE...] | --confirm | --status]" ;;
+    esac
+}
+
+# gateway_extra_args: the gateway's settings beyond the fixed ones, as compose list items
+# (each preceded by ", "): the proxy it trusts while published, and the two-person
+# rule for approvals when chosen. [VLD-ANB-MIDGARD-0005] [NFR-AI-1]
+gateway_extra_args() {
+    local proxy
+    # Published (mg-install publish), nginx on the host reaches the gateway through
+    # the loopback publish, so the gateway sees every client arrive from the edge
+    # network's own address: it believes that address's X-Forwarded-For, which nginx
+    # sets to the client's.
+    if [ -s "$PUBLISH_STATE" ] && proxy="$(edge_proxy_address)"; then
+        printf ', --trusted-proxy, "%s"' "$proxy"
+    fi
+    [ "${TWO_PERSON:-no}" = yes ] && printf ', --two-person-approvals'
+    return 0
+}
+
+# ---- publishing over HTTPS (publish.py) ------------------------------------------------
+# Optional (design, section 5): nginx on the host serves the console and the gateway on
+# https://DOMAIN with a Let's Encrypt or the owner's certificate. publish.py makes and
+# journals every host change; here the gateway is told the proxy's address and the
+# result is checked. Loopback and the SSH tunnel keep working. Like hardening,
+# publishing never fails an install that works: a failure is put back and reported.
+# [RC-33] [NFR-SEC-1]
+PUBLISH_STATE="${MG_PUBLISH_STATE:-/etc/midgard/publish.json}"
+PUBLISH_ARGS=()
+
+# edge_proxy_address: the address a host process connecting to the gateway's loopback
+# port arrives from inside its container: the edge network's gateway, through Docker's
+# proxy. Fails when the network does not exist yet.
+edge_proxy_address() {
+    local net addr
+    net="$(docker network ls -q --filter label=com.docker.compose.project=midgard \
+        --filter label=com.docker.compose.network=edge 2>/dev/null | head -n 1)"
+    [ -n "$net" ] || return 1
+    addr="$(docker network inspect -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' "$net" 2>/dev/null | awk '{ print $1 }')"
+    [[ "$addr" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+    echo "$addr"
+}
+
+published_domain() {
+    [ -s "$PUBLISH_STATE" ] || return 1
+    python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["domain"])' "$PUBLISH_STATE" 2>/dev/null
+}
+
+# publish_args_from_answers: PUBLISH_ARGS for publish.py from the PUBLISH_* answers.
+publish_args_from_answers() {
+    PUBLISH_ARGS=(--domain "${ANSWER[PUBLISH_DOMAIN]}" --certificate "${ANSWER[PUBLISH_CERTIFICATE]:-letsencrypt}")
+    [ -n "${ANSWER[PUBLISH_CERT_FILE]:-}" ] && PUBLISH_ARGS+=(--cert-file "${ANSWER[PUBLISH_CERT_FILE]}")
+    [ -n "${ANSWER[PUBLISH_KEY_FILE]:-}" ] && PUBLISH_ARGS+=(--key-file "${ANSWER[PUBLISH_KEY_FILE]}")
+    [ -n "${ANSWER[PUBLISH_EMAIL]:-}" ] && PUBLISH_ARGS+=(--email "${ANSWER[PUBLISH_EMAIL]}")
+    [ "${ANSWER[PUBLISH_ACME_TOS]:-}" = yes ] && PUBLISH_ARGS+=(--accept-acme-terms)
+    return 0
+}
+
+publish_apply() { python3 -I "$SRC/deploy/installer/publish.py" apply "${PUBLISH_ARGS[@]}"; }
+
+# The gateway's configuration again, with or without the proxy, and the gateway
+# recreated with it.
+gateway_reconfigure() {
+    write_site
+    dc up -d --wait gateway
+}
+
+# check_published: the gateway answers through nginx on https://DOMAIN, asked on this
+# server. An owner's certificate from a private authority is reported, not refused.
+check_published() {
+    local domain
+    domain="$(published_domain)" || { echo "Midgard is not published"; return 1; }
+    if curl -fsS --max-time 15 --resolve "$domain:443:127.0.0.1" "https://$domain/api/v1/health"; then
+        echo; echo "https://$domain/ answers with a certificate this server trusts"
+    elif curl -fsSk --max-time 15 --resolve "$domain:443:127.0.0.1" "https://$domain/api/v1/health"; then
+        echo; echo "https://$domain/ answers, but its certificate is not one this server's CA list trusts"
+    else
+        return 1
+    fi
+    [ "$CONSOLE" = yes ] || return 0
+    curl -fsSk --max-time 15 -o /dev/null --resolve "$domain:443:127.0.0.1" "https://$domain/"
+}
+
+publish_host() {
+    [ -n "${ANSWER[PUBLISH_DOMAIN]:-}" ] || return 0
+    if ! python_ok; then
+        warn "Publishing needs Python 3.8 or later: skipped. Run sudo mg-install publish once it is installed."
+        return 0
+    fi
+    publish_args_from_answers
+    local domain="${ANSWER[PUBLISH_DOMAIN],,}"
+    domain="${domain%.}"
+    # Not through run(), which ends the install on a failure: a failed publish is put
+    # back by publish.py and reported, and Midgard stays on the tunnel.
+    event step-start "id=publish" "title=Publishing Midgard on https://$domain/"
+    printf '\n==== %s  publish\n' "$(date -u +%FT%TZ)" >>"$LOG"
+    if publish_apply >>"$LOG" 2>&1; then
+        event step-done "id=publish" "title=Publishing Midgard on https://$domain/"
+        ok "Published on https://$domain/"
+        run "Telling the gateway the proxy's address" gateway_reconfigure
+        run "Checking https://$domain/ answers" check_published
+        event published "url=https://$domain/"
+    else
+        event step-failed "id=publish" "title=Publishing Midgard on https://$domain/" "log=$LOG"
+        warn "Midgard is not published, and what publishing changed is put back. The reason:"
+        grep '^publish:' "$LOG" | tail -n 1 | sed 's/^/      /'
+        note "  Midgard is reached through the SSH tunnel. Fix the cause, then: sudo mg-install publish --domain $domain"
+    fi
+}
+
+cmd_publish() {
+    need_root
+    find_install
+    python_ok || die "Publishing needs Python 3.8 or later."
+    local p=(python3 -I "$SRC/deploy/installer/publish.py")
+    case "${1:-}" in
+        "" | --status | status) exec "${p[@]}" status "${@:2}" ;;
+        --plan | plan) exec "${p[@]}" plan "${@:2}" ;;
+    esac
+    [ "$(id -u)" = 0 ] && touch "$LOG"
+    history_begin publish "$SOURCE_COMMIT"
+    PUBLISH_ARGS=("$@")
+    publish_apply || exit 1
+    run "Telling the gateway the proxy's address" gateway_reconfigure
+    run "Checking $(published_domain) answers" check_published
+    if [ "$CONSOLE" = yes ]; then
+        ok "The console: https://$(published_domain)/"
+    else
+        ok "The gateway: https://$(published_domain)/api/v1/"
+    fi
+}
+
+cmd_unpublish() {
+    need_root
+    find_install
+    python_ok || die "Unpublishing needs Python 3.8 or later."
+    history_begin unpublish "$SOURCE_COMMIT"
+    python3 -I "$SRC/deploy/installer/publish.py" undo || exit 1
+    run "Telling the gateway there is no proxy" gateway_reconfigure
 }
 
 tunnel_command() {
@@ -1749,6 +2549,19 @@ write_report() {
             echo "Then call the API at http://localhost:7710/api/v1, signing in as \`$OPERATOR\` (no web console is installed)."
         fi
         echo
+        echo "## Approving actions"
+        echo
+        if [ "$TWO_PERSON" = yes ]; then
+            echo "Human-gated actions need two people: someone other than the person who asked approves, with a fresh code from their authenticator app. Add people who can approve with \`sudo mg-install add-user\` (choose 'approver' or 'operator and approver')."
+        else
+            echo "Human-gated actions are approved with a fresh code from the approver's authenticator app; the person who asked may approve their own. To require two people, run the installer again and choose it, or add \`TWO_PERSON_APPROVALS=yes\` to the answers file."
+        fi
+        echo
+        local domain
+        if domain="$(published_domain)"; then
+            echo "It is also published on https://$domain/ (\`sudo mg-install publish\` shows its certificate; \`sudo mg-install unpublish\` takes it off)."
+            echo
+        fi
         echo "## Guidance for this use"
         echo
         for n in "${PROFILE_NOTES[@]}"; do echo "- $n"; done
@@ -1799,6 +2612,18 @@ finish() {
         card_line "2. The API is at  http://localhost:7710/api/v1  (no console installed)"
     fi
     card_line "3. Sign in as  $OPERATOR$([ "$OPERATOR_TOTP" = yes ] && echo '  with the code from your authenticator app')"
+    card_line ""
+    if [ "$TWO_PERSON" = yes ]; then
+        card_line "Approvals need two people: add someone who can approve with"
+        card_line "   sudo mg-install add-user   (choose 'approver')"
+    else
+        card_line "Approve a gated action with your authenticator code, beside it in the console."
+    fi
+    local domain
+    if domain="$(published_domain)"; then
+        card_line ""
+        card_line "Or, with no tunnel, open  https://$domain/"
+    fi
     printf '  %s└%s┘%s\n\n' "$C_FAINT" "$(printf '%*s' "$w" '' | sed 's/ /─/g')" "$R"
     if [ -n "$ADMIN_1" ]; then
         printf '  %s%sDO THIS NEXT%s\n' "$C_WARN" "$B" "$R"
@@ -1816,23 +2641,33 @@ finish() {
     echo
 }
 
+# An install found from another release or commit is upgraded; anything else installs.
+install_or_upgrade() {
+    if upgrading; then upgrade_now; else install_now; fi
+}
+
 wizard() {
     need_root
     local dir="${ANSWER[INSTALL_DIR]:-${MG_INSTALL_DIR:-$DEFAULT_DIR}}"
     set_dirs "$dir"
     if load_state; then
         INSTALLED_PROFILE="$PROFILE"
+        INSTALLED_SOURCE="$SOURCE_COMMIT"
         if [ "$STATUS" = complete ] && [ "$UNATTENDED" = 0 ]; then
             banner
-            say "Midgard is already installed in $INSTALL_DIR ($PROFILE, $(services_of))."
+            say "Midgard is already installed in $INSTALL_DIR ($PROFILE, $(services_of)), from $INSTALLED_SOURCE."
             echo
-            say "  1  Check and repair it, with the same choices"
+            if upgrading; then
+                say "  1  Upgrade it to $(new_source): a checked backup first, put back if a check fails"
+            else
+                say "  1  Check and repair it, with the same choices"
+            fi
             say "  2  Change the choices and reinstall (data is kept)"
             say "  3  Leave it as it is"
             choose ACTION 1 repair change leave
             case "$REPLY" in
                 leave) exit 0 ;;
-                repair) facts; install_now; return ;;
+                repair) facts; install_or_upgrade; return ;;
             esac
         fi
     fi
@@ -1870,7 +2705,7 @@ wizard() {
         step_people
         step_review
     fi
-    install_now
+    install_or_upgrade
 }
 
 # ---- management ------------------------------------------------------------------------
@@ -1906,24 +2741,43 @@ cmd_add_user() {
     # shellcheck disable=SC1090
     . "$HERE/profiles/$PROFILE/profile.env"
     banner
-    say "Add someone who can sign in. The gateway stops for a few seconds while they are enrolled."
-    if [ -n "$ADMIN_1" ]; then
-        note "  With administrators set up, you can instead enrol under dual control while it runs:"
-        note "  see 'Administrators and online enrolment' in $SRC/README.md."
+    # Two administrators seal the enclosure: from then on a user is enrolled online, by
+    # one administrator's request and a second's approval, never offline. [RF-AD-1]
+    if [ -n "$ADMIN_1" ] && [ -n "$ADMIN_2" ]; then
+        say "This enclosure has two administrators, so users are enrolled online, under dual control:"
+        note "  1. $ADMIN_1 (or $ADMIN_2) requests it, with their passkey and authenticator code:"
+        note "       mg-admin enrol request --gateway https://<this server>/api/v1 --admin $ADMIN_1 \\"
+        note "         --keystore $INSTALL_DIR/admin-passkeys/$ADMIN_1.passkey --totp <code> \\"
+        note "         --subject <name> --roles operator --clearance internal --purposes operations \\"
+        note "         --justification '<why>'"
+        note "  2. The other approves it (mg-admin enrol approve ... --id <enrolment id> --subject <name>)"
+        note "     and hands the new user the activation code it prints."
+        note "  See 'Administrators and online enrolment' in $SRC/README.md."
+        exit 1
     fi
+    say "Add someone who can sign in. The gateway stops for a few seconds while they are enrolled."
     echo
     local subject role clearance purposes totp=()
     while :; do ask NEW_USER "Username:" ""; valid_name "$REPLY" && break; warn "2-32 characters: a-z, 0-9, dot, underscore, hyphen."; done
     subject="$REPLY"
-    say "  1  operator: reads and runs actions        2  viewer: reads only"
-    choose ROLE 1 operator viewer; role="$REPLY"
+    say "  1  operator and approver: runs actions, and approves the ones a person must approve"
+    say "  2  operator: runs actions; someone else approves them"
+    say "  3  approver: reads, and approves actions"
+    say "  4  viewer: reads only"
+    choose ROLE 1 operator,approver operator approver viewer; role="$REPLY"
     ask CLEARANCE "Clearance (open, internal, restricted, confidential):" "$PROFILE_CLEARANCE"; clearance="$REPLY"
     [[ "$clearance" =~ ^(open|internal|restricted|confidential)$ ]] || die "unknown clearance $clearance"
     ask PURPOSES "Purposes, comma separated:" "$PROFILE_PURPOSES"; purposes="$REPLY"
     # The gateway signs every session in for the purpose 'operations' (LOGIN_PURPOSE in
     # services/http-gateway/src/lib.rs), so a user without it could never sign in.
     [[ ",$purposes," == *,operations,* ]] || { purposes="operations,$purposes"; note "  Added 'operations': every sign-in is for that purpose today."; }
-    if [ "$PROFILE_TOTP" = required ] || yes_no TOTP "Require an authenticator app code?" yes; then totp=(--totp); fi
+    # Every approval needs a fresh code from the approver's authenticator. [NFR-AI-1]
+    if [[ ",$role," == *,approver,* ]]; then
+        totp=(--totp)
+        note "  Approvers need an authenticator app: one is set up for $subject."
+    elif [ "$PROFILE_TOTP" = required ] || yes_no TOTP "Require an authenticator app code?" yes; then
+        totp=(--totp)
+    fi
     secret "Password for $subject:"
     local password="$REPLY" out
     dc stop gateway >/dev/null 2>&1
@@ -1949,7 +2803,7 @@ cmd_add_user() {
 cmd_backup() {
     need_root
     find_install
-    local dest v n=0
+    local dest out
     dest="${1:-/var/backups/midgard}/$(date -u +%Y%m%dT%H%M%SZ)"
     install -d -m 0700 "$dest"
     banner
@@ -1957,19 +2811,11 @@ cmd_backup() {
     note "  The stores are encrypted at rest, but the archive of core-state holds the enclosure's"
     note "  sealed keys. Protect the backup as you would the server itself."
     echo
-    dc stop >/dev/null 2>&1
-    for v in $(docker volume ls -q --filter label=com.docker.compose.project=midgard) midgard-models midgard-model-signing midgard-model-signing-passphrase midgard-model-trust; do
-        docker volume inspect "$v" >/dev/null 2>&1 || continue
-        docker run --rm --network none -u 0 -v "$v:/v:ro" -v "$dest:/b" "$DEV_IMAGE" \
-            tar -C /v -czf "/b/$v.tar.gz" . && ok "$v" && n=$((n + 1))
-    done
-    (cd "$dest" && sha256sum ./*.tar.gz >SHA256SUMS)
-    cp "$STATE_FILE" "$dest/install.env"
-    chmod 0600 "$dest"/*
+    if out="$(backup_to "$dest" 2>&1)"; then ok "$out"; else bad "$out"; fi
     # shellcheck disable=SC2046
     dc up -d --wait $(services_of) >/dev/null 2>&1 && ok "Services restarted."
     echo
-    ok "$n volumes saved, with SHA256SUMS. Restore steps: $SRC/deploy/installer/README.md#restore"
+    note "  To put it back: sudo mg-install restore $dest"
 }
 
 cmd_uninstall() {
@@ -1988,6 +2834,9 @@ cmd_uninstall() {
         dc down -v --remove-orphans
         docker volume rm midgard-models midgard-model-signing midgard-model-signing-passphrase midgard-model-trust >/dev/null 2>&1 || true
         docker image rm "$DEV_IMAGE" "$CONSOLE_IMAGE" >/dev/null 2>&1 || true
+        if [ -s "$PUBLISH_STATE" ] && python_ok; then
+            python3 -I "$SRC/deploy/installer/publish.py" undo || true
+        fi
         rm -f /usr/local/bin/mg-install
         rm -rf "$INSTALL_DIR"
         ok "Midgard and its data are removed. The toolchain image $TOOLCHAIN_IMAGE and Docker remain."
@@ -2023,36 +2872,106 @@ usage() {
     cat <<EOF
 mg-install $MG_INSTALL_VERSION: install and manage the Midgard Suite on one server.
 
-  sudo mg-install                     guided install (or resume, repair, change)
+  sudo mg-install                     guided install (or resume, repair, change): asks
+                                      which of the three ways below to use
+  sudo mg-install wizard [--port N]   in your browser, through an SSH tunnel
+  sudo mg-install tui                 full screen in this terminal
+  sudo mg-install lines               line by line in this terminal
   sudo mg-install --answers FILE      unattended install; see deploy/installer/answers.example
-  mg-install check                    check this server; changes nothing
+  sudo bash get.sh [--answers FILE]   install a signed release: get.sh, from the release's
+                                      assets, verifies it and runs mg-install --release
+  mg-install check                    check this server and its host; changes nothing
+  mg-install describe                 what the screens show, as JSON; changes nothing
+  mg-install check --report [DIR]     every host check, the slow ones too, and a written report
   sudo mg-install status              what is running, and is it healthy
   sudo mg-install start | stop | restart
   sudo mg-install logs [SERVICE]      e.g. gateway, mimir-server, forge-worker
   sudo mg-install add-user            enrol someone who can sign in
-  sudo mg-install backup [DIR]        archive every volume (default /var/backups/midgard)
+  sudo mg-install backup [DIR]        archive every volume and check it (default /var/backups/midgard)
+  sudo mg-install restore DIR         put a backup back; one taken before an upgrade brings
+                                      back the release it was taken from
+  sudo mg-install history [--json]    every installer run, and whether the record holds
   sudo mg-install handed-over         delete administrator passkeys once handed over
   sudo mg-install uninstall [--purge] remove the services; --purge also deletes all data
+  sudo mg-install harden [--plan]     what each hardening module would change; changes nothing
+  sudo mg-install harden --apply M... harden the host (ssh firewall auto-updates intrusion kernel
+                                      audit time updates), every change recorded
+  sudo mg-install harden --undo [M]   put back what hardening changed, newest first
+  sudo mg-install harden --confirm    keep an SSH or firewall change: run it from a NEW session
+  sudo mg-install publish --domain D [--certificate own --cert-file F --key-file F]
+                          [--email E] [--accept-acme-terms]
+                                      serve Midgard on https://D (Let's Encrypt, or your own
+                                      certificate); --plan shows what changes, alone: status
+  sudo mg-install unpublish           back to the SSH tunnel only, the server as it was
 
 The install folder is $DEFAULT_DIR; set MG_INSTALL_DIR to use another.
 EOF
+}
+
+# The two faces over this engine (docs/plans/2026-12-09-server-installer-design.md,
+# section 1): each gathers answers, then runs `mg-install --answers` and follows its
+# events. They need Python 3.8 or later, as the host checks do. [RC-33]
+python_ok() { python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; }
+
+face() { # face SCRIPT [ARG...]: run wizard.py or tui.py with this installer
+    need_root
+    python_ok || die "The $1 needs Python 3.8 or later. Install it, or use the line-by-line screens (mg-install lines)."
+    local args=(--installer "$HERE/mg-install" --design "$REPO/ui/design-system/src")
+    release_mode && args+=(--release "$RELEASE_DIR")
+    exec python3 -I "$HERE/$1" "${args[@]}" "${@:2}"
+}
+
+# In a terminal with Python: which face to use. Anything else: the line-by-line screens.
+choose_face() {
+    if [ ! -t 0 ] || ! python_ok; then wizard; return; fi
+    banner
+    say "How would you like to install Midgard?"
+    echo
+    say "  1  In your browser, through an SSH tunnel (recommended)"
+    say "  2  Full screen, in this terminal"
+    say "  3  Line by line, in this terminal"
+    choose FACE 1 browser terminal lines
+    case "$REPLY" in
+        browser) face wizard.py ;;
+        terminal) face tui.py ;;
+        *) wizard ;;
+    esac
 }
 
 main() {
     case "${1:-install}" in
         -h | --help | help) usage ;;
         --version) echo "mg-install $MG_INSTALL_VERSION" ;;
-        install) wizard ;;
+        install) choose_face ;;
+        lines) wizard ;;
+        wizard) face wizard.py "${@:2}" ;;
+        tui) face tui.py ;;
+        describe) cmd_describe ;;
+        harden) cmd_harden "${@:2}" ;;
+        publish) cmd_publish "${@:2}" ;;
+        unpublish) cmd_unpublish ;;
         --answers) [ -n "${2:-}" ] || die "--answers needs a file"; read_answers "$2"; wizard ;;
-        check)
-            banner
-            if preflight; then echo; ok "This server can run Midgard."
-            else echo; bad "Fix the items marked ✗ first."; exit 1; fi ;;
+        --release)
+            [ -n "${2:-}" ] || die "--release needs the folder get.sh verified the release into"
+            RELEASE_DIR="$(readlink -f "$2")"
+            check_release
+            case "${3:-}" in
+                "" | install | lines | wizard | tui | describe | --answers) main "${@:3}" ;;
+                *) usage; exit 2 ;;
+            esac
+            ;;
+        check) cmd_check "${2:-}" "${3:-}" ;;
         status) cmd_status ;;
         start) need_root; find_install; start_services ;;
         stop) need_root; find_install; dc stop ;;
         restart) need_root; find_install; dc restart ;;
-        logs) need_root; find_install; dc logs --tail 200 -f ${2:+"$2"} ;;
+        logs)
+            need_root; find_install
+            if [ "${2:-}" = --no-follow ]; then dc logs --no-color --tail 300 ${3:+"$3"}
+            else dc logs --tail 200 -f ${2:+"$2"}; fi
+            ;;
+        history) cmd_history "${2:-}" ;;
+        restore) cmd_restore "${2:-}" ;;
         add-user) cmd_add_user ;;
         backup) cmd_backup "${2:-}" ;;
         handed-over) cmd_handed_over ;;

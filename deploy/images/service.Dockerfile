@@ -8,15 +8,23 @@
 # [NFR-PQ-3] [AC-B-1] [RC-18]
 #
 # Build context layout (assembled by the release pipeline, see release.yml):
-#   bundle/<service>[.sig|.att|.sbom.cdx.json]   the signed artefact
-#   mg-verify                                    the release verifier binary, and
+#   (per architecture, TARGETARCH: amd64 or arm64)
+#   bundle-<arch>/<service>[.sig|.att|.sbom.cdx.json]   the signed artefact
+#   mg-verify-<arch>                             the release verifier binary, and
 #                                                the verify-before-run entrypoint
 #   release-trust.pub                            the pinned public trust key
 #   deploy/trust/                                the pinned trust set (deploy/trust),
 #                                                with model-signing.pub for mimir-server
 #
-# Usage: docker build -f deploy/images/service.Dockerfile \
+# Usage: docker buildx build --platform linux/amd64,linux/arm64 \
+#          -f deploy/images/service.Dockerfile \
 #          --build-arg SERVICE=http-gateway -t midgard/http-gateway:<ver> <context>
+#
+# One build makes both architectures, as one multi-architecture image. `prep` runs on
+# the BUILD machine's platform: its only steps write account lines and file modes, the
+# same on either architecture, and it takes the target architecture's files by
+# TARGETARCH. The runtime stage has no RUN step. So nothing executes code of the
+# target architecture, and no emulation is needed to build either.
 #
 # Two stages, both pinned by digest. `prep`, on the offline-available toolchain image,
 # only lays out the files, writes the service account and sets modes: it builds
@@ -41,11 +49,13 @@ ARG BASE=rust:1.82@sha256:d9c3c6f1264a547d84560e06ffd79ed7a799ce0bff0980b26cf10d
 # mismatch fails the build rather than a pod.
 ARG RUNTIME=gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
 
-FROM ${BASE} AS prep
+FROM --platform=$BUILDPLATFORM ${BASE} AS prep
 
 # Declared so BuildKit applies it to this stage's metadata and file times.
 ARG SOURCE_DATE_EPOCH
 ARG SERVICE
+# The architecture being built (amd64, arm64): whose binaries this image carries.
+ARG TARGETARCH
 
 # A dedicated non-root, no-login service account. Written directly rather than with
 # `useradd`, which stamps the day the account was created into /etc/shadow; the same
@@ -54,13 +64,13 @@ ARG SERVICE
 RUN echo 'midgard:x:10001:10001::/nonexistent:/usr/sbin/nologin' >> /etc/passwd \
     && echo 'midgard:x:10001:' >> /etc/group
 
-COPY bundle/ /app/
+COPY bundle-${TARGETARCH}/ /app/
 COPY release-trust.pub /trust/release-trust.pub
 # The pinned trust set, read-only (root-owned, not writable by the service account).
 # mimir-server's load gate trusts /etc/midgard/trust/model-signing.pub, never a key in
 # the volume that holds the weights. [VLD-ANB-MIDGARD-0028]
 COPY deploy/trust/ /etc/midgard/trust/
-COPY mg-verify /usr/local/bin/mg-verify
+COPY mg-verify-${TARGETARCH} /usr/local/bin/mg-verify
 # Every binary the image carries is executable: an image may carry several (forge-worker
 # runs forge-egress from its own image). The signatures, attestations and SBOMs beside
 # them are not.

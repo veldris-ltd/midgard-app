@@ -3,13 +3,16 @@
 //! malformed input. Same value → same bytes → same signature, on any host, offline.
 //! [FR-H-3] [FR-H-6] [NFR-PRV-1]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use policy::{ClassificationLevel, Compartment, Marking};
 
 use crate::delta::PictureDelta;
 use crate::entity::{Classification, ClassificationSource, Track, TrackedEntity};
 use crate::error::PictureError;
 use crate::id::{EntityId, LayerId};
 use crate::layer::Layer;
+use crate::marking::open_marking;
 use crate::observation::{Attr, Observation};
 
 /// Observation format version: bump only on a breaking encoding change. Version 2
@@ -20,10 +23,14 @@ const FORMAT_VERSION: u8 = 0x02;
 /// The observation layout before the sequence: refused at decode.
 const FORMAT_VERSION_V1: u8 = 0x01;
 
-/// The delta (and sealed picture) layout: version 2 adds each track's
-/// `last_received`. Version 1 still decodes, with `last_received` taken as
-/// `last_seen`, so a picture sealed before the change opens. [VLD-ANB-MIDGARD-0015]
-const DELTA_FORMAT_VERSION: u8 = 0x02;
+/// The delta (and sealed picture) layout: version 3 adds each entity's marking after
+/// its attributes; version 2 added each track's `last_received`. Versions 1 and 2
+/// still decode, with `last_received` taken as `last_seen` and the marking open, so a
+/// picture sealed before either change opens; the service holding it raises each
+/// entity to its feeds' markings when it recovers. [VLD-ANB-MIDGARD-0015] [NFR-SEC-2]
+const DELTA_FORMAT_VERSION: u8 = 0x03;
+/// The delta layout before entities carried a marking.
+const DELTA_FORMAT_VERSION_V2: u8 = 0x02;
 /// The delta layout before tracks carried `last_received`.
 const DELTA_FORMAT_VERSION_V1: u8 = 0x01;
 
@@ -108,14 +115,36 @@ fn put_classification(out: &mut Vec<u8>, c: &Option<Classification>) {
     }
 }
 
-/// One entity's canonical bytes, as a delta carries it: the merge's last tie-breaker.
+fn put_marking(out: &mut Vec<u8>, m: &Marking) {
+    out.push(m.level.0);
+    put_u64(out, m.compartments.len() as u64);
+    for c in &m.compartments {
+        put_str(out, &c.0);
+    }
+}
+
+/// One entity's canonical bytes, as a delta carries it.
+#[cfg(test)]
 pub(crate) fn encode_entity(e: &TrackedEntity) -> Vec<u8> {
     let mut out = Vec::new();
     put_entity(&mut out, e);
     out
 }
 
+/// One entity's canonical bytes without its marking: what the merge orders entities
+/// by, so which entity wins does not depend on markings, which are joined instead.
+pub(crate) fn encode_entity_content(e: &TrackedEntity) -> Vec<u8> {
+    let mut out = Vec::new();
+    put_entity_content(&mut out, e);
+    out
+}
+
 fn put_entity(out: &mut Vec<u8>, e: &TrackedEntity) {
+    put_entity_content(out, e);
+    put_marking(out, &e.marking);
+}
+
+fn put_entity_content(out: &mut Vec<u8>, e: &TrackedEntity) {
     put_str(out, &e.id.0);
     put_str(out, &e.entity_key);
     put_str(out, &e.kind);
@@ -255,6 +284,21 @@ impl<'a> Reader<'a> {
         }
     }
 
+    fn marking(&mut self) -> Result<Marking, PictureError> {
+        let level = ClassificationLevel(self.u8()?);
+        let n = self.u64()? as usize;
+        let mut compartments = BTreeSet::new();
+        for _ in 0..n {
+            if !compartments.insert(Compartment(self.string()?)) {
+                return Err(PictureError::Decode("repeated marking compartment".into()));
+            }
+        }
+        Ok(Marking {
+            level,
+            compartments,
+        })
+    }
+
     fn sources(&mut self) -> Result<std::collections::BTreeSet<String>, PictureError> {
         let n = self.u64()? as usize;
         let mut set = std::collections::BTreeSet::new();
@@ -264,15 +308,22 @@ impl<'a> Reader<'a> {
         Ok(set)
     }
 
-    fn entity(&mut self, v1: bool) -> Result<TrackedEntity, PictureError> {
+    /// An entity in delta layout `version`: before 2 a track has no `last_received`,
+    /// before 3 the entity has no marking and is read as open.
+    fn entity(&mut self, version: u8) -> Result<TrackedEntity, PictureError> {
         let id = EntityId(self.string()?);
         let entity_key = self.string()?;
         let kind = self.string()?;
         let layer = LayerId(self.string()?);
         let sources = self.sources()?;
-        let track = self.track(v1)?;
+        let track = self.track(version == DELTA_FORMAT_VERSION_V1)?;
         let classification = self.classification()?;
         let latest_attrs = self.attrs()?;
+        let marking = if version >= DELTA_FORMAT_VERSION {
+            self.marking()?
+        } else {
+            open_marking()
+        };
         Ok(TrackedEntity {
             id,
             entity_key,
@@ -282,6 +333,7 @@ impl<'a> Reader<'a> {
             track,
             classification,
             latest_attrs,
+            marking,
         })
     }
 }
@@ -289,9 +341,8 @@ impl<'a> Reader<'a> {
 /// Decode canonical bytes into a picture delta. Fails closed on any malformed input.
 pub(crate) fn decode_delta(buf: &[u8]) -> Result<PictureDelta, PictureError> {
     let mut r = Reader::new(buf);
-    let v1 = match r.u8()? {
-        DELTA_FORMAT_VERSION => false,
-        DELTA_FORMAT_VERSION_V1 => true,
+    let version = match r.u8()? {
+        v @ (DELTA_FORMAT_VERSION | DELTA_FORMAT_VERSION_V2 | DELTA_FORMAT_VERSION_V1) => v,
         version => {
             return Err(PictureError::Decode(format!(
                 "unsupported delta format version {version}"
@@ -308,7 +359,7 @@ pub(crate) fn decode_delta(buf: &[u8]) -> Result<PictureDelta, PictureError> {
     let entity_count = r.u64()? as usize;
     let mut entities = Vec::with_capacity(entity_count.min(1024));
     for _ in 0..entity_count {
-        entities.push(r.entity(v1)?);
+        entities.push(r.entity(version)?);
     }
     if r.pos != buf.len() {
         return Err(PictureError::Decode("trailing bytes after delta".into()));
@@ -390,6 +441,10 @@ mod tests {
                 rationale: "speed > 400".into(),
             }),
             latest_attrs: attrs,
+            marking: Marking {
+                level: ClassificationLevel::SECRET,
+                compartments: [Compartment("OPS-N".into())].into_iter().collect(),
+            },
         }
     }
 
@@ -484,13 +539,62 @@ mod tests {
         assert_eq!(decoded.track.last_received, decoded.track.last_seen);
         assert_eq!(decoded.track.last_seen, 20);
         assert_eq!(decoded.latest_attrs, entity.latest_attrs);
+        assert_eq!(decoded.marking, open_marking());
         // Written again, it is in the current layout, which round-trips.
         let current = back.canonical_bytes();
         assert_eq!(current[0], DELTA_FORMAT_VERSION);
         assert_eq!(PictureDelta::from_canonical_bytes(&current).unwrap(), back);
         // An unknown version still fails closed.
-        old[0] = 0x03;
+        old[0] = 0x04;
         assert!(PictureDelta::from_canonical_bytes(&old).is_err());
+    }
+
+    /// The layout before markings, as the previous encoder wrote it: a picture sealed
+    /// then still opens, each entity read as open until its service raises it to its
+    /// feeds' markings. [NFR-SEC-2]
+    #[test]
+    fn the_layout_before_markings_decodes_as_open() {
+        let entity = sample_entity("e1", 20);
+        let mut current = PictureDelta {
+            layers: vec![Layer::new("air", "Air")],
+            entities: vec![entity.clone()],
+        }
+        .canonical_bytes();
+        // The previous layout is the current one without the trailing marking.
+        let mut marking = Vec::new();
+        put_marking(&mut marking, &entity.marking);
+        current.truncate(current.len() - marking.len());
+        current[0] = DELTA_FORMAT_VERSION_V2;
+        let back = PictureDelta::from_canonical_bytes(&current).expect("the old layout decodes");
+        assert_eq!(back.entities[0].marking, open_marking());
+        assert_eq!(back.entities[0].track, entity.track);
+        assert_eq!(back.entities[0].latest_attrs, entity.latest_attrs);
+    }
+
+    /// The marking is part of an entity's canonical bytes, so a replicated delta's
+    /// signature covers it: two entities differing only in marking encode differently,
+    /// and a marking naming a compartment twice is refused. [NFR-SEC-2]
+    #[test]
+    fn the_marking_is_in_the_canonical_bytes() {
+        let a = sample_entity("e1", 20);
+        let mut b = a.clone();
+        b.marking = open_marking();
+        assert_ne!(encode_entity(&a), encode_entity(&b));
+
+        let mut bytes = PictureDelta {
+            layers: vec![],
+            entities: vec![a.clone()],
+        }
+        .canonical_bytes();
+        // Rewrite the marking to name its one compartment twice.
+        let mut marking = Vec::new();
+        put_marking(&mut marking, &a.marking);
+        bytes.truncate(bytes.len() - marking.len());
+        bytes.push(a.marking.level.0);
+        put_u64(&mut bytes, 2);
+        put_str(&mut bytes, "OPS-N");
+        put_str(&mut bytes, "OPS-N");
+        assert!(PictureDelta::from_canonical_bytes(&bytes).is_err());
     }
 
     /// The sequence is inside the signed bytes, right after `observed_at`: two
