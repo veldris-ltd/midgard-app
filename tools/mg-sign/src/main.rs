@@ -17,8 +17,21 @@
 //! mg-sign sign   --keystore <path> | --key-file <path>
 //!                [--sbom <path>] [--source-revision <rev>]
 //!                [--rustc-version <v>] [--toolchain-sha256 <hex>]
-//!                [--repro <path>] <artefact>
+//!                [--repro <path>] [--trust-bundle <path> --trust-anchor <path>]
+//!                <artefact>
+//! mg-sign trust-bundle sign  <bundle> --keystore <path> | --key-file <path>
+//!                [--previous <bundle> --trust-anchor <path>]
+//! mg-sign trust-bundle check <bundle> --trust-anchor <path> [--previous <bundle>]
+//! mg-sign trust-bundle draft --trust-anchor <path> --not-before <s> --not-after <s>
+//!                [--version <n>]
 //! ```
+//!
+//! `--trust-bundle` makes `sign` refuse a key the release-key trust bundle revokes,
+//! does not list, or whose window does not cover now: a key signs only inside its
+//! window (owner decision, 14 Dec 2026). `trust-bundle sign` signs a bundle with a key
+//! it lists, and with `--previous` refuses one that does not replace the bundle held
+//! (an older version, a key dropped or rebound, a revocation taken back, or a signer
+//! the held bundle revokes). [AC-RF-SC-8b] [RF-SC-8]
 //!
 //! Exit codes: `0` signed, `2` usage error, `1` everything else. There is no
 //! success path that did not produce a valid signature.
@@ -39,7 +52,14 @@ usage:
   mg-sign sign   (--keystore <path> | --key-file <path>) [--sbom <path>]
                  [--keystore-passphrase-file <path>]
                  [--source-revision <rev>] [--rustc-version <v>]
-                 [--toolchain-sha256 <hex>] [--repro <path>] <artefact>
+                 [--toolchain-sha256 <hex>] [--repro <path>]
+                 [--trust-bundle <path> --trust-anchor <path>] <artefact>
+  mg-sign trust-bundle sign  <bundle> (--keystore <path> | --key-file <path>)
+                 [--keystore-passphrase-file <path>]
+                 [--previous <bundle> --trust-anchor <path>]
+  mg-sign trust-bundle check <bundle> --trust-anchor <path> [--previous <bundle>]
+  mg-sign trust-bundle draft --trust-anchor <path> --not-before <s> --not-after <s>
+                 [--version <n>]
 
 Key sources are explicit and mandatory. mg-sign never searches for a key.
   --keystore   a sealed keystore (mg-sign keygen). The signing key is unsealed
@@ -49,6 +69,11 @@ Key sources are explicit and mandatory. mg-sign never searches for a key.
                overwrites an existing keystore.
   --key-file   a plaintext development key. REFUSED unless
                MIDGARD_ALLOW_FILE_SIGNING_KEY=1.
+
+A trust bundle is signed beside itself, as <bundle>.sig, in its own domain.
+  --trust-bundle  sign refuses a key the bundle revokes, does not list, or whose
+                  window does not cover now; the bundle must verify against
+                  --trust-anchor.
 ";
 
 /// ML-KEM-1024 and ML-DSA-87 keygen hold large fixed-size arrays by value. An
@@ -78,6 +103,7 @@ fn dispatch() -> ExitCode {
     match cmd {
         "keygen" => run(keygen(&args[1..])),
         "sign" => run(sign(&args[1..])),
+        "trust-bundle" => run(trust_bundle_cmd(&args[1..])),
         "-h" | "--help" | "help" => {
             print!("{USAGE}");
             ExitCode::SUCCESS
@@ -187,6 +213,213 @@ fn keystore_passphrase(args: &Args) -> Result<pqc_agility::SecretBytes, Failure>
     Ok(RootWrap::passphrase_from_file(&path)?)
 }
 
+/// The signer `--keystore` or `--key-file` names: exactly one, never a default.
+fn signer_from(args: &Args) -> Result<Box<dyn attest::SigningBackend>, Failure> {
+    let signer: Box<dyn attest::SigningBackend> = match (args.get("keystore"), args.get("key-file"))
+    {
+        (Some(_), Some(_)) => {
+            return Err(Failure::Usage(
+                "--keystore and --key-file are mutually exclusive".into(),
+            ))
+        }
+        (Some(p), None) => {
+            let passphrase = keystore_passphrase(args)?;
+            let ks = Keystore::read(Path::new(p), &RootWrap::Passphrase(&passphrase))?;
+            Box::new(KmsSigner::new(ks.into_signing_root()?))
+        }
+        (None, Some(p)) => {
+            // Check the opt-in BEFORE touching the key path. Reading first
+            // and refusing second would report "cannot read key" for an
+            // operator whose real problem is that this mode is not enabled,
+            // and would touch key material we were never permitted to use.
+            if !attest::backend::file_signing_permitted() {
+                return Err(SignError::FileSigningNotPermitted.into());
+            }
+            let dev = DevKeyFile::read(Path::new(p))?;
+            Box::new(FileSigner::new(
+                pqc_agility::backend::fips::provider(),
+                &dev.key_id,
+                dev.verifying_key,
+                dev.signing_key,
+            )?)
+        }
+        (None, None) => {
+            return Err(Failure::Usage(
+                "no key source: pass --keystore <path> or --key-file <path>".into(),
+            ))
+        }
+    };
+    Ok(signer)
+}
+
+/// The bundle `path`, authenticated against `--trust-anchor`.
+fn verified_bundle(args: &Args, path: &Path) -> Result<attest::TrustBundle, Failure> {
+    let anchor = args.get("trust-anchor").ok_or_else(|| {
+        Failure::Usage("a trust bundle is checked against --trust-anchor <path>".into())
+    })?;
+    let text = std::fs::read_to_string(anchor)
+        .map_err(|e| Failure::Fatal(format!("cannot read {anchor}: {e}")))?;
+    let anchors =
+        attest::TrustAnchors::parse(&text).map_err(|e| Failure::Fatal(format!("{anchor}: {e}")))?;
+    attest::trust_bundle::read_verified(path, &anchors)
+        .map(|(bundle, _, _)| bundle)
+        .map_err(|e| Failure::Fatal(format!("trust bundle refused: {e}")))
+}
+
+// --- trust bundles -------------------------------------------------------------
+
+/// Print a version-1 bundle listing every key in `--trust-anchor` as active in one
+/// window: the first bundle for a set of anchors, to read, then sign.
+fn draft_bundle(args: &Args) -> Result<(), Failure> {
+    if !args.positional.is_empty() {
+        return Err(Failure::Usage(
+            "trust-bundle draft prints the bundle; it takes no path".into(),
+        ));
+    }
+    let anchor = args
+        .get("trust-anchor")
+        .ok_or_else(|| Failure::Usage("trust-bundle draft needs --trust-anchor <path>".into()))?;
+    let secs = |name: &str| -> Result<u64, Failure> {
+        args.get(name)
+            .ok_or_else(|| Failure::Usage(format!("trust-bundle draft needs --{name} <seconds>")))?
+            .parse()
+            .map_err(|_| Failure::Usage(format!("--{name} is a number of seconds")))
+    };
+    let (not_before, not_after) = (secs("not-before")?, secs("not-after")?);
+    let version = match args.get("version") {
+        Some(v) => v
+            .parse()
+            .map_err(|_| Failure::Usage("--version is a number".into()))?,
+        None => 1,
+    };
+    let text = std::fs::read_to_string(anchor)
+        .map_err(|e| Failure::Fatal(format!("cannot read {anchor}: {e}")))?;
+    let anchors =
+        attest::TrustAnchors::parse(&text).map_err(|e| Failure::Fatal(format!("{anchor}: {e}")))?;
+    let bundle = attest::TrustBundle {
+        version,
+        issued: attest::trust_bundle::now(),
+        keys: anchors
+            .iter()
+            .map(|(id, key)| {
+                (
+                    id.to_string(),
+                    attest::KeyEntry {
+                        key_id: id.to_string(),
+                        alg: key.alg(),
+                        fingerprint: attest::trust_bundle::fingerprint(key),
+                        not_before,
+                        not_after,
+                        status: attest::KeyStatus::Active,
+                    },
+                )
+            })
+            .collect(),
+        signed_by: None,
+    };
+    let rendered = bundle.render();
+    // What is printed must be what a verifier will read.
+    attest::TrustBundle::parse(&rendered).map_err(|e| Failure::Fatal(e.to_string()))?;
+    print!("{rendered}");
+    Ok(())
+}
+
+fn trust_bundle_cmd(argv: &[String]) -> Result<(), Failure> {
+    let Some(sub) = argv.first().map(String::as_str) else {
+        return Err(Failure::Usage(
+            "trust-bundle needs `sign`, `check` or `draft`".into(),
+        ));
+    };
+    let args = Args::parse(
+        &argv[1..],
+        &[
+            "keystore",
+            "key-file",
+            "keystore-passphrase-file",
+            "previous",
+            "trust-anchor",
+            "not-before",
+            "not-after",
+            "version",
+        ],
+    )?;
+    if sub == "draft" {
+        return draft_bundle(&args);
+    }
+    let bundle = match args.positional.as_slice() {
+        [one] => PathBuf::from(one),
+        _ => {
+            return Err(Failure::Usage(format!(
+                "trust-bundle {sub} takes one <bundle> path"
+            )))
+        }
+    };
+    match sub {
+        "sign" => {
+            let signer = signer_from(&args)?;
+            let bytes = std::fs::read(&bundle)
+                .map_err(|e| Failure::Fatal(format!("cannot read {}: {e}", bundle.display())))?;
+            let sig = attest::TrustBundle::sign(&bytes, signer.as_ref())
+                .map_err(|e| Failure::Fatal(format!("{}: {e}", bundle.display())))?;
+            if let Some(previous) = args.get("previous") {
+                let held = verified_bundle(&args, Path::new(previous))?;
+                let mut next = attest::TrustBundle::parse(&String::from_utf8_lossy(&bytes))
+                    .map_err(|e| Failure::Fatal(e.to_string()))?;
+                next.signed_by = Some(signer.key_id().to_string());
+                next.check_successor(&held)
+                    .map_err(|e| Failure::Fatal(format!("refusing to sign: {e}")))?;
+            }
+            let out = attest::trust_bundle::sig_path(&bundle);
+            std::fs::write(&out, sig)
+                .map_err(|e| Failure::Fatal(format!("cannot write {}: {e}", out.display())))?;
+            println!(
+                "signed {} with {} -> {}",
+                bundle.display(),
+                signer.key_id(),
+                out.display()
+            );
+            Ok(())
+        }
+        "check" => {
+            let checked = verified_bundle(&args, &bundle)?;
+            if let Some(previous) = args.get("previous") {
+                let held = verified_bundle(&args, Path::new(previous))?;
+                checked
+                    .check_successor(&held)
+                    .map_err(|e| Failure::Fatal(e.to_string()))?;
+            }
+            println!(
+                "ok bundle version={} signed-by={} keys={} revoked={}",
+                checked.version,
+                checked.signed_by.as_deref().unwrap_or("?"),
+                checked.keys.len(),
+                checked.revoked().count()
+            );
+            let now = attest::trust_bundle::now();
+            for k in checked.keys.values() {
+                let state = match &k.status {
+                    attest::KeyStatus::Revoked { reason, .. } => format!("revoked ({reason})"),
+                    attest::KeyStatus::Active if checked.usable_to_sign(&k.key_id, now).is_ok() => {
+                        "active, may sign now".into()
+                    }
+                    attest::KeyStatus::Active => "active, outside its signing window".into(),
+                };
+                println!(
+                    "key {} {} not-before {} not-after {} {state}",
+                    k.key_id,
+                    k.alg.as_str(),
+                    k.not_before,
+                    k.not_after
+                );
+            }
+            Ok(())
+        }
+        other => Err(Failure::Usage(format!(
+            "unknown trust-bundle command {other:?} (expected sign, check or draft)"
+        ))),
+    }
+}
+
 // --- keygen ------------------------------------------------------------------
 
 fn keygen(argv: &[String]) -> Result<(), Failure> {
@@ -249,6 +482,8 @@ fn sign(argv: &[String]) -> Result<(), Failure> {
             "toolchain-sha256",
             "repro",
             "keystore-passphrase-file",
+            "trust-bundle",
+            "trust-anchor",
         ],
     )?;
 
@@ -264,40 +499,19 @@ fn sign(argv: &[String]) -> Result<(), Failure> {
     };
 
     // Exactly one key source, named explicitly. Neither is a default.
-    let signer: Box<dyn attest::SigningBackend> = match (args.get("keystore"), args.get("key-file"))
-    {
-        (Some(_), Some(_)) => {
-            return Err(Failure::Usage(
-                "--keystore and --key-file are mutually exclusive".into(),
-            ))
-        }
-        (Some(p), None) => {
-            let passphrase = keystore_passphrase(&args)?;
-            let ks = Keystore::read(Path::new(p), &RootWrap::Passphrase(&passphrase))?;
-            Box::new(KmsSigner::new(ks.into_signing_root()?))
-        }
-        (None, Some(p)) => {
-            // Check the opt-in BEFORE touching the key path. Reading first
-            // and refusing second would report "cannot read key" for an
-            // operator whose real problem is that this mode is not enabled,
-            // and would touch key material we were never permitted to use.
-            if !attest::backend::file_signing_permitted() {
-                return Err(SignError::FileSigningNotPermitted.into());
-            }
-            let dev = DevKeyFile::read(Path::new(p))?;
-            Box::new(FileSigner::new(
-                pqc_agility::backend::fips::provider(),
-                &dev.key_id,
-                dev.verifying_key,
-                dev.signing_key,
-            )?)
-        }
-        (None, None) => {
-            return Err(Failure::Usage(
-                "no key source: pass --keystore <path> or --key-file <path>".into(),
-            ))
-        }
-    };
+    let signer = signer_from(&args)?;
+
+    // A key signs only inside its window, and never once revoked. [AC-RF-SC-8b]
+    if let Some(bundle) = args.get("trust-bundle") {
+        let bundle = verified_bundle(&args, Path::new(bundle))?;
+        bundle
+            .usable_to_sign(signer.key_id(), attest::trust_bundle::now())
+            .map_err(|e| Failure::Fatal(format!("refusing to sign: {e}")))?;
+    } else if args.get("trust-anchor").is_some() {
+        return Err(Failure::Usage(
+            "--trust-anchor is for checking --trust-bundle; name the bundle too".into(),
+        ));
+    }
 
     // A reproducibility report is evidence about specific bytes. Establish that
     // it covers *this* artefact before anything is signed; a report from some

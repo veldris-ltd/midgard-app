@@ -1531,8 +1531,12 @@ release_fetch() {
 release_verify() {
     local f
     for f in "$1" "$1.sig" "$1.att" "$1.sbom.cdx.json"; do release_fetch "$f" || return 1; done
+    # The trust bundle get.sh fetched, when the release has one: a key it revokes
+    # verifies nothing. [AC-RF-SC-8b]
+    local bundle=()
+    [ -f "$RELEASE_DIR/release-trust.bundle" ] && bundle=(--trust-bundle "$RELEASE_DIR/release-trust.bundle")
     "$RELEASE_DIR/mg-verify-linux-$(release_arch)" "$RELEASE_DIR/$1" \
-        --trust-anchor "$RELEASE_DIR/release-trust.pub" || { echo "$1 does not verify against the release key" >&2; return 1; }
+        --trust-anchor "$RELEASE_DIR/release-trust.pub" "${bundle[@]}" || { echo "$1 does not verify against the release key" >&2; return 1; }
 }
 
 # Before anything is installed: the folder holds what get.sh verified.

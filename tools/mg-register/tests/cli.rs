@@ -385,3 +385,120 @@ fn help_cannot_turn_a_registration_into_a_success() {
     assert!(out.status.success());
     assert!(stdout(&out).contains("USAGE:"));
 }
+
+// --- AC-RF-SC-8c — a revoked release key quarantines what it signed ------------
+
+impl Fixture {
+    /// Write `<name>.bundle` listing the release key with `status`, signed with the
+    /// release keystore beside it.
+    fn bundle(&self, name: &str, version: u64, status: &str) -> PathBuf {
+        let anchors = attest::TrustAnchors::parse(
+            &std::fs::read_to_string(self.path("release.pub")).unwrap(),
+        )
+        .unwrap();
+        let key = anchors.get("release-key-1").unwrap();
+        let now = attest::trust_bundle::now();
+        let text = format!(
+            "midgard-trust-bundle 1\nversion {version}\nissued {now}\n\
+             key release-key-1 ML-DSA-87 sha256:{} not-before {} not-after {} {status}\n",
+            attest::hex::hex(&attest::trust_bundle::fingerprint(key)),
+            now - 3600,
+            now + 86400
+        );
+        let path = self.path(&format!("{name}.bundle"));
+        std::fs::write(&path, &text).unwrap();
+        let ks = Keystore::read(
+            &self.path("release.keystore"),
+            &RootWrap::Passphrase(&test_passphrase()),
+        )
+        .unwrap();
+        let signer = KmsSigner::new(ks.into_signing_root().unwrap());
+        let sig = attest::TrustBundle::sign(text.as_bytes(), &signer).unwrap();
+        std::fs::write(attest::trust_bundle::sig_path(&path), sig).unwrap();
+        path
+    }
+
+    fn trust(&self, bundle: &Path) -> Output {
+        Command::new(EXE)
+            .arg("trust")
+            .arg("--registry")
+            .arg(self.registry())
+            .arg("--admission-anchor")
+            .arg(self.path("admission.pub"))
+            .arg("--release-anchor")
+            .arg(self.path("release.pub"))
+            .arg("--trust-bundle")
+            .arg(bundle)
+            .output()
+            .expect("run mg-register trust")
+    }
+}
+
+#[test]
+fn ac_rf_sc_8c_a_revoked_release_key_quarantines_what_it_signed() {
+    let f = Fixture::new("8c");
+    assert!(f.register(&[]).status.success());
+
+    // An active key quarantines nothing.
+    let v1 = f.bundle("v1", 1, "active");
+    let out = f.trust(&v1);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("quarantined=0"), "{}", stdout(&out));
+
+    // The key is revoked: the artefact and its bundle files are quarantined, kept, and
+    // listed as such.
+    let revoked = format!("revoked {} key-compromise", attest::trust_bundle::now());
+    let v2 = f.bundle("v2", 2, &revoked);
+    let out = f.trust(&v2);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let said = stdout(&out);
+    assert!(said.contains("quarantined=3"), "{said}");
+    assert!(
+        said.contains("quarantined http-gateway 1.4.0 key=release-key-1"),
+        "{said}"
+    );
+    let listing = stdout(&f.list());
+    assert!(
+        listing
+            .lines()
+            .filter(|l| l.ends_with(" quarantined"))
+            .count()
+            == 3,
+        "{listing}"
+    );
+    assert_eq!(f.stored(), 3, "nothing is deleted");
+
+    // Nothing more signed by that key is admitted.
+    let out = f.register(&[("version", "1.4.1")]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("revoked"), "{}", stderr(&out));
+
+    // The older bundle cannot be replayed to take the revocation back.
+    // (Here its signer is revoked too, which is checked first.)
+    let out = f.trust(&v1);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("trust bundle refused"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(stdout(&f.list()).contains(" quarantined"), "v2 still holds");
+}
+
+#[test]
+fn a_trust_bundle_that_does_not_verify_is_not_adopted() {
+    let f = Fixture::new("8c-bad");
+    assert!(f.register(&[]).status.success());
+    let v1 = f.bundle("v1", 1, "active");
+    let mut bytes = std::fs::read(&v1).unwrap();
+    bytes.extend_from_slice(b"# appended\n");
+    std::fs::write(&v1, bytes).unwrap();
+    let out = f.trust(&v1);
+    assert!(!out.status.success());
+    assert!(
+        !f.registry()
+            .join(attest::trust_bundle::BUNDLE_FILE)
+            .exists(),
+        "a refused bundle is never written"
+    );
+}

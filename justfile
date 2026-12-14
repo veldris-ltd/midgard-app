@@ -444,6 +444,9 @@ js-build *only:
 # the stage fails, which is the point — a release that cannot sign must not pass.
 # Its root is wrapped under the passphrase in MIDGARD_SIGNING_KEYSTORE_PASSPHRASE_FILE
 # (else the file MIDGARD_KEYSTORE_PASSPHRASE_FILE names). [VLD-ANB-MIDGARD-0007]
+# With a release-key trust bundle (MIDGARD_TRUST_BUNDLE, or the committed
+# deploy/trust/release-trust.bundle), the key signs only inside its window, never once
+# revoked, checked against MIDGARD_TRUST_ANCHORS. [AC-RF-SC-8b]
 sign path:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -454,7 +457,13 @@ sign path:
     [ -n "${MIDGARD_REPRO_REPORT:-}" ] && [ -f "${MIDGARD_REPRO_REPORT}" ] && repro=(--repro "${MIDGARD_REPRO_REPORT}")
     pass=()
     [ -n "${MIDGARD_SIGNING_KEYSTORE_PASSPHRASE_FILE:-}" ] && pass=(--keystore-passphrase-file "${MIDGARD_SIGNING_KEYSTORE_PASSPHRASE_FILE}")
-    cargo run -q --release -p mg-sign -- sign --keystore "$MIDGARD_SIGNING_KEYSTORE" "${pass[@]}" "${repro[@]}" "{{path}}"
+    bundle=()
+    b="${MIDGARD_TRUST_BUNDLE:-deploy/trust/release-trust.bundle}"
+    if [ -f "$b" ]; then
+        test -n "${MIDGARD_TRUST_ANCHORS:-}" || { echo "$b is a trust bundle, and MIDGARD_TRUST_ANCHORS is unset to check it against — refusing to sign" >&2; exit 1; }
+        bundle=(--trust-bundle "$b" --trust-anchor "$MIDGARD_TRUST_ANCHORS")
+    fi
+    cargo run -q --release -p mg-sign -- sign --keystore "$MIDGARD_SIGNING_KEYSTORE" "${pass[@]}" "${repro[@]}" "${bundle[@]}" "{{path}}"
 
 # Generate a signing keystore and export its trust anchor. Local/dev use; real
 # key ceremonies, rotation and distribution are RF-SC-8. The keystore's root is wrapped
@@ -467,10 +476,17 @@ keygen keystore="mg.keystore" anchor="mg.pub":
 # Trust anchors are named explicitly and are never searched for: set
 # MIDGARD_TRUST_ANCHORS to an anchor file exported by `just keygen`. Unset means
 # the stage fails — "I forgot the anchors" and "this artefact is fine" must never
-# look the same. Anchor distribution, rotation and revocation are RF-SC-8.
+# look the same. With a release-key trust bundle (MIDGARD_TRUST_BUNDLE, or the
+# committed deploy/trust/release-trust.bundle), a revoked or unlisted key is refused.
+# [AC-RF-SC-8b]
 verify path:
-    @test -n "${MIDGARD_TRUST_ANCHORS:-}" || { echo "MIDGARD_TRUST_ANCHORS is unset — refusing to verify" >&2; exit 1; }
-    cargo run -q --release -p mg-verify -- "{{path}}" --trust-anchor "$MIDGARD_TRUST_ANCHORS"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test -n "${MIDGARD_TRUST_ANCHORS:-}" || { echo "MIDGARD_TRUST_ANCHORS is unset — refusing to verify" >&2; exit 1; }
+    bundle=()
+    b="${MIDGARD_TRUST_BUNDLE:-deploy/trust/release-trust.bundle}"
+    [ -f "$b" ] && bundle=(--trust-bundle "$b")
+    cargo run -q --release -p mg-verify -- "{{path}}" --trust-anchor "$MIDGARD_TRUST_ANCHORS" "${bundle[@]}"
 
 # Full per-artefact gate, in order, for one binary. `pkg` is a workspace package and
 # `bin` the binary it builds, by default the package's own name. Every stage fails

@@ -52,6 +52,7 @@ pub mod keystore;
 pub mod preimage;
 pub mod release_floor;
 pub mod sbom;
+pub mod trust_bundle;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -65,6 +66,7 @@ pub use backend::SigningBackend;
 pub use error::{SignError, VerifyError};
 pub use preimage::DOMAIN_LABEL;
 pub use release_floor::{Admission, ReleaseFloor, ReleaseVersion, RollbackError};
+pub use trust_bundle::{BundleError, KeyEntry, KeyStatus, TrustBundle};
 
 #[cfg(feature = "custody")]
 pub use backend::{FileSigner, KmsSigner};
@@ -262,7 +264,9 @@ pub fn sign_artefact(
 ///
 /// There is no constructor that reads a default location: anchors are supplied
 /// explicitly, and an empty set is a refusal rather than a bypass. Distribution,
-/// rotation and revocation of anchors are RF-SC-8.
+/// rotation and revocation of anchors are RF-SC-8: a signed
+/// [`TrustBundle`] says which anchored keys are revoked, and [`verify_artefact_under`]
+/// applies it.
 #[derive(Debug, Default, Clone)]
 pub struct TrustAnchors {
     keys: BTreeMap<String, VerifyingKey>,
@@ -423,6 +427,26 @@ pub fn verify_artefact(artefact: &Path, anchors: &TrustAnchors) -> Result<Verdic
         reason: e.to_string(),
     })?;
     verify_artefact_bytes(&bytes, artefact, anchors)
+}
+
+/// [`verify_artefact`], then the trust bundle's verdict on the key that signed it: a
+/// revoked key, or one the bundle does not list, is refused however good the
+/// signature. With no bundle this is [`verify_artefact`]. [AC-RF-SC-8b]
+pub fn verify_artefact_under(
+    artefact: &Path,
+    anchors: &TrustAnchors,
+    bundle: Option<&TrustBundle>,
+) -> Result<Verdict, VerifyError> {
+    let verdict = verify_artefact(artefact, anchors)?;
+    if let Some(bundle) = bundle {
+        bundle
+            .admit_signature(&verdict.key_id)
+            .map_err(|e| VerifyError::KeyRefused {
+                key_id: verdict.key_id.clone(),
+                reason: e.to_string(),
+            })?;
+    }
+    Ok(verdict)
 }
 
 /// [`verify_artefact`] over an artefact's bytes, already read: `bytes` are what is

@@ -39,6 +39,13 @@
 # and the pinned anchors deploy/trust/release-trust.pub and deploy/trust/bifrost-trust.pub
 # (MIDGARD_TRUST_ANCHORS and MIDGARD_BIFROST_ANCHOR name others).
 #
+# The release-key trust bundle, deploy/trust/release-trust.bundle (MIDGARD_TRUST_BUNDLE
+# names another), once the release key has signed one (supply-chain/KEYS.md): it must
+# verify against the release anchor, the release key signs only inside its window, the
+# registry adopts it before anything is admitted, and it is published with the release
+# and carried in every image. A dry run makes and signs a throwaway one, so the path is
+# exercised on every release-affecting change. [AC-RF-SC-8b] [AC-RF-SC-8c]
+#
 # JavaScript artefacts are built by tools/ci/js-artefacts.sh. Where pnpm is on PATH this
 # script builds them itself; where it is not — inside the Rust toolchain image — it
 # takes them from MIDGARD_JS_OUT (default target/js-out), where the `js-build` job left
@@ -140,6 +147,13 @@ if [ "$dry_run" -eq 1 ]; then
         --keystore-passphrase-file "$MIDGARD_BIFROST_KEYSTORE_PASSPHRASE_FILE"
     export MIDGARD_SIGNING_KEYSTORE="$scratch/release.keystore"
     export MIDGARD_TRUST_ANCHORS="$scratch/release.pub"
+    now="$(date +%s)"
+    cargo run -q --release -p mg-sign -- trust-bundle draft --trust-anchor "$scratch/release.pub" \
+        --not-before "$((now - 3600))" --not-after "$((now + 86400))" >"$scratch/release-trust.bundle"
+    cargo run -q --release -p mg-sign -- trust-bundle sign "$scratch/release-trust.bundle" \
+        --keystore "$MIDGARD_SIGNING_KEYSTORE" \
+        --keystore-passphrase-file "$MIDGARD_SIGNING_KEYSTORE_PASSPHRASE_FILE" >/dev/null
+    export MIDGARD_TRUST_BUNDLE="$scratch/release-trust.bundle"
     admission_keystore="$scratch/admission.keystore"
     admission_anchor="$scratch/admission.pub"
     registry="$scratch/registry"
@@ -154,6 +168,16 @@ else
     for anchor in "$MIDGARD_TRUST_ANCHORS" "$admission_anchor"; do
         [ -s "$anchor" ] || fail "$anchor is not committed; the key ceremony publishes it (docs/ops/PKI.md)"
     done
+    if [ -z "${MIDGARD_TRUST_BUNDLE:-}" ] && [ -f deploy/trust/release-trust.bundle ]; then
+        export MIDGARD_TRUST_BUNDLE=deploy/trust/release-trust.bundle
+    fi
+fi
+
+# The trust bundle, when there is one, verifies against the release anchor before
+# anything is signed under it. [AC-RF-SC-8b]
+if [ -n "${MIDGARD_TRUST_BUNDLE:-}" ]; then
+    cargo run -q --release -p mg-sign -- trust-bundle check "$MIDGARD_TRUST_BUNDLE" \
+        --trust-anchor "$MIDGARD_TRUST_ANCHORS" || fail "$MIDGARD_TRUST_BUNDLE does not verify against $MIDGARD_TRUST_ANCHORS"
 fi
 
 # --- 2. gate everything into one fresh directory ------------------------------------
@@ -241,6 +265,18 @@ if [ "$kit" = 1 ]; then
 fi
 
 # --- 3. admit each to the Bifrost registry -------------------------------------------
+# The trust bundle first: the registry adopts it (a successor of the one it holds), and
+# then admits only what a key it lists, unrevoked and in its window, signed. Published
+# with the release, for get.sh and the images. [AC-RF-SC-8c]
+if [ -n "${MIDGARD_TRUST_BUNDLE:-}" ]; then
+    mkdir -p "$registry"
+    cargo run -q --release -p mg-register -- trust \
+        --registry "$registry" --trust-bundle "$MIDGARD_TRUST_BUNDLE" \
+        --release-anchor "$MIDGARD_TRUST_ANCHORS" --admission-anchor "$admission_anchor" </dev/null \
+        || fail "the registry refused the trust bundle $MIDGARD_TRUST_BUNDLE"
+    cp "$MIDGARD_TRUST_BUNDLE" "$out/release-trust.bundle"
+    cp "$MIDGARD_TRUST_BUNDLE.sig" "$out/release-trust.bundle.sig"
+fi
 : > "$out/registered.txt"
 while read -r id _ component file; do
     [ -n "$id" ] || continue
@@ -306,6 +342,7 @@ if [ -n "$(manifest_sha midgard-installer-kit)" ] && [ -n "$(manifest_sha mg-ver
         -e "s|@SHA256_X86_64@|$(manifest_sha mg-verify-linux-x86_64 | grep . || echo none)|g" \
         -e "s|@SHA256_AARCH64@|$(manifest_sha mg-verify-linux-aarch64 | grep . || echo none)|g" \
         -e "s|@TRUST_ANCHOR@|$anchor|g" \
+        -e "s|@TRUST_BUNDLE@|$([ -f "$out/release-trust.bundle" ] && echo yes || echo no)|g" \
         deploy/installer/get.sh.in > "$out/get.sh"
     ! grep -q '@[A-Z0-9_]*@' "$out/get.sh" || fail "get.sh still holds a placeholder"
     bash -n "$out/get.sh" || fail "get.sh is not valid bash"
