@@ -113,6 +113,9 @@ pub enum VerifyError {
     /// No trust anchors were supplied. Absence of anchors is a refusal, never a
     /// bypass. `[AC-RF-SC-8a]`
     NoTrustAnchors,
+    /// The signature holds, but the trust bundle refuses the key that made it:
+    /// revoked, or not listed. `[AC-RF-SC-8b]`
+    KeyRefused { key_id: String, reason: String },
 }
 
 impl fmt::Display for VerifyError {
@@ -151,6 +154,9 @@ impl fmt::Display for VerifyError {
             ),
             VerifyError::NoTrustAnchors => {
                 write!(f, "no trust anchors supplied — refusing to verify")
+            }
+            VerifyError::KeyRefused { reason, .. } => {
+                write!(f, "the trust bundle refuses the signing key: {reason}")
             }
         }
     }

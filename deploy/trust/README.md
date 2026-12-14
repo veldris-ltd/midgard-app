@@ -60,3 +60,11 @@ defeat the purpose.
 
 To rotate, append the new key's line and keep the old one, so artefacts signed under
 the previous key keep verifying until they are re-signed; then remove the old line.
+
+## The release-key trust bundle
+
+`release-trust.bundle` and `release-trust.bundle.sig`, once the release key has signed
+the first one, list each release key's signing window and whether it is revoked. The
+release, `get.sh`, `mg-install --release`, Bifrost admission and every image's
+entrypoint apply it. How to make, rotate and revoke under it is in
+[`supply-chain/KEYS.md`](../../supply-chain/KEYS.md). [RF-SC-8]

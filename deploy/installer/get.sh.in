@@ -66,9 +66,18 @@ cat > "$dir/release-trust.pub" <<'MIDGARD_RELEASE_KEY'
 @TRUST_ANCHOR@
 MIDGARD_RELEASE_KEY
 
+# The release-key trust bundle, when the release has one: a key it revokes verifies
+# nothing below, and the bundle must verify against the key above. [AC-RF-SC-8b]
+bundle=()
+if [ "@TRUST_BUNDLE@" = yes ]; then
+    fetch release-trust.bundle
+    fetch release-trust.bundle.sig
+    bundle=(--trust-bundle "$dir/release-trust.bundle")
+fi
+
 kit=midgard-installer-kit.tar.gz
 for f in "$kit" "$kit.sig" "$kit.att" "$kit.sbom.cdx.json"; do fetch "$f"; done
-"$dir/$verify" "$dir/$kit" --trust-anchor "$dir/release-trust.pub" >/dev/null \
+"$dir/$verify" "$dir/$kit" --trust-anchor "$dir/release-trust.pub" "${bundle[@]}" >/dev/null \
     || die "The installer kit does not verify against this release's key. Nothing was installed."
 say "✓ the installer kit is signed by this release"
 

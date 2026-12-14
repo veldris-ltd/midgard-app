@@ -9,6 +9,25 @@ CONTRIBUTING.md for the version policy.
 
 ## [Unreleased]
 
+### Security
+- **Release keys have signing windows and revocation, in a signed trust bundle.**
+  `deploy/trust/release-trust.bundle` (with its `.sig`) lists each release key with the
+  window in which it may sign and whether it is revoked. A release key it lists signs
+  it (owner decision, 14 Dec 2026); a newer bundle must keep every key and every
+  revocation, and a revoked key signs no later one. `mg-sign sign --trust-bundle` and
+  Bifrost admission refuse a key outside its window or revoked; `mg-verify
+  --trust-bundle`, `get.sh`, `mg-install --release` and every image's entrypoint (which
+  applies `/trust/release-trust.bundle` when the image carries it) refuse what a
+  revoked or unlisted key signed. `mg-register trust` adopts a bundle into the Bifrost
+  registry, which then quarantines everything resting on a revoked key: kept, listed
+  as `quarantined`, and refused at deploy. New: `mg-sign trust-bundle draft|sign|check`.
+  The release checks, publishes and carries the bundle once one is committed; a dry
+  run exercises the whole path with a throwaway one. `supply-chain/KEYS.md` lists the
+  keys and says how to make the first bundle, rotate and revoke. **Owner action:** sign
+  and commit the first bundle (`supply-chain/KEYS.md`, "The first bundle"); until then
+  releases verify against the anchor alone. [RF-SC-8] [AC-RF-SC-8b] [AC-RF-SC-8c]
+  [AC-RF-B-1b]
+
 ## [0.1.0-rc.5] — release candidate
 
 The fifth release candidate. `v0.1.0-rc.4` was published as a pre-release on

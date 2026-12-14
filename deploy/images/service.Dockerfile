@@ -12,7 +12,9 @@
 #   bundle-<arch>/<service>[.sig|.att|.sbom.cdx.json]   the signed artefact
 #   mg-verify-<arch>                             the release verifier binary, and
 #                                                the verify-before-run entrypoint
-#   release-trust.pub                            the pinned public trust key
+#   trust/release-trust.pub                      the pinned public trust key, and
+#   trust/release-trust.bundle[.sig]             the signed release-key trust bundle,
+#                                                when the release has one (RF-SC-8)
 #   deploy/trust/                                the pinned trust set (deploy/trust),
 #                                                with model-signing.pub for mimir-server
 #
@@ -65,7 +67,9 @@ RUN echo 'midgard:x:10001:10001::/nonexistent:/usr/sbin/nologin' >> /etc/passwd 
     && echo 'midgard:x:10001:' >> /etc/group
 
 COPY bundle-${TARGETARCH}/ /app/
-COPY release-trust.pub /trust/release-trust.pub
+# The anchor, and the trust bundle beside it when there is one: the entrypoint applies
+# a bundle it finds beside its anchor, under this image's digest. [AC-RF-SC-8b]
+COPY trust/ /trust/
 # The pinned trust set, read-only (root-owned, not writable by the service account).
 # mimir-server's load gate trusts /etc/midgard/trust/model-signing.pub, never a key in
 # the volume that holds the weights. [VLD-ANB-MIDGARD-0028]

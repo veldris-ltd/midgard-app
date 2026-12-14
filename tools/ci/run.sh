@@ -705,7 +705,10 @@ job_release_images() {
         exit 1
     }
     need "${HELM:-helm}" "release-images: helm is not on PATH; it renders the release chart"
-    MIDGARD_IMAGES_START_ALL="${MIDGARD_IMAGES_START_ALL:-1}" \
+    # The trust bundle the release published, carried in every image. [AC-RF-SC-8b]
+    local bundle=""
+    [ -f "$out/release-trust.bundle" ] && bundle="$out/release-trust.bundle"
+    MIDGARD_TRUST_BUNDLE="$bundle" MIDGARD_IMAGES_START_ALL="${MIDGARD_IMAGES_START_ALL:-1}" \
         bash deploy/images/build.sh --version "$version" --verified "$out" \
         --trust "${MIDGARD_TRUST_ANCHORS:-deploy/trust/release-trust.pub}" --out "$out/images"
     bash deploy/helm/set-digests.sh "$out/images/images.lock" deploy/helm/midgard/values.yaml \
@@ -719,7 +722,8 @@ job_release_images() {
         | tr -d '\r' > "$out/chart/enclosure.yaml"
     signing_mounts mounts
     in_toolchain "${mounts[@]}" \
-        --env "MIDGARD_TRUST_ANCHORS=${MIDGARD_TRUST_ANCHORS:-deploy/trust/release-trust.pub}" -- \
+        --env "MIDGARD_TRUST_ANCHORS=${MIDGARD_TRUST_ANCHORS:-deploy/trust/release-trust.pub}" \
+        --env "MIDGARD_TRUST_BUNDLE=${bundle:-deploy/trust/release-trust.bundle}" -- \
         bash -c "just sbom $out/images/images.lock && just scan $out/images/images.lock \
                  && just sign $out/images/images.lock && just verify $out/images/images.lock \
                  && for f in $out/chart/values.yaml $out/chart/enclosure.yaml; do \
@@ -930,7 +934,7 @@ job_release_publish() {
         find "$out" -maxdepth 2 -type f \
             \( -name '*.sig' -o -name '*.att' -o -name '*.sbom.cdx.json' -o -name '*.repro.json' \
                -o -name '*.mgbundle' -o -name 'images.lock' -o -name 'release-manifest.txt' \
-               -o -name 'get.sh' \
+               -o -name 'get.sh' -o -name 'release-trust.bundle' \
                -o -path "$out/chart/*.yaml" \) | sort
         awk 'NF { print $4 }' "$out/artefacts.txt" | while read -r file; do echo "$out/$file"; done
     )

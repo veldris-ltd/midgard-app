@@ -127,7 +127,16 @@ for image in $images; do
         done
         cp "$verified/$(gated mg-verify "$a")" "$ctx/mg-verify-$d"
     done
-    cp "$trust" "$ctx/release-trust.pub"
+    mkdir -p "$ctx/trust"
+    cp "$trust" "$ctx/trust/release-trust.pub"
+    # The release-key trust bundle beside the anchor, when the release has one: the
+    # entrypoint refuses a binary signed by a key it revokes. [AC-RF-SC-8b]
+    bundle="${MIDGARD_TRUST_BUNDLE:-$(dirname "$trust")/release-trust.bundle}"
+    if [ -f "$bundle" ]; then
+        [ -f "$bundle.sig" ] || { echo "build: $bundle has no $bundle.sig" >&2; exit 1; }
+        cp "$bundle" "$ctx/trust/release-trust.bundle"
+        cp "$bundle.sig" "$ctx/trust/release-trust.bundle.sig"
+    fi
     # The committed trust set, model-signing.pub among it, for /etc/midgard/trust.
     # [VLD-ANB-MIDGARD-0028]
     mkdir -p "$ctx/deploy"
