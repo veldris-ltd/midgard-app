@@ -283,7 +283,7 @@ sudo mg-install handed-over
 
 ### Add people
 
-`sudo mg-install add-user` asks for the name, role (`operator and approver` runs actions and approves them; `operator` runs actions that someone else approves; `approver` reads and approves; `viewer` only reads), clearance, purposes, second factor and password, then enrols them. Anyone who can approve always gets an authenticator: every approval needs a code from it. The gateway stops for a few seconds while it does. With administrators set up, people can instead be enrolled while Midgard runs, under dual control: see [Administrators and online enrolment](../../README.md#administrators-and-online-enrolment).
+`sudo mg-install add-user` asks for the name, role (`operator and approver` runs actions and approves them; `operator` runs actions that someone else approves; `approver` reads and approves; `viewer` only reads), clearance, purposes, second factor and password, then enrols them. Anyone who can approve always gets an authenticator: every approval needs a code from it. The gateway stops for a few seconds while it does. That is how people are added while the enclosure is still being set up. **Once it has its two administrators it is sealed:** who may do what then changes only online, under dual control, and `add-user` prints the two `mg-admin enrol` commands instead: one administrator requests the enrolment, the other approves it and hands the new user an activation code (see [Administrators and online enrolment](../../README.md#administrators-and-online-enrolment)). A sealed enclosure also issues no new mesh identity offline, so choose the Heimdall feeds at install: a feed added later needs a fresh enclosure. [RF-AD-1]
 
 ### Load your own data
 
@@ -551,4 +551,4 @@ Not yet, and why it matters:
 | The console loads but sign-in does nothing | Both ports must be forwarded, and the browser must use `http://localhost:5173` or `http://127.0.0.1:5173` exactly. |
 | The authenticator code is refused | The server's and phone's clocks must agree within 30 seconds. Check the server with `timedatectl`. |
 | Signed out after an hour | Expected: a session lasts an hour, and survives restarts. Sign in again. |
-| Forget the first user's authenticator | Enrol a new user with `sudo mg-install add-user`. An enrolled user is never replaced. |
+| Forget the first user's authenticator | Enrol a new user: with `sudo mg-install add-user` before the enclosure has its two administrators, or by the two administrators' online enrolment after. An enrolled user is never replaced. |

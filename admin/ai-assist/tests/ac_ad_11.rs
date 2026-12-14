@@ -123,14 +123,16 @@ fn ac_ad_11_copilot_proposal_cannot_execute_and_traverses_the_guarded_path() {
         scope: kms.clone(),
         not_before: 0,
         not_after: 1_000_000,
-    });
+    })
+    .expect("the binding holds no conflicting roles");
     dir.bind(RoleBinding {
         admin: AdminId("bob".into()),
         role: ROLE_SECURITY_OFFICER.into(),
         scope: kms.clone(),
         not_before: 0,
         not_after: 1_000_000,
-    });
+    })
+    .expect("the binding holds no conflicting roles");
 
     let mut svc = service();
     let req = AdminActionRequest {

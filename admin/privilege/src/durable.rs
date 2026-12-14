@@ -116,6 +116,35 @@ impl DurablePrivilege {
         self.persist(id)
     }
 
+    /// Seal the config commit of an authorised action (audited), then persist.
+    pub fn record_commit(
+        &mut self,
+        id: &str,
+        committer: &str,
+        config_version: u64,
+        ts: &str,
+    ) -> Result<u64, PrivError> {
+        let seq = self
+            .inner
+            .record_commit(id, committer, config_version, ts)?;
+        self.persist(id)?;
+        Ok(seq)
+    }
+
+    /// Seal the commit of an authorised non-config change (audited), then persist.
+    /// [RF-AD-1]
+    pub fn record_applied(
+        &mut self,
+        id: &str,
+        committer: &str,
+        what: &str,
+        ts: &str,
+    ) -> Result<u64, PrivError> {
+        let seq = self.inner.record_applied(id, committer, what, ts)?;
+        self.persist(id)?;
+        Ok(seq)
+    }
+
     /// The underlying service (reads: `record`, `state_of`).
     pub fn service(&self) -> &PrivilegeService<FileLedger> {
         &self.inner

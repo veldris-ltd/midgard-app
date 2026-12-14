@@ -116,3 +116,34 @@ fn identity_bindings_survive_restart() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// RF-IAM-5: a role that conflicts with one the administrator holds is refused,
+/// durably: nothing is journalled, so the reopened directory holds only the first.
+#[test]
+fn a_conflicting_binding_is_refused_and_not_journalled() {
+    let path = scratch().join("roles.journal");
+    let binding = |role: &str| RoleBinding {
+        admin: AdminId("dana".into()),
+        role: role.into(),
+        scope: ResourceScope::all("iam"),
+        not_before: 0,
+        not_after: 10_000,
+    };
+    {
+        let mut store = open(&path);
+        store.bind(binding(admin_identity::ROLE_IAM_ADMIN)).unwrap();
+        let refused = store.bind(binding(ROLE_SECURITY_OFFICER)).unwrap_err();
+        assert!(matches!(
+            refused,
+            admin_identity::IdentityError::RoleConflict { .. }
+        ));
+    }
+    let store = open(&path);
+    let roles: Vec<&str> = store
+        .directory()
+        .active_roles(&AdminId("dana".into()), &ResourceScope::all("iam"), 5)
+        .iter()
+        .map(|r| r.name.as_str())
+        .collect();
+    assert_eq!(roles, vec![admin_identity::ROLE_IAM_ADMIN]);
+}

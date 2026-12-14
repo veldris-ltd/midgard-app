@@ -30,6 +30,17 @@
 //!
 //! A parked enrolment is sealed at rest, so it survives a restart until it is settled.
 //!
+//! ## One guarded transaction
+//! Enrolment runs through the guarded-action orchestrator
+//! ([`admin_orchestrator::GuardedActionOrchestrator`]) over the durable privilege
+//! service, like every governed admin change: the request is submitted and
+//! **simulated** against the served policy (the dry-run lists what the new principal
+//! would be permitted, and is returned with the request); approval by a second
+//! administrator grants a single-use, time-boxed commit token; and the directory write
+//! runs only under that token, sealed as `commit:enrol:<subject>` in the same chain as
+//! the request and the approval. A restart keeps the action but not its dry-run, so
+//! the approver's approval simulates it again. [RF-AD-1] [RC-31]
+//!
 //! ## Two factors, both verified here
 //! A passkey assertion is one factor, possession of the administrator's keystore, and
 //! its `userVerified` flag is whatever the client signed: it is recorded for audit and
@@ -55,9 +66,11 @@ use admin_identity::{
     AdminChallenge, AdminId, AdminSession, AuthFactor, DurableAdminPasskeys,
     DurableIdentityDirectory, ResourceScope, WebAuthnAssertion, PASSKEY_SIG_ALG,
 };
+use admin_orchestrator::{GuardedActionOrchestrator, OrchestratorError};
 use admin_privilege::{
     ActionClass, ActionState, AdminActionRequest, Disposition, DurablePrivilege,
 };
+use admin_sim::{AccessProbe, SimulationReport};
 use audit_writer::{AuditError, SealedJournal, Sealer};
 use iam::{Activation, Credentials, Enrollment, PasswordHasher, TotpSecret, UserRecord};
 use policy::{Clearance, Compartment, PolicySet, Purpose, Role};
@@ -75,6 +88,9 @@ pub const CHALLENGE_TTL: u64 = 120;
 pub const STEP_UP_MAX_AGE: u64 = 300;
 /// How recent an approver's re-authentication must be, in seconds.
 pub const REAUTH_MAX_AGE: u64 = 120;
+/// How long a commit token an approval grants may be used, in seconds: the directory
+/// write follows the approval at once. [RF-AD-1]
+pub const COMMIT_TOKEN_TTL: u64 = 60;
 /// The most challenges one administrator may hold at once; a further one replaces
 /// their own oldest. [VLD-ANB-MIDGARD-0020]
 pub const MAX_CHALLENGES_PER_ADMIN: usize = 4;
@@ -234,6 +250,50 @@ struct ParkedEnrolment {
 }
 
 impl ParkedEnrolment {
+    /// The dry-run of enrolling this principal: every action the served policy names,
+    /// probed for them, at their clearance, for each of their purposes. What the
+    /// report lists as permitted is what they could do once enrolled. [RF-AD-1]
+    fn probes(&self, policies: &PolicySet) -> Vec<AccessProbe> {
+        let subject = policy::Subject {
+            id: policy::SubjectId(self.subject.clone()),
+            roles: self.roles.iter().map(|r| Role(r.clone())).collect(),
+            clearance: Clearance {
+                level: policy::ClassificationLevel(self.level),
+                compartments: self
+                    .compartments
+                    .iter()
+                    .map(|c| Compartment(c.clone()))
+                    .collect(),
+            },
+            purposes: self.purposes.iter().map(|p| Purpose(p.clone())).collect(),
+        };
+        let actions: BTreeSet<&str> = policies
+            .rules()
+            .iter()
+            .map(|r| r.action.0.as_str())
+            .collect();
+        let mut probes = Vec::new();
+        for purpose in &self.purposes {
+            for action in &actions {
+                probes.push(AccessProbe::new(
+                    format!("{action} for {purpose}"),
+                    subject.clone(),
+                    policy::Resource {
+                        id: policy::ResourceId("*".into()),
+                        marking: policy::Marking {
+                            level: policy::ClassificationLevel::UNCLASSIFIED,
+                            compartments: BTreeSet::new(),
+                        },
+                        allowed_purposes: [Purpose(purpose.clone())].into_iter().collect(),
+                    },
+                    policy::Action(action.to_string()),
+                    Purpose(purpose.clone()),
+                ));
+            }
+        }
+        probes
+    }
+
     /// The directory entry, with credentials minted here and now: a TOTP secret, no
     /// password, and a pending activation. Returns the entry and the activation code,
     /// whose hash alone the entry keeps. [VLD-ANB-MIDGARD-0002]
@@ -283,7 +343,7 @@ pub struct AdminControl {
     passkeys: DurableAdminPasskeys,
     totp: DurableAdminTotp,
     roles: DurableIdentityDirectory,
-    privilege: DurablePrivilege,
+    orchestrator: GuardedActionOrchestrator<DurablePrivilege>,
     journal: SealedJournal,
     parked: BTreeMap<String, ParkedEnrolment>,
     challenges: BTreeMap<[u8; 32], Challenge>,
@@ -306,17 +366,39 @@ impl AdminControl {
         pending_sealer: Box<dyn Sealer>,
     ) -> Result<Self, String> {
         let (journal, parked) = open_pending(pending_path.as_ref(), pending_sealer)?;
+        // Enrolment commits to the identity directory, not to configuration: the
+        // orchestrator's config store takes no commit here, so its signer is
+        // ephemeral.
+        let scheme = pqc_agility::backend::fips::FipsSig::new(PASSKEY_SIG_ALG);
+        let (verifying_key, signing_key) =
+            pqc_agility::SignatureScheme::keypair(&scheme, &mut OsRng)
+                .map_err(|e| format!("the orchestrator's config signer: {e:?}"))?;
+        let config = admin_config::ConfigStore::new(Box::new(scheme), signing_key, verifying_key);
+        let orchestrator = GuardedActionOrchestrator::new(privilege, config, COMMIT_TOKEN_TTL);
         Ok(Self {
             passkeys,
             totp,
             roles,
-            privilege,
+            orchestrator,
             journal,
             parked,
             challenges: BTreeMap::new(),
             challenge_ceiling: MAX_CHALLENGES,
             ceiling_refusals: (None, 0),
         })
+    }
+
+    /// The administration ledger's rows for action `id`, oldest first, as
+    /// `actor action` (`request-action`, `approve-action`, `commit:enrol:<subject>`,
+    /// ...): the guarded transaction as it was sealed. [RF-AD-1]
+    pub fn ledger_of(&self, id: &str) -> Vec<String> {
+        self.orchestrator
+            .privilege()
+            .audit_entries()
+            .iter()
+            .filter(|e| e.record.resource.0 == id)
+            .map(|e| format!("{} {}", e.record.actor.0, e.record.action.0))
+            .collect()
     }
 
     /// Administrators with a registered passkey.
@@ -447,6 +529,7 @@ impl AdminControl {
         &mut self,
         body: &Json,
         catalogue: &RoleCatalogue,
+        policies: &PolicySet,
         enrolled: &dyn Fn(&str) -> bool,
         now: u64,
     ) -> Result<(Json, AdminActor), AdminError> {
@@ -502,10 +585,11 @@ impl AdminControl {
                 1 => base.clone(),
                 n => format!("{base}-{n}"),
             })
-            .find(|id| self.privilege.service().record(id).is_none())
+            .find(|id| self.orchestrator.privilege().service().record(id).is_none())
             .expect("an unused id");
-        let disposition = self
-            .privilege
+        let probes = principal.probes(policies);
+        let submission = self
+            .orchestrator
             .submit(
                 self.roles.directory(),
                 &session,
@@ -516,12 +600,15 @@ impl AdminControl {
                     scope,
                     justification,
                 },
+                policies,
+                policies,
+                &probes,
                 now,
                 STEP_UP_MAX_AGE,
                 &now.to_string(),
             )
-            .map_err(|e| refuse(403, format!("{e:?}")))?;
-        if disposition != Disposition::NeedsApproval {
+            .map_err(orchestrator_refusal)?;
+        if submission.disposition != Disposition::NeedsApproval {
             // Enrolment is high-risk by construction; anything else is a broken catalogue.
             return Err(refuse(
                 500,
@@ -542,6 +629,7 @@ impl AdminControl {
                 ("subject", Json::s(&subject)),
                 ("clearance", Json::s(clearance)),
                 ("state", Json::s("waiting for a second administrator")),
+                ("dryRun", dry_run_json(&submission.report)),
             ]),
             actor,
         ))
@@ -559,6 +647,7 @@ impl AdminControl {
     pub fn approve_enrolment(
         &mut self,
         body: &Json,
+        policies: &PolicySet,
         hasher: &dyn PasswordHasher,
         enrol: &mut dyn FnMut(&str, Enrollment) -> Result<(), String>,
         now: u64,
@@ -585,7 +674,14 @@ impl AdminControl {
             return Err(refuse(409, format!("{id} enrols {subject}, not {named}")));
         }
 
-        match self.privilege.service().state_of(&id) {
+        // A restart keeps the action but not its dry-run: simulate it again, so it
+        // is never committed unsimulated. [RF-AD-1]
+        if self.orchestrator.simulation(&id).is_none() {
+            self.orchestrator
+                .resimulate(&id, policies, policies, &enrolment.probes(policies))
+                .map_err(orchestrator_refusal)?;
+        }
+        let token = match self.orchestrator.privilege().service().state_of(&id) {
             // Approved before, but the directory write failed: only the administrator
             // who approved it may complete it, still qualified, with the fresh
             // re-authentication just checked. [VLD-ANB-MIDGARD-0066]
@@ -601,9 +697,12 @@ impl AdminControl {
                         ),
                     ));
                 }
+                self.orchestrator
+                    .reissue(&id, now)
+                    .map_err(orchestrator_refusal)?
             }
             _ => self
-                .privilege
+                .orchestrator
                 .approve(
                     self.roles.directory(),
                     &session,
@@ -612,19 +711,30 @@ impl AdminControl {
                     REAUTH_MAX_AGE,
                     &now.to_string(),
                 )
-                .map_err(|e| refuse(403, format!("{e:?}")))?,
-        }
+                .map_err(orchestrator_refusal)?,
+        };
 
+        // The directory write is the commit: it runs only under the token, and is
+        // sealed in the same chain as the request and the approval. [RF-AD-1]
         let (enrollment, code) = enrolment.mint(hasher, now);
-        enrol(&subject, enrollment).map_err(|e| {
-            refuse(
-                500,
-                format!(
-                    "approved, but the enrolment was not written: {e}; {} may approve it again",
-                    admin.0
-                ),
+        self.orchestrator
+            .commit_with(
+                &token,
+                &format!("enrol:{subject}"),
+                || enrol(&subject, enrollment),
+                now,
+                &now.to_string(),
             )
-        })?;
+            .map_err(|e| match e {
+                OrchestratorError::Apply(e) => refuse(
+                    500,
+                    format!(
+                        "approved, but the enrolment was not written: {e}; {} may approve it again",
+                        admin.0
+                    ),
+                ),
+                other => orchestrator_refusal(other),
+            })?;
         self.settle(&id)
             .map_err(|e| refuse(500, format!("enrolled, but not marked settled: {e}")))?;
 
@@ -676,11 +786,12 @@ impl AdminControl {
         let (admin, session) = self.reauthenticated(body, AdminPurpose::Reject, now)?;
         self.require_enrolment_capability(&admin, now)?;
         let subject = self.waiting(&id)?.subject.clone();
-        match self.privilege.service().state_of(&id) {
+        match self.orchestrator.privilege().service().state_of(&id) {
             // Rejected before, but the settlement was not recorded: settle it now.
             Some(ActionState::Rejected { .. }) => {}
             _ => self
-                .privilege
+                .orchestrator
+                .privilege_mut()
                 .reject(&session, &id, &reason, &now.to_string())
                 .map_err(|e| refuse(403, format!("{e:?}")))?,
         }
@@ -717,7 +828,7 @@ impl AdminControl {
             .parked
             .iter()
             .map(|(id, p)| {
-                let record = self.privilege.service().record(id);
+                let record = self.orchestrator.privilege().service().record(id);
                 let requester = record
                     .map(|r| r.request.requester.0.clone())
                     .unwrap_or_default();
@@ -1077,6 +1188,30 @@ fn put_list(o: &mut Vec<u8>, items: &[String]) {
 }
 
 /// One journal record: an enrolment parked under `id`, or `id` settled.
+/// An enrolment's dry-run as the response carries it: what the principal would be
+/// permitted. [RF-AD-1]
+fn dry_run_json(report: &SimulationReport) -> Json {
+    let mut permitted: Vec<&String> = report
+        .unchanged_permit
+        .iter()
+        .chain(report.grants.iter())
+        .collect();
+    permitted.sort();
+    Json::obj(vec![(
+        "permitted",
+        Json::Arr(permitted.into_iter().map(|p| Json::s(p)).collect()),
+    )])
+}
+
+/// An orchestrator refusal as an administration error: a dual-control or token
+/// failure is 403, a change that could not be applied 500.
+fn orchestrator_refusal(e: OrchestratorError) -> AdminError {
+    match e {
+        OrchestratorError::Apply(m) => refuse(500, m),
+        other => refuse(403, other.to_string()),
+    }
+}
+
 fn encode(id: &str, parked: Option<&ParkedEnrolment>) -> Vec<u8> {
     let mut o = Vec::new();
     match parked {

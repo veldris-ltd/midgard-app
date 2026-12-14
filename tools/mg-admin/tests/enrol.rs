@@ -199,36 +199,47 @@ impl Codes {
 /// `mg-admin init` a state directory with IAM administrators alice and bob: the
 /// directory, where each administrator's passkey is, and their TOTP secrets.
 fn two_administrators(tag: &str) -> (PathBuf, impl Fn(&str) -> PathBuf, Codes) {
+    let (dir, keystore, codes) = initialised(tag);
+    for admin in ["alice", "bob"] {
+        add_administrator(&dir, &keystore(admin), admin, &codes);
+    }
+    (dir, keystore, codes)
+}
+
+/// `mg-admin init` a state directory with no administrator yet: the directory, where
+/// each administrator's passkey goes, and the codes learnt so far.
+fn initialised(tag: &str) -> (PathBuf, impl Fn(&str) -> PathBuf, Codes) {
     let dir = scratch(tag);
     let dir_arg = dir.display().to_string();
     let init = mg_admin(&["init", "--state-dir", &dir_arg], "");
     assert!(init.status.success(), "{}", stderr(&init));
-
     let base = dir.clone();
     let keystore = move |admin: &str| base.with_extension(format!("{admin}.passkey"));
-    let codes = Codes::default();
-    for admin in ["alice", "bob"] {
-        let path = keystore(admin).display().to_string();
-        let added = mg_admin(
-            &[
-                "admin",
-                "add",
-                "--state-dir",
-                &dir_arg,
-                "--admin",
-                admin,
-                "--role",
-                "IAM-Admin",
-                "--keystore",
-                &path,
-            ],
-            "",
-        );
-        assert!(added.status.success(), "{}", stderr(&added));
-        assert!(keystore(admin).is_file());
-        codes.learn(admin, &stdout(&added));
-    }
-    (dir, keystore, codes)
+    (dir, keystore, Codes::default())
+}
+
+/// `mg-admin admin add` an IAM administrator, learning their TOTP secret.
+fn add_administrator(dir: &Path, keystore: &Path, admin: &str, codes: &Codes) {
+    let dir_arg = dir.display().to_string();
+    let path = keystore.display().to_string();
+    let added = mg_admin(
+        &[
+            "admin",
+            "add",
+            "--state-dir",
+            &dir_arg,
+            "--admin",
+            admin,
+            "--role",
+            "IAM-Admin",
+            "--keystore",
+            &path,
+        ],
+        "",
+    );
+    assert!(added.status.success(), "{}", stderr(&added));
+    assert!(keystore.is_file());
+    codes.learn(admin, &stdout(&added));
 }
 
 /// The arguments `enrol request` takes for olivia.
@@ -472,8 +483,10 @@ fn audit_trail(gateway: &str, token: &str) -> String {
 /// stops mg-admin first (`a_wrong_passkey_passphrase_stops_before_the_gateway`).
 #[test]
 fn administration_needs_the_passphrase_and_a_one_time_code() {
-    let (dir, keystore, codes) = two_administrators("mfa");
+    // While the enclosure is bootstrapped, with one administrator: offline changes run.
+    let (dir, keystore, codes) = initialised("mfa");
     let dir_arg = dir.display().to_string();
+    add_administrator(&dir, &keystore("alice"), "alice", &codes);
 
     // A lost authenticator: alice's secret is replaced, offline, and audited.
     let old = codes.secrets.borrow()["alice"].clone();
@@ -522,6 +535,8 @@ fn administration_needs_the_passphrase_and_a_one_time_code() {
         &format!("{PASSWORD}\n"),
     );
     assert!(reader.status.success(), "{}", stderr(&reader));
+    // The second administrator seals it. [RF-AD-1]
+    add_administrator(&dir, &keystore("bob"), "bob", &codes);
 
     let gateway = serve(&dir);
     let list = |code: Option<&str>| {
@@ -661,4 +676,163 @@ fn a_wrong_passkey_passphrase_stops_before_the_gateway() {
 /// [MG-SEC-05]
 fn pin(state: &StateDir) -> audit_writer::PinnedKey {
     http_gateway::boot::read_audit_pin(&state.audit_trust_anchor()).unwrap()
+}
+
+/// RF-AD-1: once the enclosure holds its two administrators, an offline change to who
+/// may do what is refused, each saying how it is done instead, and changes nothing;
+/// maintenance and reads still run offline. Before then, bootstrap proceeds offline.
+#[test]
+fn a_sealed_enclosure_refuses_offline_changes_to_who_may_do_what() {
+    // Bootstrap: one administrator does not seal it, so a user is still added offline.
+    let dir = scratch("seal-bootstrap");
+    let dir_arg = dir.display().to_string();
+    assert!(mg_admin(&["init", "--state-dir", &dir_arg], "")
+        .status
+        .success());
+    let first = dir.with_extension("solo.passkey").display().to_string();
+    let solo = mg_admin(
+        &[
+            "admin",
+            "add",
+            "--state-dir",
+            &dir_arg,
+            "--admin",
+            "solo",
+            "--role",
+            "IAM-Admin",
+            "--keystore",
+            &first,
+        ],
+        "",
+    );
+    assert!(solo.status.success(), "{}", stderr(&solo));
+    let user = mg_admin(
+        &[
+            "user",
+            "add",
+            "--state-dir",
+            &dir_arg,
+            "--subject",
+            "early",
+            "--roles",
+            "operator",
+            "--clearance",
+            "internal",
+            "--purposes",
+            "operations",
+        ],
+        "a long test password\n",
+    );
+    assert!(
+        user.status.success(),
+        "one administrator: {}",
+        stderr(&user)
+    );
+
+    // Sealed: two administrators.
+    let (dir, keystore, _codes) = two_administrators("sealed");
+    let dir_arg = dir.display().to_string();
+    let out = dir.with_extension("mesh");
+    let out_arg = out.display().to_string();
+    let carol = keystore("carol").display().to_string();
+    let objects = dir.with_extension("objects.jsonl");
+    std::fs::write(
+        &objects,
+        r#"{"object":"aircraft","key":"AC-1","marking":"internal","purposes":["operations"],"properties":{"tail":"MG-001","status":"active"}}"#,
+    )
+    .unwrap();
+    let objects_arg = objects.display().to_string();
+    let refused: Vec<(Vec<&str>, &str, &str)> = vec![
+        (
+            vec![
+                "user",
+                "add",
+                "--state-dir",
+                &dir_arg,
+                "--subject",
+                "late",
+                "--roles",
+                "operator",
+                "--clearance",
+                "internal",
+                "--purposes",
+                "operations",
+            ],
+            "a long test password\n",
+            "mg-admin enrol request",
+        ),
+        (
+            vec![
+                "admin",
+                "add",
+                "--state-dir",
+                &dir_arg,
+                "--admin",
+                "carol",
+                "--role",
+                "IAM-Admin",
+                "--keystore",
+                &carol,
+            ],
+            "",
+            "bootstrap pair",
+        ),
+        (
+            vec![
+                "admin",
+                "totp-reset",
+                "--state-dir",
+                &dir_arg,
+                "--admin",
+                "alice",
+            ],
+            "",
+            "not reset once the enclosure is sealed",
+        ),
+        (
+            vec!["import", "--state-dir", &dir_arg, "--file", &objects_arg],
+            "",
+            "SyncRecords",
+        ),
+        (
+            vec![
+                "mesh",
+                "issue",
+                "--state-dir",
+                &dir_arg,
+                "--service",
+                "late-svc",
+                "--roles",
+                "feed-source",
+                "--out",
+                &out_arg,
+            ],
+            "",
+            "renews, upgrades and revokes",
+        ),
+    ];
+    for (args, stdin, how) in refused {
+        let o = mg_admin(&args, stdin);
+        assert_eq!(
+            o.status.code(),
+            Some(1),
+            "{args:?} was not refused: {}",
+            stdout(&o)
+        );
+        let e = stderr(&o);
+        assert!(
+            e.contains("has 2 administrators") && e.contains(how),
+            "{args:?}: {e}"
+        );
+    }
+    assert!(!keystore("carol").exists(), "no passkey was written");
+    assert!(
+        !out.join("late-svc.keystore").exists(),
+        "no identity was issued"
+    );
+
+    // Reads still run offline, and the refused user is not there.
+    let listed = mg_admin(&["user", "list", "--state-dir", &dir_arg], "");
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    assert!(!stdout(&listed).contains("late"), "{}", stdout(&listed));
 }

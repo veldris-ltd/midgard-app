@@ -1143,12 +1143,12 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         // What an enrolment may grant: the roles and purposes the served policy names.
         // Read before the administration lock is taken, and released at once.
         // [VLD-ANB-MIDGARD-0002]
-        let catalogue = (req.path == "/api/v1/admin/enrolments").then(|| {
-            admin_api::RoleCatalogue::from_policy(
-                self.lock().fabric().governance().policies(),
-                LOGIN_PURPOSE,
-            )
-        });
+        // The served policy: what an enrolment may grant, and what its dry-run
+        // simulates against. Read before the administration lock is taken, and
+        // released at once. [VLD-ANB-MIDGARD-0002] [RF-AD-1]
+        let policies = self.lock().fabric().governance().policies().clone();
+        let catalogue = (req.path == "/api/v1/admin/enrolments")
+            .then(|| admin_api::RoleCatalogue::from_policy(&policies, LOGIN_PURPOSE));
 
         let outcome = {
             let mut admin = self.recover(control, "admin");
@@ -1166,7 +1166,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                         let enrolled = |subject: &str| directory.enrollment(subject).is_some();
                         let catalogue = catalogue.unwrap_or_default();
                         admin
-                            .request_enrolment(&body, &catalogue, &enrolled, now)
+                            .request_enrolment(&body, &catalogue, &policies, &enrolled, now)
                             .map(|(json, actor)| {
                                 let subject =
                                     json.str_field("subject").unwrap_or_default().to_string();
@@ -1185,7 +1185,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                         }
                     };
                     admin
-                        .approve_enrolment(&body, &self.hasher, &mut enrol, now)
+                        .approve_enrolment(&body, &policies, &self.hasher, &mut enrol, now)
                         .map(|(json, actor, subject)| {
                             (json, Some((actor, "ENROLL approved", subject)))
                         })

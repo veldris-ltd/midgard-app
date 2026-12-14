@@ -83,6 +83,28 @@ CONTRIBUTING.md for the version policy.
   for `fabric-gateway` (see `deploy/compose/mimir-policy.json`). [RF-MI-4] [NFR-AI-1]
   [FR-MI-3]
 
+- **Administration runs as one guarded transaction, and a sealed enclosure takes no
+  offline changes to who may do what.** Principal enrolment at the gateway now runs
+  through the guarded-action orchestrator: the request is simulated against the served
+  policy (the response's `dryRun.permitted` lists what the new principal could do), a
+  second administrator's approval grants a single-use commit token, and the directory
+  write runs only under it, sealed as `commit:enrol:<subject>` in the same chain as the
+  request and the approval; a restart re-simulates a parked one. Once a state directory
+  holds two administrators, `mg-admin` refuses offline `user add`, `admin add`,
+  `admin totp-reset`, `import` and `mesh issue`, each saying how it is done instead;
+  renewing, upgrading and revoking identities, keystore and audit maintenance and
+  `user list` still run offline. `mg-install` issues feed identities before it creates
+  the administrators, and its `add-user` prints the online `mg-admin enrol` commands on
+  a sealed enclosure. A role binding that would give one administrator the auditor's
+  role with one that changes something, or the break-glass approver's with one that
+  requests it, is refused (`docs/security/ROLE_CONFLICTS.md`); a roles journal that
+  already holds such a pair does not open. A test fails if an administration route is
+  added or the dual-control service is reached around the orchestrator. **Upgrading:**
+  an install with two administrators is sealed when it upgrades: add users with the two
+  administrators' online enrolment, and note that a new mesh identity (a new feed, or a
+  service a later release adds) is then not issued offline. [RF-AD-1] [RF-IAM-5]
+  [FR-AD-5]
+
 ### Changed
 - **The Mimir console's gateway interface gains the agent's calls** (`agentTurn`,
   `listAgentActions`, `decideAgentApproval`, `executeAgentAction`,

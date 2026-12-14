@@ -29,19 +29,24 @@ impl DurableIdentityDirectory {
         let (journal, records) = SealedJournal::open(path, sealer, DOMAIN)
             .map_err(|e| IdentityError::Io(e.to_string()))?;
         let mut inner = IdentityDirectory::new(catalog);
+        // A journal that holds conflicting roles for one administrator (bound by a
+        // build before the matrix) does not open: the conflict is resolved before
+        // anyone administers under it. [RF-IAM-5]
         for r in &records {
-            inner.bind(decode_binding(r)?);
+            inner.bind(decode_binding(r)?)?;
         }
         Ok(Self { inner, journal })
     }
 
     /// Grant a role binding (scoped, expiring), durably.
     pub fn bind(&mut self, binding: RoleBinding) -> Result<(), IdentityError> {
+        // Checked before it is journalled: a refused binding leaves no trace to
+        // replay. [RF-IAM-5]
+        self.inner.check_conflict(&binding)?;
         self.journal
             .append(&encode_binding(&binding))
             .map_err(|e| IdentityError::Io(e.to_string()))?;
-        self.inner.bind(binding);
-        Ok(())
+        self.inner.bind(binding)
     }
 
     /// The recovered directory (all query methods: `has_capability`, `active_roles`,
