@@ -114,9 +114,9 @@ it from the verified bundle first, then run it in a directory holding only the b
 the anchors:
 
 ```bash
-mg-bundle import --trust-anchor bifrost-trust.pub --out-dir kit midgard-0.1.0-rc.4.mgbundle
+mg-bundle import --trust-anchor bifrost-trust.pub --out-dir kit midgard-0.1.0-rc.5.mgbundle
 tar -xOf kit/deploy-kit.tar deploy/air-gap-bundle/install.sh > install.sh && rm -rf kit
-bash install.sh midgard-0.1.0-rc.4.mgbundle \
+bash install.sh midgard-0.1.0-rc.5.mgbundle \
     --bundle-trust bifrost-trust.pub --release-trust release-trust.pub \
     --registry registry.enclosure.local/midgard --push
 ```

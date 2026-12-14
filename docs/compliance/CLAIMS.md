@@ -96,14 +96,15 @@ Services talk to each other over PQ-mTLS: a mutually authenticated handshake wit
   - [`deploy/kind/smoke.sh:115`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:140`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:344`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:416`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:17`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:33`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:33`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:33`](../../docs/releases/v0.1.0-rc.4.md)
+  - [`docs/releases/v0.1.0-rc.5.md:38`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:470`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:348`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:435`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:420`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:507`](../../CHANGELOG.md)
 
 ### `mesh-certificate-lifecycle` (reference)
 
@@ -140,10 +141,10 @@ The five running services keep their state in sealed, append-only journals: AES-
   - [`deploy/kind/smoke.sh:80`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:105`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:392`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:464`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:471`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:396`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:483`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:468`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:555`](../../CHANGELOG.md)
 
 ### `hardware-key-custody` (reference)
 
@@ -161,14 +162,15 @@ A hardware trust root (HSM or TPM) in which the root secret never enters process
   - [`services/kms/tests/rc_28.rs::root_attestation_verifies_and_fails_closed_on_tamper`](../../services/kms/tests/rc_28.rs)
   - [`crypto/attest/tests/keystore_v2.rs::external_root_wrap_round_trips`](../../crypto/attest/tests/keystore_v2.rs)
 - Stated at:
-  - [`CHANGELOG.md:379`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:451`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:112`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:128`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:128`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:128`](../../docs/releases/v0.1.0-rc.4.md)
+  - [`docs/releases/v0.1.0-rc.5.md:166`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:483`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:383`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:470`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:455`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:542`](../../CHANGELOG.md)
 
 ## Core: fabric, identity and governance
 
@@ -216,10 +218,10 @@ Edge admission and every object-fabric call are written to one append-only ledge
   - [`services/http-gateway/tests/http.rs::real_socket_round_trip`](../../services/http-gateway/tests/http.rs)
   - [`deploy/compose/smoke.sh:24`](../../deploy/compose/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:335`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:407`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:334`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:339`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:426`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:411`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:498`](../../CHANGELOG.md)
   - [`README.md:24`](../../README.md)
 
 ### `object-fabric` (operable)
@@ -468,11 +470,11 @@ Enrolling a principal online needs two different administrators, each proving po
   - [`tools/mg-admin/tests/enrol.rs::administration_needs_the_passphrase_and_a_one_time_code`](../../tools/mg-admin/tests/enrol.rs)
   - [`tools/mg-admin/tests/enrol.rs::a_wrong_passkey_passphrase_stops_before_the_gateway`](../../tools/mg-admin/tests/enrol.rs)
 - Stated at:
-  - [`CHANGELOG.md:342`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:327`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:409`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:346`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:433`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:414`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:399`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:481`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:418`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:505`](../../CHANGELOG.md)
 
 ## Admin
 
@@ -565,15 +567,16 @@ Seven console interfaces: Midgard core, Forge, Mimir, Bifrost, Heimdall, Admin a
 - Tests:
   - [`services/http-gateway/tests/rc_37.rs::login_issues_a_pq_token_that_authorises_data_requests`](../../services/http-gateway/tests/rc_37.rs)
 - Stated at:
-  - [`CHANGELOG.md:368`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:440`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:118`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:134`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:134`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:134`](../../docs/releases/v0.1.0-rc.4.md)
+  - [`docs/releases/v0.1.0-rc.5.md:172`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:544`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:383`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:387`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:474`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:455`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:459`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:546`](../../CHANGELOG.md)
   - [`README.md:144`](../../README.md)
   - [`docs/guides/RUNNING.md:141`](../../docs/guides/RUNNING.md)
   - [`docs/guides/RUNNING.md:118`](../../docs/guides/RUNNING.md)
@@ -611,15 +614,16 @@ mimir-server answers inference requests from a real model inside the enclosure: 
   - [`deploy/kind/smoke.sh:73`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:98`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:343`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:415`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:22`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:38`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:38`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:38`](../../docs/releases/v0.1.0-rc.4.md)
+  - [`docs/releases/v0.1.0-rc.5.md:43`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:381`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:358`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:362`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:449`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:430`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:434`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:521`](../../CHANGELOG.md)
 
 ### `mimir-inference-gpu` (reference)
 
@@ -635,14 +639,15 @@ GPU serving through vLLM, with a first token in under 800 ms.
 - Tests:
   - [`mimir/mimir-server/tests/serve.rs::a_signed_model_is_served_through_its_sidecar_and_a_tampered_one_never_starts`](../../mimir/mimir-server/tests/serve.rs)
 - Stated at:
-  - [`CHANGELOG.md:380`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:452`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:114`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:130`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:130`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:130`](../../docs/releases/v0.1.0-rc.4.md)
+  - [`docs/releases/v0.1.0-rc.5.md:168`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:541`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:384`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:471`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:456`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:543`](../../CHANGELOG.md)
 
 ### `signed-model-manifest` (operable)
 
@@ -673,10 +678,10 @@ A model loads only from a manifest signed with ML-DSA, and its weights are check
   - [`mimir/mimir-server/tests/serve.rs::a_trust_anchor_inside_the_model_dir_is_refused_at_start`](../../mimir/mimir-server/tests/serve.rs)
   - [`deploy/compose/granite-smoke.sh:40`](../../deploy/compose/granite-smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:360`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:432`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:380`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:364`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:451`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:436`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:523`](../../CHANGELOG.md)
 
 ### `model-family-routing` (reference)
 
@@ -829,15 +834,16 @@ forge-worker syncs delimited files, PostgreSQL and S3-compatible stores into sea
   - [`deploy/kind/smoke.sh:105`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:130`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:338`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:410`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:20`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:36`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:36`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:36`](../../docs/releases/v0.1.0-rc.4.md)
+  - [`docs/releases/v0.1.0-rc.5.md:41`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:367`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:353`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:357`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:444`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:425`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:429`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:516`](../../CHANGELOG.md)
 
 ### `forge-compute-engine` (reference)
 
@@ -853,10 +859,10 @@ A partitioned compute engine in Rust: filter, derive, join, aggregate, sort and 
   - [`forge/engine/tests/partitioned.rs::partitioned_matches_reference_with_shuffle_and_spill`](../../forge/engine/tests/partitioned.rs)
   - [`forge/engine/tests/relational.rs::inner_join_then_aggregate`](../../forge/engine/tests/relational.rs)
 - Stated at:
-  - [`CHANGELOG.md:399`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:471`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:371`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:403`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:490`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:475`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:562`](../../CHANGELOG.md)
 
 ### `forge-data-expectations` (reference)
 
@@ -928,6 +934,7 @@ Ring-by-ring rollout with health gates between rings and automatic rollback, wit
   - [`docs/releases/v0.1.0-rc.2.md:135`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:135`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:135`](../../docs/releases/v0.1.0-rc.4.md)
+  - [`docs/releases/v0.1.0-rc.5.md:173`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:545`](../../docs/launch/pipeline/build-deck.js)
 
 ### `air-gap-bundle` (operable)
@@ -951,13 +958,14 @@ mg-bundle packs gate-verified artefacts into one signed bundle and imports it of
   - [`tools/mg-bundle/tests/cli.rs::a_bundle_from_a_sealed_keystore_imports_offline_and_refuses_everything_else`](../../tools/mg-bundle/tests/cli.rs)
   - [`tools/mg-bundle/tests/cli.rs::image_archives_and_deploy_files_pack_and_import_byte_for_byte`](../../tools/mg-bundle/tests/cli.rs)
 - Stated at:
-  - [`CHANGELOG.md:157`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:229`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:25`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:41`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:41`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:41`](../../docs/releases/v0.1.0-rc.4.md)
+  - [`docs/releases/v0.1.0-rc.5.md:46`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/compliance/GA_READINESS.md:77`](../../docs/compliance/GA_READINESS.md)
-  - [`CHANGELOG.md:39`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:120`](../../CHANGELOG.md)
 
 ## Heimdall
 
@@ -1255,11 +1263,12 @@ Each service image re-verifies the ML-DSA signature, SBOM and provenance of its 
   - [`docs/releases/v0.1.0-rc.2.md:40`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:40`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:40`](../../docs/releases/v0.1.0-rc.4.md)
+  - [`docs/releases/v0.1.0-rc.5.md:45`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/compliance/GA_READINESS.md:114`](../../docs/compliance/GA_READINESS.md)
-  - [`CHANGELOG.md:354`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:369`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:373`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:460`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:426`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:441`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:445`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:532`](../../CHANGELOG.md)
   - [`docs/guides/VERIFYING.md:80`](../../docs/guides/VERIFYING.md)
   - [`docs/guides/VERIFYING.md:72`](../../docs/guides/VERIFYING.md)
   - [`README.md:208`](../../README.md)
@@ -1302,15 +1311,16 @@ Five services (http-gateway, mimir-server, bifrost-fleet, heimdall-feed, forge-w
   - [`deploy/kind/smoke.sh:73`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:98`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:334`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:406`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:18`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:34`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:34`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:34`](../../docs/releases/v0.1.0-rc.4.md)
+  - [`docs/releases/v0.1.0-rc.5.md:39`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:323`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:349`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:353`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:440`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:421`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:425`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:512`](../../CHANGELOG.md)
 
 ### `high-availability` (spec)
 
@@ -1327,6 +1337,7 @@ Highly available clusters, replication between sites, zero-downtime operation an
   - [`docs/releases/v0.1.0-rc.2.md:135`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:135`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:135`](../../docs/releases/v0.1.0-rc.4.md)
+  - [`docs/releases/v0.1.0-rc.5.md:173`](../../docs/releases/v0.1.0-rc.5.md)
 
 ### `telemetry` (operable)
 
@@ -1350,9 +1361,9 @@ Each service exposes liveness, readiness and Prometheus metrics, and writes stru
 - Service tests:
   - [`deploy/compose/smoke.sh:15`](../../deploy/compose/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:411`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:415`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:502`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:483`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:487`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:574`](../../CHANGELOG.md)
 
 ### `compliance-mapping` (spec)
 

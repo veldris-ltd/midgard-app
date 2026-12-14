@@ -9,7 +9,12 @@ into Partner Center. The text stays within Microsoft's limits.
 | Field | Value |
 |---|---|
 | Product name (reserved) | Midgard Core |
-| Package identity | from Partner Center, Product management > Product identity: `Package/Identity/Name`, `Package/Identity/Publisher` and `PublisherDisplayName`, given to `package.sh` as `MIDGARD_MSIX_NAME`, `MIDGARD_MSIX_PUBLISHER` and `MIDGARD_MSIX_PUBLISHER_DISPLAY` |
+| Package identity | from Partner Center, Product management > Product identity (reserved 11 Dec 2026), given to `package.sh` as below. None of it is secret: every published package carries it |
+| `MIDGARD_MSIX_NAME` (`Package/Identity/Name`) | `VeldrisLtd.MidgardCore` |
+| `MIDGARD_MSIX_PUBLISHER` (`Package/Identity/Publisher`) | `CN=18E568DE-8F38-45B7-A727-013949CB0DE7` |
+| `MIDGARD_MSIX_PUBLISHER_DISPLAY` (`PublisherDisplayName`) | `Veldris Ltd.` |
+| Package family name | `VeldrisLtd.MidgardCore_zh1kg42f0gq3y` |
+| Store ID | `9P45KK8CBDCV` |
 | Category | Business |
 | Subcategory | (none) |
 | Pricing | Free |
@@ -24,7 +29,7 @@ into Partner Center. The text stays within Microsoft's limits.
 
 | Field | Value |
 |---|---|
-| Upload | `Midgard-<version>.msixbundle` (x64 and ARM64), from `clients/shells/desktop-tauri/packaging/package.sh` with the Partner Center identity set |
+| Upload | `Midgard-<version>.msixbundle` (x64 and ARM64), from `clients/shells/desktop-tauri/packaging/package.sh` with the Partner Center identity set; each one uploaded is kept, with its SHA-256, on the `store-assets` branch (`windows/packages/<version>/`) |
 | Device families | Windows 10/11 Desktop only |
 | Minimum OS | Windows 10 version 1809 (10.0.17763.0), from the manifest |
 | Restricted capability | `runFullTrust`, explained below |
@@ -104,13 +109,29 @@ First release for Windows.
 
 ## Screenshots
 
-At least one, 1366 × 768 or larger (landscape). To take from the installed package: the
-sign-in screen, Midgard's object fabric, Heimdall's map and 3D views, Forge's pipeline
-builder, Mimir's agent studio, and Your Data.
+Nine, 1920 × 1080, on the `store-assets` branch (`windows/screenshots/`), taken from the app on the
+sample workspace (11 Dec 2026), in the order to upload: Heimdall's 3D globe, Midgard's
+object types and search-around, Heimdall's operating picture, Forge's pipeline builder,
+Mimir's agent studio, Bifrost's release rings, Your Data, and the sign-in screen.
+
+## System requirements
+
+Recommendations, from what the app uses (WebView2, a WebGL globe, Windows Hello); its
+memory has not been measured.
+
+| Field | Minimum | Recommended |
+|---|---|---|
+| Keyboard, mouse | yes | yes |
+| Touch, camera, microphone, Bluetooth LE, NFC, telephony | no | no |
+| Memory | 4 GB | 8 GB |
+| DirectX | DirectX 11 | DirectX 12 |
+| Video memory | 1 GB | 2 GB |
+| Processor | x64 or ARM64, 2 cores | x64 or ARM64, 4 cores |
+| Graphics | WebGL 2-capable GPU (any DirectX 11 GPU) | a dedicated or recent integrated GPU, for Heimdall's 3D globe |
 
 ## Store logos
 
 Partner Center uses the package's own tiles (`clients/shells/desktop-tauri/packaging/Assets`,
-made from the App Store icon by `make-assets.py`). Optional extra artwork: a 1:1 box art of
-1080 × 1080 or 2160 × 2160, from `clients/shells/apple/Apps/Icon/AppIcon-1024.png` scaled up
-from its vector source.
+made from the App Store icon by `make-assets.py`). Optional extra artwork: a 1:1 box art,
+`windows/icons/BoxArt-1080x1080.png` on the `store-assets` branch, scaled from
+`clients/shells/apple/Apps/Icon/AppIcon-1024.png` (there is no vector source).

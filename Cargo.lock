@@ -4,7 +4,7 @@ version = 3
 
 [[package]]
 name = "admin-ai-assist"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "admin-identity",
  "admin-privilege",
@@ -16,7 +16,7 @@ dependencies = [
 
 [[package]]
 name = "admin-audit"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "admin-breakglass",
  "admin-config",
@@ -29,7 +29,7 @@ dependencies = [
 
 [[package]]
 name = "admin-breakglass"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "admin-identity",
  "audit-writer",
@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "admin-config"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "audit-writer",
  "kms",
@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "admin-identity"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "audit-writer",
  "kms",
@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "admin-orchestrator"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "admin-config",
  "admin-identity",
@@ -71,7 +71,7 @@ dependencies = [
 
 [[package]]
 name = "admin-privilege"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "admin-identity",
  "audit-writer",
@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "admin-service-identity"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "iam",
  "policy",
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "admin-sim"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "policy",
 ]
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "agent-runtime"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "fabric",
  "governance",
@@ -210,7 +210,7 @@ dependencies = [
 
 [[package]]
 name = "attest"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "kms",
@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "audit-writer"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "pqc-agility",
 ]
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "bifrost-artefact"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "pqc-agility",
@@ -255,7 +255,7 @@ dependencies = [
 
 [[package]]
 name = "bifrost-bundle"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "bifrost-artefact",
@@ -264,7 +264,7 @@ dependencies = [
 
 [[package]]
 name = "bifrost-fleet"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "audit-writer",
  "bifrost-rollout",
@@ -276,7 +276,7 @@ dependencies = [
 
 [[package]]
 name = "bifrost-fleet-server"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "audit-writer",
@@ -294,7 +294,7 @@ dependencies = [
 
 [[package]]
 name = "bifrost-risk"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "mimir-bridge",
  "mimir-prompts",
@@ -303,7 +303,7 @@ dependencies = [
 
 [[package]]
 name = "bifrost-rollout"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "bifrost-artefact",
  "pqc-agility",
@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "fabric"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "audit-writer",
  "governance",
@@ -510,7 +510,7 @@ dependencies = [
 
 [[package]]
 name = "forge-ai-assist"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "forge-dataset-store",
  "forge-engine",
@@ -521,7 +521,7 @@ dependencies = [
 
 [[package]]
 name = "forge-connector-sdk"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "forge-dataset-store",
  "kms",
@@ -530,7 +530,7 @@ dependencies = [
 
 [[package]]
 name = "forge-dataset-store"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "kms",
  "pqc-agility",
@@ -538,7 +538,7 @@ dependencies = [
 
 [[package]]
 name = "forge-engine"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "fabric",
  "forge-connector-sdk",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "forge-health"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "forge-dataset-store",
  "forge-engine",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "forge-pipeline"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "forge-connector-sdk",
  "forge-dataset-store",
@@ -571,7 +571,7 @@ dependencies = [
 
 [[package]]
 name = "forge-projection"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "fabric",
  "forge-dataset-store",
@@ -581,7 +581,7 @@ dependencies = [
 
 [[package]]
 name = "forge-worker"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "audit-writer",
@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "gateway"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "governance",
  "iam",
@@ -671,7 +671,7 @@ dependencies = [
 
 [[package]]
 name = "governance"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "audit-writer",
  "kms",
@@ -687,14 +687,14 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "heimdall-classify"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "heimdall-picture",
 ]
 
 [[package]]
 name = "heimdall-decision-support"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "heimdall-picture",
  "mimir-bridge",
@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-feed-gateway"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "heimdall-picture",
  "iam",
@@ -715,7 +715,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-feed-server"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "audit-writer",
@@ -738,7 +738,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-fusion"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "fabric",
  "heimdall-classify",
@@ -750,14 +750,14 @@ dependencies = [
 
 [[package]]
 name = "heimdall-picture"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "policy",
 ]
 
 [[package]]
 name = "heimdall-picture-sync"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "heimdall-feed-gateway",
  "heimdall-fusion",
@@ -770,7 +770,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-store"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "audit-writer",
  "heimdall-picture",
@@ -781,7 +781,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-workflow"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "audit-writer",
  "heimdall-decision-support",
@@ -809,7 +809,7 @@ dependencies = [
 
 [[package]]
 name = "http-gateway"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "admin-config",
  "admin-identity",
@@ -835,7 +835,7 @@ dependencies = [
 
 [[package]]
 name = "iam"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "argon2",
  "audit-writer",
@@ -871,7 +871,7 @@ dependencies = [
 
 [[package]]
 name = "kms"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "audit-writer",
  "pqc-agility",
@@ -897,7 +897,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "mg-admin"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "admin-identity",
  "attest",
@@ -915,7 +915,7 @@ dependencies = [
 
 [[package]]
 name = "mg-bundle"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "bifrost-artefact",
@@ -925,7 +925,7 @@ dependencies = [
 
 [[package]]
 name = "mg-model"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "bifrost-artefact",
@@ -937,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "mg-register"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "bifrost-artefact",
@@ -947,7 +947,7 @@ dependencies = [
 
 [[package]]
 name = "mg-repro"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "pqc-agility",
@@ -955,7 +955,7 @@ dependencies = [
 
 [[package]]
 name = "mg-sbom"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "pqc-agility",
@@ -963,14 +963,14 @@ dependencies = [
 
 [[package]]
 name = "mg-scan"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
 ]
 
 [[package]]
 name = "mg-sign"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "kms",
@@ -979,7 +979,7 @@ dependencies = [
 
 [[package]]
 name = "mg-verify"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "kms",
@@ -989,14 +989,14 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-broker"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "mimir-prompts",
 ]
 
 [[package]]
 name = "midgard-client-core"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "fabric",
@@ -1013,7 +1013,7 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-delivery"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "bifrost-artefact",
  "bifrost-bundle",
@@ -1022,7 +1022,7 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-enclosure"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "policy",
  "pq-mtls",
@@ -1031,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-ffi"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "camino",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-inference"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "audit-writer",
  "midgard-client-enclosure",
@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-keystore"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "kms",
  "pqc-agility",
@@ -1064,7 +1064,7 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-store"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "kms",
  "midgard-client-keystore",
@@ -1074,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-sync"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 
 [[package]]
 name = "mime"
@@ -1094,7 +1094,7 @@ dependencies = [
 
 [[package]]
 name = "mimir-bridge"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "gateway",
  "governance",
@@ -1107,11 +1107,11 @@ dependencies = [
 
 [[package]]
 name = "mimir-prompts"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 
 [[package]]
 name = "mimir-server"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "gateway",
@@ -1134,7 +1134,7 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
 name = "model-server"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "audit-writer",
@@ -1160,7 +1160,7 @@ dependencies = [
 
 [[package]]
 name = "oag-retriever"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "fabric",
  "mimir-prompts",
@@ -1175,7 +1175,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "ontology-import"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "fabric",
  "policy",
@@ -1222,7 +1222,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "policy"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 
 [[package]]
 name = "polyval"
@@ -1239,7 +1239,7 @@ dependencies = [
 
 [[package]]
 name = "pq-mtls"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "policy",
  "pqc-agility",
@@ -1247,7 +1247,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-agility"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1306,7 +1306,7 @@ dependencies = [
 
 [[package]]
 name = "scheduler"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 
 [[package]]
 name = "scroll"
@@ -1383,7 +1383,7 @@ dependencies = [
 
 [[package]]
 name = "service-runtime"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "attest",
  "audit-writer",
@@ -1433,7 +1433,7 @@ checksum = "b7c388c1b5e93756d0c740965c41e8822f866621d41acbdf6336a6a168f8840c"
 
 [[package]]
 name = "staging"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "mimir-prompts",
  "model-server",
@@ -1476,7 +1476,7 @@ dependencies = [
 
 [[package]]
 name = "telemetry"
-version = "0.1.0-rc.4"
+version = "0.1.0-rc.5"
 dependencies = [
  "service-runtime",
 ]
