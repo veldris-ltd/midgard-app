@@ -1,0 +1,30 @@
+[package]
+name = "mg-kms-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A Kubernetes KMS v2 plugin backed by the Midgard KMS: etcd encrypts Secrets at rest under a key-encryption key sealed to a Midgard keystore. [VLD-ANB-MIDGARD-0018] [NFR-SEC-1]"
+
+[features]
+default = ["backend-fips"]
+backend-fips = ["pqc-agility/backend-fips", "kms/backend-fips", "attest/backend-fips"]
+
+[dependencies]
+# The KEK is sealed to a keystore's trust root with the Midgard KMS envelope.
+attest = { path = "../../crypto/attest" }
+kms = { path = "../kms" }
+audit-writer = { path = "../../crypto/audit-writer" }
+pqc-agility = { path = "../../crypto/pqc-agility" }
+zeroize = { version = "1.8", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+# Keystore fixtures: the inert test passphrase.
+attest = { path = "../../crypto/attest", features = ["test-support"] }
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "mg-kms-plugin"
+path = "src/main.rs"

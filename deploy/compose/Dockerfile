@@ -35,7 +35,7 @@ COPY . .
 RUN --mount=type=cache,target=/src/target,id=midgard-compose-target \
     cargo build --release --offline --locked \
         -p http-gateway -p mg-admin -p mimir-server -p bifrost-fleet-server \
-        -p heimdall-feed-server -p forge-worker -p mg-model --bins \
+        -p heimdall-feed-server -p forge-worker -p mg-model -p mg-kms-plugin --bins \
     && cargo build --release --offline --locked \
         -p pq-mtls --features backend-fips --example pqmtls_probe \
     && mkdir -p /out \
@@ -46,7 +46,7 @@ RUN --mount=type=cache,target=/src/target,id=midgard-compose-target \
           target/release/heimdall-feed target/release/heimdall-source \
           target/release/heimdall-options \
           target/release/forge-worker target/release/forge-egress \
-          target/release/mg-model /out/
+          target/release/mg-model target/release/mg-kms-plugin /out/
 
 # The chosen source of the binaries; BuildKit builds only the stage this names.
 FROM ${BINARIES} AS binaries

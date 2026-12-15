@@ -27,7 +27,14 @@
 #                                  those empty on first start.
 #   <client>-identity              the identities of the probe, agent, source and
 #   <client>-keystore-passphrase   analyst Jobs, and their passphrases
-# and the forge-jobs ConfigMap from deploy/compose/forge. Existing secrets are left
+# and the forge-jobs ConfigMap from deploy/compose/forge.
+#
+# With MIDGARD_KIND_SECRETS=csi or externalSecrets the workloads' material (the first
+# three kinds above) goes to Vault instead (deploy/kind/custody.sh), at
+# secret/midgard/<secret name>, one property per file, base64-encoded: what the chart's
+# SecretProviderClasses and ExternalSecrets read. The clients' identities stay
+# Kubernetes Secrets, which etcd encrypts at rest (deploy/kind/kms.sh).
+# [VLD-ANB-MIDGARD-0018] Existing secrets are left
 # alone: the enclosure's keys are minted once. A namespace provisioned by an earlier
 # release holds keystores, certificates and an anchor this release refuses: a local
 # cluster is upgraded by deleting the namespace and running deploy/kind/up.sh again
@@ -42,6 +49,8 @@ NS="${MIDGARD_NAMESPACE:-midgard-enclosure}"
 IMAGE="${MIDGARD_IMAGE:-midgard/dev:local}"
 KUBECTL="${KUBECTL:-kubectl --context kind-midgard}"
 VOLUME=midgard-kind-bootstrap
+SECRETS="${MIDGARD_KIND_SECRETS:-kubernetes}"
+STATE="${MIDGARD_KIND_STATE:-$HOME/.midgard/kind-midgard}"
 
 # What a seed may carry, relative to the state directory. Anything else in it (the
 # identity directory, the object store, admin/, journals, service ledgers) stays out.
@@ -97,10 +106,35 @@ seed_tar() {
     tar -C "$dir" -cf "$out" -- "${entries[@]}"
 }
 
+# namespace: create $NS when it is missing, marked for the Helm release to adopt
+# (deploy/kind/up.sh installs the chart after this script), so every secret exists
+# before any workload starts.
+namespace() {
+    $KUBECTL get namespace "$NS" >/dev/null 2>&1 && return 0
+    $KUBECTL apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: $NS
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: midgard
+  annotations:
+    meta.helm.sh/release-name: ${MIDGARD_RELEASE:-midgard}
+    meta.helm.sh/release-namespace: ${MIDGARD_RELEASE_NAMESPACE:-default}
+YAML
+}
+
 main() {
     cd "$(dirname "${BASH_SOURCE[0]}")/../.."
     require_kind
+    namespace
 
+    if [ "$SECRETS" != kubernetes ] \
+        && $KUBECTL -n "$NS" get secret mimir-probe-identity >/dev/null 2>&1; then
+        echo "bootstrap: secrets already provisioned in $NS and Vault"
+        exit 0
+    fi
     if $KUBECTL -n "$NS" get secret http-gateway-identity >/dev/null 2>&1; then
         if ! $KUBECTL -n "$NS" get secret http-gateway-keystore-passphrase >/dev/null 2>&1; then
             echo "bootstrap: $NS was provisioned by an earlier release, whose keystores" \
@@ -121,6 +155,8 @@ main() {
     docker run --rm --network none -v "$VOLUME:/vol" --entrypoint tar "$IMAGE" -C /vol -cf - . \
         | tar -xf - -C "$work"
 
+    # The workloads' material: Kubernetes Secrets, or Vault for csi and externalSecrets.
+    STORE="$SECRETS"
     identity http-gateway-identity gateway-identity http-gateway
     passphrase http-gateway core
     seed http-gateway-seed core-state
@@ -136,6 +172,9 @@ main() {
     identity forge-worker-identity forge-identity forge-worker
     passphrase forge-worker forge
 
+    # The clients' identities, for the smoke Jobs: always Kubernetes Secrets.
+    STORE=kubernetes
+
     identity mimir-probe-identity probe-identity mimir-probe
     passphrase mimir-probe probe
     identity fleet-clients-identity fleet-clients fleet-agent-1 fleet-operator
@@ -147,6 +186,25 @@ main() {
     echo "bootstrap: provisioned identities, passphrases, seeds and forge-jobs in $NS"
 }
 
+# put <secret> <key>=<file>...: store files as Secret <secret> in $NS, or, when STORE is
+# csi or externalSecrets, as Vault secret/midgard/<secret>, one base64 property per key.
+put() {
+    local name="$1" spec args=() json="" sep=""
+    shift
+    if [ "${STORE:-kubernetes}" = kubernetes ]; then
+        for spec in "$@"; do args+=(--from-file="${spec%%=*}=$(native "${spec#*=}")"); done
+        $KUBECTL -n "$NS" create secret generic "$name" "${args[@]}"
+        return
+    fi
+    for spec in "$@"; do
+        json="$json$sep\"${spec%%=*}\":\"$(base64 < "${spec#*=}" | tr -d '\n\r')\""
+        sep=,
+    done
+    printf '{%s}' "$json" | $KUBECTL -n vault exec -i vault-0 -- \
+        env VAULT_TOKEN="$(cat "$STATE/vault-token")" vault kv put "secret/midgard/$name" - >/dev/null
+    echo "vault: secret/midgard/$name"
+}
+
 # identity <secret> <dir> <service...>: a service's (or several clients') identity files.
 identity() {
     local name="$1" dir="$work/$2"
@@ -154,26 +212,25 @@ identity() {
     # The trust anchor and the signed revocation list every service loads with its
     # identity. A revocation is a newer mesh.crl in this secret: the kubelet updates the
     # mounted file and the service re-reads it within 30 seconds. [MG-SEC-03]
-    local args=(--from-file="$(native "$dir/mesh.anchor")" --from-file="$(native "$dir/mesh.crl")")
+    local files=("mesh.anchor=$dir/mesh.anchor" "mesh.crl=$dir/mesh.crl")
     for svc in "$@"; do
         for f in "$svc.keystore" "$svc.audit.keystore" "$svc.cert"; do
-            args+=(--from-file="$(native "$dir/$f")")
+            files+=("$f=$dir/$f")
         done
     done
-    $KUBECTL -n "$NS" create secret generic "$name" "${args[@]}"
+    put "$name" "${files[@]}"
 }
 
 # passphrase <name> <holder>: the passphrase init generated for one keystore holder, as
-# Secret "<name>-keystore-passphrase". [VLD-ANB-MIDGARD-0007]
+# "<name>-keystore-passphrase". [VLD-ANB-MIDGARD-0007]
 passphrase() {
-    $KUBECTL -n "$NS" create secret generic "$1-keystore-passphrase" \
-        --from-file=passphrase="$(native "$work/$2-passphrase/passphrase")"
+    put "$1-keystore-passphrase" "passphrase=$work/$2-passphrase/passphrase"
 }
 
 # seed <secret> <dir>: a state directory's allowed entries as seed.tar.
 seed() {
     seed_tar "$work/$2" "$work/$1.tar"
-    $KUBECTL -n "$NS" create secret generic "$1" --from-file=seed.tar="$(native "$work/$1.tar")"
+    put "$1" "seed.tar=$work/$1.tar"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

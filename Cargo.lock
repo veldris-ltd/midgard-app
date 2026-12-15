@@ -926,6 +926,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mg-kms-plugin"
+version = "0.1.0-rc.5"
+dependencies = [
+ "attest",
+ "audit-writer",
+ "kms",
+ "pqc-agility",
+ "zeroize",
+]
+
+[[package]]
 name = "mg-model"
 version = "0.1.0-rc.5"
 dependencies = [

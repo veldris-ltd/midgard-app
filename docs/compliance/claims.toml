@@ -547,6 +547,17 @@ limit = "The chart has run on a three-node kind cluster, not on a production clu
 stated_in = ["CHANGELOG.md:425", "docs/releases/v0.1.0-rc.1.md:18", "docs/releases/v0.1.0-rc.2.md:34", "docs/releases/v0.1.0-rc.3.md:34", "docs/releases/v0.1.0-rc.4.md:34", "docs/releases/v0.1.0-rc.5.md:39", "docs/launch/pipeline/build-deck.js:323", "CHANGELOG.md:440", "CHANGELOG.md:444", "CHANGELOG.md:531"]
 
 [[claim]]
+id = "kubernetes-custody"
+area = "Deployment and operations"
+claim = "On Kubernetes, etcd encrypts Secrets at rest under mg-kms-plugin, a KMS v2 plugin whose key-encryption key is sealed to a Midgard keystore, and the chart takes each workload's identity, keystore passphrase and seed from the Secrets Store CSI driver (Vault SecretProviderClasses it renders), external-secrets, or Kubernetes Secrets. Each workload runs as its own service account, and with Vault it cannot read another workload's material. Every provider is exercised against a real API server in kind."
+status = "operable"
+limit = "mg-kms-plugin is built into the development image, not yet a signed release artefact, and holds one key-encryption key with no rotation procedure. kind runs Vault in dev mode as a rehearsal of the wiring; on a real cluster the store, its access policy and the KMS root are the operator's."
+criteria = ["VLD-ANB-MIDGARD-0018"]
+evidence = ["services/kms-plugin/src/plugin.rs:137:pub fn encrypt", "services/kms-plugin/src/plugin.rs:111:pub fn open", "services/kms-plugin/src/h2.rs:135:pub fn serve", "services/kms-plugin/src/hpack.rs:112:pub fn decode", "deploy/kind/kms.sh:143:verify()", "deploy/helm/midgard/templates/secret-provider-classes.yaml:26:kind: SecretProviderClass", "deploy/helm/midgard/templates/workload.yaml:77:kind: ServiceAccount", "deploy/kind/custody.sh", "deploy/kind/custody.lock"]
+tests = ["services/kms-plugin/tests/grpc.rs::status_encrypt_and_decrypt_answer_as_the_kms_v2_api_requires", "services/kms-plugin/tests/grpc.rs::a_peer_that_breaks_the_protocol_is_sent_goaway", "services/kms-plugin/tests/grpc.rs::the_keys_are_made_once_and_reopen_under_the_passphrase", "services/kms-plugin/src/hpack.rs::the_rfc_request_examples_with_huffman_decode_in_sequence", "services/kms-plugin/src/huffman.rs::the_rfc_examples_decode"]
+service_tests = ["deploy/kind/custody-check.sh:35", "deploy/kind/custody-check.sh:52", "deploy/kind/custody-check.sh:75", "deploy/kind/custody-check.sh:84"]
+
+[[claim]]
 id = "high-availability"
 area = "Deployment and operations"
 claim = "Highly available clusters, replication between sites, zero-downtime operation and a 99.9% control-plane availability objective."

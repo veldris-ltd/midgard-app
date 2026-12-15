@@ -65,14 +65,29 @@ seedImage:
 #                    once etcd encrypts Secrets at rest (EncryptionConfiguration with a
 #                    KMS v2 provider).
 #   csi              Secrets Store CSI driver volumes, from SecretProviderClass objects
-#                    of the same names that the operator supplies; nothing is written to
-#                    etcd.
-#   externalSecrets  ExternalSecret objects (external-secrets.io/v1beta1) from
+#                    of the same names; nothing is written to etcd. The operator supplies
+#                    them, or, for HashiCorp Vault's provider, csi.vault renders them.
+#   externalSecrets  ExternalSecret objects (external-secrets.io/v1) from
 #                    externalSecrets.storeRef populate the same Secret names, so the pod
 #                    template is the same as for kubernetes.
 secrets:
   provider: kubernetes
   acknowledgeEtcdEncryption: false
+  csi:
+    # SecretProviderClasses for HashiCorp Vault's Secrets Store CSI provider: each reads
+    # <kvMount>/data/<keyPrefix><secret name> (KV v2), one property per file,
+    # base64-encoded, as Vault Kubernetes-auth role <rolePrefix><service>, bound to the
+    # service's own service account. [VLD-ANB-MIDGARD-0018]
+    vault:
+      enabled: false
+      kvMount: secret
+      keyPrefix: midgard/
+      rolePrefix: midgard-
+      # Vault's address; empty uses the one the provider was installed with (Vault
+      # recommends that: setting it here bypasses the provider's agent cache).
+      address: ""
+      # The audience of the service-account token presented to Vault.
+      audience: vault
   externalSecrets:
     # The SecretStore or ClusterSecretStore holding the files. Required for the
     # externalSecrets provider.
