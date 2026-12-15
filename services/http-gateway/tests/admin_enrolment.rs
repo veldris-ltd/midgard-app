@@ -176,6 +176,7 @@ fn provision(dir: &Path) -> (StateDir, Devices) {
                 scope: ResourceScope::all("iam"),
                 not_before: 0,
                 not_after: u64::MAX,
+                granted_by: None,
             })
             .unwrap();
         let mut secret = vec![0u8; 20];

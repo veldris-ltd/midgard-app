@@ -46,6 +46,7 @@ pub fn bind(
         scope,
         not_before,
         not_after,
+        granted_by: None,
     })
     .expect("the binding holds no conflicting roles");
 }

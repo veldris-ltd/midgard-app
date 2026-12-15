@@ -36,6 +36,9 @@ pub enum IdentityError {
         /// Why the two conflict.
         why: &'static str,
     },
+    /// A delegated grant was refused: it is not within what its grantor may grant.
+    /// Nothing was bound. [RF-IAM-5]
+    GrantRefused(String),
 }
 
 impl std::fmt::Display for IdentityError {
@@ -49,6 +52,7 @@ impl std::fmt::Display for IdentityError {
                 f,
                 "{requested} conflicts with {held}, which they hold: {why}"
             ),
+            IdentityError::GrantRefused(why) => write!(f, "grant refused: {why}"),
             IdentityError::Io(m) => write!(f, "durable identity store i/o: {m}"),
             IdentityError::MfaRequired => write!(f, "multi-factor authentication required"),
             IdentityError::StepUpRequired { scope } => {

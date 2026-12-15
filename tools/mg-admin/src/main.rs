@@ -21,6 +21,8 @@
 //!   mg-admin admin totp-reset --state-dir <dir> --admin <name>
 //!   mg-admin enrol request|approve|reject|list --gateway <url> --admin <name> --keystore <path>
 //!                [--totp <code>] ..
+//!   mg-admin grant request|approve|reject|list --gateway <url> --admin <name> --keystore <path>
+//!                [--totp <code>] ..
 //!   mg-admin mesh issue --state-dir <dir> --service <name> --roles <r,..> --out <dir>
 //!                       [--days <n>] [--clearance <band>] [--compartments <c,..>]
 //!                       [--purposes <p,..>]
@@ -98,7 +100,9 @@ mg-admin — create an enclosure's state directory and enrol its principals
 
 Once the state directory holds two administrators the enclosure is sealed: user add,
 admin add, admin totp-reset, import and mesh issue are refused, and users are enrolled
-online under dual control (enrol request, then enrol approve by the other).
+online under dual control (enrol request, then enrol approve by the other). An
+administrator who may write role bindings over a scope grants roles within it the same
+way (grant request, then grant approve by another qualified over that scope).
 
 USAGE:
   mg-admin init --state-dir <dir> [--checkpoint-mirror <dir>]
@@ -107,7 +111,7 @@ USAGE:
   mg-admin user list --state-dir <dir>
   mg-admin import --state-dir <dir> --file <objects.jsonl>
   mg-admin admin add --state-dir <dir> --admin <name> --role <role> --keystore <path> \\
-                     [--scope <subsystem>] [--days <n>]
+                     [--scope <subsystem,..>] [--days <n>]
   mg-admin admin totp-reset --state-dir <dir> --admin <name>
   mg-admin enrol request --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
                          --subject <name> --roles <r,..> --clearance <band> \\
@@ -117,6 +121,14 @@ USAGE:
   mg-admin enrol reject  --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
                          --id <enrolment> --reason <text>
   mg-admin enrol list    --gateway <url> --admin <name> --keystore <path> [--totp <code>]
+  mg-admin grant request --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                         --subject <admin> --role <role> --scope <subsystem> \\
+                         [--selector <s>] --days <n> --justification <text>
+  mg-admin grant approve --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                         --id <grant> --subject <admin>
+  mg-admin grant reject  --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                         --id <grant> --reason <text>
+  mg-admin grant list    --gateway <url> --admin <name> --keystore <path> [--totp <code>]
   mg-admin mesh issue --state-dir <dir> --service <name> --roles <r,..> --out <dir> \\
                       [--days <n>] [--clearance <band>] [--compartments <c,..>] \\
                       [--purposes <p,..>]
@@ -335,6 +347,37 @@ fn run(argv: &[String]) -> Result<String, Failure> {
             &[],
         )?),
         ["enrol", "list", rest @ ..] => admin::enrol_list(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp"],
+            &[],
+        )?),
+        ["grant", "request", rest @ ..] => admin::grant_request(&options(
+            rest,
+            &[
+                "gateway",
+                "admin",
+                "keystore",
+                "totp",
+                "subject",
+                "role",
+                "scope",
+                "selector",
+                "days",
+                "justification",
+            ],
+            &[],
+        )?),
+        ["grant", "approve", rest @ ..] => admin::grant_approve(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp", "id", "subject"],
+            &[],
+        )?),
+        ["grant", "reject", rest @ ..] => admin::grant_reject(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp", "id", "reason"],
+            &[],
+        )?),
+        ["grant", "list", rest @ ..] => admin::grant_list(&options(
             rest,
             &["gateway", "admin", "keystore", "totp"],
             &[],

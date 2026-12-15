@@ -139,7 +139,20 @@ pub(crate) fn admin_add(o: &Options) -> Result<String, Failure> {
             names.join(", ")
         )));
     }
+    // One binding per subsystem named: an IAM administrator over several subsystems
+    // may delegate roles in each of them online. [RF-IAM-5]
     let scope = o.get("scope").unwrap_or("iam");
+    let scopes: Vec<&str> = scope.split(',').map(str::trim).collect();
+    if scopes.iter().any(|s| {
+        s.is_empty()
+            || !s
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    }) {
+        return Err(Failure::Usage(format!(
+            "--scope must be one or more subsystem names separated by commas, not '{scope}'"
+        )));
+    }
     let days = match o.get("days") {
         None => 365,
         Some(d) => d
@@ -219,15 +232,18 @@ pub(crate) fn admin_add(o: &Options) -> Result<String, Failure> {
             },
         )
         .map_err(|e| Failure::Run(format!("cannot register the passkey: {e}")))?;
-    roles
-        .bind(RoleBinding {
-            admin: id,
-            role: role.to_string(),
-            scope: ResourceScope::all(scope),
-            not_before: now,
-            not_after: now.saturating_add(days * 86_400),
-        })
-        .map_err(|e| Failure::Run(format!("cannot bind the role: {e}")))?;
+    for subsystem in &scopes {
+        roles
+            .bind(RoleBinding {
+                admin: id.clone(),
+                role: role.to_string(),
+                scope: ResourceScope::all(*subsystem),
+                not_before: now,
+                not_after: now.saturating_add(days * 86_400),
+                granted_by: None,
+            })
+            .map_err(|e| Failure::Run(format!("cannot bind the role: {e}")))?;
+    }
     totp.enrol(admin, secret).map_err(|e| {
         Failure::Run(format!(
             "cannot record the one-time-code secret: {e}; run `mg-admin admin totp-reset` \
@@ -396,7 +412,8 @@ fn one_time_code(o: &Options, admin: &str) -> Result<String, Failure> {
 }
 
 /// A fresh challenge from `gateway`, issued to `signer`'s administrator for `purpose`
-/// (`request`, `approve`, `reject` or `list`) and answered by `signer`: the fields every
+/// (`request`, `approve`, `reject` or `list`, or `grant`, `grant-approve`,
+/// `grant-reject` or `grant-list`) and answered by `signer`: the fields every
 /// administration request starts with, the one-time code among them. The gateway binds
 /// the challenge to the administrator named and to that one operation, and the passkey
 /// signs the purpose with the nonce, so the answer serves nothing else.
@@ -577,6 +594,127 @@ pub(crate) fn enrol_list(o: &Options) -> Result<String, Failure> {
             names("compartments"),
             names("purposes"),
             field("mfa"),
+            field("requestedBy"),
+            field("justification"),
+            field("state"),
+        );
+    }
+    Ok(message)
+}
+
+// ---- grant request|approve|reject|list (online, dual control) -------------------------
+
+/// A grant as the gateway returns it: `<subject> <role> over <subsystem>/<selector>`.
+fn grant_line(grant: Option<&Json>) -> String {
+    let field = |key: &str| {
+        grant
+            .and_then(|g| g.str_field(key))
+            .unwrap_or_default()
+            .to_string()
+    };
+    let until = match grant.and_then(|g| g.get("notAfter")) {
+        Some(Json::Int(at)) => format!(" until unix time {at}"),
+        _ => String::new(),
+    };
+    format!(
+        "'{}' {} over {}/{}{until}",
+        field("subject"),
+        field("role"),
+        field("subsystem"),
+        field("selector")
+    )
+}
+
+/// `grant request`: ask that administrator `--subject` be granted `--role` over
+/// `--scope` (and `--selector`, default all of it) for `--days` days. The gateway
+/// refuses anything beyond what the requester may delegate, and parks the rest for a
+/// second administrator. [RF-IAM-5]
+pub(crate) fn grant_request(o: &Options) -> Result<String, Failure> {
+    let gateway = o.require("gateway")?;
+    let days: i64 = o
+        .require("days")?
+        .parse()
+        .map_err(|_| Failure::Usage("--days must be a whole number of days".into()))?;
+    let mut grant = vec![
+        ("subject", Json::s(o.require("subject")?)),
+        ("role", Json::s(o.require("role")?)),
+        ("subsystem", Json::s(o.require("scope")?)),
+        ("days", Json::Int(days)),
+    ];
+    if let Some(selector) = o.get("selector") {
+        grant.push(("selector", Json::s(selector)));
+    }
+    let justification = o.require("justification")?;
+    let signer = device(o)?;
+    let mut body = signed(gateway, &signer, "grant")?;
+    body.push(("justification", Json::s(justification)));
+    body.push(("grant", Json::obj(grant)));
+    let reply = post_json(gateway, "/api/v1/admin/grants", &Json::obj(body).encode())?;
+    Ok(format!(
+        "grant {} of {} is waiting for a second administrator to approve it",
+        reply.str_field("id").unwrap_or_default(),
+        grant_line(reply.get("grant"))
+    ))
+}
+
+/// `grant approve`: approve parked grant `--id`, naming its `--subject`.
+pub(crate) fn grant_approve(o: &Options) -> Result<String, Failure> {
+    let gateway = o.require("gateway")?;
+    let id = o.require("id")?;
+    let signer = device(o)?;
+    let mut body = signed(gateway, &signer, "grant-approve")?;
+    body.push(("id", Json::s(id)));
+    body.push(("subject", Json::s(o.require("subject")?)));
+    let reply = post_json(
+        gateway,
+        "/api/v1/admin/grants/approve",
+        &Json::obj(body).encode(),
+    )?;
+    Ok(format!(
+        "approved {id}: {} is granted, delegated by '{}'",
+        grant_line(reply.get("granted")),
+        reply.str_field("grantedBy").unwrap_or_default()
+    ))
+}
+
+/// `grant reject`: reject parked grant `--id` with a `--reason`.
+pub(crate) fn grant_reject(o: &Options) -> Result<String, Failure> {
+    let gateway = o.require("gateway")?;
+    let id = o.require("id")?;
+    let signer = device(o)?;
+    let mut body = signed(gateway, &signer, "grant-reject")?;
+    body.push(("id", Json::s(id)));
+    body.push(("reason", Json::s(o.require("reason")?)));
+    post_json(
+        gateway,
+        "/api/v1/admin/grants/reject",
+        &Json::obj(body).encode(),
+    )?;
+    Ok(format!("rejected {id}: the grant is discarded"))
+}
+
+/// `grant list`: the grants waiting for a second administrator.
+pub(crate) fn grant_list(o: &Options) -> Result<String, Failure> {
+    let gateway = o.require("gateway")?;
+    let signer = device(o)?;
+    let body = signed(gateway, &signer, "grant-list")?;
+    let reply = post_json(
+        gateway,
+        "/api/v1/admin/grants/list",
+        &Json::obj(body).encode(),
+    )?;
+    let rows = match reply.get("grants") {
+        Some(Json::Arr(rows)) => rows.as_slice(),
+        _ => &[],
+    };
+    let mut message = format!("{} grant(s) waiting for approval", rows.len());
+    for row in rows {
+        let field = |key: &str| row.str_field(key).unwrap_or_default().to_string();
+        let _ = write!(
+            message,
+            "\n  {}  {}  requested-by={}  justification={:?}  state={}",
+            field("id"),
+            grant_line(row.get("grant")),
             field("requestedBy"),
             field("justification"),
             field("state"),

@@ -27,11 +27,11 @@ talks to it over its own listener.
 | Status | Rows |
 |---|---|
 | `production` | 0 |
-| `operable` | 28 |
+| `operable` | 29 |
 | `reference` | 16 |
 | `spec` | 5 |
 | `external` | 1 |
-| **Total** | **50** |
+| **Total** | **51** |
 
 No document is listed as wording a capability above its status.
 
@@ -482,7 +482,7 @@ Enrolling a principal online needs two different administrators, each proving po
 
 A guarded-action orchestrator that makes a mutating admin action one transaction: authenticate, simulate, require a second approver for high-risk changes, commit with a single-use token, and audit. Every administration change the gateway serves runs through it: principal enrolment is requested and simulated against the served policy, approved by a second administrator, and written to the identity directory only under the commit token, sealed in the same chain as the request and approval. Once an enclosure holds its two administrators, mg-admin refuses offline every change to who may do what (users, administrators, second factors, imports, new mesh identities). One administrator may not hold two roles that defeat separation of duties: the auditor with any role that changes something, and the break-glass approver with any role that requests it.
 
-**Limit.** Principal enrolment is the only administration change served online: configuration and policy changes, role bindings and break-glass are not, and the admin console runs on fixture data. A sealed enclosure has no online way to issue a new mesh identity, reset a lost second factor or add an administrator, so it relies on its administrators keeping their passkeys and authenticators. With one administrator an enclosure is still bootstrapping, and mg-admin changes it offline.
+**Limit.** Principal enrolment and delegated role grants are the only administration changes served online: configuration and policy changes and break-glass are not, and the admin console runs on fixture data. A sealed enclosure has no online way to issue a new mesh identity, reset a lost second factor or add an administrator, so it relies on its administrators keeping their passkeys and authenticators. With one administrator an enclosure is still bootstrapping, and mg-admin changes it offline.
 
 - Criteria: AC-AD-9
 - Source:
@@ -508,6 +508,34 @@ A guarded-action orchestrator that makes a mutating admin action one transaction
   - [`admin/identity/tests/durable_restart.rs::a_conflicting_binding_is_refused_and_not_journalled`](../../admin/identity/tests/durable_restart.rs)
 - Service tests:
   - [`tools/mg-admin/tests/enrol.rs::two_administrators_enrol_a_principal_through_a_running_gateway`](../../tools/mg-admin/tests/enrol.rs)
+
+### `delegated-grants` (operable)
+
+An administrator grants roles online only within their own scope, under dual control: a grant must be to another administrator, within a subsystem (or the part of one) where the requester holds iam.binding.write, and end no later than the requester's own authority there. A second administrator qualified over the same scope approves it through the guarded transaction, the checks run again at approval, and the binding records its grantor and counts only while the grantor's authority does.
+
+**Limit.** A grant ends only at its expiry; there is no early revocation, entitlement review or dormancy report. Delegation is bounded by scope and time, not capability: an administrator over a scope may grant any catalogue role in it, with a second administrator's approval.
+
+- Criteria: AC-AD-3, AC-AD-4
+- Source:
+  - [`admin/identity/src/directory.rs:1`](../../admin/identity/src/directory.rs)
+  - [`admin/identity/src/durable.rs:1`](../../admin/identity/src/durable.rs)
+  - [`services/http-gateway/src/admin_api/grants.rs:1`](../../services/http-gateway/src/admin_api/grants.rs)
+  - [`tools/mg-admin/src/admin.rs:1`](../../tools/mg-admin/src/admin.rs)
+- Tests:
+  - [`admin/identity/tests/delegated_grants.rs::nobody_grants_outside_the_scope_they_administer`](../../admin/identity/tests/delegated_grants.rs)
+  - [`admin/identity/tests/delegated_grants.rs::nobody_grants_themselves_a_role`](../../admin/identity/tests/delegated_grants.rs)
+  - [`admin/identity/tests/delegated_grants.rs::a_grant_never_outlives_its_grantors_authority`](../../admin/identity/tests/delegated_grants.rs)
+  - [`admin/identity/tests/delegated_grants.rs::a_delegated_administrator_delegates_only_within_what_they_were_given`](../../admin/identity/tests/delegated_grants.rs)
+  - [`admin/identity/tests/delegated_grants.rs::a_grant_counts_only_while_its_grantors_authority_does`](../../admin/identity/tests/delegated_grants.rs)
+  - [`admin/identity/tests/delegated_grants.rs::a_durable_grant_is_checked_before_it_is_journalled_and_replays_with_its_grantor`](../../admin/identity/tests/delegated_grants.rs)
+  - [`services/http-gateway/tests/admin_grants.rs::a_grant_needs_a_second_qualified_administrator_and_records_its_grantor`](../../services/http-gateway/tests/admin_grants.rs)
+  - [`services/http-gateway/tests/admin_grants.rs::a_grant_beyond_the_requesters_scope_or_authority_is_refused_and_nothing_is_parked`](../../services/http-gateway/tests/admin_grants.rs)
+  - [`services/http-gateway/tests/admin_grants.rs::two_people_grant_a_role_and_a_lapsed_requester_grants_nothing`](../../services/http-gateway/tests/admin_grants.rs)
+  - [`services/http-gateway/tests/admin_bypass.rs::administration_reaches_dual_control_only_through_the_orchestrator`](../../services/http-gateway/tests/admin_bypass.rs)
+- Service tests:
+  - [`tools/mg-admin/tests/enrol.rs::two_administrators_grant_a_role_within_their_scope_through_a_running_gateway`](../../tools/mg-admin/tests/enrol.rs)
+- Stated at:
+  - [`CHANGELOG.md:32`](../../CHANGELOG.md)
 
 ### `break-glass` (reference)
 

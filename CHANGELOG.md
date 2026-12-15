@@ -28,6 +28,20 @@ CONTRIBUTING.md for the version policy.
   releases verify against the anchor alone. [RF-SC-8] [AC-RF-SC-8b] [AC-RF-SC-8c]
   [AC-RF-B-1b]
 
+### Added
+- **Administrators grant roles online, within their own scope, under dual control.**
+  `mg-admin grant request|approve|reject|list` (`POST /api/v1/admin/grants`,
+  `/approve`, `/reject`, `/list`): an administrator who holds `iam.binding.write`
+  over a subsystem asks that another administrator be granted a role within it, and a
+  second administrator qualified over the same scope approves it, through the same
+  guarded transaction as enrolment. A grant to oneself, outside the requester's scope
+  (another subsystem, or all of one when they hold a part), or ending after the
+  requester's own authority there is refused, and checked again at approval. The
+  binding records its grantor and counts only while the grantor's authority does.
+  `mg-admin admin add --scope` takes several subsystems. The gateway's route metrics
+  now also name `/api/v1/admin/enrolments/reject`. [RF-IAM-5] [FR-AD-5] [AC-AD-3]
+  [AC-AD-4]
+
 ## [0.1.0-rc.5] — release candidate
 
 The fifth release candidate. `v0.1.0-rc.4` was published as a pre-release on

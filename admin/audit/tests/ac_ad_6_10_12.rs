@@ -108,6 +108,7 @@ fn breakglass_roles() -> IdentityDirectory {
             scope: ResourceScope::all("kms"),
             not_before: 0,
             not_after: u64::MAX,
+            granted_by: None,
         })
         .expect("the binding holds no conflicting roles");
     }
