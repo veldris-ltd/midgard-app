@@ -21,7 +21,7 @@
  * [VLD-ANB-MIDGARD-0086] [AC-25.2]
  */
 
-import type { HeimdallControls, HeimdallExecution, HeimdallExecutionResult } from './heimdallOrders';
+import type { HeimdallControls, HeimdallExecutionResult, HeimdallQueuedWorkflow } from './heimdallOrders';
 import type { AuditRecord, MarkingLevel, PolicyContext } from '../types';
 import type { HeimdallPictureView } from './heimdallPicture';
 
@@ -145,8 +145,6 @@ export interface HeimdallWorkflow {
   statusLabel: string;
   /** Consequential actions require a human gate before execution. */
   humanGated: boolean;
-  /** Set once someone has authorised it, where actions can be carried out. */
-  execution?: HeimdallExecution;
 }
 
 /** A signed, replayable decision record (from evidence to outcome). */
@@ -211,7 +209,7 @@ export interface HeimdallGateway {
 
   // Decide -------------------------------------------------------------------
   /** Human-gated action workflows (queue / approvals / execution). */
-  listWorkflows(): Promise<HeimdallWorkflow[]>;
+  listWorkflows(): Promise<HeimdallQueuedWorkflow[]>;
   /** Authorise a workflow, with the decider's one-time code. Gated workflows refuse a
    *  call without one. Returns the decision's PQ-signed audit id. */
   authoriseWorkflow(id: string, oneTimeCode?: string): Promise<{ auditId: string; applied: boolean }>;

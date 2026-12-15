@@ -19,7 +19,6 @@ import type {
   HeimdallOptionsAnswer,
   HeimdallState,
   HeimdallSyncSite,
-  HeimdallWorkflow,
 } from '../products/heimdall';
 import type {
   HeimdallActionType,
@@ -28,6 +27,7 @@ import type {
   HeimdallExecutionResult,
   HeimdallMode,
   HeimdallParam,
+  HeimdallQueuedWorkflow,
 } from '../products/heimdallOrders';
 import type { HeimdallPictureLayer, HeimdallPictureTrack, HeimdallPictureView } from '../products/heimdallPicture';
 import { GatewayError, HumanGateRequiredError } from '../errors';
@@ -219,7 +219,7 @@ function execution(w: WireWorkflow, receiver: string | null): HeimdallExecution 
 
 /** A workflow as the queue lists it, its orders going to `receiver`. An authorisation
  *  that has expired awaits a decision again. */
-export function heimdallWorkflow(w: WireWorkflow, receiver: string | null = null): HeimdallWorkflow {
+export function heimdallWorkflow(w: WireWorkflow, receiver: string | null = null): HeimdallQueuedWorkflow {
   const at = execution(w, receiver);
   const [status, statusLabel]: [HeimdallState, string] =
     at?.state === 'expired' ? ['gated', 'AUTHORISATION EXPIRED']
@@ -343,7 +343,7 @@ class HeimdallHttp implements HeimdallGateway {
     return this.send<WireWorkflows>('GET', '/heimdall/workflows');
   }
 
-  async listWorkflows(): Promise<HeimdallWorkflow[]> {
+  async listWorkflows(): Promise<HeimdallQueuedWorkflow[]> {
     const { workflows, actionTypes } = await this.workflows();
     const receivers = new Map((actionTypes ?? []).map((t) => [t.actionType, t.receiver]));
     return workflows.map((w) => heimdallWorkflow(w, receivers.get(w.actionType) ?? null));

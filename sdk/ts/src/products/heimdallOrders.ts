@@ -3,6 +3,8 @@
  * heimdall-feed enforces all of it; a client uses these to ask for the right values and
  * to show what is true. [RF-H-4] [FR-H-5] */
 
+import type { HeimdallWorkflow } from './heimdall';
+
 /** What one parameter may be. */
 export type HeimdallParam =
   | { kind: 'number'; min: number; max: number }
@@ -46,6 +48,13 @@ export interface HeimdallExecution {
   proposer: string | null;
   /** What came of it, as the receiver said. */
   outcome: string | null;
+}
+
+/** A workflow as the web console's queue shows it. Its own type, as the picture's is:
+ *  `HeimdallWorkflow` is the read model the native clients' types are generated from. */
+export interface HeimdallQueuedWorkflow extends HeimdallWorkflow {
+  /** Set once someone has authorised it, where actions can be carried out. */
+  execution?: HeimdallExecution;
 }
 
 /** What executing an action came to. */

@@ -14,7 +14,7 @@ import {
 } from '@midgard/design-system';
 import { useAsync, useGateway } from '@midgard/ui-shared';
 import { HumanGateRequiredError } from '@midgard/sdk';
-import type { HeimdallControls, HeimdallGateway, HeimdallWorkflow } from '@midgard/sdk';
+import type { HeimdallControls, HeimdallGateway, HeimdallQueuedWorkflow } from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
 import { ExecutePanel } from './ExecutePanel';
 import { OrderHold } from './OrderHold';
@@ -26,14 +26,14 @@ type GateState = { state: 'pending' | 'authorised' | 'rejected'; auditId?: strin
 
 export function WorkflowsScreen() {
   const gateway = useGateway<HeimdallGateway>();
-  const { data, loading, error: loadError, reload } = useAsync<HeimdallWorkflow[], HeimdallGateway>((c) => c.listWorkflows(), []);
+  const { data, loading, error: loadError, reload } = useAsync<HeimdallQueuedWorkflow[], HeimdallGateway>((c) => c.listWorkflows(), []);
   const { data: controls, reload: reloadControls } = useAsync<HeimdallControls, HeimdallGateway>((c) => c.getControls(), []);
   const refresh = React.useCallback(() => { reload(); reloadControls(); }, [reload, reloadControls]);
   React.useEffect(() => {
     const timer = setInterval(refresh, REFRESH_MS);
     return () => clearInterval(timer);
   }, [refresh]);
-  const rows: HeimdallWorkflow[] = data ?? [];
+  const rows: HeimdallQueuedWorkflow[] = data ?? [];
 
   // By id, never by position: the queue is read again while it is open, and a row that
   // moves must not put another action under the buttons. [RF-H-4]
@@ -190,7 +190,7 @@ export function WorkflowsScreen() {
         <div role="alert" style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>The workflows could not be read: {loadError.message}. What is shown may be out of date.</div>
       )}
       <div style={{ overflowX: 'auto' }}>
-        <Table<HeimdallWorkflow>
+        <Table<HeimdallQueuedWorkflow>
           columns={[
             { header: 'Workflow', cell: (r) => <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-xs)', color: 'var(--accent-hover)' }}>{r.id}</span>, width: 90 },
             { header: 'Action', key: 'title' },

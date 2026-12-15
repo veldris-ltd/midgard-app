@@ -5,7 +5,7 @@
  * [VLD-ANB-MIDGARD-0086] [AC-25.2] */
 
 import { isHeimdallActor } from '../products/heimdallOrders';
-import type { HeimdallActionType, HeimdallControls, HeimdallExecutionResult } from '../products/heimdallOrders';
+import type { HeimdallActionType, HeimdallControls, HeimdallExecutionResult, HeimdallQueuedWorkflow } from '../products/heimdallOrders';
 import type { AuditRecord, PolicyContext } from '../types';
 import { GatewayError, HumanGateRequiredError } from '../errors';
 import type {
@@ -136,7 +136,7 @@ export class HeimdallMock implements HeimdallGateway {
   private readonly ctx: PolicyContext;
   private audit: AuditRecord[];
   /** This session's workflows: the fixtures until someone decides or proposes. */
-  private workflows = WORKFLOWS.map((w) => ({ ...w }));
+  private workflows: HeimdallQueuedWorkflow[] = WORKFLOWS.map((w) => ({ ...w }));
   private heldBy: string | null = null;
   private seq = 4472; // last seeded decision id (D-4472)
   private poolIdx = 0;
@@ -205,11 +205,11 @@ export class HeimdallMock implements HeimdallGateway {
 
   // ---- decide --------------------------------------------------------------
 
-  listWorkflows(): Promise<HeimdallWorkflow[]> {
+  listWorkflows(): Promise<HeimdallQueuedWorkflow[]> {
     return this.wait(this.workflows.map((w) => ({ ...w })));
   }
 
-  private change(id: string, to: Partial<HeimdallWorkflow>): void {
+  private change(id: string, to: Partial<HeimdallQueuedWorkflow>): void {
     this.workflows = this.workflows.map((w) => (w.id === id ? { ...w, ...to } : w));
   }
 
