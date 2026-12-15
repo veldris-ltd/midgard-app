@@ -266,6 +266,7 @@ dependencies = [
 name = "bifrost-fleet"
 version = "0.1.0-rc.5"
 dependencies = [
+ "attest",
  "audit-writer",
  "bifrost-rollout",
  "kms",
@@ -285,6 +286,7 @@ dependencies = [
  "gateway",
  "governance",
  "iam",
+ "kms",
  "policy",
  "pq-mtls",
  "pqc-agility",

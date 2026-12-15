@@ -21,20 +21,39 @@
 //! rather than an `mg-admin` command because the state directory is locked while the
 //! service runs. [VLD-ANB-MIDGARD-0042]
 //!
+//! The manager drives ringed rollouts ([`bifrost_fleet::campaign`]). An operator starts
+//! one with [`START_ROLLOUT`] (action `StartRollout`, payload an encoded
+//! [`RolloutSpec`]) for a channel's declared version. An agent asks for its work with
+//! [`FETCH_ASSIGNMENT`] (action `FetchAssignment`, empty payload) and is answered with
+//! an assignment signed by this service's mesh identity, valid for the assignment TTL
+//! and numbered above every one it was handed before, or with nothing. It reports what
+//! it did in its next check-in, and the rollout advances a ring, completes or rolls
+//! back on those reports. The kill switch ([`KILL_SWITCH`], action `KillSwitch`,
+//! payload an encoded [`KillSwitchRequest`]) is engaged and cleared under dual control:
+//! one operator asks, a different one approves. Every assignment handed out, every
+//! reported failure, every rollout transition and every kill-switch step is audited.
+//! [RF-B-2] [RF-B-3] [AC-RF-B-3d]
+//!
 //! Responses are one outcome byte ([`outcome`]) followed by UTF-8: a message, or for
-//! [`FLEET_STATUS`] the fleet as JSON.
+//! [`FLEET_STATUS`] the fleet as JSON. A [`FETCH_ASSIGNMENT`] response is followed by
+//! the signed assignment's bytes, or by nothing when there is no work.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use audit_writer::LedgerStore;
+use bifrost_fleet::assignment::{self, Assignment};
+use bifrost_fleet::campaign::MAX_REASON;
 use bifrost_fleet::{
-    AgentReport, ChannelAssignment, DurableFleet, DurableFleetError, FleetError, NodeStatus,
+    AgentReport, ChannelAssignment, Control, Directive, DurableFleet, DurableFleetError,
+    FleetError, InstallResult, NodeStatus, RolloutSpec, RolloutState, SwitchAction, SwitchOutcome,
 };
 use bifrost_rollout::VersionId;
 use gateway::{Authorised, RequestHandler, Router};
 use governance::Governance;
 use policy::{Purpose, Resource};
+use pq_mtls::IdentityCert;
 use pq_mtls::{Authorization, WorkloadIdentity};
+use pqc_agility::SigningKey;
 use service_runtime::json::{parse, Json};
 use service_runtime::mesh_context;
 use service_runtime::strict_json::{no_repeated_keys, object, only_keys};
@@ -54,6 +73,86 @@ pub const ACTION_READ_FLEET: &str = "ReadFleet";
 pub const SET_CHANNEL: &str = "SetChannel";
 /// The policy action a channel assignment is authorised as.
 pub const ACTION_SET_CHANNEL: &str = "SetChannel";
+/// The method an agent asks for its work with; its payload is empty. [RF-B-2]
+pub const FETCH_ASSIGNMENT: &str = "FetchAssignment";
+/// The policy action fetching an assignment is authorised as.
+pub const ACTION_FETCH_ASSIGNMENT: &str = "FetchAssignment";
+/// The method an operator starts a rollout with; its payload is an encoded
+/// [`RolloutSpec`]. [RF-B-3]
+pub const START_ROLLOUT: &str = "StartRollout";
+/// The policy action starting a rollout is authorised as.
+pub const ACTION_START_ROLLOUT: &str = "StartRollout";
+/// The method an operator asks for, or approves, a kill-switch action with; its
+/// payload is an encoded [`KillSwitchRequest`]. [AC-RF-B-3d]
+pub const KILL_SWITCH: &str = "KillSwitch";
+/// The policy action a kill-switch request is authorised as.
+pub const ACTION_KILL_SWITCH: &str = "KillSwitch";
+/// The fleet id assignments name and the journal is bound to.
+pub const FLEET_ID: &str = "bifrost-fleet";
+/// How long an assignment is valid by default, in seconds.
+pub const DEFAULT_ASSIGNMENT_TTL: u64 = 900;
+
+/// An operator's kill-switch request: the action and why. [AC-RF-B-3d]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KillSwitchRequest {
+    /// Engage or clear.
+    pub action: SwitchAction,
+    /// Why; may be empty when approving.
+    pub reason: String,
+}
+
+impl KillSwitchRequest {
+    /// Canonical bytes: the action, then the length-prefixed reason.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut o = vec![match self.action {
+            SwitchAction::Engage => 1,
+            SwitchAction::Clear => 2,
+        }];
+        o.extend_from_slice(&(self.reason.len() as u32).to_le_bytes());
+        o.extend_from_slice(self.reason.as_bytes());
+        o
+    }
+
+    /// Decode a request. Fails closed on an unknown action, truncation, trailing
+    /// bytes, or a reason over [`MAX_REASON`] bytes or with a control character.
+    pub fn decode(b: &[u8]) -> Result<Self, &'static str> {
+        let (&tag, rest) = b.split_first().ok_or("kill switch: empty request")?;
+        let action = match tag {
+            1 => SwitchAction::Engage,
+            2 => SwitchAction::Clear,
+            _ => return Err("kill switch: unknown action"),
+        };
+        if rest.len() < 4 {
+            return Err("kill switch: truncated");
+        }
+        let n = u32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
+        if n > MAX_REASON {
+            return Err("kill switch: reason too long");
+        }
+        if rest.len() != 4 + n {
+            return Err("kill switch: truncated or trailing bytes");
+        }
+        let reason =
+            String::from_utf8(rest[4..].to_vec()).map_err(|_| "kill switch: invalid utf8")?;
+        if reason.chars().any(char::is_control) {
+            return Err("kill switch: reason has control characters");
+        }
+        Ok(Self { action, reason })
+    }
+}
+
+/// How this service signs assignments: its own mesh certificate and key, the fleet id
+/// and how long an assignment stays valid. [RF-B-2]
+pub struct Assigner {
+    /// The service's mesh certificate, sent with every assignment.
+    pub cert: IdentityCert,
+    /// The key the certificate binds.
+    pub key: Arc<SigningKey>,
+    /// The fleet id assignments name.
+    pub fleet_id: String,
+    /// How long an assignment stays valid, in seconds.
+    pub ttl: u64,
+}
 
 /// The first byte of every fleet response.
 pub mod outcome {
@@ -76,12 +175,15 @@ pub struct FleetService<S: LedgerStore> {
     stale_after: u64,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     metrics: Arc<MetricsRegistry>,
+    assigner: Assigner,
 }
 
 impl<S: LedgerStore + Send + 'static> FleetService<S> {
     /// Assemble the service. `resource` is what requests are authorised against and
     /// `purpose` the purpose they are audited under; a node that has not checked in for
-    /// `stale_after` seconds of `clock` is reported stale.
+    /// `stale_after` seconds of `clock` is reported stale; assignments are signed by
+    /// `assigner`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         fleet: DurableFleet,
         governance: Governance<S>,
@@ -90,6 +192,7 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
         stale_after: u64,
         clock: Arc<dyn Fn() -> u64 + Send + Sync>,
         metrics: Arc<MetricsRegistry>,
+        assigner: Assigner,
     ) -> Arc<Self> {
         metrics.describe(
             "fleet_requests_total",
@@ -103,11 +206,12 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
             stale_after,
             clock,
             metrics,
+            assigner,
         })
     }
 
-    /// The router the PQ-mTLS gateway serves: [`CHECK_IN`], [`FLEET_STATUS`] and
-    /// [`SET_CHANNEL`].
+    /// The router the PQ-mTLS gateway serves: [`CHECK_IN`], [`FLEET_STATUS`],
+    /// [`SET_CHANNEL`], [`FETCH_ASSIGNMENT`], [`START_ROLLOUT`] and [`KILL_SWITCH`].
     pub fn router(self: &Arc<Self>) -> Router {
         let service = self.clone();
         let check_in: Arc<dyn RequestHandler> = Arc::new(Authorised(
@@ -127,10 +231,31 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
                 service.set_channel(peer, auth, body)
             },
         ));
+        let service = self.clone();
+        let fetch: Arc<dyn RequestHandler> = Arc::new(Authorised(
+            move |peer: &WorkloadIdentity, auth: &Authorization, body: &[u8]| {
+                service.fetch_assignment(peer, auth, body)
+            },
+        ));
+        let service = self.clone();
+        let start: Arc<dyn RequestHandler> = Arc::new(Authorised(
+            move |peer: &WorkloadIdentity, auth: &Authorization, body: &[u8]| {
+                service.start_rollout(peer, auth, body)
+            },
+        ));
+        let service = self.clone();
+        let kill: Arc<dyn RequestHandler> = Arc::new(Authorised(
+            move |peer: &WorkloadIdentity, auth: &Authorization, body: &[u8]| {
+                service.kill_switch(peer, auth, body)
+            },
+        ));
         Router::new()
             .route(CHECK_IN, check_in)
             .route(FLEET_STATUS, status)
             .route(SET_CHANNEL, set_channel)
+            .route(FETCH_ASSIGNMENT, fetch)
+            .route(START_ROLLOUT, start)
+            .route(KILL_SWITCH, kill)
     }
 
     /// Record an agent's check-in from `peer`, which the channel authorised as
@@ -189,13 +314,33 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
             return self.reply(CHECK_IN, outcome::DENIED, message);
         }
         let install_id = report.install_id.clone();
-        let result = self.fleet().check_in(report, now);
+        let reported = report.outcome;
+        let (result, before, after) = {
+            let mut fleet = self.fleet();
+            let before = fleet.fleet().control().clone();
+            let result = fleet.check_in(report, now);
+            (result, before, fleet.fleet().control().clone())
+        };
         match result {
-            Ok(()) => self.reply(
-                CHECK_IN,
-                outcome::ACCEPTED,
-                &format!("recorded at audit sequence {}", decision.audit_seq),
-            ),
+            Ok(()) => {
+                let mut events = Vec::new();
+                if let Some(o) = reported.filter(|o| o.result != InstallResult::Installed) {
+                    events.push((
+                        format!("Assignment {}: {}", o.seq, o.result.name()),
+                        format!("installation:{install_id}"),
+                    ));
+                }
+                events.extend(transitions(&before, &after));
+                let unaudited = self.record_all(&peer.id.0, &events, now);
+                self.reply(
+                    CHECK_IN,
+                    outcome::ACCEPTED,
+                    &format!(
+                        "recorded at audit sequence {}{unaudited}",
+                        decision.audit_seq
+                    ),
+                )
+            }
             Err(DurableFleetError::Refused(refusal)) => {
                 let (action, message) = match refusal {
                     FleetError::ChannelMismatch { .. } => (
@@ -219,11 +364,311 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
                 };
                 self.reply(CHECK_IN, outcome::DENIED, &message)
             }
+            Err(DurableFleetError::Control(e)) => {
+                self.reply(CHECK_IN, outcome::DENIED, &e.to_string())
+            }
             Err(DurableFleetError::Io(e)) => self.reply(
                 CHECK_IN,
                 outcome::FAILED,
                 &format!("the check-in was not recorded: {e}"),
             ),
+        }
+    }
+
+    /// Hand the calling agent its next assignment, signed, or nothing. An agent is
+    /// handed work only for the installation its certificate names, and nothing while
+    /// the kill switch is engaged. Each assignment handed out is journalled under its
+    /// sequence number and audited. [RF-B-2]
+    pub fn fetch_assignment(
+        &self,
+        peer: &WorkloadIdentity,
+        authorization: &Authorization,
+        body: &[u8],
+    ) -> Vec<u8> {
+        let now = (self.clock)();
+        let action = if body.is_empty() {
+            ACTION_FETCH_ASSIGNMENT
+        } else {
+            "FetchAssignment:MALFORMED"
+        };
+        let decision = match self.governance().authorize(
+            &mesh_context(peer, authorization, &self.purpose),
+            &self.resource,
+            action,
+            now,
+        ) {
+            Ok(decision) => decision,
+            Err(_) => {
+                return self.reply(
+                    FETCH_ASSIGNMENT,
+                    outcome::FAILED,
+                    "the request could not be audited",
+                )
+            }
+        };
+        if !body.is_empty() {
+            return self.reply(
+                FETCH_ASSIGNMENT,
+                outcome::MALFORMED,
+                "the request carries no payload",
+            );
+        }
+        if !decision.permitted {
+            return self.reply(
+                FETCH_ASSIGNMENT,
+                outcome::DENIED,
+                "policy does not permit this identity to fetch assignments",
+            );
+        }
+        let install_id = peer.id.0.clone();
+        let issued = self.fleet().issue(&install_id, now, self.assigner.ttl);
+        let (rollout, seq, directive) = match issued {
+            Ok(Some(work)) => work,
+            Ok(None) => return self.reply_bytes(FETCH_ASSIGNMENT, outcome::ACCEPTED, &[]),
+            Err(e) => {
+                return self.reply(
+                    FETCH_ASSIGNMENT,
+                    outcome::FAILED,
+                    &format!("the assignment was not recorded: {e}"),
+                )
+            }
+        };
+        let what = match &directive {
+            Directive::Install { version, .. } => format!("install {}", version.0),
+            Directive::Revert { version } => format!("revert to {}", version.0),
+        };
+        let a = Assignment {
+            fleet: self.assigner.fleet_id.clone(),
+            install_id: install_id.clone(),
+            rollout,
+            seq,
+            directive,
+            issued: now,
+            expires: now.saturating_add(self.assigner.ttl),
+        };
+        let signed = match assignment::sign(&a, &self.assigner.cert, &self.assigner.key) {
+            Ok(signed) => signed,
+            Err(e) => return self.reply(FETCH_ASSIGNMENT, outcome::FAILED, &e),
+        };
+        if self
+            .governance()
+            .record_event(
+                &peer.id.0,
+                &format!("Assignment {seq} issued: rollout {rollout}, {what}"),
+                &format!("installation:{install_id}"),
+                now,
+            )
+            .is_err()
+        {
+            // Nothing is handed out that the ledger does not hold.
+            return self.reply(
+                FETCH_ASSIGNMENT,
+                outcome::FAILED,
+                "the assignment could not be audited",
+            );
+        }
+        self.reply_bytes(FETCH_ASSIGNMENT, outcome::ACCEPTED, &signed)
+    }
+
+    /// Start a rollout: the operator's action, audited against the channel. [RF-B-3]
+    pub fn start_rollout(
+        &self,
+        peer: &WorkloadIdentity,
+        authorization: &Authorization,
+        body: &[u8],
+    ) -> Vec<u8> {
+        let now = (self.clock)();
+        let spec = RolloutSpec::decode(body);
+        let action = if spec.is_ok() {
+            ACTION_START_ROLLOUT
+        } else {
+            "StartRollout:MALFORMED"
+        };
+        let decision = match self.governance().authorize(
+            &mesh_context(peer, authorization, &self.purpose),
+            &self.resource,
+            action,
+            now,
+        ) {
+            Ok(decision) => decision,
+            Err(_) => {
+                return self.reply(
+                    START_ROLLOUT,
+                    outcome::FAILED,
+                    "the rollout could not be audited",
+                )
+            }
+        };
+        let spec = match spec {
+            Ok(spec) => spec,
+            Err(e) => return self.reply(START_ROLLOUT, outcome::MALFORMED, e),
+        };
+        if !decision.permitted {
+            return self.reply(
+                START_ROLLOUT,
+                outcome::DENIED,
+                "policy does not permit this identity to start a rollout",
+            );
+        }
+        let result = self.fleet().start_rollout(&spec, &peer.id.0, now);
+        let resource = format!("channel:{}", spec.channel);
+        match result {
+            Ok(id) => {
+                let rings = {
+                    let fleet = self.fleet();
+                    fleet.fleet().control().rollouts[&id]
+                        .rings
+                        .iter()
+                        .map(|r| r.len().to_string())
+                        .collect::<Vec<_>>()
+                        .join("+")
+                };
+                let unaudited = self.record_all(
+                    &peer.id.0,
+                    &[(
+                        format!(
+                            "StartRollout {id}: {} in rings {rings}, soak {} s, at most {} in flight",
+                            spec.version.0, spec.soak, spec.max_in_flight
+                        ),
+                        resource,
+                    )],
+                    now,
+                );
+                self.reply(
+                    START_ROLLOUT,
+                    outcome::ACCEPTED,
+                    &format!(
+                        "rollout {id} of {} to {} started, rings {rings}{unaudited}",
+                        spec.channel, spec.version.0
+                    ),
+                )
+            }
+            Err(DurableFleetError::Io(e)) => self.reply(
+                START_ROLLOUT,
+                outcome::FAILED,
+                &format!("the rollout was not recorded: {e}"),
+            ),
+            Err(e) => {
+                let message = match e {
+                    DurableFleetError::Control(c) => c.to_string(),
+                    other => other.to_string(),
+                };
+                let unaudited = self.record_all(
+                    &peer.id.0,
+                    &[(format!("StartRollout refused: {message}"), resource)],
+                    now,
+                );
+                self.reply(
+                    START_ROLLOUT,
+                    outcome::DENIED,
+                    &format!("{message}{unaudited}"),
+                )
+            }
+        }
+    }
+
+    /// Ask for, or approve, a kill-switch action. The first operator's request is
+    /// recorded; a different operator's carries it out. Every step is audited.
+    /// [AC-RF-B-3d]
+    pub fn kill_switch(
+        &self,
+        peer: &WorkloadIdentity,
+        authorization: &Authorization,
+        body: &[u8],
+    ) -> Vec<u8> {
+        let now = (self.clock)();
+        let request = KillSwitchRequest::decode(body);
+        let action = if request.is_ok() {
+            ACTION_KILL_SWITCH
+        } else {
+            "KillSwitch:MALFORMED"
+        };
+        let decision = match self.governance().authorize(
+            &mesh_context(peer, authorization, &self.purpose),
+            &self.resource,
+            action,
+            now,
+        ) {
+            Ok(decision) => decision,
+            Err(_) => {
+                return self.reply(
+                    KILL_SWITCH,
+                    outcome::FAILED,
+                    "the kill-switch request could not be audited",
+                )
+            }
+        };
+        let request = match request {
+            Ok(request) => request,
+            Err(e) => return self.reply(KILL_SWITCH, outcome::MALFORMED, e),
+        };
+        if !decision.permitted {
+            return self.reply(
+                KILL_SWITCH,
+                outcome::DENIED,
+                "policy does not permit this identity to work the kill switch",
+            );
+        }
+        let name = request.action.name();
+        let result = self
+            .fleet()
+            .kill_switch(request.action, &peer.id.0, &request.reason, now);
+        let (code, event, message) = match result {
+            Ok(SwitchOutcome::Requested) => (
+                outcome::ACCEPTED,
+                format!("KillSwitch {name} requested: {}", request.reason),
+                format!("{name} requested; a different operator must approve it"),
+            ),
+            Ok(SwitchOutcome::Done { requested_by }) => (
+                outcome::ACCEPTED,
+                format!("KillSwitch {name} approved: requested by {requested_by}"),
+                format!(
+                    "the kill switch is {} (requested by {requested_by}, approved by {})",
+                    if request.action == SwitchAction::Engage {
+                        "engaged"
+                    } else {
+                        "clear"
+                    },
+                    peer.id.0
+                ),
+            ),
+            Err(DurableFleetError::Io(e)) => {
+                return self.reply(
+                    KILL_SWITCH,
+                    outcome::FAILED,
+                    &format!("the kill-switch request was not recorded: {e}"),
+                )
+            }
+            Err(e) => {
+                let message = match e {
+                    DurableFleetError::Control(c) => c.to_string(),
+                    other => other.to_string(),
+                };
+                (
+                    outcome::DENIED,
+                    format!("KillSwitch {name} refused: {message}"),
+                    message,
+                )
+            }
+        };
+        let unaudited = self.record_all(&peer.id.0, &[(event, "kill-switch".into())], now);
+        self.reply(KILL_SWITCH, code, &format!("{message}{unaudited}"))
+    }
+
+    /// Record each `(action, resource)` as an event by `actor`; " (not audited)" if any
+    /// could not be recorded, else "".
+    fn record_all(&self, actor: &str, events: &[(String, String)], now: u64) -> &'static str {
+        let mut governance = self.governance();
+        let mut all = true;
+        for (action, resource) in events {
+            all &= governance
+                .record_event(actor, action, resource, now)
+                .is_ok();
+        }
+        if all {
+            ""
+        } else {
+            " (not audited)"
         }
     }
 
@@ -295,6 +740,9 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
                 )
             }
             Err(DurableFleetError::Refused(e)) => {
+                self.reply(SET_CHANNEL, outcome::DENIED, &e.to_string())
+            }
+            Err(DurableFleetError::Control(e)) => {
                 self.reply(SET_CHANNEL, outcome::DENIED, &e.to_string())
             }
             Err(DurableFleetError::Io(e)) => self.reply(
@@ -377,11 +825,65 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
                 ])
             })
             .collect();
+        let control = fleet.control();
+        let rollouts = control
+            .rollouts
+            .values()
+            .map(|r| {
+                let rings = r
+                    .rings
+                    .iter()
+                    .map(|ring| Json::Arr(ring.iter().map(|m| Json::s(&m.install_id)).collect()))
+                    .collect();
+                let mut fields = vec![
+                    ("id", Json::Int(i64::try_from(r.id).unwrap_or(i64::MAX))),
+                    ("channel", Json::s(&r.channel)),
+                    ("version", Json::s(&r.version.0)),
+                    ("state", Json::s(r.state.name())),
+                    ("ring", Json::Int(r.ring as i64)),
+                    ("rings", Json::Arr(rings)),
+                    ("soak", Json::Int(i64::try_from(r.soak).unwrap_or(i64::MAX))),
+                    ("maxInFlight", Json::Int(i64::from(r.max_in_flight))),
+                    (
+                        "inFlight",
+                        Json::Int(fleet.in_flight(r.id, now, None) as i64),
+                    ),
+                    ("startedBy", Json::s(&r.started_by)),
+                ];
+                if let Some(w) = fleet.waiting(r, now) {
+                    fields.push(("waiting", Json::s(&w)));
+                }
+                if let RolloutState::RolledBack { install, reason } = &r.state {
+                    fields.push(("failedInstall", Json::s(install)));
+                    fields.push(("reason", Json::s(reason)));
+                }
+                Json::obj(fields)
+            })
+            .collect();
+        let kill = &control.kill;
+        let mut switch = vec![("engaged", Json::Bool(kill.engaged.is_some()))];
+        if let Some(e) = &kill.engaged {
+            switch.push(("by", Json::s(&e.by)));
+            switch.push(("approvedBy", Json::s(&e.approved_by)));
+            switch.push(("reason", Json::s(&e.reason)));
+        }
+        if let Some(r) = &kill.request {
+            switch.push((
+                "request",
+                Json::obj(vec![
+                    ("action", Json::s(r.action.name())),
+                    ("by", Json::s(&r.by)),
+                    ("reason", Json::s(&r.reason)),
+                ]),
+            ));
+        }
         let body = Json::obj(vec![
             ("channels", Json::Arr(channels)),
             ("installations", Json::Arr(installations)),
             ("drift", Json::Arr(drift)),
             ("converged", Json::Bool(fleet.is_converged())),
+            ("rollouts", Json::Arr(rollouts)),
+            ("killSwitch", Json::obj(switch)),
         ]);
         self.reply(FLEET_STATUS, outcome::ACCEPTED, &body.encode())
     }
@@ -416,6 +918,10 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
     }
 
     fn reply(&self, method: &str, code: u8, message: &str) -> Vec<u8> {
+        self.reply_bytes(method, code, message.as_bytes())
+    }
+
+    fn reply_bytes(&self, method: &str, code: u8, body: &[u8]) -> Vec<u8> {
         let label = match code {
             outcome::ACCEPTED => "accepted",
             outcome::DENIED => "denied",
@@ -427,7 +933,7 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
             &[("method", method), ("outcome", label)],
         );
         let mut out = vec![code];
-        out.extend_from_slice(message.as_bytes());
+        out.extend_from_slice(body);
         out
     }
 }
@@ -435,6 +941,31 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
 /// The service's structured log, on stdout for the in-enclosure collector.
 fn logger() -> Logger<'static> {
     Logger::new("bifrost-fleet", &StdoutJsonSink)
+}
+
+/// The audit events for what changed between two control states: rings reached,
+/// rollouts completed or rolled back. [RF-B-3]
+fn transitions(before: &Control, after: &Control) -> Vec<(String, String)> {
+    let mut events = Vec::new();
+    for (id, r) in &after.rollouts {
+        let Some(was) = before.rollouts.get(id) else {
+            continue;
+        };
+        let resource = format!("channel:{}", r.channel);
+        if r.state != was.state {
+            let event = match &r.state {
+                RolloutState::Completed => format!("Rollout {id} completed: {}", r.version.0),
+                RolloutState::RolledBack { install, reason } => {
+                    format!("Rollout {id} rolled back: {install} {reason}")
+                }
+                RolloutState::Active => continue,
+            };
+            events.push((event, resource));
+        } else if r.ring != was.ring {
+            events.push((format!("Rollout {id} reached ring {}", r.ring), resource));
+        }
+    }
+    events
 }
 
 fn status_name(status: NodeStatus) -> &'static str {

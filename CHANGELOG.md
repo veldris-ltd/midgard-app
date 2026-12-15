@@ -29,6 +29,28 @@ CONTRIBUTING.md for the version policy.
   [AC-RF-B-1b]
 
 ### Added
+- **The fleet manager drives ringed rollouts, and the agent installs and rolls back.**
+  `bifrost-agent --start-rollout CHANNEL --version V --artefact NAME --sha256 HEX
+  [--rings N,N] [--soak SECONDS] [--max-in-flight N]` rolls a channel out to the
+  version `channels.json` declares for it: canary first, each ring promoted only once
+  every member is healthy on the new version and has stayed so for the soak, checking
+  in at least every `--stale-after` seconds (a member that falls silent stops the
+  soak), with no more installs in flight than allowed. `bifrost-agent --apply` (run by a timer on each
+  host) fetches its assignment, which is signed by the fleet manager's mesh identity,
+  bound to the host and fleet, expiring, and numbered so the host acts on none twice.
+  It verifies the release itself against `--trust-anchor` and `--trust-bundle`, stages
+  it, and switches to it with one rename. If `--health-cmd` fails it switches back on
+  its own, and it reports the outcome and any drift from the installed digest. The
+  health command runs again on every round, so a release that degrades later is
+  reported unhealthy, and an install a crash interrupted is finished on the next
+  round: checked again and switched back if it fails, never reported healthy unchecked. A
+  failure in any reached ring rolls the rollout back and reverts every reached ring.
+  `bifrost-agent --kill-switch engage|clear` halts every rollout; each action takes two
+  operators, one to ask and a different one to approve. New fleet policy actions:
+  `FetchAssignment` (agents), `StartRollout` and `KillSwitch` (operators); the compose
+  policy permits them. New `bifrost-fleet --assignment-ttl` (default 900 s).
+  [RF-B-2] [RF-B-3] [AC-RF-B-2a] [AC-RF-B-2b] [AC-RF-B-2c] [AC-RF-B-2d] [AC-RF-B-2e]
+  [AC-RF-B-2f] [AC-RF-B-3a] [AC-RF-B-3b] [AC-RF-B-3c] [AC-RF-B-3d]
 - **Administrators grant roles online, within their own scope, under dual control.**
   `mg-admin grant request|approve|reject|list` (`POST /api/v1/admin/grants`,
   `/approve`, `/reject`, `/list`): an administrator who holds `iam.binding.write`

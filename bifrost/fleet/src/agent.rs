@@ -22,6 +22,55 @@ pub const MAX_CHANNEL: usize = 64;
 /// The longest version a report may carry, in bytes.
 pub const MAX_VERSION: usize = 64;
 
+/// What an agent did with the last assignment it acted on. [RF-B-2]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallResult {
+    /// The release was installed, switched to and passed its health check.
+    Installed,
+    /// The release was switched to, failed its health check, and the previous release
+    /// was switched back.
+    RolledBack,
+    /// The release was refused or could not be staged; nothing was switched.
+    Failed,
+}
+
+impl InstallResult {
+    fn tag(self) -> u8 {
+        match self {
+            Self::Installed => 0,
+            Self::RolledBack => 1,
+            Self::Failed => 2,
+        }
+    }
+
+    fn from_tag(t: u8) -> Result<Self, &'static str> {
+        match t {
+            0 => Ok(Self::Installed),
+            1 => Ok(Self::RolledBack),
+            2 => Ok(Self::Failed),
+            _ => Err("agent report: unknown install result"),
+        }
+    }
+
+    /// The result's name, as the fleet status and the audit trail show it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Installed => "installed",
+            Self::RolledBack => "rolled-back",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// The outcome of the assignment with sequence number `seq`. [RF-B-2]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Outcome {
+    /// The assignment's sequence number.
+    pub seq: u64,
+    /// What came of it.
+    pub result: InstallResult,
+}
+
 /// One agent check-in: what an installation reports about itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentReport {
@@ -33,6 +82,9 @@ pub struct AgentReport {
     pub version: VersionId,
     /// Whether the installation reports itself healthy.
     pub healthy: bool,
+    /// The outcome of the last assignment the agent acted on, if any. A report from an
+    /// agent built before assignments existed carries none. [RF-B-2]
+    pub outcome: Option<Outcome>,
 }
 
 impl AgentReport {
@@ -48,7 +100,14 @@ impl AgentReport {
             channel: channel.into(),
             version,
             healthy,
+            outcome: None,
         }
+    }
+
+    /// This report, carrying the outcome of an assignment. [RF-B-2]
+    pub fn with_outcome(mut self, outcome: Outcome) -> Self {
+        self.outcome = Some(outcome);
+        self
     }
 
     /// Canonical bytes for the check-in message (length-prefixed, no serde). This is
@@ -59,17 +118,39 @@ impl AgentReport {
         put_str(&mut o, &self.channel);
         put_str(&mut o, &self.version.0);
         o.push(self.healthy as u8);
+        if let Some(outcome) = self.outcome {
+            o.push(OUTCOME_TAG);
+            o.extend_from_slice(&outcome.seq.to_le_bytes());
+            o.push(outcome.result.tag());
+        }
         o
     }
 
     /// Decode a check-in message. Fails closed on truncation, trailing bytes, and a
-    /// field that is too long, empty or holds a control character.
+    /// field that is too long, empty or holds a control character. An outcome is an
+    /// optional tail, so a report from an earlier agent still decodes.
     pub fn decode(b: &[u8]) -> Result<Self, &'static str> {
         let mut r = Reader { b, p: 0 };
         let install_id = r.string(MAX_INSTALL_ID)?;
         let channel = r.string(MAX_CHANNEL)?;
         let version = VersionId(r.string(MAX_VERSION)?);
         let healthy = r.u8()? != 0;
+        let outcome = if r.p == b.len() {
+            None
+        } else {
+            if r.u8()? != OUTCOME_TAG {
+                return Err("agent report: trailing bytes");
+            }
+            let seq = u64::from_le_bytes(
+                r.take(8)?
+                    .try_into()
+                    .map_err(|_| "agent report: truncated")?,
+            );
+            Some(Outcome {
+                seq,
+                result: InstallResult::from_tag(r.u8()?)?,
+            })
+        };
         if r.p != b.len() {
             return Err("agent report: trailing bytes");
         }
@@ -78,9 +159,13 @@ impl AgentReport {
             channel,
             version,
             healthy,
+            outcome,
         })
     }
 }
+
+/// The tag that opens a report's optional outcome tail.
+const OUTCOME_TAG: u8 = 1;
 
 fn put_str(o: &mut Vec<u8>, s: &str) {
     o.extend_from_slice(&(s.len() as u32).to_le_bytes());
@@ -177,6 +262,24 @@ mod tests {
         let r = AgentReport::new("host-a", "stable", VersionId::new("1.4.0"), true);
         assert_eq!(AgentReport::decode(&r.encode()).unwrap(), r);
         assert!(AgentReport::decode(b"\x00").is_err());
+    }
+
+    #[test]
+    fn a_report_carries_an_outcome_and_one_without_still_decodes() {
+        // [RF-B-2]
+        let plain = AgentReport::new("host-a", "stable", VersionId::new("1.4.0"), true);
+        let with = plain.clone().with_outcome(Outcome {
+            seq: 7,
+            result: InstallResult::RolledBack,
+        });
+        assert_eq!(AgentReport::decode(&with.encode()).unwrap(), with);
+        assert_eq!(AgentReport::decode(&plain.encode()).unwrap().outcome, None);
+        let mut bad = with.encode();
+        *bad.last_mut().unwrap() = 9;
+        assert!(AgentReport::decode(&bad).is_err());
+        let mut long = with.encode();
+        long.push(0);
+        assert!(AgentReport::decode(&long).is_err());
     }
 
     #[test]
