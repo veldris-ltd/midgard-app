@@ -9,15 +9,18 @@
 //!               [--rate-burst N] [--rate-per-sec N] [--requests-per-conn N]
 //!               [--heartbeat-journal-interval SECONDS]
 //!               [--resource-marking BAND[:COMPARTMENT,...]]
+//!               [--assignment-ttl SECONDS]
 //! ```
 //!
 //! `--identity-dir` holds what `mg-admin mesh issue --service NAME` wrote (NAME defaults
 //! to `bifrost-fleet`). `--state-dir` holds `policy.json` — the rules for `OpenChannel`,
-//! `CheckIn` and `ReadFleet` — and `channels.json`, each channel's desired version, and
+//! `CheckIn`, `ReadFleet`, `SetChannel`, `FetchAssignment`, `StartRollout` and
+//! `KillSwitch` — and `channels.json`, each channel's desired version, and
 //! the service's sealed `fleet.journal` and `fleet.ledger`; it is locked while the
 //! service runs. Requests are audited under `--purpose` (default `fleet-management`),
 //! the one purpose the channel opens for. A node silent for `--stale-after` seconds
-//! (default 300) is reported stale. PQ-mTLS is served on `--bind` (default
+//! (default 300) is reported stale, and a rollout ring with a stale member does not
+//! soak; set it above the agents' round interval. PQ-mTLS is served on `--bind` (default
 //! `0.0.0.0:7740`); `/healthz`, `/readyz` and `/metrics` on `--health-bind` (default
 //! `0.0.0.0:9090`).
 //!
@@ -40,13 +43,18 @@
 //! The service's resources are marked `--resource-marking` (a band, optionally with
 //! compartments; default `open`): a peer is authorised against it at the clearance its
 //! certificate grants. [VLD-ANB-MIDGARD-0063]
+//!
+//! Assignments are signed with the service's mesh identity key and are valid for
+//! `--assignment-ttl` seconds (default 900). [RF-B-2]
 
 use std::net::TcpListener;
 use std::path::Path;
 use std::sync::Arc;
 
 use bifrost_fleet::DurableFleet;
-use bifrost_fleet_server::{parse_channels, FleetService};
+use bifrost_fleet_server::{
+    parse_channels, Assigner, FleetService, DEFAULT_ASSIGNMENT_TTL, FLEET_ID,
+};
 use gateway::Gateway;
 use governance::Governance;
 use policy::{DefaultPdp, PolicyDecisionPoint, Purpose, Resource, ResourceId};
@@ -65,12 +73,11 @@ const USAGE: &str = "usage: bifrost-fleet --identity-dir DIR [--keystore-passphr
                      [--resource-marking BAND[:COMPARTMENT,...]] [--bind ADDR] [--health-bind ADDR] \
                      [--max-connections N] [--idle-timeout SECONDS] [--rate-burst N] \
                      [--rate-per-sec N] [--requests-per-conn N] \
-                     [--heartbeat-journal-interval SECONDS]";
+                     [--heartbeat-journal-interval SECONDS] [--assignment-ttl SECONDS]";
 
 /// The id of the service's audit ledger.
 const LEDGER_ID: &str = "bifrost-fleet-audit";
 /// The id the fleet journal is sealed under.
-const FLEET_ID: &str = "bifrost-fleet";
 
 /// The fleet's defaults for the shared mesh limits: a burst of 10 and one request
 /// every 10 s per identity, and 1,000 requests a connection. [VLD-ANB-MIDGARD-0042]
@@ -104,6 +111,7 @@ fn main() {
             "rate-per-sec",
             "requests-per-conn",
             "heartbeat-journal-interval",
+            "assignment-ttl",
         ],
         &[],
     ) {
@@ -157,6 +165,17 @@ fn run(args: &Args, limits: &MeshLimits) -> Result<(), String> {
     health.register(Box::new(state_ready.clone()));
     health.register(Box::new(mesh_ready.clone()));
     let metrics = Arc::new(MetricsRegistry::new());
+    let assignment_ttl = match args.get("assignment-ttl") {
+        None => DEFAULT_ASSIGNMENT_TTL,
+        Some(v) => match v.parse::<u64>() {
+            Ok(n) if n > 0 => n,
+            _ => {
+                return Err(format!(
+                    "--assignment-ttl {v}: not a positive number of seconds"
+                ))
+            }
+        },
+    };
     let health_bind = args.get("health-bind").unwrap_or("0.0.0.0:9090");
     if health_bind.starts_with("0.0.0.0") || health_bind.starts_with("[::]") {
         eprintln!(
@@ -202,7 +221,10 @@ fn run(args: &Args, limits: &MeshLimits) -> Result<(), String> {
         FLEET_ID,
     )
     .map_err(|e| format!("the fleet journal does not open: {e}"))?
-    .with_heartbeat_interval(heartbeat);
+    .with_heartbeat_interval(heartbeat)
+    // A ring member silent for longer than a node is reported stale stops its ring's
+    // soak: one healthy check-in followed by silence never promotes a ring. [AC-RF-B-3a]
+    .with_fresh_within(stale_after);
     for (name, desired) in channels {
         if fleet.fleet().channel_desired(&name) != Some(&desired) {
             fleet
@@ -226,6 +248,12 @@ fn run(args: &Args, limits: &MeshLimits) -> Result<(), String> {
         stale_after,
         Arc::new(unix_seconds),
         metrics.clone(),
+        Assigner {
+            cert: identity.cert.clone(),
+            key: identity.signing_key.clone(),
+            fleet_id: FLEET_ID.to_string(),
+            ttl: assignment_ttl,
+        },
     );
     let channel_pdp: Arc<dyn PolicyDecisionPoint + Send + Sync> = Arc::new(pdp()?);
     let gateway = apply_mesh_limits(

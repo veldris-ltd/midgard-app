@@ -12,8 +12,16 @@ bifrost-rollout = { path = "../rollout" }
 # The `Sealer` seam for the durable, KMS-sealed fleet-state journal (backend-agnostic
 # — the concrete KmsSealer is injected by callers/tests). [RC-12]
 audit-writer = { path = "../../crypto/audit-writer" }
+# Assignments are signed by the fleet manager's mesh identity and verified by the agent
+# against its mesh trust anchor; the backend comes from the caller's features. [RF-B-2]
+pq-mtls = { path = "../../crypto/pq-mtls" }
+pqc-agility = { path = "../../crypto/pqc-agility" }
+# The acceptance decision for an assignment's signature is attest's, as for every other
+# signed thing Bifrost takes. [AC-RF-SC-2d]
+attest = { path = "../../crypto/attest", default-features = false }
 
 [dev-dependencies]
+attest = { path = "../../crypto/attest", default-features = false, features = ["backend-fips"] }
 # The restart test seals fleet state with the real KMS envelope (AES-256-GCM under
 # ML-KEM-1024) and needs a deterministic RNG + FIPS provider.
 kms = { path = "../../services/kms" }
