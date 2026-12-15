@@ -52,6 +52,14 @@ CONTRIBUTING.md for the version policy.
   [RF-B-2] [RF-B-3] [AC-RF-B-2a] [AC-RF-B-2b] [AC-RF-B-2c] [AC-RF-B-2d] [AC-RF-B-2e]
   [AC-RF-B-2f] [AC-RF-B-3a] [AC-RF-B-3b] [AC-RF-B-3c] [AC-RF-B-3d]
 
+### Fixed
+- **Apple apps: two accessibility faults the rc.5 on-device audit found.** On the
+  iPhone, Your Data's "Done" follows the text size: it is a row of its own, because the
+  navigation bar caps its items' text. On the Mac, the 3D view's HEIGHTS slider no longer
+  exposes an unlabelled knob to VoiceOver. The keyboard audit now requires Tab to reach
+  every numbered control of the sign-in screen (it failed when the first press landed on
+  "Back to sign in") and checks ⌘1 to ⌘6 with the console window open. [RC-49] [AC-C-11]
+
 ## [0.1.0-rc.5] — release candidate
 
 The fifth release candidate. `v0.1.0-rc.4` was published as a pre-release on

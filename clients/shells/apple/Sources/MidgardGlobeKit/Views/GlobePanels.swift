@@ -305,14 +305,74 @@ struct HeightsSlider: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             PanelHeading(text: "HEIGHTS", trailing: "×\(Int(heights))")
+            #if os(macOS)
+            HeightsNSSlider(heights: $heights)
+            #else
             Slider(value: $heights, in: GlobeItems.minExaggeration...GlobeItems.maxExaggeration, step: 1)
                 .tint(MGWebAccent.heimdall.fill)
                 .accessibilityLabel(Text("Heights"))
                 .accessibilityValue(Text("Heights exaggerated \(Int(heights)) times"))
                 .accessibilityIdentifier("mg.heimdall.3d.heights")
+            #endif
         }
     }
 }
+
+#if os(macOS)
+/// The Mac's HEIGHTS slider: AppKit's own, its knob not an element of its own. SwiftUI's
+/// `Slider` exposes the knob as a child value indicator that takes no label, which the
+/// screen-reader audit reported ("Element has no description"); combining the two in
+/// SwiftUI loses the slider's role ("Unknown role"). [RC-49] [AC-C-11]
+struct HeightsNSSlider: NSViewRepresentable {
+    @Binding var heights: Double
+
+    /// The slider's accessibility element is its cell; the knob is the cell's only child.
+    final class Cell: NSSliderCell {
+        override func accessibilityChildren() -> [Any]? { [] }
+    }
+
+    final class Control: NSSlider {
+        override class var cellClass: AnyClass? {
+            get { Cell.self }
+            set {}
+        }
+    }
+
+    final class Coordinator: NSObject {
+        var heights: Binding<Double>
+        init(_ heights: Binding<Double>) { self.heights = heights }
+        @MainActor @objc func changed(_ sender: NSSlider) {
+            // Whole steps: the knob too, or it rests between two when the value is unchanged.
+            let value = sender.doubleValue.rounded()
+            if sender.doubleValue != value { sender.doubleValue = value }
+            if heights.wrappedValue != value { heights.wrappedValue = value }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator($heights) }
+
+    func makeNSView(context: Context) -> Control {
+        let slider = Control(value: heights, minValue: GlobeItems.minExaggeration,
+                             maxValue: GlobeItems.maxExaggeration,
+                             target: context.coordinator, action: #selector(Coordinator.changed(_:)))
+        slider.isContinuous = true
+        slider.altIncrementValue = 1
+        slider.trackFillColor = NSColor(MGWebAccent.heimdall.fill)
+        for element in [slider, slider.cell] as [NSAccessibilityProtocol?] {
+            element?.setAccessibilityLabel("Heights")
+            element?.setAccessibilityIdentifier("mg.heimdall.3d.heights")
+        }
+        slider.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return slider
+    }
+
+    func updateNSView(_ slider: Control, context: Context) {
+        context.coordinator.heights = $heights
+        if slider.doubleValue != heights { slider.doubleValue = heights }
+        slider.cell?.setAccessibilityValueDescription("Heights exaggerated \(Int(heights)) times")
+    }
+}
+#endif
 
 /// The iPhone's controls: the camera readout at the top; along the bottom the REGION,
 /// TRACKS and STYLE menus with the credits, the zoom, tilt and compass buttons, and the

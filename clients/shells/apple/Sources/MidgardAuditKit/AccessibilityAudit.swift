@@ -151,13 +151,19 @@ open class AccessibilityAuditBase: XCTestCase {
         let app = launch(["-AppleKeyboardUIMode", "2"])
         #endif
         signIn(app)
-        // Tab reaches the first numbered control of the sign-in screen.
-        let first = numbered(app).first
-        XCTAssertNotNil(first, "no mg.<n>. element on the sign-in screen")
-        app.typeKey(XCUIKeyboardKey.tab.rawValue, modifierFlags: [])
-        XCTAssertTrue(hasKeyboardFocus(app), "Tab must move focus to an mg.<n>. element")
-        // ⌘1…⌘6 select the consoles, once signed in (the last screen is inside one).
-        list.last.map { $0(app) }
+        // Tab reaches every numbered control of the sign-in screen. Not on the first press:
+        // controls without a number ("Back to sign in") take their turn too, so a few more
+        // presses than there are numbered controls are allowed. [RC-49]
+        var unreached = Set(numbered(app).map(\.identifier))
+        XCTAssertFalse(unreached.isEmpty, "no mg.<n>. element on the sign-in screen")
+        for _ in 0..<(unreached.count + 4) where !unreached.isEmpty {
+            app.typeKey(XCUIKeyboardKey.tab.rawValue, modifierFlags: [])
+            unreached.subtract(focusedNumbered(app))
+        }
+        XCTAssertTrue(unreached.isEmpty, "Tab must move focus to every mg.<n>. element; not reached: \(unreached.sorted())")
+        // ⌘1…⌘6 select the consoles, once signed in: from the first console, not the last
+        // screen, which on the Mac is Your Data with the console window closed.
+        list.dropFirst().first.map { $0(app) }
         let selected = app.descendants(matching: .any)["mg.console.selected"]
         guard selected.waitForExistence(timeout: 5) else { return XCTFail("no console selector") }
         for n in 1...6 {
@@ -170,14 +176,14 @@ open class AccessibilityAuditBase: XCTestCase {
         }
     }
 
-    /// Whether an `mg.<n>.` element holds keyboard focus.
-    func hasKeyboardFocus(_ app: XCUIApplication) -> Bool {
+    /// The identifiers of the `mg.<n>.` elements that hold keyboard focus.
+    func focusedNumbered(_ app: XCUIApplication) -> [String] {
         #if os(iOS)
-        return numbered(app).contains { $0.hasFocus }
+        return numbered(app).filter(\.hasFocus).map(\.identifier)
         #else
         return app.descendants(matching: .any)
             .matching(NSPredicate(format: "hasKeyboardFocus == true AND identifier MATCHES 'mg\\\\.[0-9]+\\\\..*'"))
-            .count > 0
+            .allElementsBoundByIndex.map(\.identifier)
         #endif
     }
 }
