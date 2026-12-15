@@ -14,8 +14,15 @@ use std::collections::BTreeMap;
 use bifrost_rollout::{RolloutPlan, VersionId};
 
 pub mod agent;
+pub mod assignment;
+pub mod campaign;
 pub mod durable;
-pub use agent::{AgentReport, ChannelAssignment};
+pub mod install;
+pub use agent::{AgentReport, ChannelAssignment, InstallResult, Outcome};
+pub use campaign::{
+    Control, ControlError, Directive, KillSwitch, Rollout, RolloutSpec, RolloutState, SwitchAction,
+    SwitchOutcome,
+};
 pub use durable::{DurableFleet, DurableFleetError, FleetIoError};
 
 /// Why the fleet refused a check-in or a channel assignment. [VLD-ANB-MIDGARD-0042]
@@ -128,7 +135,13 @@ pub struct Fleet {
     channels: BTreeMap<String, VersionId>,
     installs: BTreeMap<String, Installation>,
     checkins: BTreeMap<String, CheckIn>,
+    control: Control,
+    fresh_within: Option<u64>,
 }
+
+/// How recent a check-in must be, by default, for a ring member to count towards its
+/// soak: 300 seconds, the fleet server's default `--stale-after`. [AC-RF-B-3a]
+pub const DEFAULT_FRESH_WITHIN: u64 = 300;
 
 impl Fleet {
     /// An empty fleet.
@@ -283,7 +296,23 @@ impl Fleet {
             channels,
             installs,
             checkins,
+            control: Control::default(),
+            fresh_within: None,
         }
+    }
+
+    /// How recent, in seconds, a ring member's healthy check-in must be for its ring to
+    /// soak and be promoted ([`DEFAULT_FRESH_WITHIN`] unless
+    /// [`Fleet::set_fresh_within`] said otherwise). [AC-RF-B-3a]
+    pub fn fresh_within(&self) -> u64 {
+        self.fresh_within.unwrap_or(DEFAULT_FRESH_WITHIN)
+    }
+
+    /// Set [`Fleet::fresh_within`]. The fleet server sets it to its `--stale-after`, so a
+    /// member reported stale never counts as ready. It is not journalled: a promotion
+    /// is journalled as its result, and replay does not recompute it.
+    pub fn set_fresh_within(&mut self, secs: u64) {
+        self.fresh_within = Some(secs);
     }
 
     /// The most recent check-in from `install_id`, if any.

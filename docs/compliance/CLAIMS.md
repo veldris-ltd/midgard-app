@@ -27,11 +27,11 @@ talks to it over its own listener.
 | Status | Rows |
 |---|---|
 | `production` | 0 |
-| `operable` | 28 |
+| `operable` | 29 |
 | `reference` | 16 |
 | `spec` | 5 |
 | `external` | 1 |
-| **Total** | **50** |
+| **Total** | **51** |
 
 No document is listed as wording a capability above its status.
 
@@ -892,15 +892,15 @@ Ingest of imagery, audio and video, with georeferencing, captioning and transcri
 
 bifrost-fleet records each installation's version, liveness and drift from its channel. An agent checks in over PQ-mTLS, every request is authorised and audited, and fleet state survives a restart. A check-in must name a configured channel and the installation's registered channel (only an operator moves it), report fields are bounded, check-ins are rate limited per identity, and the journal records changes and is compacted.
 
-**Limit.** The agent reports a version and a health flag. It does not install, verify or roll back anything.
+**Limit.** Installing, verifying and rolling back releases is the bifrost-fleet-rollout row.
 
 - Source:
-  - [`bifrost/fleet-server/src/lib.rs:126`](../../bifrost/fleet-server/src/lib.rs)
-  - [`bifrost/fleet/src/lib.rs:191`](../../bifrost/fleet/src/lib.rs)
+  - [`bifrost/fleet-server/src/lib.rs:230`](../../bifrost/fleet-server/src/lib.rs)
+  - [`bifrost/fleet/src/lib.rs:199`](../../bifrost/fleet/src/lib.rs)
   - [`bifrost/fleet/src/agent.rs:19`](../../bifrost/fleet/src/agent.rs)
-  - [`bifrost/fleet/src/durable.rs:231`](../../bifrost/fleet/src/durable.rs)
-  - [`bifrost/fleet-server/src/main.rs:75`](../../bifrost/fleet-server/src/main.rs)
-  - [`bifrost/fleet-server/src/lib.rs:104`](../../bifrost/fleet-server/src/lib.rs)
+  - [`bifrost/fleet/src/durable.rs:255`](../../bifrost/fleet/src/durable.rs)
+  - [`bifrost/fleet-server/src/main.rs:81`](../../bifrost/fleet-server/src/main.rs)
+  - [`bifrost/fleet-server/src/lib.rs:207`](../../bifrost/fleet-server/src/lib.rs)
 - Tests:
   - [`bifrost/fleet/tests/durable_restart.rs::fleet_state_survives_restart`](../../bifrost/fleet/tests/durable_restart.rs)
   - [`bifrost/fleet/tests/security_checkin.rs::oversized_and_control_fields_are_refused_by_the_decoder`](../../bifrost/fleet/tests/security_checkin.rs)
@@ -916,13 +916,47 @@ bifrost-fleet records each installation's version, liveness and drift from its c
 - Stated at:
   - [`docs/launch/pipeline/build-deck.js:405`](../../docs/launch/pipeline/build-deck.js)
 
+### `bifrost-fleet-rollout` (operable)
+
+bifrost-fleet drives ringed rollouts against real agents. Each host is handed assignments signed by the fleet manager's mesh identity, bound to that host and fleet, expiring, and never acted on twice. bifrost-agent verifies the release itself, against the release anchors and the trust bundle, and switches to it with one rename. It switches back on its own if the health check fails, and it reports drift from the installed digest. A ring is promoted only once every member is healthy on the new version and has stayed so for the soak. No more installs are in flight than the rollout allows. A failure in any reached ring rolls every reached ring back. A kill switch, engaged and cleared under dual control, halts every rollout.
+
+**Limit.** Rings are taken in installation-id order by size, not chosen by node attributes. Promotion and abort read the agents' health flag, not error rate or SLO burn (RF-OBS-1). One failure aborts a rollout; there is no configurable failure threshold. Freeze windows, service ordering and assignments carried to a disconnected site on removable media are not implemented (RF-B-2, RF-B-3).
+
+- Criteria: AC-RF-B-2a, AC-RF-B-2b, AC-RF-B-2c, AC-RF-B-2d, AC-RF-B-2e, AC-RF-B-2f, AC-RF-B-3a, AC-RF-B-3b, AC-RF-B-3c, AC-RF-B-3d
+- Source:
+  - [`bifrost/fleet/src/assignment.rs:222:pub fn verify`](../../bifrost/fleet/src/assignment.rs)
+  - [`bifrost/fleet/src/install.rs:180:pub fn apply`](../../bifrost/fleet/src/install.rs)
+  - [`bifrost/fleet/src/install.rs:401:pub fn drift`](../../bifrost/fleet/src/install.rs)
+  - [`bifrost/fleet/src/campaign.rs:423:pub fn plan_rollout`](../../bifrost/fleet/src/campaign.rs)
+  - [`bifrost/fleet/src/campaign.rs:498:pub fn plan_switch`](../../bifrost/fleet/src/campaign.rs)
+  - [`bifrost/fleet/src/campaign.rs:553:pub fn directive_for`](../../bifrost/fleet/src/campaign.rs)
+  - [`bifrost/fleet/src/campaign.rs:761:fn advance_all`](../../bifrost/fleet/src/campaign.rs)
+  - [`bifrost/fleet/src/durable.rs:337:pub fn issue`](../../bifrost/fleet/src/durable.rs)
+  - [`bifrost/fleet-server/src/lib.rs:382:pub fn fetch_assignment`](../../bifrost/fleet-server/src/lib.rs)
+  - [`bifrost/fleet-server/src/bin/bifrost-agent.rs:291:fn apply`](../../bifrost/fleet-server/src/bin/bifrost-agent.rs)
+- Tests:
+  - [`bifrost/fleet/tests/rollout_agent.rs::assignments_are_signed_bound_to_one_installation_and_expire`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::a_replayed_assignment_is_never_acted_on_twice`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::a_release_is_staged_verified_and_switched_with_one_rename`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::the_host_refuses_a_tampered_artefact_whatever_the_manager_says`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::a_failed_health_check_switches_back_without_the_manager`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::a_changed_running_release_is_reported_as_drift`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::a_rollout_reaches_each_ring_only_after_the_one_before_is_healthy`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::a_failure_in_a_reached_ring_rolls_every_reached_ring_back`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::the_kill_switch_halts_every_rollout_and_moves_only_under_dual_control`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::rollouts_the_kill_switch_and_sequence_numbers_survive_a_restart`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::a_ring_is_promoted_only_after_it_has_soaked_healthy`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::no_more_installs_are_in_flight_than_the_rollout_allows`](../../bifrost/fleet/tests/rollout_agent.rs)
+- Service tests:
+  - [`bifrost/fleet-server/tests/rollout.rs::a_ringed_rollout_installs_rolls_back_and_halts_on_real_hosts`](../../bifrost/fleet-server/tests/rollout.rs)
+
 ### `bifrost-rollout` (reference)
 
 Ring-by-ring rollout with health gates between rings and automatic rollback, without downtime.
 
 **Until it is operable, say:** "Rolling and blue-green upgrade logic with health-gated rollback is implemented and tested as a library (AC-M-7, AC-B-2). Only roll_out_live observes availability, from live install counts; the roll_out model reports the fleet size by construction and is not evidence of zero downtime. Deployed services run one replica each and restart on their recovered state (RC-40.1); upgrading one interrupts it."
 
-**Milestone.** RF-CA-9, after the replica-model decision: the fleet manager drives a rollout against real agents (RF-B-2, RF-B-3).
+**Milestone.** RF-CA-9, after the replica-model decision: blue-green promotion without downtime on a real fleet. The fleet manager already drives ringed rollouts against real agents (bifrost-fleet-rollout), switching each host by one rename rather than blue-green.
 
 - Criteria: AC-M-7, AC-B-2
 - Source:
