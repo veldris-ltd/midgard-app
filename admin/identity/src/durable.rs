@@ -49,6 +49,23 @@ impl DurableIdentityDirectory {
         self.inner.bind(binding)
     }
 
+    /// Grant `binding` as delegated by `grantor` at `now`, durably: checked
+    /// ([`IdentityDirectory::check_grant`]) before it is journalled, with its grantor
+    /// recorded, so it replays as the delegated grant it is. [RF-IAM-5]
+    pub fn grant(
+        &mut self,
+        grantor: &AdminId,
+        mut binding: RoleBinding,
+        now: u64,
+    ) -> Result<(), IdentityError> {
+        self.inner.check_grant(grantor, &binding, now)?;
+        binding.granted_by = Some(grantor.clone());
+        self.journal
+            .append(&encode_binding(&binding))
+            .map_err(|e| IdentityError::Io(e.to_string()))?;
+        self.inner.bind(binding)
+    }
+
     /// The recovered directory (all query methods: `has_capability`, `active_roles`,
     /// `risk_ceiling`, …).
     pub fn directory(&self) -> &IdentityDirectory {
@@ -69,8 +86,17 @@ fn encode_binding(b: &RoleBinding) -> Vec<u8> {
     put_str(&mut o, &b.scope.selector);
     o.extend_from_slice(&b.not_before.to_le_bytes());
     o.extend_from_slice(&b.not_after.to_le_bytes());
+    // A delegated grant carries its grantor after the fields an earlier build wrote,
+    // so that build's records still read as grants made at setup. [RF-IAM-5]
+    if let Some(grantor) = &b.granted_by {
+        o.push(GRANTED_BY);
+        put_str(&mut o, &grantor.0);
+    }
     o
 }
+
+/// The tag before a delegated grant's grantor.
+const GRANTED_BY: u8 = 1;
 
 struct R<'a> {
     b: &'a [u8],
@@ -111,6 +137,15 @@ fn decode_binding(b: &[u8]) -> Result<RoleBinding, IdentityError> {
     let selector = r.s()?;
     let not_before = r.u64()?;
     let not_after = r.u64()?;
+    let granted_by = if r.p == b.len() {
+        None
+    } else if r.take(1)? == [GRANTED_BY] {
+        Some(AdminId(r.s()?))
+    } else {
+        return Err(IdentityError::Io(
+            "binding record has an unknown field".into(),
+        ));
+    };
     if r.p != b.len() {
         return Err(IdentityError::Io("binding record trailing bytes".into()));
     }
@@ -123,5 +158,6 @@ fn decode_binding(b: &[u8]) -> Result<RoleBinding, IdentityError> {
         },
         not_before,
         not_after,
+        granted_by,
     })
 }

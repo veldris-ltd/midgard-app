@@ -271,7 +271,7 @@ Make two administrators first, with the gateway stopped. Each gets a passkey in 
 ./target/release/mg-admin admin add --state-dir ./enclosure --admin bob   --role IAM-Admin --keystore ./bob.passkey
 ```
 
-Roles are `IAM-Admin`, `Security-Officer`, `Model-Steward`, `Release-Manager` and `Auditor`. A binding covers `--scope` (default `iam`) for `--days` (default 365). Enrolling needs `IAM-Admin`. An administrator who loses their authenticator gets a new secret with `mg-admin admin totp-reset --state-dir ./enclosure --admin <name>`, with the gateway stopped; administrators made by an earlier release need one too before they can administer.
+Roles are `IAM-Admin`, `Security-Officer`, `Model-Steward`, `Release-Manager` and `Auditor`. A binding covers `--scope` (default `iam`; several subsystems separated by commas give one binding each, as in `--scope iam,bifrost`) for `--days` (default 365). Enrolling needs `IAM-Admin`. An administrator who loses their authenticator gets a new secret with `mg-admin admin totp-reset --state-dir ./enclosure --admin <name>`, with the gateway stopped; administrators made by an earlier release need one too before they can administer.
 
 Then, with the gateway running, alice requests and bob approves. Each command asks for the current code from the administrator's authenticator app, or takes it as `--totp <code>`:
 
@@ -305,6 +305,24 @@ The reply's `otpauth` URI goes into her authenticator app; she logs in with her 
 - A waiting request survives a gateway restart. Each command signs a fresh single-use challenge, issued to the administrator it names and answerable by no one else, and the gateway accepts each one-time code once, so a second command within the same 30 seconds waits for the next code. The passkey alone is refused.
 - Requests, approvals and refusals all appear in the audit ledger.
 - `--gateway` must be a loopback address, because administration runs over plain HTTP.
+
+#### Granting administrator roles
+
+An `IAM-Admin` may grant roles within the subsystems their own binding covers, online and under the same dual control. With alice and bob added with `--scope iam,bifrost`, alice asks that bob also manage releases, and bob approves:
+
+```bash
+./target/release/mg-admin grant request --gateway http://127.0.0.1:7710 --admin alice --keystore ./alice.passkey \
+  --subject bob --role Release-Manager --scope bifrost --days 30 --justification "release rota"
+./target/release/mg-admin grant list    --gateway http://127.0.0.1:7710 --admin bob --keystore ./bob.passkey
+./target/release/mg-admin grant approve --gateway http://127.0.0.1:7710 --admin bob --keystore ./bob.passkey \
+  --id <grant id> --subject bob
+```
+
+- A grant must be to another administrator, within a subsystem where the requester holds `iam.binding.write` (all of it, or the one `--selector` they hold), and end no later than the requester's own binding there. Anything else is refused and nothing is parked.
+- It runs from its approval for `--days` (at most 366). The approver must hold `iam.binding.write` over the same scope and must not be the requester. At approval the gateway checks again against what the requester may grant then.
+- The binding records who granted it, and counts only while that administrator's own authority over the scope does.
+- A role that conflicts with one the grantee holds is refused, as at `admin add`.
+- `grant reject --id <grant id> --reason <text>` discards a waiting grant. Requests, approvals and refusals appear in the audit ledger.
 
 ### Limits of a real enclosure today
 

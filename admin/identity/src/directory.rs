@@ -10,6 +10,10 @@ use crate::capability::Capability;
 use crate::error::IdentityError;
 use crate::role::{AdminRole, RoleCatalog};
 
+/// The capability that lets an administrator grant roles within the scope it is held
+/// in: delegated administration. [RF-IAM-5]
+pub const GRANT_CAPABILITY: &str = "iam.binding.write";
+
 /// The roles-and-bindings directory the panel authorises admins against.
 #[derive(Debug, Clone)]
 pub struct IdentityDirectory {
@@ -60,8 +64,116 @@ impl IdentityDirectory {
         Ok(())
     }
 
+    /// Whether `grantor` may delegate `binding` at `now`, and why not. A delegated
+    /// grant must:
+    ///
+    /// - be to someone else: nobody grants themselves a role;
+    /// - name a role in the catalogue;
+    /// - lie within a scope where the grantor holds [`GRANT_CAPABILITY`] now: the same
+    ///   subsystem, and the whole of it only if the grantor holds it for the whole;
+    /// - start no earlier than `now` and end no later than the grantor's own authority
+    ///   over that scope, so a delegate's grant never outlives its delegator's;
+    /// - not conflict with a role its grantee holds ([`Self::check_conflict`]).
+    ///
+    /// The role need not be one the grantor holds: roles are disjoint slices of power,
+    /// so delegated administration is bounded by scope and time, not by capability.
+    /// Granting is dual-controlled where it is served (a second administrator
+    /// qualified in the same scope approves), and a delegated grant counts at use
+    /// only while its grantor's authority does. [RF-IAM-5]
+    pub fn check_grant(
+        &self,
+        grantor: &AdminId,
+        binding: &RoleBinding,
+        now: u64,
+    ) -> Result<(), IdentityError> {
+        let refuse = |why: String| Err(IdentityError::GrantRefused(why));
+        if &binding.admin == grantor {
+            return refuse(format!("{} may not grant themselves a role", grantor.0));
+        }
+        if self.catalog.get(&binding.role).is_none() {
+            return refuse(format!("{} is not a role in the catalogue", binding.role));
+        }
+        if binding.not_before < now || binding.not_after <= binding.not_before {
+            return refuse("a grant runs from now or later, for a non-empty window".into());
+        }
+        let scope = render(&binding.scope);
+        let Some(until) = self.authority_until(grantor, &binding.scope, now) else {
+            return refuse(format!(
+                "{} does not hold {GRANT_CAPABILITY} over {scope}",
+                grantor.0
+            ));
+        };
+        if binding.not_after > until {
+            return refuse(format!(
+                "the grant would outlive {}'s own authority over {scope}, which ends at {until}",
+                grantor.0
+            ));
+        }
+        self.check_conflict(binding)
+    }
+
+    /// Grant `binding` as delegated by `grantor` at `now`, after [`Self::check_grant`].
+    /// The binding records its grantor. [RF-IAM-5]
+    pub fn grant(
+        &mut self,
+        grantor: &AdminId,
+        mut binding: RoleBinding,
+        now: u64,
+    ) -> Result<(), IdentityError> {
+        self.check_grant(grantor, &binding, now)?;
+        binding.granted_by = Some(grantor.clone());
+        self.bindings.push(binding);
+        Ok(())
+    }
+
+    /// When `admin`'s authority to grant over `scope` ends, if they hold it at `now`:
+    /// the latest end of an effective binding of theirs that grants
+    /// [`GRANT_CAPABILITY`] and covers `scope`.
+    pub fn authority_until(&self, admin: &AdminId, scope: &ResourceScope, now: u64) -> Option<u64> {
+        self.bindings
+            .iter()
+            .filter(|b| &b.admin == admin && b.is_active(now) && b.covers(scope))
+            .filter(|b| {
+                self.catalog
+                    .get(&b.role)
+                    .is_some_and(|r| r.grants(&Capability::new(GRANT_CAPABILITY)))
+            })
+            .filter(|b| self.effective(b, now, self.bindings.len()))
+            .map(|b| b.not_after)
+            .max()
+    }
+
+    /// Whether `binding` counts at `now`: a grant made at setup always does; a
+    /// delegated grant only while its grantor still holds [`GRANT_CAPABILITY`] over its
+    /// scope through bindings that count themselves. `depth` bounds the chain, so a
+    /// cycle counts for nothing. [RF-IAM-5]
+    fn effective(&self, binding: &RoleBinding, now: u64, depth: usize) -> bool {
+        let Some(grantor) = &binding.granted_by else {
+            return true;
+        };
+        if depth == 0 {
+            return false;
+        }
+        self.bindings.iter().any(|b| {
+            &b.admin == grantor
+                && b.is_active(now)
+                && b.covers(&binding.scope)
+                && self
+                    .catalog
+                    .get(&b.role)
+                    .is_some_and(|r| r.grants(&Capability::new(GRANT_CAPABILITY)))
+                && self.effective(b, now, depth - 1)
+        })
+    }
+
+    /// Every binding, as granted: expired and lapsed ones included.
+    pub fn bindings(&self) -> &[RoleBinding] {
+        &self.bindings
+    }
+
     /// The distinct roles an admin holds that are active and cover `scope` at
-    /// `now`.
+    /// `now`. A delegated binding whose grantor's authority has lapsed grants nothing.
+    /// [RF-IAM-5]
     pub fn active_roles(
         &self,
         admin: &AdminId,
@@ -70,7 +182,11 @@ impl IdentityDirectory {
     ) -> Vec<&AdminRole> {
         let mut out: Vec<&AdminRole> = Vec::new();
         for b in &self.bindings {
-            if &b.admin == admin && b.is_active(now) && b.covers(scope) {
+            if &b.admin == admin
+                && b.is_active(now)
+                && b.covers(scope)
+                && self.effective(b, now, self.bindings.len())
+            {
                 if let Some(role) = self.catalog.get(&b.role) {
                     if !out.iter().any(|r| r.name == role.name) {
                         out.push(role);
@@ -119,4 +235,9 @@ impl IdentityDirectory {
             .max()
             .unwrap_or(0)
     }
+}
+
+/// A scope as the refusals name it: `subsystem/selector`.
+fn render(scope: &ResourceScope) -> String {
+    format!("{}/{}", scope.subsystem.0, scope.selector)
 }

@@ -21,6 +21,7 @@
 //!   admin/roles.journal    administrators' role bindings (sealed, append-only)
 //!   admin/privilege/       the dual-control service's ledger and in-flight approvals
 //!   admin/pending.journal  enrolments waiting for a second administrator (sealed)
+//!   admin/grants.journal   delegated role grants waiting for a second administrator (sealed)
 //!   admin/totp.journal     administrators' TOTP secrets and last accepted steps (sealed)
 //!   midgard.lock           present while a gateway or mg-admin holds the directory
 //! ```
@@ -164,6 +165,11 @@ impl StateDir {
     /// Enrolments waiting for a second administrator.
     pub fn admin_pending(&self) -> PathBuf {
         self.admin().join("pending.journal")
+    }
+
+    /// Delegated role grants waiting for a second administrator. [RF-IAM-5]
+    pub fn admin_pending_grants(&self) -> PathBuf {
+        self.admin().join("grants.journal")
     }
 
     /// Administrators' TOTP secrets and last accepted steps: their second factor.

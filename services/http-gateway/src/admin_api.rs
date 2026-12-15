@@ -58,6 +58,8 @@
 //! administrator is refused rather than anyone's challenge dropped.
 //! [VLD-ANB-MIDGARD-0020]
 
+pub mod grants;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -138,11 +140,28 @@ pub enum AdminPurpose {
     Reject,
     /// `POST /api/v1/admin/enrolments/list`.
     List,
+    /// `POST /api/v1/admin/grants`. [RF-IAM-5]
+    Grant,
+    /// `POST /api/v1/admin/grants/approve`.
+    GrantApprove,
+    /// `POST /api/v1/admin/grants/reject`.
+    GrantReject,
+    /// `POST /api/v1/admin/grants/list`.
+    GrantList,
 }
 
 impl AdminPurpose {
     /// Every purpose, in the order the refusal names them.
-    pub const ALL: [AdminPurpose; 4] = [Self::Request, Self::Approve, Self::Reject, Self::List];
+    pub const ALL: [AdminPurpose; 8] = [
+        Self::Request,
+        Self::Approve,
+        Self::Reject,
+        Self::List,
+        Self::Grant,
+        Self::GrantApprove,
+        Self::GrantReject,
+        Self::GrantList,
+    ];
 
     /// The name a challenge request gives, and the passkey signs.
     pub fn as_str(self) -> &'static str {
@@ -151,6 +170,10 @@ impl AdminPurpose {
             Self::Approve => "approve",
             Self::Reject => "reject",
             Self::List => "list",
+            Self::Grant => "grant",
+            Self::GrantApprove => "grant-approve",
+            Self::GrantReject => "grant-reject",
+            Self::GrantList => "grant-list",
         }
     }
 
@@ -350,6 +373,8 @@ pub struct AdminControl {
     challenge_ceiling: usize,
     /// When a refusal at the ceiling was last recorded, and how many since.
     ceiling_refusals: (Option<u64>, u64),
+    /// Delegated grants waiting for a second administrator, once served.
+    grants: Option<grants::GrantDesk>,
 }
 
 impl AdminControl {
@@ -385,6 +410,7 @@ impl AdminControl {
             challenges: BTreeMap::new(),
             challenge_ceiling: MAX_CHALLENGES,
             ceiling_refusals: (None, 0),
+            grants: None,
         })
     }
 
@@ -444,7 +470,9 @@ impl AdminControl {
 
     /// `POST /api/v1/admin/challenge` — a fresh, single-use challenge to sign, bound to
     /// the administrator and the operation the body `{"admin": ..., "purpose": ...}`
-    /// names: `request`, `approve`, `reject` or `list`. The purpose is signed with the
+    /// names: `request`, `approve`, `reject` or `list` for enrolments, `grant`,
+    /// `grant-approve`, `grant-reject` or `grant-list` for delegated grants
+    /// ([`grants`]). The purpose is signed with the
     /// nonce, and the challenge answers that operation only. [VLD-ANB-MIDGARD-0020]
     pub fn challenge(&mut self, body: &Json, now: u64) -> Result<Json, AdminError> {
         let at = "the challenge request";
@@ -460,8 +488,13 @@ impl AdminControl {
                 .to_string(),
         );
         let named = text(body, at, "purpose").map_err(|e| refuse(400, e))?;
-        let purpose = AdminPurpose::from_name(named)
-            .ok_or_else(|| refuse(400, "\"purpose\" must be request, approve, reject or list"))?;
+        let purpose = AdminPurpose::from_name(named).ok_or_else(|| {
+            refuse(
+                400,
+                "\"purpose\" must be request, approve, reject, list, grant, grant-approve, \
+                     grant-reject or grant-list",
+            )
+        })?;
 
         self.challenges.retain(|_, c| c.expires > now);
         let challenge = AdminChallenge::sample(&mut OsRng);

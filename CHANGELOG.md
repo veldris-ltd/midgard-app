@@ -67,6 +67,18 @@ CONTRIBUTING.md for the version policy.
   policy permits them. New `bifrost-fleet --assignment-ttl` (default 900 s).
   [RF-B-2] [RF-B-3] [AC-RF-B-2a] [AC-RF-B-2b] [AC-RF-B-2c] [AC-RF-B-2d] [AC-RF-B-2e]
   [AC-RF-B-2f] [AC-RF-B-3a] [AC-RF-B-3b] [AC-RF-B-3c] [AC-RF-B-3d]
+- **Administrators grant roles online, within their own scope, under dual control.**
+  `mg-admin grant request|approve|reject|list` (`POST /api/v1/admin/grants`,
+  `/approve`, `/reject`, `/list`): an administrator who holds `iam.binding.write`
+  over a subsystem asks that another administrator be granted a role within it, and a
+  second administrator qualified over the same scope approves it, through the same
+  guarded transaction as enrolment. A grant to oneself, outside the requester's scope
+  (another subsystem, or all of one when they hold a part), or ending after the
+  requester's own authority there is refused, and checked again at approval. The
+  binding records its grantor and counts only while the grantor's authority does.
+  `mg-admin admin add --scope` takes several subsystems. The gateway's route metrics
+  now also name `/api/v1/admin/enrolments/reject`. [RF-IAM-5] [FR-AD-5] [AC-AD-3]
+  [AC-AD-4]
 
 ### Fixed
 - **Apple apps: two accessibility faults the rc.5 on-device audit found.** On the

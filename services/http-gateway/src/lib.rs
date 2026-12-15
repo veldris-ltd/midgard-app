@@ -1170,7 +1170,14 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                             .map(|(json, actor)| {
                                 let subject =
                                     json.str_field("subject").unwrap_or_default().to_string();
-                                (json, Some((actor, "ENROLL requested", subject)))
+                                (
+                                    json,
+                                    Some((
+                                        actor,
+                                        "ENROLL requested",
+                                        format!("principal:{subject}"),
+                                    )),
+                                )
                             })
                     }
                 }
@@ -1187,18 +1194,56 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                     admin
                         .approve_enrolment(&body, &policies, &self.hasher, &mut enrol, now)
                         .map(|(json, actor, subject)| {
-                            (json, Some((actor, "ENROLL approved", subject)))
+                            (
+                                json,
+                                Some((actor, "ENROLL approved", format!("principal:{subject}"))),
+                            )
                         })
                 }
                 "/api/v1/admin/enrolments/reject" => {
                     admin
                         .reject_enrolment(&body, now)
                         .map(|(json, actor, subject)| {
-                            (json, Some((actor, "ENROLL rejected", subject)))
+                            (
+                                json,
+                                Some((actor, "ENROLL rejected", format!("principal:{subject}"))),
+                            )
                         })
                 }
                 "/api/v1/admin/enrolments/list" => {
                     admin.list_enrolments(&body, now).map(|json| (json, None))
+                }
+                // Delegated grants of administrator roles, dual-controlled. [RF-IAM-5]
+                "/api/v1/admin/grants" => {
+                    admin
+                        .request_grant(&body, &policies, now)
+                        .map(|(json, actor, what)| {
+                            (
+                                json,
+                                Some((actor, "GRANT requested", format!("grant:{what}"))),
+                            )
+                        })
+                }
+                "/api/v1/admin/grants/approve" => {
+                    admin
+                        .approve_grant(&body, &policies, now)
+                        .map(|(json, actor, what)| {
+                            (
+                                json,
+                                Some((actor, "GRANT approved", format!("grant:{what}"))),
+                            )
+                        })
+                }
+                "/api/v1/admin/grants/reject" => {
+                    admin.reject_grant(&body, now).map(|(json, actor, what)| {
+                        (
+                            json,
+                            Some((actor, "GRANT rejected", format!("grant:{what}"))),
+                        )
+                    })
+                }
+                "/api/v1/admin/grants/list" => {
+                    admin.list_grants(&body, now).map(|json| (json, None))
                 }
                 _ => {
                     return Response::json(404, error_json("no such administration route").encode())
@@ -1210,8 +1255,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             Ok((json, event)) => (
                 Response::ok(json.encode()),
                 event.map(|(actor, action, subject): (admin_api::AdminActor, _, _)| {
-                    let resource =
-                        audit_resource(&format!("principal:{subject} {}", actor.evidence()));
+                    let resource = audit_resource(&format!("{subject} {}", actor.evidence()));
                     (actor.admin, action.to_string(), resource)
                 }),
             ),
@@ -2873,7 +2917,12 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/admin/challenge"),
     ("POST", "/api/v1/admin/enrolments"),
     ("POST", "/api/v1/admin/enrolments/approve"),
+    ("POST", "/api/v1/admin/enrolments/reject"),
     ("POST", "/api/v1/admin/enrolments/list"),
+    ("POST", "/api/v1/admin/grants"),
+    ("POST", "/api/v1/admin/grants/approve"),
+    ("POST", "/api/v1/admin/grants/reject"),
+    ("POST", "/api/v1/admin/grants/list"),
     ("GET", "/api/v1/object-types"),
     ("POST", "/api/v1/query"),
     ("POST", "/api/v1/actions"),
@@ -3206,8 +3255,29 @@ mod tests {
             ),
             (
                 "POST",
+                "/api/v1/admin/enrolments/reject",
+                "/api/v1/admin/enrolments/reject",
+            ),
+            (
+                "POST",
                 "/api/v1/admin/enrolments/list",
                 "/api/v1/admin/enrolments/list",
+            ),
+            ("POST", "/api/v1/admin/grants", "/api/v1/admin/grants"),
+            (
+                "POST",
+                "/api/v1/admin/grants/approve",
+                "/api/v1/admin/grants/approve",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/grants/reject",
+                "/api/v1/admin/grants/reject",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/grants/list",
+                "/api/v1/admin/grants/list",
             ),
             ("GET", "/api/v1/object-types", "/api/v1/object-types"),
             ("POST", "/api/v1/query", "/api/v1/query"),
