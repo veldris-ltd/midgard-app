@@ -424,6 +424,7 @@ What to rely on:
 
 - **Who.** One person proposes with the parameters (`--propose cue-sensor ... --params bearing=90`), another authorises, and anyone permitted except the proposer executes (`--execute <id>`). On the web edge an approver executes by sending a one-time code.
 - **Once.** The receiver acts on a ticket at most once. If the answer is lost, the action shows as `executing`: execute it again to ask for the same order's receipt. If the receiver stopped while acting, the receipt says so and asks someone to check the equipment; it is never run again.
+- **In the console.** Built with `VITE_GATEWAY=http`, the Heimdall console asks for the parameters when an option is proposed, and Action workflows shows what each authorised action will do and to whom, executes it in two presses, asks again for a missing receipt, and holds or releases every order.
 - **Stopping.** `heimdall-options --hold-orders` (or `POST /api/v1/heimdall/orders/hold`) stops every order leaving Heimdall; someone else must release them. At the site, creating the `--stop-file` declines every order. Neither stops a command already running: use the equipment's own stop for that.
 - **Marking.** An action resting on anything marked above the connector's `maxMarking` (default `open`) is never sent.
 

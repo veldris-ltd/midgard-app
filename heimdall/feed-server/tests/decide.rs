@@ -1057,6 +1057,14 @@ fn an_authorised_order_reaches_the_equipment_and_its_receipt_is_the_outcome() {
     let f = fixture("order");
     let equipment = connect(&f);
     let analyst = cleared_analyst();
+    // A client is told what each type takes and who receives it.
+    let types = json(&f.call(&analyst, LIST_WORKFLOWS, "")).encode();
+    assert!(
+        types.contains(
+            r#"{"actionType":"cue-sensor","class":"consequential","mode":"direct","receiver":"sensors","params":{"bearing":{"min":0,"max":359}}}"#
+        ),
+        "{types}"
+    );
     for bad in [cue("360", "O"), cue("\"north\"", "O")] {
         let r = f.call(&analyst, "ProposeAction", &bad);
         assert_eq!(r[0], outcome::MALFORMED, "{}", text(&r));

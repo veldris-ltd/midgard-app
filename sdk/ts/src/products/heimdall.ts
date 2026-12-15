@@ -21,6 +21,7 @@
  * [VLD-ANB-MIDGARD-0086] [AC-25.2]
  */
 
+import type { HeimdallControls, HeimdallExecution, HeimdallExecutionResult } from './heimdallOrders';
 import type { AuditRecord, MarkingLevel, PolicyContext } from '../types';
 import type { HeimdallPictureView } from './heimdallPicture';
 
@@ -144,6 +145,8 @@ export interface HeimdallWorkflow {
   statusLabel: string;
   /** Consequential actions require a human gate before execution. */
   humanGated: boolean;
+  /** Set once someone has authorised it, where actions can be carried out. */
+  execution?: HeimdallExecution;
 }
 
 /** A signed, replayable decision record (from evidence to outcome). */
@@ -219,7 +222,22 @@ export interface HeimdallGateway {
   requestOptions(decisionPoint: string): Promise<HeimdallOptionsAnswer>;
   /** Propose option `rank` of answer `optionsId` as an action of `actionType`; someone
    *  else then decides it. */
-  proposeFromOption(optionsId: string, rank: number, actionType: string): Promise<{ id: string }>;
+  proposeFromOption(
+    optionsId: string,
+    rank: number,
+    actionType: string,
+    params?: Record<string, string>,
+  ): Promise<{ id: string }>;
+  /** What may be proposed and carried out, and whether orders are held. */
+  getControls(): Promise<HeimdallControls>;
+  /** Carry out an authorised action, or ask again for the receipt of one already sent.
+   *  Anyone permitted but its proposer may; an approver sends a one-time code. Rejects
+   *  when nothing was sent, or when it was sent and its outcome is not known. */
+  executeWorkflow(id: string, oneTimeCode?: string): Promise<HeimdallExecutionResult>;
+  /** Stop every order leaving Heimdall, at once. */
+  holdOrders(): Promise<void>;
+  /** Let orders go again, with a one-time code: not by whoever held them. */
+  releaseOrders(oneTimeCode?: string): Promise<void>;
   /** Signed, replayable decision records. */
   listDecisions(): Promise<HeimdallDecision[]>;
 

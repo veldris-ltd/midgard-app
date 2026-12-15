@@ -14,21 +14,35 @@ import {
 } from '@midgard/design-system';
 import { useAsync, useGateway } from '@midgard/ui-shared';
 import { HumanGateRequiredError } from '@midgard/sdk';
-import type { HeimdallGateway, HeimdallWorkflow } from '@midgard/sdk';
+import type { HeimdallControls, HeimdallGateway, HeimdallWorkflow } from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
+import { ExecutePanel } from './ExecutePanel';
+import { OrderHold } from './OrderHold';
+
+/** How often the queue is read again: others decide, execute and hold too. */
+const REFRESH_MS = 15_000;
 
 type GateState = { state: 'pending' | 'authorised' | 'rejected'; auditId?: string; error?: string };
 
 export function WorkflowsScreen() {
   const gateway = useGateway<HeimdallGateway>();
-  const { data, loading } = useAsync<HeimdallWorkflow[], HeimdallGateway>((c) => c.listWorkflows(), []);
+  const { data, loading, error: loadError, reload } = useAsync<HeimdallWorkflow[], HeimdallGateway>((c) => c.listWorkflows(), []);
+  const { data: controls, reload: reloadControls } = useAsync<HeimdallControls, HeimdallGateway>((c) => c.getControls(), []);
+  const refresh = React.useCallback(() => { reload(); reloadControls(); }, [reload, reloadControls]);
+  React.useEffect(() => {
+    const timer = setInterval(refresh, REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [refresh]);
   const rows: HeimdallWorkflow[] = data ?? [];
 
-  const [sel, setSel] = React.useState(0);
+  // By id, never by position: the queue is read again while it is open, and a row that
+  // moves must not put another action under the buttons. [RF-H-4]
+  const [sel, setSel] = React.useState<string | null>(null);
   const [gate, setGate] = React.useState<GateState | null>(null);
   const [busy, setBusy] = React.useState(false);
 
-  const idx = Math.min(sel, rows.length - 1);
+  const found = rows.findIndex((r) => r.id === sel);
+  const idx = sel === null ? (rows.length ? 0 : -1) : found;
   const w = rows[idx];
   const pendingGate = rows.filter((r) => r.humanGated).length;
 
@@ -37,7 +51,10 @@ export function WorkflowsScreen() {
   // cleared. [NFR-AI-1] [RF-H-4]
   const [code, setCode] = React.useState('');
 
-  const select = (i: number) => { setSel(i); setGate(null); };
+  const select = (i: number) => { setSel(rows[i]?.id ?? null); setGate(null); setCode(''); };
+  // The first row is chosen once, then kept wherever it moves.
+  const first = rows[0]?.id;
+  React.useEffect(() => { if (sel === null && first !== undefined) setSel(first); }, [sel, first]);
 
   const decide = async (approve: boolean) => {
     if (!w) return;
@@ -57,11 +74,13 @@ export function WorkflowsScreen() {
     } finally {
       setCode('');
       setBusy(false);
+      refresh();
     }
   };
 
+  const at = w?.execution;
   const authorised = gate?.state === 'authorised';
-  const gatedPending = w?.humanGated && !authorised;
+  const gatedPending = w?.humanGated && (!authorised || at?.state === 'expired');
 
   const stages: [string, boolean][] = w
     ? [
@@ -69,8 +88,8 @@ export function WorkflowsScreen() {
         ['Options generated · cited', true],
         ['Operator review', true],
         ['Human authorisation', !w.humanGated || authorised],
-        ['Execution', w.stage === 'executing' || w.stage === 'complete' || authorised],
-        ['Signed lineage', w.stage === 'complete' || authorised],
+        ['Execution', at ? at.state === 'done' : w.stage === 'executing' || w.stage === 'complete'],
+        ['Signed lineage', at ? at.state === 'done' || at.state === 'failed' : w.stage === 'complete' || authorised],
       ]
     : [];
 
@@ -99,6 +118,11 @@ export function WorkflowsScreen() {
       </div>
       {gatedPending && gate?.state !== 'rejected' ? (
         <>
+          {at?.state === 'expired' && (
+            <p role="status" style={{ margin: 0, fontSize: 'var(--fs-xs)', color: 'var(--warn)', lineHeight: 1.55 }}>
+              This was authorised, but not executed in time. Check the picture again before authorising it.
+            </p>
+          )}
           <Input
             label="Authenticator code"
             hint="Needed to authorise or reject: the 6-digit code your authenticator app shows now. The person who proposed the action cannot decide it."
@@ -112,7 +136,7 @@ export function WorkflowsScreen() {
           <HumanGate
             title={`${w.id} · decide`}
             detail="HUMAN AUTHORISATION REQUIRED · AI IS ADVISORY"
-            state={gate?.state ?? 'pending'}
+            state={gate?.state === 'authorised' ? 'pending' : gate?.state ?? 'pending'}
             onAuthorise={busy ? undefined : () => void decide(true)}
             onReject={busy ? undefined : () => void decide(false)}
           />
@@ -122,6 +146,8 @@ export function WorkflowsScreen() {
         </>
       ) : gate?.state === 'rejected' ? (
         <HumanGate title={`${w.id} · decide`} state="rejected" auditId={gate.auditId} />
+      ) : at ? (
+        <ExecutePanel key={w.id} workflow={w} at={at} heldBy={controls?.heldBy ?? null} onChanged={refresh} />
       ) : (
         <div style={{ padding: '12px 14px', background: 'var(--surface-inset)', border: '1px solid var(--secure)', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', gap: 9 }}>
           <Icon name="shield-check" size={16} color="var(--secure)" />
@@ -159,6 +185,10 @@ export function WorkflowsScreen() {
         <StatBlock value="100%" label="HUMAN-AUTHORISED" size="sm" accent />
         <StatBlock value="0" label="AUTO-EXECUTED · EVER" size="sm" />
       </div>
+      {controls?.available && <OrderHold heldBy={controls.heldBy} onChanged={refresh} />}
+      {loadError && (
+        <div role="alert" style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>The workflows could not be read: {loadError.message}. What is shown may be out of date.</div>
+      )}
       <div style={{ overflowX: 'auto' }}>
         <Table<HeimdallWorkflow>
           columns={[
@@ -175,7 +205,7 @@ export function WorkflowsScreen() {
           onRowClick={select}
           style={{ minWidth: 760 }}
         />
-        {loading && <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>LOADING WORKFLOWS…</div>}
+        {loading && !data && <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>LOADING WORKFLOWS…</div>}
       </div>
       <div>
         <SectionLabel number={4} muted>PRINCIPLE</SectionLabel>

@@ -21,6 +21,14 @@ import type {
   HeimdallSyncSite,
   HeimdallWorkflow,
 } from '../products/heimdall';
+import type {
+  HeimdallActionType,
+  HeimdallControls,
+  HeimdallExecution,
+  HeimdallExecutionResult,
+  HeimdallMode,
+  HeimdallParam,
+} from '../products/heimdallOrders';
 import type { HeimdallPictureLayer, HeimdallPictureTrack, HeimdallPictureView } from '../products/heimdallPicture';
 import { GatewayError, HumanGateRequiredError } from '../errors';
 import { assertSafeBaseUrl } from './baseUrl';
@@ -50,6 +58,7 @@ interface WireEntity {
   classification: { label: string; source: string; rationale: string } | null;
   marking: { band: string; compartments: string[] };
   attributes: Record<string, string | number | boolean>;
+  notes?: { text: string; by: string | null }[];
 }
 
 interface WirePage {
@@ -71,6 +80,23 @@ interface WireWorkflow {
   outcome: string | null;
   option: string | null;
   auditSeqs: number[];
+  params?: Record<string, string>;
+  mode?: HeimdallMode | null;
+  authorisedUntil?: number | null;
+  expired?: boolean;
+}
+
+interface WireActionType {
+  actionType: string;
+  mode: HeimdallMode | null;
+  receiver: string | null;
+  params: Record<string, { min: number; max: number } | { choice: string[] } | { text: number }>;
+}
+
+interface WireWorkflows {
+  workflows: WireWorkflow[];
+  ordersHeldBy?: string | null;
+  actionTypes?: WireActionType[];
 }
 
 interface WireOptions {
@@ -142,6 +168,7 @@ export function heimdallTrack(e: WireEntity): HeimdallPictureTrack {
     spd: num(e.attributes.speed) ?? 0,
     alt: alt === undefined ? '—' : String(alt),
     feeds: e.sources.length,
+    ...(e.notes?.length ? { notes: e.notes.map(({ text, by }) => ({ text, by })) } : {}),
   };
 }
 
@@ -154,9 +181,50 @@ const WORKFLOW_STATE: Record<WireWorkflow['state'], [HeimdallState, string]> = {
   executed: ['healthy', 'EXECUTED'],
 };
 
-/** A workflow as the queue lists it. */
-export function heimdallWorkflow(w: WireWorkflow): HeimdallWorkflow {
-  const [status, statusLabel] = WORKFLOW_STATE[w.state] ?? ['warn', w.state.toUpperCase()];
+function param(p: WireActionType['params'][string]): HeimdallParam {
+  if ('choice' in p) return { kind: 'choice', choices: p.choice };
+  if ('text' in p) return { kind: 'text', maxLength: p.text };
+  return { kind: 'number', min: p.min, max: p.max };
+}
+
+function actionType(t: WireActionType): HeimdallActionType {
+  return {
+    id: t.actionType,
+    mode: t.mode,
+    receiver: t.receiver,
+    params: Object.fromEntries(Object.entries(t.params).map(([name, p]) => [name, param(p)])),
+  };
+}
+
+/** Where a decided workflow stands on its way to being carried out. */
+function execution(w: WireWorkflow, receiver: string | null): HeimdallExecution | undefined {
+  if (w.state === 'proposed' || w.state === 'denied') return undefined;
+  const failed = w.outcome?.startsWith('failed') ?? false;
+  const state =
+    w.state === 'executed' ? (failed ? 'failed' : 'done')
+    : w.state === 'executing' ? 'unconfirmed'
+    : w.expired ? 'expired'
+    : 'ready';
+  return {
+    state,
+    actionType: w.actionType,
+    mode: w.mode ?? null,
+    receiver,
+    params: w.params ?? {},
+    until: w.authorisedUntil ?? null,
+    proposer: w.proposer,
+    outcome: w.outcome,
+  };
+}
+
+/** A workflow as the queue lists it, its orders going to `receiver`. An authorisation
+ *  that has expired awaits a decision again. */
+export function heimdallWorkflow(w: WireWorkflow, receiver: string | null = null): HeimdallWorkflow {
+  const at = execution(w, receiver);
+  const [status, statusLabel]: [HeimdallState, string] =
+    at?.state === 'expired' ? ['gated', 'AUTHORISATION EXPIRED']
+    : at?.state === 'failed' ? ['warn', 'FAILED']
+    : WORKFLOW_STATE[w.state] ?? ['warn', w.state.toUpperCase()];
   return {
     id: w.id,
     title: `${w.actionType} · ${w.rationale}`,
@@ -166,7 +234,8 @@ export function heimdallWorkflow(w: WireWorkflow): HeimdallWorkflow {
     age: '—',
     status,
     statusLabel,
-    humanGated: w.state === 'proposed',
+    humanGated: w.state === 'proposed' || at?.state === 'expired',
+    ...(at ? { execution: at } : {}),
   };
 }
 
@@ -270,12 +339,36 @@ class HeimdallHttp implements HeimdallGateway {
     return Promise.resolve([]);
   }
 
-  private async workflows(): Promise<WireWorkflow[]> {
-    return (await this.send<{ workflows: WireWorkflow[] }>('GET', '/heimdall/workflows')).workflows;
+  private workflows(): Promise<WireWorkflows> {
+    return this.send<WireWorkflows>('GET', '/heimdall/workflows');
   }
 
   async listWorkflows(): Promise<HeimdallWorkflow[]> {
-    return (await this.workflows()).map(heimdallWorkflow);
+    const { workflows, actionTypes } = await this.workflows();
+    const receivers = new Map((actionTypes ?? []).map((t) => [t.actionType, t.receiver]));
+    return workflows.map((w) => heimdallWorkflow(w, receivers.get(w.actionType) ?? null));
+  }
+
+  async getControls(): Promise<HeimdallControls> {
+    const { ordersHeldBy, actionTypes } = await this.workflows();
+    return { available: true, heldBy: ordersHeldBy ?? null, actionTypes: (actionTypes ?? []).map(actionType) };
+  }
+
+  async executeWorkflow(id: string, oneTimeCode?: string): Promise<HeimdallExecutionResult> {
+    const r = await this.send<{ outcome: string; detail: string }>(
+      'POST',
+      `/heimdall/workflows/${encodeURIComponent(id)}/execute`,
+      oneTimeCode ? { totp: oneTimeCode } : {},
+    );
+    return { succeeded: r.outcome === 'succeeded', detail: r.detail };
+  }
+
+  async holdOrders(): Promise<void> {
+    await this.send('POST', '/heimdall/orders/hold', {});
+  }
+
+  async releaseOrders(oneTimeCode?: string): Promise<void> {
+    await this.send('POST', '/heimdall/orders/release', oneTimeCode ? { totp: oneTimeCode } : {});
   }
 
   async authoriseWorkflow(id: string, oneTimeCode?: string): Promise<{ auditId: string; applied: boolean }> {
@@ -308,13 +401,23 @@ class HeimdallHttp implements HeimdallGateway {
     return { status: r.status, id: r.id, options, ...(r.reason ? { reason: r.reason } : {}) };
   }
 
-  proposeFromOption(optionsId: string, rank: number, actionType: string): Promise<{ id: string }> {
-    return this.send<{ id: string }>('POST', '/heimdall/workflows', { actionType, options: optionsId, rank });
+  proposeFromOption(
+    optionsId: string,
+    rank: number,
+    actionType: string,
+    params: Record<string, string> = {},
+  ): Promise<{ id: string }> {
+    return this.send<{ id: string }>('POST', '/heimdall/workflows', {
+      actionType,
+      options: optionsId,
+      rank,
+      ...(Object.keys(params).length ? { params } : {}),
+    });
   }
 
   /** Each decided or executed workflow, with the ledger entries of its lineage. */
   async listDecisions(): Promise<HeimdallDecision[]> {
-    return (await this.workflows())
+    return (await this.workflows()).workflows
       .filter((w) => w.decidedBy)
       .map((w) => ({
         id: w.id,

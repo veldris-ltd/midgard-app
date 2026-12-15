@@ -5,6 +5,7 @@
  * The screens are unchanged: they see the same interface, and rows in the shapes the
  * mocks give. [FR-C-1] [DD-6] [RF-CL-5] [AC-C-13] */
 
+import type { HeimdallControls, HeimdallExecutionResult } from '../products/heimdallOrders';
 import type { GatewayClient } from '../client';
 import type {
   ApplyActionRequest,
@@ -355,6 +356,22 @@ export class HeimdallCore implements HeimdallGateway {
 
   proposeFromOption(_optionsId: string, _rank: number, _actionType: string): Promise<{ id: string }> {
     return Promise.reject(new GatewayError(501, 'Proposing a workflow is done in the enclosure, not in the client'));
+  }
+
+  getControls(): Promise<HeimdallControls> {
+    return Promise.resolve({ available: false, heldBy: null, actionTypes: [] });
+  }
+
+  executeWorkflow(_id: string, _oneTimeCode?: string): Promise<HeimdallExecutionResult> {
+    return Promise.reject(new GatewayError(501, 'Executing an action is done in the enclosure, not in the client'));
+  }
+
+  holdOrders(): Promise<void> {
+    return Promise.reject(new GatewayError(501, 'Holding orders is done in the enclosure, not in the client'));
+  }
+
+  releaseOrders(_oneTimeCode?: string): Promise<void> {
+    return Promise.reject(new GatewayError(501, 'Releasing orders is done in the enclosure, not in the client'));
   }
 
   listDecisions(): Promise<HeimdallDecision[]> {
