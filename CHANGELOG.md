@@ -10,6 +10,22 @@ CONTRIBUTING.md for the version policy.
 ## [Unreleased]
 
 ### Security
+- **etcd encrypts Secrets at rest under a key in Midgard custody, and Kubernetes custody
+  is proven in kind for every provider.** New `mg-kms-plugin` (`services/kms-plugin`): a
+  Kubernetes KMS v2 plugin whose key-encryption key is sealed to a Midgard keystore with
+  the Midgard KMS envelope; it speaks gRPC over the API server's Unix socket through a
+  minimal HTTP/2 and HPACK implementation of its own, so no dependency is added. kind
+  runs it as a static pod on the control plane (`deploy/kind/kms.sh`), and
+  `kms.sh verify` reads etcd directly to show every Secret stored as KMS ciphertext.
+  `deploy/kind/up.sh` takes `MIDGARD_KIND_SECRETS=kubernetes|csi|externalSecrets`: `csi`
+  and `externalSecrets` run HashiCorp Vault with the Secrets Store CSI driver and
+  external-secrets (`deploy/kind/custody.sh`, pinned in `deploy/kind/custody.lock`), and
+  `deploy/kind/custody-check.sh` proves the result. The chart gives each workload its
+  own service account (no token mounted), renders Vault SecretProviderClasses with
+  `secrets.csi.vault`, each read as that workload's own Vault role, and renders
+  ExternalSecrets as `external-secrets.io/v1`. **Upgrading:** an existing kind cluster
+  must be recreated (docs/ops/UPGRADING.md); the externalSecrets provider needs an
+  external-secrets release that serves the v1 API. [VLD-ANB-MIDGARD-0018] [NFR-SEC-1]
 - **Release keys have signing windows and revocation, in a signed trust bundle.**
   `deploy/trust/release-trust.bundle` (with its `.sig`) lists each release key with the
   window in which it may sign and whether it is revoked. A release key it lists signs

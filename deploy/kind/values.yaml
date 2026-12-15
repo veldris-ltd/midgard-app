@@ -15,9 +15,9 @@ quota:
   limitsMemory: 12Gi
   pods: "40"
 
-# kind is a local throwaway: its Secrets (from deploy/kind/bootstrap-secrets.sh) hold
-# throwaway keys in the kind node's etcd, which is not encrypted. A real cluster uses
-# the csi or externalSecrets provider, or encrypts etcd before it sets this.
+# kind's etcd encrypts Secrets at rest under the Midgard KMS v2 plugin
+# (deploy/kind/kms.sh), so the acknowledgement below is true here. deploy/kind/up.sh
+# picks the provider with MIDGARD_KIND_SECRETS (kubernetes, csi or externalSecrets).
 # [VLD-ANB-MIDGARD-0018]
 secrets:
   provider: kubernetes

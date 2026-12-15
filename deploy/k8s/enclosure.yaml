@@ -387,6 +387,76 @@ spec:
     limits.memory: 8Gi
     pods: "50"
 ---
+# Source: midgard/templates/workload.yaml
+# The workload's own service account, with no API token mounted: a secrets provider
+# that authenticates pods by service account (Vault's Kubernetes auth through the CSI
+# driver) can then give each workload its own material only. [VLD-ANB-MIDGARD-0018]
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: http-gateway
+  namespace: midgard-enclosure
+  labels:
+    app.kubernetes.io/name: http-gateway
+    app.kubernetes.io/part-of: midgard
+automountServiceAccountToken: false
+---
+# Source: midgard/templates/workload.yaml
+# The workload's own service account, with no API token mounted: a secrets provider
+# that authenticates pods by service account (Vault's Kubernetes auth through the CSI
+# driver) can then give each workload its own material only. [VLD-ANB-MIDGARD-0018]
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mimir-server
+  namespace: midgard-enclosure
+  labels:
+    app.kubernetes.io/name: mimir-server
+    app.kubernetes.io/part-of: midgard
+automountServiceAccountToken: false
+---
+# Source: midgard/templates/workload.yaml
+# The workload's own service account, with no API token mounted: a secrets provider
+# that authenticates pods by service account (Vault's Kubernetes auth through the CSI
+# driver) can then give each workload its own material only. [VLD-ANB-MIDGARD-0018]
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bifrost-fleet
+  namespace: midgard-enclosure
+  labels:
+    app.kubernetes.io/name: bifrost-fleet
+    app.kubernetes.io/part-of: midgard
+automountServiceAccountToken: false
+---
+# Source: midgard/templates/workload.yaml
+# The workload's own service account, with no API token mounted: a secrets provider
+# that authenticates pods by service account (Vault's Kubernetes auth through the CSI
+# driver) can then give each workload its own material only. [VLD-ANB-MIDGARD-0018]
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: heimdall-feed
+  namespace: midgard-enclosure
+  labels:
+    app.kubernetes.io/name: heimdall-feed
+    app.kubernetes.io/part-of: midgard
+automountServiceAccountToken: false
+---
+# Source: midgard/templates/workload.yaml
+# The workload's own service account, with no API token mounted: a secrets provider
+# that authenticates pods by service account (Vault's Kubernetes auth through the CSI
+# driver) can then give each workload its own material only. [VLD-ANB-MIDGARD-0018]
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forge-worker
+  namespace: midgard-enclosure
+  labels:
+    app.kubernetes.io/name: forge-worker
+    app.kubernetes.io/part-of: midgard
+automountServiceAccountToken: false
+---
 # Source: midgard/templates/enclosure.yaml
 apiVersion: v1
 kind: ConfigMap
@@ -514,6 +584,7 @@ spec:
         # pods that are not. [VLD-ANB-MIDGARD-0012]
         midgard.veldris.io/image-pinned: "false"
     spec:
+      serviceAccountName: http-gateway
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -673,6 +744,7 @@ spec:
         # pods that are not. [VLD-ANB-MIDGARD-0012]
         midgard.veldris.io/image-pinned: "false"
     spec:
+      serviceAccountName: mimir-server
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -832,6 +904,7 @@ spec:
         # pods that are not. [VLD-ANB-MIDGARD-0012]
         midgard.veldris.io/image-pinned: "false"
     spec:
+      serviceAccountName: bifrost-fleet
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -991,6 +1064,7 @@ spec:
         # pods that are not. [VLD-ANB-MIDGARD-0012]
         midgard.veldris.io/image-pinned: "false"
     spec:
+      serviceAccountName: heimdall-feed
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -1150,6 +1224,7 @@ spec:
         # pods that are not. [VLD-ANB-MIDGARD-0012]
         midgard.veldris.io/image-pinned: "false"
     spec:
+      serviceAccountName: forge-worker
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
