@@ -53,7 +53,6 @@ use governance::Governance;
 use policy::{Purpose, Resource};
 use pq_mtls::IdentityCert;
 use pq_mtls::{Authorization, WorkloadIdentity};
-use pqc_agility::backend::fips::provider as fips_provider;
 use pqc_agility::SigningKey;
 use service_runtime::json::{parse, Json};
 use service_runtime::mesh_context;
@@ -447,12 +446,7 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
             issued: now,
             expires: now.saturating_add(self.assigner.ttl),
         };
-        let signed = match assignment::sign(
-            &a,
-            &self.assigner.cert,
-            &self.assigner.key,
-            &fips_provider(),
-        ) {
+        let signed = match assignment::sign(&a, &self.assigner.cert, &self.assigner.key) {
             Ok(signed) => signed,
             Err(e) => return self.reply(FETCH_ASSIGNMENT, outcome::FAILED, &e),
         };

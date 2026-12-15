@@ -49,8 +49,9 @@ const DIGEST: &str = ".sha256";
 /// What the installer asks of the outside world: whether a staged release verifies,
 /// and whether the host is healthy once switched to it.
 pub trait ReleaseCheck {
-    /// Verify the release whose artefact is at `artefact` (its sidecars beside it).
-    fn verify(&self, artefact: &Path) -> Result<(), String>;
+    /// Admit the release whose artefact is at `artefact` (its sidecars beside it): the
+    /// agent checks its release signature here.
+    fn admit(&self, artefact: &Path) -> Result<(), String>;
     /// Whether the host is healthy running the release in `release_dir`.
     fn healthy(&self, release_dir: &Path, version: &VersionId) -> Result<(), String>;
 }
@@ -273,7 +274,7 @@ impl Installer {
                 write_synced(&staging.join(&name), &side)?;
             }
             check
-                .verify(&staging.join(artefact))
+                .admit(&staging.join(artefact))
                 .map_err(|e| format!("the artefact does not verify: {e}"))?;
             write_synced(
                 &staging.join(DIGEST),
@@ -351,7 +352,7 @@ impl Installer {
             ));
         }
         check
-            .verify(&path)
+            .admit(&path)
             .map_err(|e| format!("the held release {} does not verify: {e}", version.0))
     }
 

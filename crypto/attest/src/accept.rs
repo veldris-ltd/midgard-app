@@ -61,6 +61,9 @@ pub const RELEASE_ARTEFACT: Domain = Domain::new(b"midgard-artefact-v1");
 pub const BIFROST_ARTEFACT: Domain = Domain::new(b"midgard-bifrost-artefact-v1");
 /// A Bifrost offline-bundle manifest.
 pub const BIFROST_BUNDLE: Domain = Domain::new(b"midgard-bifrost-bundle-v1");
+/// A fleet manager's assignment to one installation, signed by its mesh identity.
+/// [RF-B-2] [AC-RF-B-2f]
+pub const BIFROST_ASSIGNMENT: Domain = Domain::new(b"midgard-fleet-assignment-v1");
 /// A Mimir model manifest.
 pub const MIMIR_MODEL: Domain = Domain::new(b"midgard-mimir-model-v1");
 /// A Mimir model manifest **file**: the signature covers the file's bytes exactly as

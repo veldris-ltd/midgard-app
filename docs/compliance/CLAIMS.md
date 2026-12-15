@@ -895,12 +895,12 @@ bifrost-fleet records each installation's version, liveness and drift from its c
 **Limit.** Installing, verifying and rolling back releases is the bifrost-fleet-rollout row.
 
 - Source:
-  - [`bifrost/fleet-server/src/lib.rs:231`](../../bifrost/fleet-server/src/lib.rs)
+  - [`bifrost/fleet-server/src/lib.rs:230`](../../bifrost/fleet-server/src/lib.rs)
   - [`bifrost/fleet/src/lib.rs:199`](../../bifrost/fleet/src/lib.rs)
   - [`bifrost/fleet/src/agent.rs:19`](../../bifrost/fleet/src/agent.rs)
   - [`bifrost/fleet/src/durable.rs:255`](../../bifrost/fleet/src/durable.rs)
   - [`bifrost/fleet-server/src/main.rs:81`](../../bifrost/fleet-server/src/main.rs)
-  - [`bifrost/fleet-server/src/lib.rs:208`](../../bifrost/fleet-server/src/lib.rs)
+  - [`bifrost/fleet-server/src/lib.rs:207`](../../bifrost/fleet-server/src/lib.rs)
 - Tests:
   - [`bifrost/fleet/tests/durable_restart.rs::fleet_state_survives_restart`](../../bifrost/fleet/tests/durable_restart.rs)
   - [`bifrost/fleet/tests/security_checkin.rs::oversized_and_control_fields_are_refused_by_the_decoder`](../../bifrost/fleet/tests/security_checkin.rs)
@@ -924,15 +924,15 @@ bifrost-fleet drives ringed rollouts against real agents. Each host is handed as
 
 - Criteria: AC-RF-B-2a, AC-RF-B-2b, AC-RF-B-2c, AC-RF-B-2d, AC-RF-B-2e, AC-RF-B-2f, AC-RF-B-3a, AC-RF-B-3b, AC-RF-B-3c, AC-RF-B-3d
 - Source:
-  - [`bifrost/fleet/src/assignment.rs:227:pub fn verify`](../../bifrost/fleet/src/assignment.rs)
-  - [`bifrost/fleet/src/install.rs:153:pub fn apply`](../../bifrost/fleet/src/install.rs)
-  - [`bifrost/fleet/src/install.rs:296:pub fn drift`](../../bifrost/fleet/src/install.rs)
+  - [`bifrost/fleet/src/assignment.rs:222:pub fn verify`](../../bifrost/fleet/src/assignment.rs)
+  - [`bifrost/fleet/src/install.rs:154:pub fn apply`](../../bifrost/fleet/src/install.rs)
+  - [`bifrost/fleet/src/install.rs:297:pub fn drift`](../../bifrost/fleet/src/install.rs)
   - [`bifrost/fleet/src/campaign.rs:423:pub fn plan_rollout`](../../bifrost/fleet/src/campaign.rs)
   - [`bifrost/fleet/src/campaign.rs:498:pub fn plan_switch`](../../bifrost/fleet/src/campaign.rs)
   - [`bifrost/fleet/src/campaign.rs:553:pub fn directive_for`](../../bifrost/fleet/src/campaign.rs)
   - [`bifrost/fleet/src/campaign.rs:733:fn advance_all`](../../bifrost/fleet/src/campaign.rs)
   - [`bifrost/fleet/src/durable.rs:330:pub fn issue`](../../bifrost/fleet/src/durable.rs)
-  - [`bifrost/fleet-server/src/lib.rs:383:pub fn fetch_assignment`](../../bifrost/fleet-server/src/lib.rs)
+  - [`bifrost/fleet-server/src/lib.rs:382:pub fn fetch_assignment`](../../bifrost/fleet-server/src/lib.rs)
   - [`bifrost/fleet-server/src/bin/bifrost-agent.rs:287:fn apply`](../../bifrost/fleet-server/src/bin/bifrost-agent.rs)
 - Tests:
   - [`bifrost/fleet/tests/rollout_agent.rs::assignments_are_signed_bound_to_one_installation_and_expire`](../../bifrost/fleet/tests/rollout_agent.rs)

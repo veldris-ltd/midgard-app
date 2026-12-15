@@ -8,8 +8,10 @@
 //!
 //! - the certificate chains to the agent's own mesh trust anchor, is inside its window
 //!   and is not revoked, and names the fleet manager the agent was configured to trust;
-//! - the signature, over [`ASSIGNMENT_DS`] and the canonical body, holds under that
-//!   certificate's key;
+//! - the signature, over the canonical body in the domain
+//!   [`attest::accept::BIFROST_ASSIGNMENT`], holds under that certificate's key, as
+//!   [`attest::accept::accept`] decides it (ML-DSA-65 or ML-DSA-87): Bifrost decides
+//!   "acceptable" in no other place;
 //! - it names this installation, and the current time is inside its window.
 //!
 //! Replay is the installer's check ([`crate::install::Installer`]): it acts on a
@@ -17,14 +19,15 @@
 //! number before it acts. A captured assignment is therefore worth nothing once its
 //! installation has acted on it or on a later one, and nothing at all after it expires.
 
+use attest::accept::{accept, sign_in_domain, BIFROST_ASSIGNMENT};
 use pq_mtls::{decode_cert, encode_cert, verify_cert, IdentityCert, TrustAnchor};
 use pqc_agility::{CryptoProvider, SigId, Signature, SigningKey};
 
 use crate::agent::{MAX_INSTALL_ID, MAX_VERSION};
 use crate::campaign::{plain_file_name, Directive, MAX_ARTEFACT};
 
-/// The domain an assignment signature is made in; no other Midgard signature is.
-pub const ASSIGNMENT_DS: &[u8] = b"midgard-fleet-assignment-v1";
+/// The algorithms an assignment may be signed with: a mesh identity's.
+pub const APPROVED: [SigId; 2] = [SigId::MlDsa65, SigId::MlDsa87];
 /// The magic that opens a signed assignment.
 const MAGIC: &[u8] = b"MGASSIGN1\n";
 /// The longest fleet id an assignment may carry, in bytes.
@@ -192,27 +195,19 @@ impl Assignment {
     }
 }
 
-fn signed_message(body: &[u8]) -> Vec<u8> {
-    let mut m = Vec::with_capacity(ASSIGNMENT_DS.len() + body.len());
-    m.extend_from_slice(ASSIGNMENT_DS);
-    m.extend_from_slice(body);
-    m
-}
-
 /// Sign `assignment` as the mesh identity `cert`, whose key is `key`: the bytes the
 /// fleet manager sends.
 pub fn sign(
     assignment: &Assignment,
     cert: &IdentityCert,
     key: &SigningKey,
-    provider: &CryptoProvider,
 ) -> Result<Vec<u8>, String> {
     let body = assignment.body();
-    let alg = cert.identity.sig_alg;
-    let signature = provider
-        .sig_for(alg)
-        .and_then(|s| s.sign(key, &signed_message(&body)))
-        .map_err(|e| format!("cannot sign the assignment: {e:?}"))?;
+    if key.alg() != cert.identity.sig_alg {
+        return Err("the key is not the certificate's".into());
+    }
+    let signature = sign_in_domain(&BIFROST_ASSIGNMENT, &body, key)
+        .map_err(|e| format!("cannot sign the assignment: {e}"))?;
     let mut o = MAGIC.to_vec();
     put(&mut o, &body);
     put(&mut o, &encode_cert(cert));
@@ -254,18 +249,14 @@ pub fn verify(
             got: cert.identity.id.0.clone(),
         });
     }
-    if alg != cert.identity.sig_alg {
-        return Err(AssignmentError::BadSignature);
-    }
-    provider
-        .sig_for(alg)
-        .map_err(|_| AssignmentError::BadSignature)?
-        .verify(
-            &cert.identity.verifying_key,
-            &signed_message(&body),
-            &signature,
-        )
-        .map_err(|_| AssignmentError::BadSignature)?;
+    accept(
+        &BIFROST_ASSIGNMENT,
+        &body,
+        &cert.identity.verifying_key,
+        &signature,
+        &APPROVED,
+    )
+    .map_err(|_| AssignmentError::BadSignature)?;
 
     // Only now, with its bytes authenticated, is the body parsed.
     let assignment = Assignment::decode_body(&body)?;

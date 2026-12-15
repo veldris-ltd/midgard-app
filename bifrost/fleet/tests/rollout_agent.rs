@@ -133,7 +133,7 @@ impl Check {
 }
 
 impl ReleaseCheck for Check {
-    fn verify(&self, artefact: &Path) -> Result<(), String> {
+    fn admit(&self, artefact: &Path) -> Result<(), String> {
         let bytes = std::fs::read(artefact).map_err(|e| e.to_string())?;
         let sig =
             std::fs::read(format!("{}.sig", artefact.display())).map_err(|e| e.to_string())?;
@@ -174,7 +174,7 @@ fn assignments_are_signed_bound_to_one_installation_and_expire() {
     let (server, server_key) = party(&p, &mesh, FLEET, 2);
     let (agent, agent_key) = party(&p, &mesh, "host-a", 3);
     let a = assignment("host-a", 1, install("1.1.0", "app.tar", b"v1.1"));
-    let signed = assignment::sign(&a, &server, &server_key, &p).unwrap();
+    let signed = assignment::sign(&a, &server, &server_key).unwrap();
     let ok = |bytes: &[u8], install: &str, now: u64| {
         assignment::verify(bytes, &mesh.anchor, FLEET, FLEET, install, &p, now)
     };
@@ -193,7 +193,7 @@ fn assignments_are_signed_bound_to_one_installation_and_expire() {
         Err(AssignmentError::Malformed(_))
     ));
     // Signed by a mesh identity that is not the fleet manager.
-    let forged = assignment::sign(&a, &agent, &agent_key, &p).unwrap();
+    let forged = assignment::sign(&a, &agent, &agent_key).unwrap();
     assert!(matches!(
         ok(&forged, "host-a", 1_500),
         Err(AssignmentError::WrongSigner { got }) if got == "host-a"
@@ -201,7 +201,7 @@ fn assignments_are_signed_bound_to_one_installation_and_expire() {
     // Signed by a "fleet manager" from another mesh.
     let other = ca(&p, 9);
     let (imposter, imposter_key) = party(&p, &other, FLEET, 10);
-    let foreign = assignment::sign(&a, &imposter, &imposter_key, &p).unwrap();
+    let foreign = assignment::sign(&a, &imposter, &imposter_key).unwrap();
     assert!(matches!(
         ok(&foreign, "host-a", 1_500),
         Err(AssignmentError::UntrustedSigner(_))

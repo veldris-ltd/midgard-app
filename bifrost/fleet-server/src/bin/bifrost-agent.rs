@@ -261,7 +261,7 @@ struct HostCheck {
 }
 
 impl ReleaseCheck for HostCheck {
-    fn verify(&self, artefact: &Path) -> Result<(), String> {
+    fn admit(&self, artefact: &Path) -> Result<(), String> {
         attest::verify_artefact_under(artefact, &self.anchors, self.bundle.as_ref())
             .map(|_| ())
             .map_err(|e| e.to_string())
