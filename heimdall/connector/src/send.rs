@@ -30,12 +30,14 @@ impl Sender {
     /// leading `_` are Heimdall's own and are not sent.
     ///
     /// The parameters are checked again here, and an order marked above what the
-    /// receiver may be sent never leaves.
+    /// receiver may be sent never leaves. `still` is asked at the last moment, once the
+    /// channel is open and the order is about to be written: an error there stops it.
     pub fn send(
         &self,
         connector: &Connector,
         execution: &Execution,
         marking: &str,
+        still: &dyn Fn() -> Result<(), String>,
     ) -> Result<String, EffectError> {
         let not_sent = EffectError::NotSent;
         let route = connector
@@ -75,6 +77,7 @@ impl Sender {
             SUBMIT_ORDER,
             &signed,
             Duration::from_secs(route.timeout),
+            still,
         )
         .map_err(|e| match e {
             CallError::NotSent(m) => EffectError::NotSent(m),

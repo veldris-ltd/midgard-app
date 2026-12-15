@@ -704,6 +704,7 @@ dependencies = [
  "governance",
  "heimdall-workflow",
  "iam",
+ "libc",
  "policy",
  "pq-mtls",
  "pqc-agility",

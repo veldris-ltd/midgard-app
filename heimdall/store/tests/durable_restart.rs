@@ -639,10 +639,10 @@ fn a_lost_answer_survives_a_restart_and_repeats_the_same_order() {
         Some(WorkflowState::Executing { .. })
     ));
     assert!(wf.authorise("t-1", "supervisor", true, "9000").is_err());
-    let again = wf.begin_execution("operator-2", "t-1", "9000").unwrap();
+    let again = wf.begin_execution("operator-2", "t-1", "", "9000").unwrap();
     assert_eq!(again, sent.borrow()[0], "the identical order");
     assert!(
-        wf.begin_execution("operator-2", "t-1", "9000").is_err(),
+        wf.begin_execution("operator-2", "t-1", "", "9000").is_err(),
         "one attempt at a time"
     );
     let outcome = heimdall_workflow::ActuationOutcome::succeeded("handed over");

@@ -69,13 +69,17 @@ pub fn call(
         payload,
         open,
         RESPONSE_TIMEOUT,
+        &|| Ok(()),
     )
     .map_err(String::from)
 }
 
 /// [`call`], waiting `timeout` to connect and then for each read and write, and saying
 /// on failure whether the request may have reached the service: what a caller that must
-/// not repeat a request blindly needs to know. [RF-H-4]
+/// not repeat a request blindly needs to know. `still` is asked once the channel is open
+/// and the request is about to be written; an error there means it was not sent.
+/// [RF-H-4]
+#[allow(clippy::too_many_arguments)]
 pub fn call_tracked(
     identity: &ServiceIdentity,
     addr: &str,
@@ -84,13 +88,14 @@ pub fn call_tracked(
     method: &str,
     payload: &[u8],
     timeout: Duration,
+    still: &dyn Fn() -> Result<(), String>,
 ) -> Result<Vec<u8>, CallError> {
     let open = Posture {
         level: ClassificationLevel::UNCLASSIFIED,
         compartments: BTreeSet::new(),
     };
     call_at(
-        identity, addr, server, purpose, method, payload, open, timeout,
+        identity, addr, server, purpose, method, payload, open, timeout, still,
     )
 }
 
@@ -117,6 +122,7 @@ pub fn call_cleared(
         payload,
         granted,
         RESPONSE_TIMEOUT,
+        &|| Ok(()),
     )
     .map_err(String::from)
 }
@@ -131,6 +137,7 @@ fn call_at(
     payload: &[u8],
     posture: Posture,
     timeout: Duration,
+    still: &dyn Fn() -> Result<(), String>,
 ) -> Result<Vec<u8>, CallError> {
     let not_sent = CallError::NotSent;
     let lost = CallError::Unanswered;
@@ -161,6 +168,7 @@ fn call_at(
     let sealed = seal
         .seal(RECORD_AAD, &encode_request(method, payload))
         .map_err(|e| not_sent(format!("cannot seal the request: {e:?}")))?;
+    still().map_err(not_sent)?;
     write_frame(&mut stream, &sealed)
         .map_err(|e| lost(format!("cannot send the request: {e:?}")))?;
     let frame =

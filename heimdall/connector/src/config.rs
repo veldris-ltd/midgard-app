@@ -230,6 +230,17 @@ pub struct Connector {
     pub route: Option<Route>,
 }
 
+impl Connector {
+    /// Who carries the type out, and how: what an order is bound to once it may have been
+    /// sent, so asking again for its receipt never asks, or tells, anyone else.
+    pub fn via(&self) -> String {
+        match &self.route {
+            Some(route) => format!("{}:{}", self.mode.label(), route.server),
+            None => self.mode.label().to_string(),
+        }
+    }
+}
+
 /// Every action type that can be carried out.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Connectors(BTreeMap<String, Connector>);

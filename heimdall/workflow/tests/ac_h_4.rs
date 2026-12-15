@@ -648,7 +648,10 @@ fn an_order_that_may_have_left_is_never_authorised_again() {
             wf.state_of("x-4"),
             Some(&WorkflowState::Executing {
                 actor: "operator".into(),
-                authorised_by: "cdr-jones".into()
+                authorised_by: "cdr-jones".into(),
+                authorised_at: 1000,
+                expires_at: 1900,
+                via: String::new(),
             })
         );
     }
@@ -658,4 +661,35 @@ fn an_order_that_may_have_left_is_never_authorised_again() {
         wf.state_of("x-4"),
         Some(WorkflowState::Executed { .. })
     ));
+}
+
+/// What was sent is kept as it was sent: a lifetime edited in the catalogue since does
+/// not change the order asked about, and a type given to another receiver since does not
+/// have that receiver act on it. [RF-H-4] [FR-H-5]
+#[test]
+fn a_changed_configuration_never_changes_an_order_already_sent() {
+    let mut wf = authorised("x-5");
+    let sent = wf
+        .begin("operator", "x-5", "direct:sensors", "1001")
+        .unwrap();
+    let lost = Err(ActuatorError::Unconfirmed("timed out".into()));
+    assert!(wf.finish("operator", "x-5", lost, "1002").is_err());
+
+    let edited = catalog().with_ttl("dispatch-asset", ActionClass::Consequential, 60);
+    let mut wf = wf.with_catalog(edited);
+    let before = wf.audit_entries().len();
+    for elsewhere in ["direct:other", "handoff:sensors", ""] {
+        assert_eq!(
+            wf.begin("operator", "x-5", elsewhere, "1003"),
+            Err(WorkflowError::SentElsewhere {
+                ticket: "x-5".into(),
+                via: "direct:sensors".into()
+            })
+        );
+    }
+    assert_eq!(wf.audit_entries().len(), before);
+    let again = wf
+        .begin("cdr-jones", "x-5", "direct:sensors", "5000")
+        .unwrap();
+    assert_eq!(again, sent);
 }

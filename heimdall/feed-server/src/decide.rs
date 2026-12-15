@@ -194,7 +194,7 @@ impl Effector for NoteEffector {
     }
 }
 
-/// Sends an order, unless orders are held at the moment it would leave.
+/// Sends an order, unless orders are held, up to the moment it would be written.
 struct OrderEffector {
     sender: Sender,
     connector: Connector,
@@ -203,11 +203,16 @@ struct OrderEffector {
 
 impl Effector for OrderEffector {
     fn effect(&mut self, execution: &Execution) -> Result<String, EffectError> {
-        if let Some(who) = self.hold.as_ref().and_then(|h| h.held_by()) {
-            return Err(EffectError::NotSent(held(&who)));
-        }
+        let free = || match self.hold.as_ref().and_then(|h| h.held_by()) {
+            Some(who) => Err(held(&who)),
+            None => Ok(()),
+        };
+        free().map_err(EffectError::NotSent)?;
         let marking = marking_spec(&action_marking(&execution.action));
-        self.sender.send(&self.connector, execution, &marking)
+        // And again once the channel is open, as the order is about to be written: opening
+        // it can take seconds, and a hold set meanwhile must stop the order.
+        self.sender
+            .send(&self.connector, execution, &marking, &free)
     }
 }
 
@@ -1010,13 +1015,13 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
                     &format!("unknown action '{id}'"),
                 );
             };
-            let leaves = self
-                .connector(&record.action.action_type)
-                .is_some_and(|c| c.mode != Mode::Note);
+            let connector = self.connector(&record.action.action_type);
+            let leaves = connector.is_some_and(|c| c.mode != Mode::Note);
+            let via = connector.map(Connector::via).unwrap_or_default();
             if let (true, Some(who)) = (leaves, self.decide.hold.get().and_then(|h| h.held_by())) {
                 return self.reply(EXECUTE_ACTION, outcome::REFUSED, &held(&who));
             }
-            match wf.begin_execution(&caller.subject, &id, &now.to_string()) {
+            match wf.begin_execution(&caller.subject, &id, &via, &now.to_string()) {
                 Ok(e) => e,
                 Err(e) => return self.workflow_error(EXECUTE_ACTION, e),
             }
@@ -1072,7 +1077,9 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
     }
 
     /// Hold every outgoing order for `caller`, or release them. One person holds; a
-    /// different one releases, stepping up at the gateway when relayed. [RF-H-4]
+    /// different one releases, stepping up at the gateway when relayed. An order already
+    /// written cannot be recalled, so the answer lists what the hold may have come too late
+    /// for: every action executing that the caller is cleared to see. [RF-H-4]
     pub fn hold_orders_as(&self, caller: &Caller, body: &[u8]) -> Vec<u8> {
         let now = (self.clock)();
         if let Err(reply) = self.admit(HOLD_ORDERS, caller, ACTION_HOLD, now) {
@@ -1123,7 +1130,16 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
         match (changed, recorded) {
             (Ok(true), Ok(_)) => {
                 let by = control.held_by().map_or(Json::Null, Json::Str);
-                let body = Json::obj(vec![("ordersHeldBy", by)]);
+                // Read after the hold took effect. An order passes its last check only while
+                // its action is already executing, so one that slipped past is in here.
+                let executing = self.executing(&caller.clearance);
+                let body = Json::obj(vec![
+                    ("ordersHeldBy", by),
+                    (
+                        "executing",
+                        Json::Arr(executing.into_iter().map(Json::Str).collect()),
+                    ),
+                ]);
                 self.reply(HOLD_ORDERS, outcome::ACCEPTED, &body.encode())
             }
             (Ok(false), _) => self.reply(
@@ -1142,6 +1158,23 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
                 &format!("the change was not audited: {e}"),
             ),
         }
+    }
+
+    /// The tickets whose order may have left with no outcome recorded, that `clearance`
+    /// may see.
+    fn executing(&self, clearance: &Clearance) -> Vec<String> {
+        let workflow = self.workflow();
+        workflow.as_ref().map_or_else(Vec::new, |wf| {
+            wf.engine()
+                .records()
+                .iter()
+                .filter(|(_, r)| {
+                    matches!(r.state, WorkflowState::Executing { .. })
+                        && visible(&r.action, clearance)
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        })
     }
 
     /// The notes on each entity that `clearance` may read, newest first, at most
