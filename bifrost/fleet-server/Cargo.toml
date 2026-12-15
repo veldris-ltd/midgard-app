@@ -15,6 +15,7 @@ backend-fips = [
     "governance/backend-fips",
     "audit-writer/backend-fips",
     "service-runtime/backend-fips",
+    "attest/backend-fips",
 ]
 
 [dependencies]
@@ -31,12 +32,17 @@ gateway = { path = "../../services/gateway" }
 governance = { path = "../../services/governance" }
 telemetry = { path = "../../services/telemetry" }
 service-runtime = { path = "../../services/runtime" }
+# bifrost-agent verifies each release itself, under the release anchors and the trust
+# bundle, before it installs it. [AC-RF-B-2b]
+attest = { path = "../../crypto/attest", default-features = false }
 
 [dev-dependencies]
 # Tests issue real mesh identities with an in-enclosure issuer.
 iam = { path = "../../services/iam" }
 # Keystore fixtures: the inert test passphrase. [VLD-ANB-MIDGARD-0007]
 attest = { path = "../../crypto/attest", features = ["test-support"] }
+# The rollout test signs real release artefacts with a release key. [RF-B-2]
+kms = { path = "../../services/kms" }
 
 [[bin]]
 name = "bifrost-fleet"

@@ -14,8 +14,15 @@ use std::collections::BTreeMap;
 use bifrost_rollout::{RolloutPlan, VersionId};
 
 pub mod agent;
+pub mod assignment;
+pub mod campaign;
 pub mod durable;
-pub use agent::{AgentReport, ChannelAssignment};
+pub mod install;
+pub use agent::{AgentReport, ChannelAssignment, InstallResult, Outcome};
+pub use campaign::{
+    Control, ControlError, Directive, KillSwitch, Rollout, RolloutSpec, RolloutState, SwitchAction,
+    SwitchOutcome,
+};
 pub use durable::{DurableFleet, DurableFleetError, FleetIoError};
 
 /// Why the fleet refused a check-in or a channel assignment. [VLD-ANB-MIDGARD-0042]
@@ -128,6 +135,7 @@ pub struct Fleet {
     channels: BTreeMap<String, VersionId>,
     installs: BTreeMap<String, Installation>,
     checkins: BTreeMap<String, CheckIn>,
+    control: Control,
 }
 
 impl Fleet {
@@ -283,6 +291,7 @@ impl Fleet {
             channels,
             installs,
             checkins,
+            control: Control::default(),
         }
     }
 
