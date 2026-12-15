@@ -1090,6 +1090,20 @@ fn an_authorised_order_reaches_the_equipment_and_its_receipt_is_the_outcome() {
     assert_eq!(order.expires_at, NOW + 900);
     assert_eq!(execute(&f, &commander(), &id)[0], outcome::REFUSED);
 
+    // Executed by someone other than its authoriser: each is named for what they did.
+    let id = propose(&f, &analyst, &cue("10", "O"));
+    authorise(&f, &id);
+    let operator = peer(
+        "duty-operator",
+        "workflow-decider",
+        ClassificationLevel::SECRET,
+        &["OPS-N"],
+    );
+    json(&execute(&f, &operator, &id));
+    let listed = row(&f, &id);
+    assert_eq!(listed.str_field("decidedBy"), Some("commander"));
+    assert_eq!(listed.str_field("executedBy"), Some("duty-operator"));
+
     // Within Heimdall's limit and outside the site's own: declined, and final.
     let id = propose(&f, &analyst, &cue("270", "O"));
     authorise(&f, &id);
@@ -1103,7 +1117,7 @@ fn an_authorised_order_reaches_the_equipment_and_its_receipt_is_the_outcome() {
     let r = execute(&f, &commander(), &id);
     assert!(text(&r).contains("marked above"), "{}", text(&r));
     assert_eq!(row(&f, &id).str_field("state"), Some("authorised"));
-    assert_eq!(equipment.0.lock().unwrap().len(), 1);
+    assert_eq!(equipment.0.lock().unwrap().len(), 2);
 }
 
 /// An authorisation not used in its lifetime must be given again. [RF-H-4] [FR-H-5]

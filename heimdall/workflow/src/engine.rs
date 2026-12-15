@@ -386,6 +386,24 @@ impl<S: LedgerStore> WorkflowEngine<S> {
             .map(|e| e.record.actor.0.clone())
     }
 
+    /// Who last authorised or denied `ticket`, from the sealed ledger: still the decider
+    /// once someone else has executed it.
+    pub fn decider_of(&self, ticket: &str) -> Option<String> {
+        let r = self.actions.get(ticket)?;
+        self.writer
+            .entries()
+            .iter()
+            .rev()
+            .find(|e| {
+                r.audit_seqs.contains(&e.seq)
+                    && matches!(
+                        e.record.action.0.as_str(),
+                        "authorise-action" | "deny-action"
+                    )
+            })
+            .map(|e| e.record.actor.0.clone())
+    }
+
     /// The current state of an action.
     pub fn state_of(&self, ticket: &str) -> Option<&WorkflowState> {
         self.actions.get(ticket).map(|r| &r.state)

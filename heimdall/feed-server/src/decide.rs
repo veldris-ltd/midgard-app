@@ -687,11 +687,11 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
             .iter()
             .filter(|(_, r)| visible(&r.action, &caller.clearance))
             .map(|(id, r)| {
-                let (state, actor, result) = match &r.state {
+                let (state, executor, result) = match &r.state {
                     WorkflowState::Proposed => ("proposed", None, None),
-                    WorkflowState::Authorised { actor } => ("authorised", Some(actor), None),
+                    WorkflowState::Authorised { .. } => ("authorised", None, None),
                     WorkflowState::Executing { actor, .. } => ("executing", Some(actor), None),
-                    WorkflowState::Denied { actor } => ("denied", Some(actor), None),
+                    WorkflowState::Denied { .. } => ("denied", None, None),
                     WorkflowState::Executed { actor, outcome } => {
                         ("executed", Some(actor), Some(outcome))
                     }
@@ -739,7 +739,11 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
                         "proposer",
                         engine.proposer_of(id).map_or(Json::Null, Json::Str),
                     ),
-                    ("decidedBy", actor.map_or(Json::Null, |a| Json::s(a))),
+                    (
+                        "decidedBy",
+                        engine.decider_of(id).map_or(Json::Null, Json::Str),
+                    ),
+                    ("executedBy", executor.map_or(Json::Null, |a| Json::s(a))),
                     ("outcome", result.map_or(Json::Null, |o| Json::s(o))),
                     (
                         "option",
