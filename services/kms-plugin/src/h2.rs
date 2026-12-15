@@ -13,6 +13,8 @@
 //! [`MAX_STREAMS`] open streams, at most [`MAX_BODY`] bytes of request body and a
 //! decoded header list of at most [`crate::hpack::MAX_HEADER_LIST`] bytes. A peer that
 //! breaks the protocol or a bound is sent GOAWAY and the connection is closed.
+//!
+//! Part of the etcd KMS v2 plugin that keeps Kubernetes Secrets encrypted at rest [NFR-SEC-1].
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};

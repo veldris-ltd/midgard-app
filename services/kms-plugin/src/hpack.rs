@@ -3,6 +3,8 @@
 //! indexing, never-indexed literals, dynamic table size updates, and Huffman-coded
 //! strings. The encoder writes only literals without indexing and without Huffman
 //! coding, which every decoder accepts and which leaves the client's table alone.
+//!
+//! Part of the etcd KMS v2 plugin that keeps Kubernetes Secrets encrypted at rest [NFR-SEC-1].
 
 use std::collections::VecDeque;
 

@@ -1,6 +1,8 @@
 //! The HPACK Huffman code (RFC 7541, Appendix B) and its decoder. The table is the
 //! RFC's, symbol by symbol: (code, length in bits), aligned to the least significant
 //! bit. Symbol 256 is EOS, which never appears in a decoded string.
+//!
+//! Part of the etcd KMS v2 plugin that keeps Kubernetes Secrets encrypted at rest [NFR-SEC-1].
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

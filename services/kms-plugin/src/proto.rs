@@ -1,6 +1,8 @@
 //! The KMS v2 messages (`k8s.io/kms/apis/v2/api.proto`, package `v2`), encoded and
 //! decoded by hand: proto3 wire format, only the fields the API defines. Unknown
 //! fields are skipped, as proto3 requires; a malformed message is refused.
+//!
+//! Part of the etcd KMS v2 plugin that keeps Kubernetes Secrets encrypted at rest [NFR-SEC-1].
 
 /// `StatusResponse { string version = 1; string healthz = 2; string key_id = 3; }`
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1337,8 +1337,8 @@ On Kubernetes, etcd encrypts Secrets at rest under mg-kms-plugin, a KMS v2 plugi
 - Source:
   - [`services/kms-plugin/src/plugin.rs:137:pub fn encrypt`](../../services/kms-plugin/src/plugin.rs)
   - [`services/kms-plugin/src/plugin.rs:111:pub fn open`](../../services/kms-plugin/src/plugin.rs)
-  - [`services/kms-plugin/src/h2.rs:133:pub fn serve`](../../services/kms-plugin/src/h2.rs)
-  - [`services/kms-plugin/src/hpack.rs:110:pub fn decode`](../../services/kms-plugin/src/hpack.rs)
+  - [`services/kms-plugin/src/h2.rs:135:pub fn serve`](../../services/kms-plugin/src/h2.rs)
+  - [`services/kms-plugin/src/hpack.rs:112:pub fn decode`](../../services/kms-plugin/src/hpack.rs)
   - [`deploy/kind/kms.sh:143:verify()`](../../deploy/kind/kms.sh)
   - [`deploy/helm/midgard/templates/secret-provider-classes.yaml:26:kind: SecretProviderClass`](../../deploy/helm/midgard/templates/secret-provider-classes.yaml)
   - [`deploy/helm/midgard/templates/workload.yaml:77:kind: ServiceAccount`](../../deploy/helm/midgard/templates/workload.yaml)
