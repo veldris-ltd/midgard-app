@@ -42,6 +42,13 @@ pub enum WorkflowState {
         actor: String,
         /// Who authorised it.
         authorised_by: String,
+        /// When it was authorised (Unix seconds).
+        authorised_at: u64,
+        /// When that authorisation ends, as it was first sent: a lifetime changed in the
+        /// catalogue since must not change the order.
+        expires_at: u64,
+        /// Who it was sent to, and how, as the host named it.
+        via: String,
     },
     /// Executed after authorisation (records who executed and the outcome).
     Executed {
@@ -214,7 +221,7 @@ impl<S: LedgerStore> WorkflowEngine<S> {
         actuator: &mut dyn Actuator,
         ts: &str,
     ) -> Result<ActuationOutcome, WorkflowError> {
-        let execution = self.begin(executor, ticket, ts)?;
+        let execution = self.begin(executor, ticket, "", ts)?;
         let result = actuator.actuate(&execution);
         self.finish(executor, ticket, result, ts)
     }
@@ -232,12 +239,16 @@ impl<S: LedgerStore> WorkflowEngine<S> {
     ///
     /// An action already `Executing` (its outcome was lost) may be begun again, at any
     /// age: the [`Execution`] is the one first sent, and its own expiry stops a receiver
-    /// that never saw it from acting on it late.
+    /// that never saw it from acting on it late. `via` names who will carry it out and how;
+    /// once an order may have been sent, only the same `via` may ask for its outcome
+    /// ([`WorkflowError::SentElsewhere`]), so a changed configuration never has a second
+    /// system act on it.
     /// [FR-H-5] [NFR-AI-1] [AC-H-4] [RF-H-4] [VLD-ANB-MIDGARD-0045]
     pub fn begin(
         &mut self,
         executor: &str,
         ticket: &str,
+        via: &str,
         ts: &str,
     ) -> Result<Execution, WorkflowError> {
         let id = || ticket.to_string();
@@ -245,17 +256,24 @@ impl<S: LedgerStore> WorkflowEngine<S> {
             .actions
             .get(ticket)
             .ok_or_else(|| WorkflowError::UnknownAction(id()))?;
-        let (authorised_by, executed_by, first) = match &record.state {
+        let (authorised_by, executed_by, sent) = match &record.state {
             WorkflowState::Executed { .. } => return Err(WorkflowError::AlreadyExecuted(id())),
             WorkflowState::Denied { .. } => return Err(WorkflowError::Denied(id())),
             // The core invariant: every execution requires a recorded human
             // authorisation, whatever the action's class.
             WorkflowState::Proposed => return Err(WorkflowError::NotAuthorised(id())),
-            WorkflowState::Authorised { actor } => (actor.clone(), executor.to_string(), true),
+            WorkflowState::Authorised { actor } => (actor.clone(), executor.to_string(), None),
             WorkflowState::Executing {
                 actor,
                 authorised_by,
-            } => (authorised_by.clone(), actor.clone(), false),
+                authorised_at,
+                expires_at,
+                via,
+            } => (
+                authorised_by.clone(),
+                actor.clone(),
+                Some((*authorised_at, *expires_at, via)),
+            ),
         };
         if self.in_flight.contains_key(ticket) {
             return Err(WorkflowError::InFlight(id()));
@@ -264,12 +282,22 @@ impl<S: LedgerStore> WorkflowEngine<S> {
         if self.proposer_of(ticket).map_or(true, |p| p == executor) {
             return Err(WorkflowError::SelfExecution(id()));
         }
-        let (authorised_at, expires_at) = self
-            .authorisation_window(ticket)
-            .ok_or_else(|| WorkflowError::AuthorisationExpired(id()))?;
-        if first && self.expired(ticket, ts) {
-            return Err(WorkflowError::AuthorisationExpired(id()));
-        }
+        let first = sent.is_none();
+        let (authorised_at, expires_at) = match sent {
+            Some((_, _, to)) if to != via => {
+                return Err(WorkflowError::SentElsewhere {
+                    ticket: id(),
+                    via: to.clone(),
+                })
+            }
+            Some((at, end, _)) => (at, end),
+            None if self.expired(ticket, ts) => {
+                return Err(WorkflowError::AuthorisationExpired(id()))
+            }
+            None => self
+                .authorisation_window(ticket)
+                .ok_or_else(|| WorkflowError::AuthorisationExpired(id()))?,
+        };
         let action = record.action.clone();
 
         let seq = self.audit(executor, "execute-action", ticket, ts)?;
@@ -278,6 +306,9 @@ impl<S: LedgerStore> WorkflowEngine<S> {
         r.state = WorkflowState::Executing {
             actor: executed_by.clone(),
             authorised_by: authorised_by.clone(),
+            authorised_at,
+            expires_at,
+            via: via.to_string(),
         };
         self.in_flight.insert(id(), first);
         Ok(Execution {
@@ -344,9 +375,18 @@ impl<S: LedgerStore> WorkflowEngine<S> {
 
     /// When `ticket`'s latest authorisation was recorded and when it ends, from the
     /// sealed ledger and the catalogue's lifetime for its type (the default when the
-    /// type is no longer listed). `None` if it has none, or its time does not read.
+    /// type is no longer listed); for an action executing, the window it was sent with.
+    /// `None` if it has none, or its time does not read.
     pub fn authorisation_window(&self, ticket: &str) -> Option<(u64, u64)> {
         let r = self.actions.get(ticket)?;
+        if let WorkflowState::Executing {
+            authorised_at,
+            expires_at,
+            ..
+        } = &r.state
+        {
+            return Some((*authorised_at, *expires_at));
+        }
         let at: u64 = self
             .writer
             .entries()

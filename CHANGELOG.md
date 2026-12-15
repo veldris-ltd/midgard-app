@@ -85,7 +85,9 @@ CONTRIBUTING.md for the version policy.
   once, and answers with a signed receipt. A type with no connector is refused, as
   before. A proposal carries the parameters its type declares. `HoldOrders`
   (`POST /api/v1/heimdall/orders/hold` and `/release`, `heimdall-options --hold-orders`)
-  stops every order until someone else releases them. **Changed:** whoever proposed an
+  stops every order until someone else releases them, up to the moment one is written,
+  and its answer lists the actions still executing. Stopping an overrunning command stops
+  everything it started before the next order runs (Linux only). **Changed:** whoever proposed an
   action can no longer execute it, and an authorisation lasts 15 minutes unless the
   action catalogue gives its type another lifetime; after that the action must be
   authorised again. An approver may execute, sending a one-time code at the web edge.

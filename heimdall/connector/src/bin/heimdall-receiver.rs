@@ -20,7 +20,9 @@
 //! JSON on standard input and an empty environment: exit status 0 means it was carried
 //! out, and the first line of output is the detail the receipt carries. It may run for
 //! `--driver-timeout` seconds (default 15); keep that below the connector's `timeout`.
-//! Orders are carried out one at a time.
+//! An order is over when everything the command started has ended, and one that overruns
+//! has all of it killed; a process that detaches itself (`setsid`, a daemon) cannot be
+//! stopped this way. Orders are carried out one at a time. Linux only.
 //!
 //! While `--stop-file` exists every order is declined. It is checked as each order is
 //! about to run; it does not stop a command already running.
@@ -32,7 +34,8 @@ use std::time::Duration;
 
 use gateway::Gateway;
 use governance::Governance;
-use heimdall_connector::receiver::{Accepts, CommandDriver, Driver, Inbox, Receiver, Setup};
+use heimdall_connector::driver::CommandDriver;
+use heimdall_connector::receiver::{Accepts, Driver, Inbox, Receiver, Setup};
 use policy::{DefaultPdp, PolicyDecisionPoint, Purpose, Resource, ResourceId};
 use pqc_agility::backend::fips::provider as fips_provider;
 use service_runtime::marking::{open_marking, parse_marking};
@@ -158,10 +161,13 @@ fn run(args: &Args, limits: &MeshLimits) -> Result<(), String> {
     };
     let driver = match args.get("driver") {
         None => None,
-        Some(command) if Path::new(command).is_file() => Some(Box::new(CommandDriver {
-            command: PathBuf::from(command),
-            timeout: Duration::from_secs(driver_timeout),
-        }) as Box<dyn Driver>),
+        Some(_) if !cfg!(target_os = "linux") => {
+            return Err("--driver needs Linux: it stops a command with all it started".into())
+        }
+        Some(command) if Path::new(command).is_file() => Some(Box::new(CommandDriver::new(
+            PathBuf::from(command),
+            Duration::from_secs(driver_timeout),
+        )) as Box<dyn Driver>),
         Some(command) => return Err(format!("--driver {command}: no such file")),
     };
     let governance = Governance::with_audit(

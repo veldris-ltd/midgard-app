@@ -15,11 +15,9 @@
 //! check.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
 
 use audit_writer::{LedgerStore, SealedEntry, SealedJournal, Sealer};
 use gateway::{Authorised, RequestHandler, Router};
@@ -58,6 +56,9 @@ pub mod reply {
     pub const FAILED: u8 = 3;
     /// The order is being acted on now: ask again for its receipt.
     pub const IN_PROGRESS: u8 = 4;
+    /// A different order already used this ticket, and may have been acted on. This is not
+    /// a receipt: it must never be read as "nothing was done".
+    pub const CONFLICT: u8 = 5;
 }
 
 /// Carries out an order the receiver has accepted. Called once per ticket.
@@ -88,75 +89,8 @@ impl Driver for Inbox {
     }
 }
 
-/// Drives equipment through a site's own command: the order as JSON on its standard
-/// input, its exit status as the result, and what it prints as the detail. The command
-/// gets no arguments and no environment from here, so nothing in an order reaches a
-/// shell. One that runs past its time is stopped and the order fails.
-pub struct CommandDriver {
-    /// The command.
-    pub command: PathBuf,
-    /// How long it may run.
-    pub timeout: Duration,
-}
-
-impl Driver for CommandDriver {
-    fn act(&self, order: &Order, _signed: &[u8]) -> Result<String, String> {
-        let name = self.command.display();
-        let mut child = Command::new(&self.command)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("cannot run {name}: {e}"))?;
-        // Both pipes are served on threads of their own, so a command that reads or
-        // writes nothing cannot hold the receiver past the time limit.
-        if let Some(mut stdin) = child.stdin.take() {
-            let body = order_json(order);
-            std::thread::spawn(move || stdin.write_all(body.as_bytes()));
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        if let Some(mut stdout) = child.stdout.take() {
-            std::thread::spawn(move || {
-                let mut said = Vec::new();
-                let _ = (&mut stdout).take(4096).read_to_end(&mut said);
-                let _ = tx.send(said);
-                let _ = std::io::copy(&mut stdout, &mut std::io::sink());
-            });
-        }
-        let started = Instant::now();
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) if started.elapsed() < self.timeout => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                other => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(match other {
-                        Err(e) => format!("{name} could not be followed: {e}; check the equipment"),
-                        _ => format!(
-                            "{name} was stopped after {} s: check the equipment",
-                            self.timeout.as_secs()
-                        ),
-                    });
-                }
-            }
-        };
-        let said = rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
-        let said = detail(&String::from_utf8_lossy(&said));
-        match (status.success(), said.is_empty()) {
-            (true, true) => Ok("done".into()),
-            (true, false) => Ok(said),
-            (false, true) => Err(format!("{name} ended with {status}")),
-            (false, false) => Err(format!("{name} ended with {status}: {said}")),
-        }
-    }
-}
-
 /// `s` as one printable line of at most [`MAX_DETAIL`] characters.
-fn detail(s: &str) -> String {
+pub(crate) fn detail(s: &str) -> String {
     s.trim()
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -456,11 +390,9 @@ impl<S: LedgerStore + Send + 'static> Receiver<S> {
             match log.known.get(&order.ticket).cloned() {
                 Some(k) if k.order != digest => {
                     drop(log);
-                    return self.answer(
-                        &order,
-                        ReceiptStatus::Declined,
-                        "another order already used this ticket",
-                        now,
+                    return self.say(
+                        reply::CONFLICT,
+                        "a different order already used this ticket: check what was done",
                     );
                 }
                 Some(Known {
@@ -639,6 +571,7 @@ impl<S: LedgerStore + Send + 'static> Receiver<S> {
             reply::DENIED => "denied",
             reply::MALFORMED => "malformed",
             reply::IN_PROGRESS => "in-progress",
+            reply::CONFLICT => "conflict",
             _ => "error",
         });
         let mut out = vec![code];

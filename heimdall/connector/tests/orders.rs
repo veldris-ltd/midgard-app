@@ -233,11 +233,12 @@ fn an_order_is_acted_on_once_however_often_it_is_sent() {
     assert_eq!(site.receipt(&service, &order), first);
     assert_eq!(site.acted(), ["wf-1"]);
 
-    // Another order under the same ticket is declined and does not disturb the first.
+    // Another order under the same ticket is told of the conflict, never that nothing was
+    // done, and does not disturb the first.
     let mut other = order.clone();
     other.params.insert("bearing".into(), "91".into());
-    let declined = site.receipt(&service, &other);
-    assert_eq!(declined.status, ReceiptStatus::Declined);
+    let answer = site.submit(&service, &site.signed(&other));
+    assert_eq!(answer[0], reply::CONFLICT);
     assert_eq!(site.receipt(&service, &order), first);
     assert_eq!(site.acted(), ["wf-1"]);
 }
@@ -538,7 +539,7 @@ fn the_binary_takes_a_hand_off_into_its_inbox() {
     let route = connectors(&running.1, "sensors", "handoff", 20);
     let act = route.get("act").unwrap();
     let e = execution("wf-1", "asset", "team-7");
-    let said = sender.send(act, &e, "open").unwrap();
+    let said = sender.send(act, &e, "open", &|| Ok(())).unwrap();
     assert!(said.contains("accepted by sensors"), "{said}");
     let json = std::fs::read_to_string(inbox.join("wf-1.json")).unwrap();
     assert!(json.contains(r#""asset":"team-7""#), "{json}");
@@ -560,18 +561,25 @@ fn the_binary_takes_a_hand_off_into_its_inbox() {
     for (marking, value) in [("internal", "team-7"), ("open", "")] {
         let e = execution("wf-2", "asset", value);
         assert!(matches!(
-            sender.send(act, &e, marking),
+            sender.send(act, &e, marking, &|| Ok(())),
             Err(EffectError::NotSent(_))
         ));
     }
+    // Stopped once the channel is open: not sent, and the receiver never hears of it.
+    let stopped = sender.send(act, &execution("wf-4", "asset", "team-7"), "open", &|| {
+        Err("held".into())
+    });
+    assert_eq!(stopped, Err(EffectError::NotSent("held".into())));
+    assert!(!inbox.join("wf-4.json").exists());
+
     // Another identity answering at the address, or nobody: not sent.
     let wrong = connectors(&running.1, "dispatch", "handoff", 20);
     let e = execution("wf-3", "asset", "team-7");
-    let sent = sender.send(wrong.get("act").unwrap(), &e, "open");
+    let sent = sender.send(wrong.get("act").unwrap(), &e, "open", &|| Ok(()));
     assert!(matches!(sent, Err(EffectError::NotSent(_))), "{sent:?}");
     drop(running);
     let gone = connectors("127.0.0.1:1", "sensors", "handoff", 2);
-    let sent = sender.send(gone.get("act").unwrap(), &e, "open");
+    let sent = sender.send(gone.get("act").unwrap(), &e, "open", &|| Ok(()));
     assert!(matches!(sent, Err(EffectError::NotSent(_))), "{sent:?}");
 }
 
@@ -587,7 +595,7 @@ fn reload(site: &Site, service: &str) -> ServiceIdentity {
 /// Direct control runs the site's command with the order on its input; its exit status
 /// is the result; one that overruns is stopped; and an answer lost to a short wait is
 /// recovered by asking again, with the command run once.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn the_binary_drives_a_command_once_and_reports_what_came_of_it() {
     use std::os::unix::fs::PermissionsExt;
@@ -627,7 +635,8 @@ fn the_binary_drives_a_command_once_and_reports_what_came_of_it() {
     let sender = Sender::new(Arc::new(feed));
     let patient = connectors(&running.1, "sensors", "direct", 20);
     let hasty = connectors(&running.1, "sensors", "direct", 1);
-    let send = |c: &Connectors, e: &Execution| sender.send(c.get("act").unwrap(), e, "open");
+    let send =
+        |c: &Connectors, e: &Execution| sender.send(c.get("act").unwrap(), e, "open", &|| Ok(()));
 
     let said = send(&patient, &execution("wf-0", "bearing", "90")).unwrap();
     assert!(said.contains("completed by sensors: pointed"), "{said}");
@@ -653,4 +662,69 @@ fn the_binary_drives_a_command_once_and_reports_what_came_of_it() {
     }
     let ran = std::fs::read_to_string(&log).unwrap();
     assert_eq!(ran.matches("\"wf-2\"").count(), 1, "{ran}");
+}
+
+/// A wrapper that starts a tool and waits for it, or leaves it running: the order is over
+/// only when the tool is, and an order that overruns takes the tool down with it, so the
+/// next order never runs beside it. [RF-H-4] [FR-H-5]
+#[cfg(target_os = "linux")]
+#[test]
+fn stopping_a_command_stops_all_it_started_before_the_next_order() {
+    use std::os::unix::fs::PermissionsExt;
+    let site = Site::new("group");
+    let state = site.dir.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("receiver.json"),
+        r#"{ "version": 1, "from": "heimdall-feed", "accepts": [ { "actionType": "act",
+            "mode": "direct", "params": { "bearing": { "min": 0, "max": 359 } } } ] }"#,
+    )
+    .unwrap();
+    let log = site.dir.join("tool.log");
+    let script = |name: &str, body: String| {
+        let path = site.dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.display().to_string()
+    };
+    let l = log.display();
+    let tool = script(
+        "tool.sh",
+        format!("echo start-$1 >> {l}\n/bin/sleep $2\necho moved-$1 >> {l}"),
+    );
+    // Bearing 1 overruns and waits for its tool; 2 leaves its tool running and returns.
+    let drive = script(
+        "drive.sh",
+        format!(
+            "read -r order\ncase \"$order\" in\n\
+             *'\"bearing\":\"1\"'*) {tool} A 6; echo late;;\n\
+             *'\"bearing\":\"2\"'*) {tool} B 1 & echo left;;\n\
+             *) {tool} C 0;;\nesac"
+        ),
+    );
+    let running = start(&site, &["--driver", &drive, "--driver-timeout", "3"]);
+    let sender = Sender::new(Arc::new(reload(&site, "heimdall-feed")));
+    let connectors = connectors(&running.1, "sensors", "direct", 20);
+    let send = |ticket: &str, bearing: &str| {
+        sender.send(
+            connectors.get("act").unwrap(),
+            &execution(ticket, "bearing", bearing),
+            "open",
+            &|| Ok(()),
+        )
+    };
+    let read = || std::fs::read_to_string(&log).unwrap();
+
+    match send("wf-a", "1") {
+        Err(EffectError::Rejected(m)) => assert!(m.contains("stopped after 3 s"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(read(), "start-A\n");
+    let said = send("wf-b", "2").unwrap();
+    assert!(said.contains("left"), "{said}");
+    assert_eq!(read(), "start-A\nstart-B\nmoved-B\n", "B ended first");
+    send("wf-c", "3").unwrap();
+    // Long enough for A's tool to have moved, had it been left running.
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    assert_eq!(read(), "start-A\nstart-B\nmoved-B\nstart-C\nmoved-C\n");
 }

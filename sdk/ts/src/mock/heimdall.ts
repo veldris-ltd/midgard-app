@@ -240,10 +240,10 @@ export class HeimdallMock implements HeimdallGateway {
     return this.wait({ succeeded: true, detail });
   }
 
-  async holdOrders(): Promise<void> {
+  async holdOrders(): Promise<{ executing: string[] }> {
     this.heldBy ??= this.ctx.subject;
     this.emit({ actor: this.ctx.subject, action: 'Hold · every order', resource: 'workflow/orders', pqSignature: 'ML-DSA ✓' });
-    return this.wait(undefined);
+    return this.wait({ executing: [] });
   }
 
   async releaseOrders(oneTimeCode?: string): Promise<void> {

@@ -366,7 +366,7 @@ export class HeimdallCore implements HeimdallGateway {
     return Promise.reject(new GatewayError(501, 'Executing an action is done in the enclosure, not in the client'));
   }
 
-  holdOrders(): Promise<void> {
+  holdOrders(): Promise<{ executing: string[] }> {
     return Promise.reject(new GatewayError(501, 'Holding orders is done in the enclosure, not in the client'));
   }
 

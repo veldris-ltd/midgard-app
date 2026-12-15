@@ -25,6 +25,7 @@
 //! An action type with no connector is refused: there is no default receiver.
 
 pub mod config;
+pub mod driver;
 pub mod order;
 pub mod receiver;
 pub mod send;

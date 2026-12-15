@@ -205,7 +205,7 @@ test('executing, holding and releasing say what they are asked to', async () => 
       },
     ],
     'POST /heimdall/workflows/wf-1/execute': [200, { id: 'wf-1', state: 'executed', outcome: 'failed', detail: 'jammed' }],
-    'POST /heimdall/orders/hold': [200, { ordersHeldBy: 'user:alice' }],
+    'POST /heimdall/orders/hold': [200, { ordersHeldBy: 'user:alice', executing: ['wf-7'] }],
     'POST /heimdall/orders/release': [200, { ordersHeldBy: null }],
     'POST /heimdall/workflows': [200, { id: 'wf-9', state: 'proposed' }],
   });
@@ -221,7 +221,7 @@ test('executing, holding and releasing say what they are asked to', async () => 
   calls.length = 0;
   assert.deepEqual(await g.executeWorkflow('wf-1'), { succeeded: false, detail: 'jammed' });
   await g.executeWorkflow('wf-1', '123456');
-  await g.holdOrders();
+  assert.deepEqual(await g.holdOrders(), { executing: ['wf-7'] });
   await g.releaseOrders('654321');
   await g.proposeFromOption('opt-7', 1, 'cue-sensor', { bearing: '90' });
   assert.deepEqual(

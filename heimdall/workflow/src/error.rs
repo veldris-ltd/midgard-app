@@ -38,6 +38,14 @@ pub enum WorkflowError {
     AuthorisationExpired(String),
     /// The action is being executed by another request right now.
     InFlight(String),
+    /// An order that may have been sent was asked for through another receiver than the one
+    /// it went to: nothing was sent. [RF-H-4]
+    SentElsewhere {
+        /// The action.
+        ticket: String,
+        /// Who it was sent to, and how.
+        via: String,
+    },
     /// The order was sent but its outcome was not learnt (carries why). The action
     /// stays executing; executing it again asks the same order's outcome. [RF-H-4]
     Unconfirmed(String),
@@ -73,6 +81,11 @@ impl std::fmt::Display for WorkflowError {
             WorkflowError::InFlight(id) => {
                 write!(f, "action '{id}' is already being executed")
             }
+            WorkflowError::SentElsewhere { ticket, via } => write!(
+                f,
+                "action '{ticket}' may already have been sent to {via}, and its type is now set \
+                 up otherwise: nothing was sent; restore that connector to ask for the outcome"
+            ),
             WorkflowError::Unconfirmed(m) => write!(
                 f,
                 "the order was sent but its outcome is not known: {m}; execute it again to ask"

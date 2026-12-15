@@ -939,6 +939,11 @@ impl Driver for Equipment {
 /// Serve a receiver named `sensors` over PQ-mTLS on a local port, and give `f` the
 /// connectors that reach it: `cue-sensor` by direct control, `annotate-track` as a note.
 fn connect(f: &Fixture) -> Equipment {
+    connect_over(f, std::time::Duration::ZERO)
+}
+
+/// [`connect`], over a link that delivers everything sent to the receiver `late`.
+fn connect_over(f: &Fixture, late: std::time::Duration) -> Equipment {
     let idp = iam::Idp::generate("midgard-idp", &mut OsRng).unwrap();
     let feed = issued(&idp, &f.dir, "heimdall-feed", "feed-gateway");
     let sensors = issued(&idp, &f.dir, "sensors", "order-receiver");
@@ -992,6 +997,11 @@ fn connect(f: &Fixture) -> Equipment {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || service_runtime::serve_mesh("sensors", listener, gateway, metrics));
+    let addr = if late.is_zero() {
+        addr
+    } else {
+        slow_link(addr, late)
+    };
     let connectors = Connectors::parse(
         &format!(
             r#"{{ "version": 1, "connectors": [
@@ -1011,6 +1021,38 @@ fn connect(f: &Fixture) -> Equipment {
         OrderHold::open(f.dir.join("orders.hold"), Box::new(AadSealer)).unwrap(),
     ));
     equipment
+}
+
+/// A local address whose connections reach `to` with everything sent there `late`.
+fn slow_link(to: std::net::SocketAddr, late: std::time::Duration) -> std::net::SocketAddr {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    fn pump(mut from: TcpStream, mut to: TcpStream, late: std::time::Duration) {
+        std::thread::spawn(move || {
+            let mut buf = vec![0u8; 64 << 10];
+            while let Ok(n @ 1..) = from.read(&mut buf) {
+                std::thread::sleep(late);
+                if to.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+            let _ = to.shutdown(std::net::Shutdown::Write);
+        });
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for client in listener.incoming().flatten() {
+            let server = TcpStream::connect(to).unwrap();
+            pump(
+                client.try_clone().unwrap(),
+                server.try_clone().unwrap(),
+                late,
+            );
+            pump(server, client, std::time::Duration::ZERO);
+        }
+    });
+    addr
 }
 
 /// Propose as `who`; the ticket.
@@ -1194,6 +1236,35 @@ fn held_orders_do_not_leave_until_someone_else_releases_them() {
     assert!(equipment.0.lock().unwrap().is_empty());
     json(&execute(&f, &commander(), &id));
     assert_eq!(equipment.0.lock().unwrap().len(), 1);
+}
+
+/// A hold set while an order's channel is still opening stops that order: nobody is told
+/// every order is held and then has one leave. The answer names what was under way, and
+/// the action is still authorised, not lost. [RF-H-4] [FR-H-5]
+#[test]
+fn a_hold_stops_an_order_whose_channel_is_still_opening() {
+    let f = fixture("slow");
+    let equipment = connect_over(&f, std::time::Duration::from_millis(800));
+    let id = propose(&f, &cleared_analyst(), &cue("90", "O"));
+    authorise(&f, &id);
+    std::thread::scope(|s| {
+        let executing = s.spawn(|| execute(&f, &commander(), &id));
+        while row(&f, &id).str_field("state") != Some("executing") {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let held = json(&f.call(&commander(), "HoldOrders", r#"{"hold": true}"#));
+        assert_eq!(held.str_field("ordersHeldBy"), Some("commander"));
+        assert_eq!(held.get("executing"), Some(&Json::Arr(vec![Json::s(&id)])));
+        let answer = executing.join().unwrap();
+        assert_eq!(answer[0], outcome::REFUSED);
+        assert!(
+            text(&answer).contains("held by commander"),
+            "{}",
+            text(&answer)
+        );
+    });
+    assert!(equipment.0.lock().unwrap().is_empty());
+    assert_eq!(row(&f, &id).str_field("state"), Some("authorised"));
 }
 
 /// A note shows on the track it cites once carried out, and only to readers cleared for

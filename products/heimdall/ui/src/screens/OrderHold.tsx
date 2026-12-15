@@ -14,6 +14,8 @@ export function OrderHold({ heldBy, onChanged }: { heldBy: string | null; onChan
   const [busy, setBusy] = React.useState(false);
   const [code, setCode] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
+  // What was already under way when this person held orders: it cannot be recalled.
+  const [underWay, setUnderWay] = React.useState<string[]>([]);
 
   const run = async (change: () => Promise<void>) => {
     setBusy(true);
@@ -46,7 +48,7 @@ export function OrderHold({ heldBy, onChanged }: { heldBy: string | null; onChan
         )}
       </div>
       {!held ? (
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(() => gateway.holdOrders())}>Hold all orders</Button>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void run(async () => setUnderWay((await gateway.holdOrders()).executing))}>Hold all orders</Button>
       ) : !mine && (
         <form
           style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}
@@ -64,6 +66,11 @@ export function OrderHold({ heldBy, onChanged }: { heldBy: string | null; onChan
           />
           <Button size="sm" type="submit" disabled={busy || code.length < 6}>Release orders</Button>
         </form>
+      )}
+      {held && underWay.length > 0 && (
+        <div role="alert" style={{ flexBasis: '100%', fontSize: 'var(--fs-xs)', color: 'var(--warn)', lineHeight: 1.5 }}>
+          May already have been sent, and cannot be recalled: {underWay.join(', ')}. Check the equipment. Any marked above your clearance are not listed.
+        </div>
       )}
       {error && <div role="alert" style={{ flexBasis: '100%', fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>{error}</div>}
     </section>

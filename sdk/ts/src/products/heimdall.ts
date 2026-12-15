@@ -232,8 +232,9 @@ export interface HeimdallGateway {
    *  Anyone permitted but its proposer may; an approver sends a one-time code. Rejects
    *  when nothing was sent, or when it was sent and its outcome is not known. */
   executeWorkflow(id: string, oneTimeCode?: string): Promise<HeimdallExecutionResult>;
-  /** Stop every order leaving Heimdall, at once. */
-  holdOrders(): Promise<void>;
+  /** Stop every order leaving Heimdall, at once. An order already sent cannot be
+   *  recalled: the answer is the actions still executing that the user may see. */
+  holdOrders(): Promise<{ executing: string[] }>;
   /** Let orders go again, with a one-time code: not by whoever held them. */
   releaseOrders(oneTimeCode?: string): Promise<void>;
   /** Signed, replayable decision records. */

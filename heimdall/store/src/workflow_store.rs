@@ -162,23 +162,25 @@ impl DurableWorkflow {
         actuator: &mut dyn Actuator,
         ts: &str,
     ) -> Result<ActuationOutcome, StoreError> {
-        let execution = self.begin_execution(executor, ticket, ts)?;
+        let execution = self.begin_execution(executor, ticket, "", ts)?;
         let result = actuator.actuate(&execution);
         self.finish_execution(executor, ticket, result, ts)
     }
 
     /// Open an execution and save that it is under way, before anything is sent: a
     /// crash from here on leaves the ticket executing, never authorised. If it cannot
-    /// be saved, nothing may be sent and the ticket is as it was. [RF-H-4]
+    /// be saved, nothing may be sent and the ticket is as it was. `via` names who will
+    /// carry it out; see [`WorkflowEngine::begin`]. [RF-H-4]
     pub fn begin_execution(
         &mut self,
         executor: &str,
         ticket: &str,
+        via: &str,
         ts: &str,
     ) -> Result<Execution, StoreError> {
         let execution = self
             .engine
-            .begin(executor, ticket, ts)
+            .begin(executor, ticket, via, ts)
             .map_err(|e| StoreError::Workflow(e.to_string()))?;
         if let Err(e) = self.snapshot() {
             let unsent = ActuatorError::NotSent("the workflow state was not saved".into());
@@ -271,10 +273,16 @@ fn encode_record(o: &mut Vec<u8>, r: &ActionRecord) {
         WorkflowState::Executing {
             actor,
             authorised_by,
+            authorised_at,
+            expires_at,
+            via,
         } => {
             o.push(4);
             put_str(o, actor);
             put_str(o, authorised_by);
+            o.extend_from_slice(&authorised_at.to_le_bytes());
+            o.extend_from_slice(&expires_at.to_le_bytes());
+            put_str(o, via);
         }
     }
     // audit_seqs
@@ -330,6 +338,9 @@ fn decode_record(r: &mut Reader) -> Result<ActionRecord, StoreError> {
         4 => WorkflowState::Executing {
             actor: r.string()?,
             authorised_by: r.string()?,
+            authorised_at: r.u64()?,
+            expires_at: r.u64()?,
+            via: r.string()?,
         },
         t => {
             return Err(StoreError::Decode(format!(

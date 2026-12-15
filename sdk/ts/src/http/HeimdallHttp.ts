@@ -363,8 +363,9 @@ class HeimdallHttp implements HeimdallGateway {
     return { succeeded: r.outcome === 'succeeded', detail: r.detail };
   }
 
-  async holdOrders(): Promise<void> {
-    await this.send('POST', '/heimdall/orders/hold', {});
+  async holdOrders(): Promise<{ executing: string[] }> {
+    const r = await this.send<{ executing?: string[] }>('POST', '/heimdall/orders/hold', {});
+    return { executing: r.executing ?? [] };
   }
 
   async releaseOrders(oneTimeCode?: string): Promise<void> {

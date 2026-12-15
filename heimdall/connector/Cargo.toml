@@ -33,6 +33,12 @@ governance = { path = "../../services/governance" }
 telemetry = { path = "../../services/telemetry" }
 service-runtime = { path = "../../services/runtime" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# An order's command is stopped with everything it started: signalling and reaping a
+# process group, which std does not expose. Already in the build through pqc-agility.
+# [RF-H-4]
+libc = "0.2"
+
 [dev-dependencies]
 # Tests issue real mesh identities with an in-enclosure issuer.
 iam = { path = "../../services/iam" }
