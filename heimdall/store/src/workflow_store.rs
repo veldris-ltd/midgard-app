@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 
 use audit_writer::{AuditWriter, FileLedger, LedgerId, SealedEntry, Sealer};
 use heimdall_workflow::{
-    ActionRecord, ActionTypeCatalog, ActuationOutcome, Actuator, ProposedAction, WorkflowEngine,
-    WorkflowState,
+    ActionRecord, ActionTypeCatalog, ActuationOutcome, Actuator, ActuatorError, Execution,
+    ProposedAction, WorkflowEngine, WorkflowState,
 };
 use pqc_agility::{SignatureScheme, SigningKey, VerifyingKey};
 
@@ -152,8 +152,9 @@ impl DurableWorkflow {
         self.snapshot()
     }
 
-    /// Execute an authorised ticket by invoking `actuator` (audited), then durably
-    /// snapshot the new state. Returns the actuator's outcome. [RT-44]
+    /// Execute an authorised ticket by invoking `actuator` (audited), with the
+    /// executing state saved before the actuator is touched and the outcome after.
+    /// Returns the actuator's outcome. [RT-44]
     pub fn execute(
         &mut self,
         executor: &str,
@@ -161,12 +162,44 @@ impl DurableWorkflow {
         actuator: &mut dyn Actuator,
         ts: &str,
     ) -> Result<ActuationOutcome, StoreError> {
-        let outcome = self
+        let execution = self.begin_execution(executor, ticket, ts)?;
+        let result = actuator.actuate(&execution);
+        self.finish_execution(executor, ticket, result, ts)
+    }
+
+    /// Open an execution and save that it is under way, before anything is sent: a
+    /// crash from here on leaves the ticket executing, never authorised. If it cannot
+    /// be saved, nothing may be sent and the ticket is as it was. [RF-H-4]
+    pub fn begin_execution(
+        &mut self,
+        executor: &str,
+        ticket: &str,
+        ts: &str,
+    ) -> Result<Execution, StoreError> {
+        let execution = self
             .engine
-            .execute(executor, ticket, actuator, ts)
+            .begin(executor, ticket, ts)
             .map_err(|e| StoreError::Workflow(e.to_string()))?;
+        if let Err(e) = self.snapshot() {
+            let unsent = ActuatorError::NotSent("the workflow state was not saved".into());
+            let _ = self.engine.finish(executor, ticket, Err(unsent), ts);
+            return Err(e);
+        }
+        Ok(execution)
+    }
+
+    /// Record what came of an execution [`DurableWorkflow::begin_execution`] opened,
+    /// and save it.
+    pub fn finish_execution(
+        &mut self,
+        executor: &str,
+        ticket: &str,
+        result: Result<ActuationOutcome, ActuatorError>,
+        ts: &str,
+    ) -> Result<ActuationOutcome, StoreError> {
+        let finished = self.engine.finish(executor, ticket, result, ts);
         self.snapshot()?;
-        Ok(outcome)
+        finished.map_err(|e| StoreError::Workflow(e.to_string()))
     }
 
     /// The underlying engine (read surface: `record`, `state_of`, `audit_entries`,
@@ -235,6 +268,14 @@ fn encode_record(o: &mut Vec<u8>, r: &ActionRecord) {
             put_str(o, actor);
             put_str(o, outcome);
         }
+        WorkflowState::Executing {
+            actor,
+            authorised_by,
+        } => {
+            o.push(4);
+            put_str(o, actor);
+            put_str(o, authorised_by);
+        }
     }
     // audit_seqs
     o.extend_from_slice(&(r.audit_seqs.len() as u32).to_le_bytes());
@@ -285,6 +326,10 @@ fn decode_record(r: &mut Reader) -> Result<ActionRecord, StoreError> {
         3 => WorkflowState::Executed {
             actor: r.string()?,
             outcome: r.string()?,
+        },
+        4 => WorkflowState::Executing {
+            actor: r.string()?,
+            authorised_by: r.string()?,
         },
         t => {
             return Err(StoreError::Decode(format!(

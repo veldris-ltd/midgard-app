@@ -35,7 +35,7 @@ COPY . .
 RUN --mount=type=cache,target=/src/target,id=midgard-compose-target \
     cargo build --release --offline --locked \
         -p http-gateway -p mg-admin -p mimir-server -p bifrost-fleet-server \
-        -p heimdall-feed-server -p forge-worker -p mg-model -p mg-kms-plugin --bins \
+        -p heimdall-feed-server -p heimdall-connector -p forge-worker -p mg-model -p mg-kms-plugin --bins \
     && cargo build --release --offline --locked \
         -p pq-mtls --features backend-fips --example pqmtls_probe \
     && mkdir -p /out \
@@ -44,7 +44,7 @@ RUN --mount=type=cache,target=/src/target,id=midgard-compose-target \
           target/release/mimir-server target/release/mimir-probe \
           target/release/bifrost-fleet target/release/bifrost-agent \
           target/release/heimdall-feed target/release/heimdall-source \
-          target/release/heimdall-options \
+          target/release/heimdall-options target/release/heimdall-receiver \
           target/release/forge-worker target/release/forge-egress \
           target/release/mg-model target/release/mg-kms-plugin /out/
 
@@ -88,7 +88,7 @@ COPY deploy/compose/init.sh /usr/local/bin/midgard-init
 COPY deploy/compose/ready.sh /usr/local/bin/midgard-ready
 COPY deploy/compose/mimir-policy.json deploy/compose/fleet-policy.json \
      deploy/compose/fleet-channels.json deploy/compose/heimdall-policy.json \
-     deploy/compose/heimdall-actions.catalog \
+     deploy/compose/heimdall-actions.catalog deploy/compose/heimdall-connectors.json \
      deploy/compose/core-ontology.json deploy/compose/core-policy.json /etc/midgard/
 COPY deploy/compose/forge/ /etc/midgard/forge/
 # The pinned public trust set, read-only: mimir-server's --model-trust is

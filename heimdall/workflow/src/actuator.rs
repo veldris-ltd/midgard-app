@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 
 use crate::action::ProposedAction;
 use crate::catalog::{ActionClass, ActionTypeCatalog};
+use crate::engine::Execution;
 
 /// Whether the effector carried the command out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,8 +91,11 @@ pub enum ActuatorError {
         /// The class recorded on the action.
         recorded: ActionClass,
     },
-    /// The effector layer was reachable but errored before producing an outcome.
-    Unavailable(String),
+    /// Nothing was sent: the effector could not be reached, or refused to send.
+    NotSent(String),
+    /// The command may have been sent, and its outcome is not known. The action is
+    /// never treated as not done: it stays executing. [RF-H-4]
+    Unconfirmed(String),
 }
 
 impl std::fmt::Display for ActuatorError {
@@ -109,7 +113,8 @@ impl std::fmt::Display for ActuatorError {
                 f,
                 "action type '{action_type}' is {catalogued} in the actuator's catalogue but recorded as {recorded}"
             ),
-            ActuatorError::Unavailable(m) => write!(f, "effector unavailable: {m}"),
+            ActuatorError::NotSent(m) => write!(f, "nothing was sent: {m}"),
+            ActuatorError::Unconfirmed(m) => write!(f, "the outcome is not known: {m}"),
         }
     }
 }
@@ -118,19 +123,30 @@ impl std::error::Error for ActuatorError {}
 
 /// The seam the engine invokes to actuate an authorised action.
 pub trait Actuator {
-    /// Carry out `action`. `Ok` means the effector was invoked and produced an
+    /// Carry out `execution`. `Ok` means the effector was invoked and produced an
     /// outcome (success or a rejected command); `Err` means it could not be invoked
     /// at all. Called by the engine ONLY after the human gate. [RC-44]
-    fn actuate(&mut self, action: &ProposedAction) -> Result<ActuationOutcome, ActuatorError>;
+    fn actuate(&mut self, execution: &Execution) -> Result<ActuationOutcome, ActuatorError>;
+}
+
+/// Why an effector produced no success.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EffectError {
+    /// The command was considered and refused, or it failed: a final outcome.
+    Rejected(String),
+    /// Nothing was sent; the action may be tried again as if for the first time.
+    NotSent(String),
+    /// The command may have been carried out; only asking again can tell.
+    Unconfirmed(String),
 }
 
 /// A single real effector for one `action_type`. A deployment implements this
-/// against a live system; the returned `Ok(detail)` is what was done, `Err(reason)`
-/// a rejected command.
+/// against a live system; the returned `Ok(detail)` is what was done, and the error
+/// says whether the command was refused, never sent, or sent with no known outcome. An
+/// effector that is asked twice for the same [`Execution`] ticket must not act twice.
 pub trait Effector {
-    /// Perform the action, returning `Ok(detail)` on success or `Err(reason)` if the
-    /// command was rejected.
-    fn effect(&mut self, action: &ProposedAction) -> Result<String, String>;
+    /// Perform the action, returning `Ok(detail)` on success.
+    fn effect(&mut self, execution: &Execution) -> Result<String, EffectError>;
 }
 
 /// Routes an action to the [`Effector`] registered for its `action_type`, after
@@ -180,7 +196,8 @@ impl DispatchActuator {
 }
 
 impl Actuator for DispatchActuator {
-    fn actuate(&mut self, action: &ProposedAction) -> Result<ActuationOutcome, ActuatorError> {
+    fn actuate(&mut self, execution: &Execution) -> Result<ActuationOutcome, ActuatorError> {
+        let action: &ProposedAction = &execution.action;
         // Re-check the deployment's catalogue before any effector is touched.
         let catalogued = self
             .catalog
@@ -197,9 +214,11 @@ impl Actuator for DispatchActuator {
             .effectors
             .get_mut(&action.action_type)
             .ok_or_else(|| ActuatorError::Unsupported(action.action_type.clone()))?;
-        match effector.effect(action) {
+        match effector.effect(execution) {
             Ok(detail) => Ok(ActuationOutcome::succeeded(detail)),
-            Err(reason) => Ok(ActuationOutcome::failed(reason)),
+            Err(EffectError::Rejected(reason)) => Ok(ActuationOutcome::failed(reason)),
+            Err(EffectError::NotSent(m)) => Err(ActuatorError::NotSent(m)),
+            Err(EffectError::Unconfirmed(m)) => Err(ActuatorError::Unconfirmed(m)),
         }
     }
 }

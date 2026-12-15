@@ -1,7 +1,8 @@
 # Heimdall action-type catalogue (sample for the demo action types).
 #
-# One "<action_type> consequential|informational" per line. Blank lines and lines
-# starting with # are ignored; a type listed twice is refused. A hosting service
+# One "<action_type> consequential|informational [SECONDS]" per line. SECONDS is how
+# long an authorisation of that type lasts (default 900): after that the action must be
+# authorised again. Blank lines and lines starting with # are ignored; a type listed twice is refused. A hosting service
 # loads this file with heimdall_workflow::ActionTypeCatalog::parse and gives the
 # result to both the WorkflowEngine (with_catalog) and the DispatchActuator
 # (with_catalog). A type not listed here cannot be proposed, and an empty
@@ -12,7 +13,9 @@
 # acknowledged by a person before it runs, like any other.
 #
 # heimdall-feed hosts the workflow engine and reads this file from its state
-# directory (actions.catalog, where init places it) or from --action-catalog.
+# directory (actions.catalog, where init places it) or from --action-catalog. How each
+# type is carried out is in connectors.json beside it; here only annotate-track is, and
+# the others are refused at execution until a receiver is configured for them.
 # [VLD-ANB-MIDGARD-0045] [RF-H-4]
 
 cue-sensor consequential

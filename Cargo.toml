@@ -54,6 +54,7 @@ members = [
     "heimdall/picture",
     "heimdall/feed-gateway",
     "heimdall/feed-server",
+    "heimdall/connector",
     "heimdall/fusion",
     "heimdall/classify",
     "heimdall/picture-sync",

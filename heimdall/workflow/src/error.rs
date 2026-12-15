@@ -31,6 +31,16 @@ pub enum WorkflowError {
     Catalogue(String),
     /// Whoever proposed the action tried to decide it; nothing was audited. [RF-H-4]
     SelfDecision(String),
+    /// Whoever proposed the action tried to execute it; nothing was audited. [RF-H-4]
+    SelfExecution(String),
+    /// The authorisation is older than its action type's lifetime (or its age cannot
+    /// be told): the action must be authorised again. [FR-H-5]
+    AuthorisationExpired(String),
+    /// The action is being executed by another request right now.
+    InFlight(String),
+    /// The order was sent but its outcome was not learnt (carries why). The action
+    /// stays executing; executing it again asks the same order's outcome. [RF-H-4]
+    Unconfirmed(String),
 }
 
 impl std::fmt::Display for WorkflowError {
@@ -52,6 +62,21 @@ impl std::fmt::Display for WorkflowError {
                 write!(f, "action type '{t}' is not in the action-type catalogue")
             }
             WorkflowError::Catalogue(m) => write!(f, "action-type catalogue error: {m}"),
+            WorkflowError::SelfExecution(id) => write!(
+                f,
+                "action '{id}' was proposed by the same person: someone else must execute it"
+            ),
+            WorkflowError::AuthorisationExpired(id) => write!(
+                f,
+                "the authorisation of action '{id}' has expired: it must be authorised again"
+            ),
+            WorkflowError::InFlight(id) => {
+                write!(f, "action '{id}' is already being executed")
+            }
+            WorkflowError::Unconfirmed(m) => write!(
+                f,
+                "the order was sent but its outcome is not known: {m}; execute it again to ask"
+            ),
             WorkflowError::SelfDecision(id) => write!(
                 f,
                 "action '{id}' was proposed by the same person: someone else must decide it"

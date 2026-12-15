@@ -65,7 +65,7 @@ interface WireWorkflow {
   class: string;
   rationale: string;
   citations: string[];
-  state: 'proposed' | 'authorised' | 'denied' | 'executed';
+  state: 'proposed' | 'authorised' | 'denied' | 'executing' | 'executed';
   proposer: string | null;
   decidedBy: string | null;
   outcome: string | null;
@@ -149,6 +149,8 @@ const WORKFLOW_STATE: Record<WireWorkflow['state'], [HeimdallState, string]> = {
   proposed: ['gated', 'AWAITING DECISION'],
   authorised: ['secure', 'AUTHORISED'],
   denied: ['offline', 'DENIED'],
+  // The order may have left and its receipt is not in: executing again asks for it.
+  executing: ['warn', 'AWAITING RECEIPT'],
   executed: ['healthy', 'EXECUTED'],
 };
 

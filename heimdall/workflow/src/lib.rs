@@ -37,6 +37,15 @@
 //! [`Effector`](actuator::Effector)s), and both the execution intent and the
 //! effector's outcome are sealed into the audit chain. An action the actuator
 //! cannot invoke fails closed and stays authorised for retry. [RT-44] [RC-44]
+//!
+//! ## An authorisation ends, and an order is sent once
+//! Whoever proposed an action can neither decide nor execute it. An authorisation
+//! lasts as long as the catalogue says for its type (15 minutes by default); after
+//! that the action must be authorised again, so a decision made on one picture is not
+//! acted on over another. Before anything is sent the action becomes `Executing`
+//! ([`WorkflowEngine::begin`]), which a host saves first; if the answer is lost it
+//! stays there, and executing it again repeats the identical [`Execution`], which its
+//! receiver acts on once. [FR-H-5] [RF-H-4]
 
 pub mod action;
 pub mod actuator;
@@ -46,8 +55,11 @@ pub mod error;
 
 pub use action::ProposedAction;
 pub use actuator::{
-    ActuationOutcome, ActuationStatus, Actuator, ActuatorError, DispatchActuator, Effector,
+    ActuationOutcome, ActuationStatus, Actuator, ActuatorError, DispatchActuator, EffectError,
+    Effector,
 };
-pub use catalog::{ActionClass, ActionTypeCatalog};
-pub use engine::{ActionRecord, WorkflowEngine, WorkflowState};
+pub use catalog::{
+    ActionClass, ActionTypeCatalog, DEFAULT_AUTHORISATION_TTL, MAX_AUTHORISATION_TTL,
+};
+pub use engine::{ActionRecord, Execution, WorkflowEngine, WorkflowState};
 pub use error::WorkflowError;

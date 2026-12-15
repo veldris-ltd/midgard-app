@@ -73,12 +73,15 @@ use service_runtime::sync::{lock_resource, recover_noting, RECOVERED_POISONED_LO
 use telemetry::{Logger, MetricsRegistry, StdoutJsonSink};
 
 pub mod decide;
+pub mod hold;
 pub mod sequences;
 pub use decide::{
     marking_spec, readable_picture, Caller, OptionsProviderFactory, ACTION_DECIDE, ACTION_EXECUTE,
-    ACTION_PROPOSE, ACTION_READ_WORKFLOWS, ACTION_RELAY, ACTION_REQUEST_OPTIONS, DECIDE_ACTION,
-    EXECUTE_ACTION, LIST_WORKFLOWS, PROPOSE_ACTION, RELAY, REQUEST_OPTIONS,
+    ACTION_HOLD, ACTION_PROPOSE, ACTION_READ_WORKFLOWS, ACTION_RELAY, ACTION_REQUEST_OPTIONS,
+    DECIDE_ACTION, EXECUTE_ACTION, HOLD_ORDERS, LIST_WORKFLOWS, PROPOSE_ACTION, RELAY,
+    REQUEST_OPTIONS,
 };
+pub use hold::OrderHold;
 pub use sequences::SequenceFile;
 
 /// The method a source submits one encoded signed observation with.
@@ -458,7 +461,7 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
     /// The router the PQ-mTLS gateway serves: [`INGEST`], [`READ_PICTURE`], the
     /// decision-support and workflow methods ([`REQUEST_OPTIONS`],
     /// [`LIST_WORKFLOWS`], [`PROPOSE_ACTION`], [`DECIDE_ACTION`],
-    /// [`EXECUTE_ACTION`]) for the calling workload, and [`RELAY`] for a user the
+    /// [`EXECUTE_ACTION`], [`HOLD_ORDERS`]) for the calling workload, and [`RELAY`] for a user the
     /// gateway signed in.
     pub fn router(self: &Arc<Self>) -> Router {
         type Direct<S> = fn(&FeedService<S>, &Caller, &[u8]) -> Vec<u8>;
@@ -489,6 +492,7 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
             .route(PROPOSE_ACTION, direct(Self::propose_as))
             .route(DECIDE_ACTION, direct(Self::decide_as))
             .route(EXECUTE_ACTION, direct(Self::execute_as))
+            .route(HOLD_ORDERS, direct(Self::hold_orders_as))
     }
 
     /// Admit, fuse and persist one signed observation from `peer`, which the channel
@@ -756,8 +760,10 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
             Ok(page) => page,
             Err(e) => return self.reply(READ_PICTURE, outcome::MALFORMED, &e),
         };
+        let notes = self.notes(&caller.clearance);
         let body = picture_page(
             self.state().picture(),
+            &notes,
             &page,
             &caller.clearance,
             now,
@@ -878,6 +884,7 @@ fn count(value: u64) -> Json {
 
 fn entity_json(
     entity: &TrackedEntity,
+    notes: Option<&Vec<Json>>,
     omit_attributes: bool,
     now: u64,
     limits: &IngestLimits,
@@ -929,6 +936,9 @@ fn entity_json(
         ("marking", marking_json(&entity.marking)),
         ("attributes", Json::Obj(attributes)),
     ];
+    if let (Some(notes), false) = (notes, omit_attributes) {
+        fields.push(("notes", Json::Arr(notes.clone())));
+    }
     if omit_attributes {
         fields.push(("attributesOmitted", Json::Bool(true)));
     }
@@ -1020,10 +1030,11 @@ impl PageRequest {
 
 /// The JSON body of one picture page, at most [`MAX_PAGE_BODY`] bytes: the limit is
 /// halved until it fits. An entity too large to fit on a page by itself is sent
-/// with its attributes left out and `attributesOmitted` set. Only entities whose
+/// with its attributes and `notes` left out and `attributesOmitted` set. Only entities whose
 /// marking `clearance` dominates are counted or sent. [NFR-SEC-2]
 fn picture_page(
     picture: &Picture,
+    notes: &BTreeMap<String, Vec<Json>>,
     page: &PageRequest,
     clearance: &Clearance,
     now: u64,
@@ -1050,7 +1061,7 @@ fn picture_page(
             .filter(shown)
             .skip(page.offset)
             .take(limit)
-            .map(|e| entity_json(e, omit_attributes, now, limits))
+            .map(|e| entity_json(e, notes.get(&e.id.0), omit_attributes, now, limits))
             .collect();
         let returned = entities.len();
         Json::obj(vec![

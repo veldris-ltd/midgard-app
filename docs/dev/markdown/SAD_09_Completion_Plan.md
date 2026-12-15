@@ -3708,6 +3708,10 @@ Make decision support operational and provably advisory.
    flow into a workflow where a human decides; the decision, the decider, the
    options shown and the evidence they were shown are all recorded. Add a test
    asserting no code path exists from option generation to execution.
+   [Owner decision, 15 Dec 2026: this bars the system acting on its own. Once a
+   person has proposed an action, a second has authorised it and someone other than
+   the proposer has executed it, Heimdall may carry it out: by a signed hand-off to
+   a receiving system, or by direct control of equipment within declared limits.]
 4. Decision lineage: reconstruct any past decision completely — the picture state
    at the time, the options presented, the evidence, the model and prompt
    versions, who decided and when. This is what the Decision Lineage screen must

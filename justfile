@@ -140,7 +140,7 @@ lint:
     cargo clippy -p model-server -p mimir-server -p staging -p mimir-prompts -p oag-retriever -p agent-runtime --features backend-fips --all-targets -- -D warnings
     cargo clippy -p forge-engine -p forge-dataset-store -p forge-connector-sdk -p forge-pipeline -p forge-health -p forge-projection -p forge-ai-assist -p forge-worker --features backend-fips --all-targets -- -D warnings
     cargo clippy -p bifrost-rollout -p bifrost-fleet -p bifrost-fleet-server -p bifrost-risk -p bifrost-artefact -p bifrost-bundle --features backend-fips --all-targets -- -D warnings
-    cargo clippy -p heimdall-picture -p heimdall-classify -p heimdall-decision-support -p heimdall-feed-gateway -p heimdall-feed-server -p heimdall-fusion -p heimdall-picture-sync -p heimdall-workflow --features backend-fips --all-targets -- -D warnings
+    cargo clippy -p heimdall-picture -p heimdall-classify -p heimdall-decision-support -p heimdall-feed-gateway -p heimdall-feed-server -p heimdall-connector -p heimdall-fusion -p heimdall-picture-sync -p heimdall-workflow --features backend-fips --all-targets -- -D warnings
     cargo clippy -p admin-identity -p admin-privilege -p admin-sim -p admin-config -p admin-breakglass -p admin-audit -p admin-ai-assist -p admin-service-identity --features backend-fips --all-targets -- -D warnings
     cargo clippy -p midgard-client-sync -p midgard-client-keystore -p midgard-client-store -p midgard-client-broker -p midgard-client-delivery -p midgard-client-core --features backend-fips --all-targets -- -D warnings
     cargo clippy -p midgard-client-ffi --features backend-fips --all-targets -- -D warnings
@@ -248,6 +248,7 @@ test:
     cargo test -p heimdall-picture -p heimdall-classify -p heimdall-decision-support
     cargo test -p heimdall-feed-gateway -p heimdall-fusion -p heimdall-picture-sync -p heimdall-workflow --features backend-fips
     cargo test -p heimdall-feed-server --features backend-fips
+    cargo test -p heimdall-connector --features backend-fips
     cargo test -p admin-identity
     cargo test -p admin-privilege --features backend-fips
     cargo test -p admin-sim
