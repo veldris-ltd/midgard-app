@@ -24,6 +24,7 @@ members = [
     "services/http-gateway",
     "services/fabric",
     "services/kms",
+    "services/kms-plugin",
     "services/governance",
     "services/scheduler",
     "services/telemetry",

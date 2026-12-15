@@ -27,11 +27,11 @@ talks to it over its own listener.
 | Status | Rows |
 |---|---|
 | `production` | 0 |
-| `operable` | 28 |
+| `operable` | 29 |
 | `reference` | 16 |
 | `spec` | 5 |
 | `external` | 1 |
-| **Total** | **50** |
+| **Total** | **51** |
 
 No document is listed as wording a capability above its status.
 
@@ -1326,6 +1326,35 @@ Five services (http-gateway, mimir-server, bifrost-fleet, heimdall-feed, forge-w
   - [`CHANGELOG.md:440`](../../CHANGELOG.md)
   - [`CHANGELOG.md:444`](../../CHANGELOG.md)
   - [`CHANGELOG.md:531`](../../CHANGELOG.md)
+
+### `kubernetes-custody` (operable)
+
+On Kubernetes, etcd encrypts Secrets at rest under mg-kms-plugin, a KMS v2 plugin whose key-encryption key is sealed to a Midgard keystore, and the chart takes each workload's identity, keystore passphrase and seed from the Secrets Store CSI driver (Vault SecretProviderClasses it renders), external-secrets, or Kubernetes Secrets. Each workload runs as its own service account, and with Vault it cannot read another workload's material. Every provider is exercised against a real API server in kind.
+
+**Limit.** mg-kms-plugin is built into the development image, not yet a signed release artefact, and holds one key-encryption key with no rotation procedure. kind runs Vault in dev mode as a rehearsal of the wiring; on a real cluster the store, its access policy and the KMS root are the operator's.
+
+- Criteria: VLD-ANB-MIDGARD-0018
+- Source:
+  - [`services/kms-plugin/src/plugin.rs:137:pub fn encrypt`](../../services/kms-plugin/src/plugin.rs)
+  - [`services/kms-plugin/src/plugin.rs:111:pub fn open`](../../services/kms-plugin/src/plugin.rs)
+  - [`services/kms-plugin/src/h2.rs:133:pub fn serve`](../../services/kms-plugin/src/h2.rs)
+  - [`services/kms-plugin/src/hpack.rs:110:pub fn decode`](../../services/kms-plugin/src/hpack.rs)
+  - [`deploy/kind/kms.sh:143:verify()`](../../deploy/kind/kms.sh)
+  - [`deploy/helm/midgard/templates/secret-provider-classes.yaml:26:kind: SecretProviderClass`](../../deploy/helm/midgard/templates/secret-provider-classes.yaml)
+  - [`deploy/helm/midgard/templates/workload.yaml:77:kind: ServiceAccount`](../../deploy/helm/midgard/templates/workload.yaml)
+  - [`deploy/kind/custody.sh`](../../deploy/kind/custody.sh)
+  - [`deploy/kind/custody.lock`](../../deploy/kind/custody.lock)
+- Tests:
+  - [`services/kms-plugin/tests/grpc.rs::status_encrypt_and_decrypt_answer_as_the_kms_v2_api_requires`](../../services/kms-plugin/tests/grpc.rs)
+  - [`services/kms-plugin/tests/grpc.rs::a_peer_that_breaks_the_protocol_is_sent_goaway`](../../services/kms-plugin/tests/grpc.rs)
+  - [`services/kms-plugin/tests/grpc.rs::the_keys_are_made_once_and_reopen_under_the_passphrase`](../../services/kms-plugin/tests/grpc.rs)
+  - [`services/kms-plugin/src/hpack.rs::the_rfc_request_examples_with_huffman_decode_in_sequence`](../../services/kms-plugin/src/hpack.rs)
+  - [`services/kms-plugin/src/huffman.rs::the_rfc_examples_decode`](../../services/kms-plugin/src/huffman.rs)
+- Service tests:
+  - [`deploy/kind/custody-check.sh:35`](../../deploy/kind/custody-check.sh)
+  - [`deploy/kind/custody-check.sh:52`](../../deploy/kind/custody-check.sh)
+  - [`deploy/kind/custody-check.sh:75`](../../deploy/kind/custody-check.sh)
+  - [`deploy/kind/custody-check.sh:84`](../../deploy/kind/custody-check.sh)
 
 ### `high-availability` (spec)
 
