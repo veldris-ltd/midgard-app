@@ -49,11 +49,23 @@ struct RootView: View {
                 YourDataView(app: model, compact: true)
                     .navigationTitle("Your data")
                     .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { model.showingYourData = false }
-                                .accessibilityIdentifier("mg.yourdata.done")
+                    // "Done" in a row of its own above the content, not in the
+                    // navigation bar: the bar caps its items' text size, which the
+                    // Dynamic Type audit reported as "partially unsupported". [RC-49]
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        HStack {
+                            Spacer()
+                            Button { model.showingYourData = false } label: {
+                                // The heading colour, as the bar drew it: in the tint the
+                                // contrast audit failed it.
+                                Text("Done").font(.body.weight(.semibold))
+                                    .foregroundStyle(MGWeb.textHeading)
+                                    .frame(minWidth: 44, minHeight: 44)
+                            }
+                            .accessibilityIdentifier("mg.yourdata.done")
                         }
+                        .padding(.horizontal, 16)
+                        .background(MGWeb.bgPage)
                     }
             }
         }
