@@ -925,15 +925,15 @@ bifrost-fleet drives ringed rollouts against real agents. Each host is handed as
 - Criteria: AC-RF-B-2a, AC-RF-B-2b, AC-RF-B-2c, AC-RF-B-2d, AC-RF-B-2e, AC-RF-B-2f, AC-RF-B-3a, AC-RF-B-3b, AC-RF-B-3c, AC-RF-B-3d
 - Source:
   - [`bifrost/fleet/src/assignment.rs:222:pub fn verify`](../../bifrost/fleet/src/assignment.rs)
-  - [`bifrost/fleet/src/install.rs:154:pub fn apply`](../../bifrost/fleet/src/install.rs)
-  - [`bifrost/fleet/src/install.rs:297:pub fn drift`](../../bifrost/fleet/src/install.rs)
+  - [`bifrost/fleet/src/install.rs:180:pub fn apply`](../../bifrost/fleet/src/install.rs)
+  - [`bifrost/fleet/src/install.rs:401:pub fn drift`](../../bifrost/fleet/src/install.rs)
   - [`bifrost/fleet/src/campaign.rs:423:pub fn plan_rollout`](../../bifrost/fleet/src/campaign.rs)
   - [`bifrost/fleet/src/campaign.rs:498:pub fn plan_switch`](../../bifrost/fleet/src/campaign.rs)
   - [`bifrost/fleet/src/campaign.rs:553:pub fn directive_for`](../../bifrost/fleet/src/campaign.rs)
-  - [`bifrost/fleet/src/campaign.rs:733:fn advance_all`](../../bifrost/fleet/src/campaign.rs)
-  - [`bifrost/fleet/src/durable.rs:330:pub fn issue`](../../bifrost/fleet/src/durable.rs)
+  - [`bifrost/fleet/src/campaign.rs:761:fn advance_all`](../../bifrost/fleet/src/campaign.rs)
+  - [`bifrost/fleet/src/durable.rs:337:pub fn issue`](../../bifrost/fleet/src/durable.rs)
   - [`bifrost/fleet-server/src/lib.rs:382:pub fn fetch_assignment`](../../bifrost/fleet-server/src/lib.rs)
-  - [`bifrost/fleet-server/src/bin/bifrost-agent.rs:287:fn apply`](../../bifrost/fleet-server/src/bin/bifrost-agent.rs)
+  - [`bifrost/fleet-server/src/bin/bifrost-agent.rs:291:fn apply`](../../bifrost/fleet-server/src/bin/bifrost-agent.rs)
 - Tests:
   - [`bifrost/fleet/tests/rollout_agent.rs::assignments_are_signed_bound_to_one_installation_and_expire`](../../bifrost/fleet/tests/rollout_agent.rs)
   - [`bifrost/fleet/tests/rollout_agent.rs::a_replayed_assignment_is_never_acted_on_twice`](../../bifrost/fleet/tests/rollout_agent.rs)

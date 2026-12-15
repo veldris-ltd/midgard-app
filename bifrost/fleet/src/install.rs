@@ -29,6 +29,18 @@
 //! 3. It switches to the release, then asks the [`ReleaseCheck`] whether it is healthy.
 //!    If not, it switches back to the release it was on: [`InstallResult::RolledBack`].
 //!
+//! While an assignment is being acted on, `host.state` also names its target and the
+//! releases the host ran before it. If the host dies before the outcome is written,
+//! [`Installer::resume`] finishes the assignment on the next round, before anything is
+//! reported: a host found on the target is health-checked again and switched back if
+//! it fails; a host still on its old release reports the assignment failed. So an
+//! interrupted install is never reported healthy unchecked.
+//!
+//! [`Installer::health`] is what the agent reports on every round, not only after an
+//! install: the running release re-hashed against its recorded digest, then the
+//! [`ReleaseCheck`]'s health check, so a release that degrades after its install
+//! check is reported unhealthy and holds or rolls back its rollout.
+//!
 //! A revert does the same with a release the host already holds, re-hashed against the
 //! digest recorded when it was installed and verified again.
 
@@ -67,6 +79,20 @@ pub struct HostState {
     pub last_seq: u64,
     /// What came of that assignment, once known.
     pub outcome: Option<Outcome>,
+    /// The assignment being acted on, until its outcome is written.
+    pub unfinished: Option<Unfinished>,
+}
+
+/// An assignment the installer has started on and not finished: what
+/// [`Installer::resume`] needs to finish it after a crash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unfinished {
+    /// The release the assignment switches to.
+    pub target: VersionId,
+    /// The release the host ran when the assignment began.
+    pub from: Option<VersionId>,
+    /// The release before that.
+    pub from_previous: Option<VersionId>,
 }
 
 /// Why an assignment was not acted on at all.
@@ -169,14 +195,21 @@ impl Installer {
                 last: state.last_seq,
             });
         }
-        // Consume the number first: whatever happens next, it is never acted on again.
-        state.last_seq = assignment.seq;
-        state.outcome = None;
-        self.write_state(&state)?;
-
         let seq = assignment.seq;
         let version = assignment.directive.version().clone();
-        let prepared = if !plain_file_name(&version.0) {
+        let plain = plain_file_name(&version.0);
+        // Consume the number first: whatever happens next, it is never acted on again.
+        // Record what it switches to and from, so a crash can be finished by resume.
+        state.last_seq = seq;
+        state.outcome = None;
+        state.unfinished = plain.then(|| Unfinished {
+            target: version.clone(),
+            from: state.current.clone(),
+            from_previous: state.previous.clone(),
+        });
+        self.write_state(&state)?;
+
+        let prepared = if !plain {
             Err(format!("version {:?} is not a plain name", version.0))
         } else {
             match &assignment.directive {
@@ -203,8 +236,79 @@ impl Installer {
             Ok(()) => self.switch_and_check(&mut state, &version, seq, check)?,
         };
         state.outcome = Some(applied.outcome);
+        state.unfinished = None;
         self.write_state(&state)?;
         Ok(applied)
+    }
+
+    /// Finish an assignment the host died part way through, if there is one; see the
+    /// module documentation. The agent calls it at the start of every round, before it
+    /// reports. `None` when nothing was unfinished.
+    pub fn resume(&self, check: &dyn ReleaseCheck) -> Result<Option<Applied>, InstallError> {
+        let mut state = self.state()?;
+        let Some(u) = state.unfinished.clone() else {
+            return Ok(None);
+        };
+        let seq = state.last_seq;
+        let _ = fs::remove_dir_all(self.root.join(RELEASES).join(format!(".staging-{seq}")));
+        let applied = if state.current.as_ref() == Some(&u.target) {
+            match check.healthy(&self.release_dir(&u.target), &u.target) {
+                Ok(()) => Applied {
+                    outcome: Outcome {
+                        seq,
+                        result: InstallResult::Installed,
+                    },
+                    reason: None,
+                },
+                Err(reason) => {
+                    state.current = u.from.clone();
+                    state.previous = u.from_previous.clone();
+                    Applied {
+                        outcome: Outcome {
+                            seq,
+                            result: InstallResult::RolledBack,
+                        },
+                        reason: Some(format!(
+                            "unhealthy on {} after an interrupted install: {reason}",
+                            u.target.0
+                        )),
+                    }
+                }
+            }
+        } else {
+            Applied {
+                outcome: Outcome {
+                    seq,
+                    result: InstallResult::Failed,
+                },
+                reason: Some(format!(
+                    "interrupted before the switch to {}; the host runs {}",
+                    u.target.0,
+                    state.current.as_ref().map_or("nothing", |v| v.0.as_str())
+                )),
+            }
+        };
+        state.outcome = Some(applied.outcome);
+        state.unfinished = None;
+        self.write_state(&state)?;
+        Ok(Some(applied))
+    }
+
+    /// Why the host is unhealthy now, if it is: the running release has drifted from
+    /// its recorded digest ([`Installer::drift`]), or the [`ReleaseCheck`]'s health
+    /// check fails on it. `None` is healthy, or nothing installed. The agent reports
+    /// this on every round. [AC-RF-B-2c] [AC-RF-B-2e]
+    pub fn health(&self, check: &dyn ReleaseCheck) -> Result<Option<String>, InstallError> {
+        if let Some(drift) = self.drift()? {
+            return Ok(Some(format!("drift: {drift}")));
+        }
+        let Some(current) = self.state()?.current else {
+            return Ok(None);
+        };
+        Ok(check
+            .healthy(&self.release_dir(&current), &current)
+            .err()
+            .map(|e| format!("unhealthy on {}: {e}", current.0)))
     }
 
     fn switch_and_check(
@@ -378,6 +482,15 @@ fn render_state(s: &HostState) -> String {
     if let Some(out) = s.outcome {
         o.push_str(&format!("outcome {} {}\n", out.seq, out.result.name()));
     }
+    if let Some(u) = &s.unfinished {
+        o.push_str(&format!("target {}\n", u.target.0));
+        if let Some(v) = &u.from {
+            o.push_str(&format!("from {}\n", v.0));
+        }
+        if let Some(v) = &u.from_previous {
+            o.push_str(&format!("from-previous {}\n", v.0));
+        }
+    }
     o
 }
 
@@ -387,6 +500,7 @@ fn parse_state(text: &str) -> Result<HostState, String> {
         return Err("not a host state file".into());
     }
     let mut s = HostState::default();
+    let (mut target, mut from, mut from_previous) = (None, None, None);
     for line in lines {
         let (key, value) = line
             .split_once(' ')
@@ -410,8 +524,24 @@ fn parse_state(text: &str) -> Result<HostState, String> {
                     result,
                 });
             }
+            "target" => target = Some(VersionId::new(value)),
+            "from" => from = Some(VersionId::new(value)),
+            "from-previous" => from_previous = Some(VersionId::new(value)),
             _ => return Err(format!("unknown key {key:?}")),
         }
+    }
+    match target {
+        Some(target) => {
+            s.unfinished = Some(Unfinished {
+                target,
+                from,
+                from_previous,
+            })
+        }
+        None if from.is_some() || from_previous.is_some() => {
+            return Err("an unfinished assignment with no target".into())
+        }
+        None => {}
     }
     Ok(s)
 }

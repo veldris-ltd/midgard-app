@@ -651,9 +651,10 @@ impl Fleet {
         if self.control.kill.engaged.is_some() {
             return Some("the kill switch is engaged".into());
         }
-        let not_ready: Vec<&str> = rollout.rings[rollout.ring]
+        let ring = &rollout.rings[rollout.ring];
+        let not_ready: Vec<&str> = ring
             .iter()
-            .filter(|m| !self.ready(&m.install_id, &rollout.version))
+            .filter(|m| !self.healthy_on(&m.install_id, &rollout.version))
             .map(|m| m.install_id.as_str())
             .collect();
         if !not_ready.is_empty() {
@@ -664,14 +665,40 @@ impl Fleet {
                 not_ready.join(", ")
             ));
         }
+        let silent: Vec<&str> = ring
+            .iter()
+            .filter(|m| !self.ready(&m.install_id, &rollout.version, now))
+            .map(|m| m.install_id.as_str())
+            .collect();
+        if !silent.is_empty() {
+            return Some(format!(
+                "ring {}: not checked in for over {} s: {}",
+                rollout.ring,
+                self.fresh_within(),
+                silent.join(", ")
+            ));
+        }
         let since = rollout.ready_since.unwrap_or(now);
         let left = (since + rollout.soak).saturating_sub(now);
         Some(format!("ring {}: soaking, {left} s left", rollout.ring))
     }
 
-    fn ready(&self, install_id: &str, version: &VersionId) -> bool {
+    /// Whether `install_id` last reported itself healthy on `version`, however long ago.
+    fn healthy_on(&self, install_id: &str, version: &VersionId) -> bool {
         self.checkin(install_id)
             .is_some_and(|c| &c.version == version && c.healthy)
+    }
+
+    /// Whether `install_id` counts towards its ring's soak at `now`: healthy on
+    /// `version` in a check-in no older than [`Fleet::fresh_within`]. A member that
+    /// reported healthy once and then fell silent is not ready, so its ring's soak
+    /// stops and the next ring is not reached. [AC-RF-B-3a]
+    fn ready(&self, install_id: &str, version: &VersionId, now: u64) -> bool {
+        self.checkin(install_id).is_some_and(|c| {
+            &c.version == version
+                && c.healthy
+                && now.saturating_sub(c.last_seen) <= self.fresh_within()
+        })
     }
 
     /// The control state after `report` was recorded at `now`, if it changes anything:
@@ -728,14 +755,15 @@ impl Fleet {
 }
 
 /// Advance every active rollout past each ring whose members all run the target, last
-/// checked in healthy, and have done so for the rollout's soak; complete it after its
-/// last ring. A ring that is ready starts its soak at `now`; one that is not loses it.
+/// checked in healthy within the fleet's freshness window, and have done so for the
+/// rollout's soak; complete it after its last ring. A ring that is ready starts its
+/// soak at `now`; one that is not loses it.
 fn advance_all(fleet: &Fleet, control: &mut Control, now: u64) {
     for r in control.rollouts.values_mut() {
         while r.state == RolloutState::Active {
             let ready = r.rings[r.ring]
                 .iter()
-                .all(|m| fleet.ready(&m.install_id, &r.version));
+                .all(|m| fleet.ready(&m.install_id, &r.version, now));
             if !ready {
                 r.ready_since = None;
                 break;

@@ -203,6 +203,13 @@ impl DurableFleet {
         self
     }
 
+    /// How recent a ring member's healthy check-in must be for its ring to soak
+    /// ([`Fleet::set_fresh_within`]). [AC-RF-B-3a]
+    pub fn with_fresh_within(mut self, secs: u64) -> Self {
+        self.inner.set_fresh_within(secs);
+        self
+    }
+
     /// Declare (or update) a channel's desired version, durably.
     pub fn set_channel(
         &mut self,

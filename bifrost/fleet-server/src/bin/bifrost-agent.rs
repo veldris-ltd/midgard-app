@@ -34,9 +34,13 @@
 //!
 //! `--apply` is one round of the agent's work, run by a timer:
 //!
-//! 1. It checks in with the release `--root` runs (or `--version`, before the first
-//!    install), reporting itself unhealthy if that release has drifted from the digest
-//!    recorded at install, and the outcome of its last assignment.
+//! 1. It finishes an assignment a crash interrupted ([`Installer::resume`]): a host
+//!    found on the new release is health-checked again and switched back if it fails.
+//!    Then it checks in with the release `--root` runs (or `--version`, before the
+//!    first install) and the outcome of its last assignment, reporting itself
+//!    unhealthy if that release has drifted from the digest recorded at install or
+//!    `--health-cmd` fails on it. The health command runs on every round, so a release
+//!    that degrades after it was installed holds or rolls back its rollout.
 //! 2. It fetches its assignment. Nothing to do ends the round.
 //! 3. It accepts the assignment only if it is signed by `--server`'s mesh identity
 //!    under this host's own mesh anchor, names this installation and fleet, is in its
@@ -309,7 +313,16 @@ fn apply(link: &Link<'_>, install_id: &str, args: &Args) -> Result<String, Strin
     )
     .map_err(|e| e.to_string())?;
 
-    // 1. Report what this host runs and the outcome of its last assignment.
+    // 1. Finish an assignment a crash interrupted, then report what this host runs,
+    //    whether it is healthy now, and the outcome of its last assignment.
+    if let Some(resumed) = installer.resume(&check).map_err(|e| e.to_string())? {
+        eprintln!(
+            "bifrost-agent: finished interrupted assignment {}: {}{}",
+            resumed.outcome.seq,
+            resumed.outcome.result.name(),
+            resumed.reason.map(|r| format!(": {r}")).unwrap_or_default()
+        );
+    }
     let report = |installer: &Installer| -> Result<String, String> {
         let state = installer.state().map_err(|e| e.to_string())?;
         let version = match (&state.current, args.get("version")) {
@@ -321,15 +334,17 @@ fn apply(link: &Link<'_>, install_id: &str, args: &Args) -> Result<String, Strin
                 )
             }
         };
-        let drift = installer.drift().map_err(|e| e.to_string())?;
-        if let Some(d) = &drift {
-            eprintln!("bifrost-agent: SECURITY drift: {d}");
+        let problem = installer.health(&check).map_err(|e| e.to_string())?;
+        match &problem {
+            Some(p) if p.starts_with("drift: ") => eprintln!("bifrost-agent: SECURITY {p}"),
+            Some(p) => eprintln!("bifrost-agent: {p}"),
+            None => {}
         }
         let mut report = AgentReport::new(
             install_id,
             channel,
             version.clone(),
-            drift.is_none() && !args.flag("unhealthy"),
+            problem.is_none() && !args.flag("unhealthy"),
         );
         if let Some(o) = state.outcome {
             report = report.with_outcome(o);

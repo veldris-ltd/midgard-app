@@ -428,6 +428,202 @@ fn a_failed_health_check_switches_back_without_the_manager() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A release check whose health check panics, as a host that dies part way through.
+struct Dies<'a>(&'a Check, &'static str);
+
+impl ReleaseCheck for Dies<'_> {
+    fn admit(&self, artefact: &Path) -> Result<(), String> {
+        if self.1 == "admit" {
+            panic!("the host died while staging");
+        }
+        self.0.admit(artefact)
+    }
+    fn healthy(&self, release_dir: &Path, version: &VersionId) -> Result<(), String> {
+        if self.1 == "healthy" {
+            panic!("the host died between the switch and the health result");
+        }
+        self.0.healthy(release_dir, version)
+    }
+}
+
+/// `apply` on a host that dies at `when`: the host state is what the crash left.
+fn crash(installer: &Installer, a: &Assignment, src: &Path, check: &Check, when: &'static str) {
+    let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        installer.apply(a, src, &Dies(check, when))
+    }));
+    assert!(died.is_err(), "the host was meant to die");
+}
+
+#[test]
+fn an_install_interrupted_after_the_switch_is_health_checked_again_not_reported_healthy() {
+    // [AC-RF-B-2c] [AC-RF-B-2d]
+    let root = scratch("resume");
+    let src = root.join("source");
+    source(&src, "app-1.0.tar", b"v1.0");
+    source(&src, "app-1.1.tar", b"v1.1");
+    let check = Check::healthy();
+    let v10 = VersionId::new("1.0.0");
+    let v11 = VersionId::new("1.1.0");
+
+    for (sick, expect) in [
+        (true, InstallResult::RolledBack),
+        (false, InstallResult::Installed),
+    ] {
+        let host_root = root.join(format!("host-{sick}"));
+        let installer = host(&host_root);
+        check.sick.set(false);
+        installer
+            .apply(
+                &assignment("host-a", 1, install("1.0.0", "app-1.0.tar", b"v1.0")),
+                &src,
+                &check,
+            )
+            .unwrap();
+        crash(
+            &installer,
+            &assignment("host-a", 2, install("1.1.0", "app-1.1.tar", b"v1.1")),
+            &src,
+            &check,
+            "healthy",
+        );
+        // The crash left the host switched, with no outcome: not something to report.
+        let left = installer.state().unwrap();
+        assert_eq!(left.current, Some(v11.clone()));
+        assert_eq!(left.outcome, None);
+        assert_eq!(left.unfinished.as_ref().map(|u| &u.target), Some(&v11));
+
+        // On restart the assignment is finished first: checked again, kept or switched back.
+        check.sick.set(sick);
+        let resumed = installer
+            .resume(&check)
+            .unwrap()
+            .expect("it was unfinished");
+        assert_eq!(
+            resumed.outcome,
+            Outcome {
+                seq: 2,
+                result: expect
+            }
+        );
+        let after = installer.state().unwrap();
+        assert_eq!(after.outcome, Some(resumed.outcome));
+        assert_eq!(after.unfinished, None);
+        if sick {
+            assert_eq!(
+                after.current,
+                Some(v10.clone()),
+                "switched back to the old release"
+            );
+            assert_eq!(after.previous, None);
+        } else {
+            assert_eq!(after.current, Some(v11.clone()));
+            assert_eq!(after.previous, Some(v10.clone()));
+        }
+        // Finished once: nothing left for the next round.
+        assert_eq!(installer.resume(&check).unwrap(), None);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_install_interrupted_before_the_switch_is_reported_failed_on_the_old_release() {
+    // [AC-RF-B-2d]
+    let root = scratch("resume-early");
+    let src = root.join("source");
+    source(&src, "app-1.0.tar", b"v1.0");
+    source(&src, "app-1.1.tar", b"v1.1");
+    let check = Check::healthy();
+    let installer = host(&root.join("host"));
+    installer
+        .apply(
+            &assignment("host-a", 1, install("1.0.0", "app-1.0.tar", b"v1.0")),
+            &src,
+            &check,
+        )
+        .unwrap();
+    crash(
+        &installer,
+        &assignment("host-a", 2, install("1.1.0", "app-1.1.tar", b"v1.1")),
+        &src,
+        &check,
+        "admit",
+    );
+    let resumed = installer
+        .resume(&check)
+        .unwrap()
+        .expect("it was unfinished");
+    assert_eq!(
+        resumed.outcome,
+        Outcome {
+            seq: 2,
+            result: InstallResult::Failed
+        }
+    );
+    assert!(resumed.reason.unwrap().contains("before the switch"));
+    let after = installer.state().unwrap();
+    assert_eq!(after.current, Some(VersionId::new("1.0.0")));
+    assert!(
+        !root.join("host/releases/.staging-2").exists(),
+        "the half-staged release is removed"
+    );
+    // The number stays consumed: the interrupted assignment is never acted on again.
+    assert!(matches!(
+        installer.apply(
+            &assignment("host-a", 2, install("1.1.0", "app-1.1.tar", b"v1.1")),
+            &src,
+            &check,
+        ),
+        Err(InstallError::Replayed { seq: 2, last: 2 })
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn health_is_checked_on_every_round_not_only_at_install() {
+    // [AC-RF-B-2c] [AC-RF-B-3a] A release that degrades after its install check is
+    // reported unhealthy on the next round.
+    let root = scratch("every-round");
+    let src = root.join("source");
+    source(&src, "app-1.0.tar", b"v1.0");
+    let check = Check::healthy();
+    let installer = host(&root.join("host"));
+    assert_eq!(installer.health(&check).unwrap(), None, "nothing installed");
+    installer
+        .apply(
+            &assignment("host-a", 1, install("1.0.0", "app-1.0.tar", b"v1.0")),
+            &src,
+            &check,
+        )
+        .unwrap();
+    assert_eq!(installer.health(&check).unwrap(), None);
+
+    check.sick.set(true);
+    let problem = installer
+        .health(&check)
+        .unwrap()
+        .expect("reported unhealthy");
+    assert!(
+        problem.contains("1.0.0") && problem.contains("does not answer"),
+        "{problem}"
+    );
+
+    // Drift is reported first, whatever the health check says.
+    check.sick.set(false);
+    std::fs::write(
+        installer
+            .release_dir(&VersionId::new("1.0.0"))
+            .join("app-1.0.tar"),
+        b"patched",
+    )
+    .unwrap();
+    assert!(installer
+        .health(&check)
+        .unwrap()
+        .unwrap()
+        .starts_with("drift: "));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_changed_running_release_is_reported_as_drift() {
     // [AC-RF-B-2e]
@@ -717,6 +913,14 @@ fn the_kill_switch_halts_every_rollout_and_moves_only_under_dual_control() {
         "the lapsed request is replaced, not approved"
     );
     assert!(f.fleet().control().kill.engaged.is_some());
+    // a is still checking in healthy an hour on: a ring advances only on recent news.
+    f.check_in(report("a", "stable", "1.1.0", true), 61 + REQUEST_TTL)
+        .unwrap();
+    assert_eq!(
+        f.fleet().control().rollouts[&stable].ring,
+        0,
+        "still halted"
+    );
     assert_eq!(
         f.kill_switch(SwitchAction::Clear, "ops-3", "", 62 + REQUEST_TTL)
             .unwrap(),
@@ -832,7 +1036,10 @@ fn a_ring_is_promoted_only_after_it_has_soaked_healthy() {
         RolloutState::RolledBack { .. }
     ));
 
-    // Back on f: once the soak has passed, the next fetch promotes the ring.
+    // Back on f: a keeps checking in healthy, and once the soak has passed the next
+    // fetch promotes the ring.
+    f.check_in(report("a", "stable", "1.1.0", true), 1_500)
+        .unwrap();
     assert!(f.issue("b", 1_600, TTL).unwrap().is_some());
     assert_eq!(f.fleet().control().rollouts[&id].ring, 1);
 
@@ -840,6 +1047,63 @@ fn a_ring_is_promoted_only_after_it_has_soaked_healthy() {
     drop(f);
     let f = fleet(&dir.join("fleet.journal"));
     assert_eq!(f.fleet().control().rollouts[&id].soak, 600);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_canary_that_falls_silent_after_one_healthy_check_in_holds_its_ring() {
+    // [AC-RF-B-3a] A member counts towards the soak only while its healthy check-ins
+    // are recent: one healthy report followed by silence must not reach the next ring.
+    let dir = scratch("silent");
+    let mut f = seeded(&dir.join("fleet.journal"), &["a", "b"]).with_fresh_within(300);
+    let id = f
+        .start_rollout(
+            &RolloutSpec {
+                soak: 600,
+                ..spec("stable", "1.1.0", &[1])
+            },
+            "ops-1",
+            20,
+        )
+        .unwrap();
+    let (_, seq, _) = f.issue("a", 1_000, TTL).unwrap().unwrap();
+    f.check_in(
+        report("a", "stable", "1.1.0", true).with_outcome(Outcome {
+            seq,
+            result: InstallResult::Installed,
+        }),
+        1_000,
+    )
+    .unwrap();
+
+    // a is never heard from again. Long after the soak would have ended, b fetches.
+    assert_eq!(
+        f.issue("b", 5_000, TTL).unwrap(),
+        None,
+        "a silent canary promoted its ring"
+    );
+    let r = &f.fleet().control().rollouts[&id];
+    assert_eq!(r.ring, 0);
+    assert_eq!(r.state, RolloutState::Active);
+    assert_eq!(
+        f.fleet().waiting(r, 5_000).unwrap(),
+        "ring 0: not checked in for over 300 s: a"
+    );
+
+    // a comes back healthy: the soak starts again from then, not from 1,000.
+    f.check_in(report("a", "stable", "1.1.0", true), 5_100)
+        .unwrap();
+    assert_eq!(
+        f.issue("b", 5_200, TTL).unwrap(),
+        None,
+        "promoted before a new soak"
+    );
+    f.check_in(report("a", "stable", "1.1.0", true), 5_400)
+        .unwrap();
+    f.check_in(report("a", "stable", "1.1.0", true), 5_650)
+        .unwrap();
+    assert!(f.issue("b", 5_700, TTL).unwrap().is_some());
+    assert_eq!(f.fleet().control().rollouts[&id].ring, 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

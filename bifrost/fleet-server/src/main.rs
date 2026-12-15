@@ -19,7 +19,8 @@
 //! the service's sealed `fleet.journal` and `fleet.ledger`; it is locked while the
 //! service runs. Requests are audited under `--purpose` (default `fleet-management`),
 //! the one purpose the channel opens for. A node silent for `--stale-after` seconds
-//! (default 300) is reported stale. PQ-mTLS is served on `--bind` (default
+//! (default 300) is reported stale, and a rollout ring with a stale member does not
+//! soak; set it above the agents' round interval. PQ-mTLS is served on `--bind` (default
 //! `0.0.0.0:7740`); `/healthz`, `/readyz` and `/metrics` on `--health-bind` (default
 //! `0.0.0.0:9090`).
 //!
@@ -220,7 +221,10 @@ fn run(args: &Args, limits: &MeshLimits) -> Result<(), String> {
         FLEET_ID,
     )
     .map_err(|e| format!("the fleet journal does not open: {e}"))?
-    .with_heartbeat_interval(heartbeat);
+    .with_heartbeat_interval(heartbeat)
+    // A ring member silent for longer than a node is reported stale stops its ring's
+    // soak: one healthy check-in followed by silence never promotes a ring. [AC-RF-B-3a]
+    .with_fresh_within(stale_after);
     for (name, desired) in channels {
         if fleet.fleet().channel_desired(&name) != Some(&desired) {
             fleet
