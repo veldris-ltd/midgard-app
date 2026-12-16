@@ -1755,8 +1755,12 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             ("POST", "/api/v1/heimdall/workflows") => {
                 relay(transport, &user, "ProposeAction", &req.body, None)
             }
+            ("POST", heimdall_relay::HOLD_PATH) => {
+                let body = Json::obj(vec![("hold", Json::Bool(true))]).encode();
+                relay(transport, &user, "HoldOrders", &body, None)
+            }
             ("POST", path) => match workflow_step(path) {
-                Some((id, "execute")) => {
+                Some((id, "execute")) if !heimdall_relay::carries_code(&req.body) => {
                     let body = Json::obj(vec![("id", Json::s(id))]).encode();
                     relay(transport, &user, "ExecuteAction", &body, None)
                 }
@@ -1772,16 +1776,22 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                         }
                         Ok(Ok(step_up)) => step_up,
                     };
-                    let body = Json::obj(vec![
-                        ("id", Json::s(id)),
-                        ("approve", Json::Bool(step == "authorise")),
-                    ])
-                    .encode();
+                    let (method, body) = match step {
+                        "execute" => ("ExecuteAction", vec![("id", Json::s(id))]),
+                        "release" => ("HoldOrders", vec![("hold", Json::Bool(false))]),
+                        _ => (
+                            "DecideAction",
+                            vec![
+                                ("id", Json::s(id)),
+                                ("approve", Json::Bool(step == "authorise")),
+                            ],
+                        ),
+                    };
                     relay(
                         transport,
                         &user,
-                        "DecideAction",
-                        &body,
+                        method,
+                        &Json::obj(body).encode(),
                         Some(step_up.relay_name()),
                     )
                 }
@@ -2367,9 +2377,13 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             ),
             // Deciding a Heimdall action is an approval, and proposing, asking for
             // options or executing is applying; heimdall-feed then authorises each under
-            // its own policy, for the user's roles. [RF-H-4]
+            // its own policy, for the user's roles. Whoever authorised an action may
+            // execute it too: an execution that carries a one-time code is admitted as
+            // an approval, and the code is checked. [RF-H-4]
             ("POST", path)
-                if heimdall_relay::workflow_step(path).is_some_and(|(_, s)| s != "execute") =>
+                if heimdall_relay::workflow_step(path).is_some_and(|(_, s)| {
+                    s != "execute" || heimdall_relay::carries_code(&req.body)
+                }) =>
             {
                 (
                     audit_resource(path),
@@ -2377,6 +2391,13 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                     "Approve",
                 )
             }
+            // Stopping every order is for whoever heimdall-feed's policy lets, operator or
+            // approver, so the edge asks only that they may read. [RF-H-4]
+            ("POST", heimdall_relay::HOLD_PATH) => (
+                audit_resource(&req.path),
+                self.marking_for(&req.path),
+                "Read",
+            ),
             ("POST", path) if path.starts_with("/api/v1/heimdall/") => (
                 audit_resource(path),
                 self.marking_for("__actions__"),
@@ -2945,6 +2966,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/heimdall/options"),
     ("GET", "/api/v1/heimdall/workflows"),
     ("POST", "/api/v1/heimdall/workflows"),
+    ("POST", "/api/v1/heimdall/orders/hold"),
+    ("POST", "/api/v1/heimdall/orders/release"),
 ];
 
 /// A proposal state's name, for a refusal message.

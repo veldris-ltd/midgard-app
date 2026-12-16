@@ -26,8 +26,8 @@ use heimdall_picture::{
     Classification, ClassificationSource, EntityId, LayerId, Picture, Track, TrackedEntity,
 };
 use heimdall_workflow::{
-    ActionClass, ActionTypeCatalog, Actuator, ActuatorError, DispatchActuator, Effector,
-    ProposedAction, WorkflowEngine, WorkflowError, WorkflowState,
+    ActionClass, ActionTypeCatalog, Actuator, ActuatorError, DispatchActuator, EffectError,
+    Effector, Execution, ProposedAction, WorkflowEngine, WorkflowError, WorkflowState,
 };
 
 const ALG: SigId = SigId::MlDsa65;
@@ -35,7 +35,8 @@ const ALG: SigId = SigId::MlDsa65;
 /// A minimal success effector for the tests' action types.
 struct OkEffector;
 impl Effector for OkEffector {
-    fn effect(&mut self, action: &ProposedAction) -> Result<String, String> {
+    fn effect(&mut self, execution: &Execution) -> Result<String, EffectError> {
+        let action = &execution.action;
         Ok(format!("actuated {}", action.action_type))
     }
 }
@@ -46,6 +47,17 @@ fn catalog() -> ActionTypeCatalog {
         .with("dispatch-asset", ActionClass::Consequential)
         .with("cue-sensor", ActionClass::Consequential)
         .with("annotate-track", ActionClass::Informational)
+}
+
+/// `action` as an actuator is handed it.
+fn execution(action: &ProposedAction) -> Execution {
+    Execution {
+        action: action.clone(),
+        authorised_by: "cdr-jones".into(),
+        executed_by: "operator".into(),
+        authorised_at: 0,
+        expires_at: 900,
+    }
 }
 
 /// A dispatcher wired for the action types these tests use, re-checking against
@@ -63,7 +75,8 @@ struct RecordingEffector {
     log: Rc<RefCell<Vec<String>>>,
 }
 impl Effector for RecordingEffector {
-    fn effect(&mut self, action: &ProposedAction) -> Result<String, String> {
+    fn effect(&mut self, execution: &Execution) -> Result<String, EffectError> {
+        let action = &execution.action;
         self.log.borrow_mut().push(action.id.clone());
         Ok("done".into())
     }
@@ -129,26 +142,25 @@ fn ac_h_4_consequential_action_needs_human_authorisation_and_is_audited() {
     let action = ProposedAction::new("act-1", "dispatch-asset", "intercept the fast mover")
         .with_citations(vec!["entity:A123".into(), "feed:radar".into()]);
 
-    wf.propose("analyst", action, "t0").unwrap();
+    wf.propose("analyst", action, "0").unwrap();
 
     // Attempting to execute WITHOUT authorisation fails closed — the actuator is
     // never invoked and nothing runs.
     assert_eq!(
-        wf.execute("system", "act-1", &mut actuator(), "t1"),
+        wf.execute("system", "act-1", &mut actuator(), "1"),
         Err(WorkflowError::NotAuthorised("act-1".into()))
     );
     assert_eq!(wf.state_of("act-1"), Some(&WorkflowState::Proposed));
 
     // A human authorises; only now can it execute — invoking the real actuator.
-    wf.authorise("act-1", "cdr-jones", true, "t2").unwrap();
+    wf.authorise("act-1", "cdr-jones", true, "2").unwrap();
     assert_eq!(
         wf.state_of("act-1"),
         Some(&WorkflowState::Authorised {
             actor: "cdr-jones".into()
         })
     );
-    wf.execute("system", "act-1", &mut actuator(), "t3")
-        .unwrap();
+    wf.execute("system", "act-1", &mut actuator(), "3").unwrap();
     assert!(matches!(
         wf.state_of("act-1"),
         Some(WorkflowState::Executed { .. })
@@ -172,14 +184,14 @@ fn ac_h_4_denied_action_cannot_execute() {
     wf.propose(
         "analyst",
         ProposedAction::new("act-2", "dispatch-asset", "engage"),
-        "t0",
+        "0",
     )
     .unwrap();
 
     // A human denies it → it can never execute.
-    wf.authorise("act-2", "cdr-jones", false, "t1").unwrap();
+    wf.authorise("act-2", "cdr-jones", false, "1").unwrap();
     assert_eq!(
-        wf.execute("system", "act-2", &mut actuator(), "t2"),
+        wf.execute("system", "act-2", &mut actuator(), "2"),
         Err(WorkflowError::Denied("act-2".into()))
     );
     assert!(matches!(
@@ -198,10 +210,10 @@ fn ac_h_4_tampering_with_the_audit_chain_is_detected() {
     wf.propose(
         "analyst",
         ProposedAction::new("act-3", "cue-sensor", "look closer"),
-        "t0",
+        "0",
     )
     .unwrap();
-    wf.authorise("act-3", "cdr-jones", true, "t1").unwrap();
+    wf.authorise("act-3", "cdr-jones", true, "1").unwrap();
     assert!(chain_ok(&wf, &vk));
 
     // A tampered record no longer matches its sealed hash → verification fails.
@@ -246,14 +258,14 @@ fn ac_h_3_and_4_option_to_audited_action_lineage() {
     assert_eq!(action.citations, vec!["entity:A123", "feed:radar"]);
 
     let (mut wf, vk) = engine();
-    wf.propose("analyst", action, "t0").unwrap();
+    wf.propose("analyst", action, "0").unwrap();
     // Still gated — the AI's option does not authorise anything.
     assert_eq!(
-        wf.execute("system", "act-42", &mut actuator(), "t1"),
+        wf.execute("system", "act-42", &mut actuator(), "1"),
         Err(WorkflowError::NotAuthorised("act-42".into()))
     );
-    wf.authorise("act-42", "cdr-jones", true, "t2").unwrap();
-    wf.execute("system", "act-42", &mut actuator(), "t3")
+    wf.authorise("act-42", "cdr-jones", true, "2").unwrap();
+    wf.execute("system", "act-42", &mut actuator(), "3")
         .unwrap();
 
     // The cited evidence rode into the workflow, and the whole lineage is audited
@@ -288,7 +300,7 @@ fn unknown_action_type_is_refused_at_proposal() {
         wf.propose(
             "analyst",
             ProposedAction::new("act-x", "self-destruct", "no reason"),
-            "t0"
+            "0"
         ),
         Err(WorkflowError::UnknownActionType("self-destruct".into()))
     );
@@ -310,7 +322,7 @@ fn unknown_action_type_is_refused_at_proposal() {
         bare.propose(
             "analyst",
             ProposedAction::new("act-y", "cue-sensor", "look"),
-            "t0"
+            "0"
         ),
         Err(WorkflowError::UnknownActionType("cue-sensor".into()))
     );
@@ -324,7 +336,7 @@ fn informational_action_still_needs_a_recorded_human_decision() {
     wf.propose(
         "analyst",
         ProposedAction::new("note-1", "annotate-track", "mark A123 as of interest"),
-        "t0",
+        "0",
     )
     .unwrap();
     assert_eq!(
@@ -334,7 +346,7 @@ fn informational_action_still_needs_a_recorded_human_decision() {
 
     // Informational is not a shortcut round the gate.
     assert_eq!(
-        wf.execute("system", "note-1", &mut actuator(), "t1"),
+        wf.execute("system", "note-1", &mut actuator(), "1"),
         Err(WorkflowError::NotAuthorised("note-1".into()))
     );
     assert_eq!(wf.state_of("note-1"), Some(&WorkflowState::Proposed));
@@ -345,8 +357,8 @@ fn informational_action_still_needs_a_recorded_human_decision() {
     );
 
     // A human acknowledges it; only then does it execute.
-    wf.authorise("note-1", "cdr-jones", true, "t2").unwrap();
-    wf.execute("system", "note-1", &mut actuator(), "t3")
+    wf.authorise("note-1", "cdr-jones", true, "2").unwrap();
+    wf.execute("system", "note-1", &mut actuator(), "3")
         .unwrap();
     let actions: Vec<&str> = wf
         .audit_entries()
@@ -380,7 +392,7 @@ fn proposer_cannot_assert_the_class() {
     wf.propose(
         "analyst",
         ProposedAction::new("act-5", "dispatch-asset", "intercept"),
-        "t0",
+        "0",
     )
     .unwrap();
     let rec = wf.record("act-5").unwrap();
@@ -394,7 +406,7 @@ fn proposer_cannot_assert_the_class() {
     // consequential, and the engine records annotate-track as the catalogue says.
     let fresh = ProposedAction::new("note-5", "annotate-track", "note");
     assert_eq!(fresh.class(), ActionClass::Consequential);
-    wf.propose("analyst", fresh, "t1").unwrap();
+    wf.propose("analyst", fresh, "1").unwrap();
     assert_eq!(
         wf.record("note-5").unwrap().action.class(),
         ActionClass::Informational
@@ -408,10 +420,10 @@ fn actuator_refuses_a_type_outside_the_catalogue() {
     wf.propose(
         "analyst",
         ProposedAction::new("act-6", "cue-sensor", "look closer"),
-        "t0",
+        "0",
     )
     .unwrap();
-    wf.authorise("act-6", "cdr-jones", true, "t1").unwrap();
+    wf.authorise("act-6", "cdr-jones", true, "1").unwrap();
 
     // The actuator's catalogue does not list cue-sensor, although an effector is
     // registered for it.
@@ -425,11 +437,11 @@ fn actuator_refuses_a_type_outside_the_catalogue() {
 
     let action = wf.record("act-6").unwrap().action.clone();
     assert_eq!(
-        narrow.actuate(&action),
+        narrow.actuate(&execution(&action)),
         Err(ActuatorError::Unsupported("cue-sensor".into()))
     );
     let err = wf
-        .execute("operator", "act-6", &mut narrow, "t2")
+        .execute("operator", "act-6", &mut narrow, "2")
         .unwrap_err();
     assert!(
         matches!(&err, WorkflowError::Actuation(m) if m.contains("not in the actuator's catalogue")),
@@ -456,10 +468,10 @@ fn actuator_refuses_a_class_mismatch() {
     wf.propose(
         "analyst",
         ProposedAction::new("note-7", "annotate-track", "note"),
-        "t0",
+        "0",
     )
     .unwrap();
-    wf.authorise("note-7", "cdr-jones", true, "t1").unwrap();
+    wf.authorise("note-7", "cdr-jones", true, "1").unwrap();
 
     let log = Rc::new(RefCell::new(Vec::new()));
     let mut other = DispatchActuator::new()
@@ -471,7 +483,7 @@ fn actuator_refuses_a_class_mismatch() {
 
     let action = wf.record("note-7").unwrap().action.clone();
     assert_eq!(
-        other.actuate(&action),
+        other.actuate(&execution(&action)),
         Err(ActuatorError::ClassMismatch {
             action_type: "annotate-track".into(),
             catalogued: ActionClass::Consequential,
@@ -479,7 +491,7 @@ fn actuator_refuses_a_class_mismatch() {
         })
     );
     let err = wf
-        .execute("operator", "note-7", &mut other, "t2")
+        .execute("operator", "note-7", &mut other, "2")
         .unwrap_err();
     assert!(
         matches!(&err, WorkflowError::Actuation(m) if m.contains("recorded as informational")),
@@ -521,18 +533,163 @@ fn the_proposer_cannot_decide_their_own_action() {
     wf.propose(
         "analyst",
         ProposedAction::new("act-sod", "dispatch-asset", "intercept"),
-        "t0",
+        "0",
     )
     .unwrap();
     let before = wf.audit_entries().len();
     for approve in [true, false] {
         assert_eq!(
-            wf.authorise("act-sod", "analyst", approve, "t1"),
+            wf.authorise("act-sod", "analyst", approve, "1"),
             Err(WorkflowError::SelfDecision("act-sod".into()))
         );
     }
     assert_eq!(wf.audit_entries().len(), before, "nothing audited");
     assert_eq!(wf.state_of("act-sod"), Some(&WorkflowState::Proposed));
     assert_eq!(wf.proposer_of("act-sod").as_deref(), Some("analyst"));
-    wf.authorise("act-sod", "cdr-jones", true, "t2").unwrap();
+    wf.authorise("act-sod", "cdr-jones", true, "2").unwrap();
+}
+
+/// Answers every execution with the next of a list of results.
+struct Scripted(Vec<Result<heimdall_workflow::ActuationOutcome, ActuatorError>>);
+impl Actuator for Scripted {
+    fn actuate(
+        &mut self,
+        _: &Execution,
+    ) -> Result<heimdall_workflow::ActuationOutcome, ActuatorError> {
+        self.0.remove(0)
+    }
+}
+
+fn authorised(id: &str) -> WorkflowEngine<InMemoryLedger> {
+    let (mut wf, _) = engine();
+    wf.propose(
+        "analyst",
+        ProposedAction::new(id, "dispatch-asset", "look closer"),
+        "1000",
+    )
+    .unwrap();
+    wf.authorise(id, "cdr-jones", true, "1000").unwrap();
+    wf
+}
+
+/// The proposer cannot execute their own action, even once someone else authorised it;
+/// the authoriser can. [FR-H-5] [RF-H-4]
+#[test]
+fn the_proposer_never_executes_and_the_authoriser_may() {
+    let mut wf = authorised("x-1");
+    let before = wf.audit_entries().len();
+    assert_eq!(
+        wf.execute("analyst", "x-1", &mut actuator(), "1001"),
+        Err(WorkflowError::SelfExecution("x-1".into()))
+    );
+    assert_eq!(wf.audit_entries().len(), before);
+    wf.execute("cdr-jones", "x-1", &mut actuator(), "1001")
+        .unwrap();
+}
+
+/// An authorisation lasts as long as its type's entry says, to the second; after that
+/// the action is refused until someone authorises it again. [FR-H-5] [RF-H-4]
+#[test]
+fn an_expired_authorisation_must_be_given_again() {
+    let mut wf = authorised("x-2");
+    assert_eq!(
+        wf.execute("operator", "x-2", &mut actuator(), "1900"),
+        Err(WorkflowError::AuthorisationExpired("x-2".into()))
+    );
+    assert_eq!(
+        wf.execute("operator", "x-2", &mut actuator(), "not a time"),
+        Err(WorkflowError::AuthorisationExpired("x-2".into()))
+    );
+    // The proposer still cannot be the one to renew it.
+    assert_eq!(
+        wf.authorise("x-2", "analyst", true, "1900"),
+        Err(WorkflowError::SelfDecision("x-2".into()))
+    );
+    wf.authorise("x-2", "cdr-jones", true, "1900").unwrap();
+    // A live authorisation is not decided over.
+    assert_eq!(
+        wf.authorise("x-2", "cdr-jones", true, "1901"),
+        Err(WorkflowError::NotPending("x-2".into()))
+    );
+    wf.execute("operator", "x-2", &mut actuator(), "2799")
+        .unwrap();
+
+    let short = catalog().with_ttl("dispatch-asset", ActionClass::Consequential, 60);
+    let mut wf = authorised("x-3").with_catalog(short);
+    assert_eq!(
+        wf.execute("operator", "x-3", &mut actuator(), "1060"),
+        Err(WorkflowError::AuthorisationExpired("x-3".into()))
+    );
+}
+
+/// What was never sent is authorised again; what may have been sent stays executing,
+/// also when a later attempt could not send. [RF-H-4] [AC-H-4]
+#[test]
+fn an_order_that_may_have_left_is_never_authorised_again() {
+    let mut wf = authorised("x-4");
+    let not_sent = || Err(ActuatorError::NotSent("no route".into()));
+    let mut results = Scripted(vec![
+        not_sent(),
+        Err(ActuatorError::Unconfirmed("timed out".into())),
+        not_sent(),
+        Ok(heimdall_workflow::ActuationOutcome::failed("expired")),
+    ]);
+    assert!(matches!(
+        wf.execute("operator", "x-4", &mut results, "1001"),
+        Err(WorkflowError::Actuation(_))
+    ));
+    assert!(matches!(
+        wf.state_of("x-4"),
+        Some(WorkflowState::Authorised { .. })
+    ));
+    for _ in 0..2 {
+        assert!(wf.execute("operator", "x-4", &mut results, "1002").is_err());
+        assert_eq!(
+            wf.state_of("x-4"),
+            Some(&WorkflowState::Executing {
+                actor: "operator".into(),
+                authorised_by: "cdr-jones".into(),
+                authorised_at: 1000,
+                expires_at: 1900,
+                via: String::new(),
+            })
+        );
+    }
+    wf.execute("cdr-jones", "x-4", &mut results, "5000")
+        .unwrap();
+    assert!(matches!(
+        wf.state_of("x-4"),
+        Some(WorkflowState::Executed { .. })
+    ));
+}
+
+/// What was sent is kept as it was sent: a lifetime edited in the catalogue since does
+/// not change the order asked about, and a type given to another receiver since does not
+/// have that receiver act on it. [RF-H-4] [FR-H-5]
+#[test]
+fn a_changed_configuration_never_changes_an_order_already_sent() {
+    let mut wf = authorised("x-5");
+    let sent = wf
+        .begin("operator", "x-5", "direct:sensors", "1001")
+        .unwrap();
+    let lost = Err(ActuatorError::Unconfirmed("timed out".into()));
+    assert!(wf.finish("operator", "x-5", lost, "1002").is_err());
+
+    let edited = catalog().with_ttl("dispatch-asset", ActionClass::Consequential, 60);
+    let mut wf = wf.with_catalog(edited);
+    let before = wf.audit_entries().len();
+    for elsewhere in ["direct:other", "handoff:sensors", ""] {
+        assert_eq!(
+            wf.begin("operator", "x-5", elsewhere, "1003"),
+            Err(WorkflowError::SentElsewhere {
+                ticket: "x-5".into(),
+                via: "direct:sensors".into()
+            })
+        );
+    }
+    assert_eq!(wf.audit_entries().len(), before);
+    let again = wf
+        .begin("cdr-jones", "x-5", "direct:sensors", "5000")
+        .unwrap();
+    assert_eq!(again, sent);
 }

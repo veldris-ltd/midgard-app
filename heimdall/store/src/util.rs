@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::error::StoreError;
 
 /// Write `bytes` to `path` atomically: sibling temp file, `fsync`, then rename.
-pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     let tmp = path.with_extension("tmp");
     {
         let mut opts = OpenOptions::new();

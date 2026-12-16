@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "connectors": [
+    { "actionType": "annotate-track", "mode": "note" }
+  ]
+}

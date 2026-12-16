@@ -9,8 +9,10 @@
 //!                  | --list
 //!                  | --propose ACTION_TYPE (--from OPTIONS_ID --rank N
 //!                                          | --rationale TEXT --cite TOKEN,...)
+//!                                         [--params NAME=VALUE,...]
 //!                  | --authorise ID | --deny ID
-//!                  | --execute ID )
+//!                  | --execute ID
+//!                  | --hold-orders | --release-orders )
 //! ```
 //!
 //! `--identity-dir` holds what `mg-admin mesh issue --service NAME` wrote (NAME
@@ -23,11 +25,15 @@
 //! rank, citations and marking, and the response `id` to propose from),
 //! `insufficient-evidence`, `rejected` (the model's response was refused whole) or
 //! `unavailable` (Mimir could not answer; the picture is unaffected). `--propose`
-//! prints the new workflow's id; whoever proposed it cannot `--authorise` or `--deny`
-//! it. Exits 1 when the service refuses.
+//! prints the new workflow's id; whoever proposed it cannot `--authorise`, `--deny` or
+//! `--execute` it. `--params` gives the parameters the action type's connector declares.
+//! `--execute` sends the order and prints what came of it; after "its outcome is not
+//! known", run it again to ask. `--hold-orders` stops every order leaving Heimdall until
+//! someone else runs `--release-orders`. Exits 1 when the service refuses.
 
 use heimdall_feed_server::{
-    outcome, DECIDE_ACTION, EXECUTE_ACTION, LIST_WORKFLOWS, PROPOSE_ACTION, REQUEST_OPTIONS,
+    outcome, DECIDE_ACTION, EXECUTE_ACTION, HOLD_ORDERS, LIST_WORKFLOWS, PROPOSE_ACTION,
+    REQUEST_OPTIONS,
 };
 use service_runtime::json::Json;
 use service_runtime::{client, Args, ServiceIdentity};
@@ -35,8 +41,9 @@ use service_runtime::{client, Args, ServiceIdentity};
 const USAGE: &str = "usage: heimdall-options --identity-dir DIR [--keystore-passphrase-file PATH] \
                      --addr HOST:PORT [--service NAME] [--server NAME] [--purpose P] \
                      (--ask TEXT | --list | --propose ACTION_TYPE (--from OPTIONS_ID --rank N \
-                     | --rationale TEXT --cite TOKEN,...) | --authorise ID | --deny ID \
-                     | --execute ID)";
+                     | --rationale TEXT --cite TOKEN,...) [--params NAME=VALUE,...] \
+                     | --authorise ID | --deny ID | --execute ID \
+                     | --hold-orders | --release-orders)";
 
 fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
@@ -55,11 +62,12 @@ fn main() {
             "rank",
             "rationale",
             "cite",
+            "params",
             "authorise",
             "deny",
             "execute",
         ],
-        &["list"],
+        &["list", "hold-orders", "release-orders"],
     ) {
         Ok(args) => args,
         Err(e) => {
@@ -89,10 +97,15 @@ fn request_of(args: &Args) -> Result<(&'static str, String), String> {
         .iter()
         .filter(|m| args.get(m).is_some())
         .count()
-        + usize::from(args.flag("list"));
+        + ["list", "hold-orders", "release-orders"]
+            .iter()
+            .filter(|m| args.flag(m))
+            .count();
     if modes != 1 {
         return Err(
-            "give exactly one of --ask, --list, --propose, --authorise, --deny, --execute".into(),
+            "give exactly one of --ask, --list, --propose, --authorise, --deny, --execute, \
+             --hold-orders, --release-orders"
+                .into(),
         );
     }
     if let Some(text) = args.get("ask") {
@@ -104,8 +117,16 @@ fn request_of(args: &Args) -> Result<(&'static str, String), String> {
     if args.flag("list") {
         return Ok((LIST_WORKFLOWS, String::new()));
     }
+    for (flag, hold) in [("hold-orders", true), ("release-orders", false)] {
+        if args.flag(flag) {
+            return Ok((
+                HOLD_ORDERS,
+                Json::obj(vec![("hold", Json::Bool(hold))]).encode(),
+            ));
+        }
+    }
     if let Some(action_type) = args.get("propose") {
-        let body = match (args.get("from"), args.get("rationale")) {
+        let mut body = match (args.get("from"), args.get("rationale")) {
             (Some(from), None) => {
                 let rank = args
                     .require("rank")?
@@ -138,6 +159,17 @@ fn request_of(args: &Args) -> Result<(&'static str, String), String> {
                 )
             }
         };
+        if let (Some(given), Json::Obj(fields)) = (args.get("params"), &mut body) {
+            let params = given
+                .split(',')
+                .map(|p| {
+                    p.split_once('=')
+                        .map(|(k, v)| (k.trim().to_string(), Json::s(v.trim())))
+                        .ok_or_else(|| format!("--params: '{p}' is not NAME=VALUE"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            fields.push(("params".into(), Json::Obj(params)));
+        }
         return Ok((PROPOSE_ACTION, body.encode()));
     }
     let decide = |id: &str, approve: bool| {

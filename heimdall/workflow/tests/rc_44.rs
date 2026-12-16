@@ -19,8 +19,8 @@ use pqc_agility::registry::CryptoProvider;
 use pqc_agility::{Rng, SigId, SignatureScheme, SigningKey, VerifyingKey};
 
 use heimdall_workflow::{
-    ActionClass, ActionTypeCatalog, ActuationStatus, DispatchActuator, Effector, ProposedAction,
-    WorkflowEngine, WorkflowError, WorkflowState,
+    ActionClass, ActionTypeCatalog, ActuationStatus, DispatchActuator, EffectError, Effector,
+    Execution, ProposedAction, WorkflowEngine, WorkflowError, WorkflowState,
 };
 
 const ALG: SigId = SigId::MlDsa65;
@@ -94,7 +94,8 @@ struct RecordingEffector {
     log: Rc<RefCell<Vec<String>>>,
 }
 impl Effector for RecordingEffector {
-    fn effect(&mut self, action: &ProposedAction) -> Result<String, String> {
+    fn effect(&mut self, execution: &Execution) -> Result<String, EffectError> {
+        let action = &execution.action;
         let target = action.params.get("target").cloned().unwrap_or_default();
         self.log
             .borrow_mut()
@@ -115,14 +116,14 @@ fn approved_action_invokes_a_real_actuator_and_is_audited() {
 
     let action =
         ProposedAction::new("t-1", "dispatch-asset", "intercept").with_param("target", "asset-7");
-    wf.propose("analyst", action, "t0").unwrap();
-    wf.authorise("t-1", "cdr-jones", true, "t1").unwrap();
+    wf.propose("analyst", action, "0").unwrap();
+    wf.authorise("t-1", "cdr-jones", true, "1").unwrap();
 
     // The actuator has NOT run yet — proposing/authorising never actuates.
     assert!(log.borrow().is_empty(), "no side effect before execution");
 
     // Execute: the real effector is invoked and returns its outcome.
-    let outcome = wf.execute("operator", "t-1", &mut actuator, "t2").unwrap();
+    let outcome = wf.execute("operator", "t-1", &mut actuator, "2").unwrap();
     assert_eq!(outcome.status, ActuationStatus::Succeeded);
     assert_eq!(outcome.detail, "dispatched to asset-7");
 
@@ -151,14 +152,14 @@ fn unactuatable_action_fails_closed_and_is_audited() {
     wf.propose(
         "analyst",
         ProposedAction::new("t-2", "launch-drone", "recon"),
-        "t0",
+        "0",
     )
     .unwrap();
-    wf.authorise("t-2", "cdr-jones", true, "t1").unwrap();
+    wf.authorise("t-2", "cdr-jones", true, "1").unwrap();
 
     // Execution is attempted but the actuator cannot invoke it → fails closed.
     let err = wf
-        .execute("operator", "t-2", &mut actuator, "t2")
+        .execute("operator", "t-2", &mut actuator, "2")
         .unwrap_err();
     assert!(
         matches!(err, WorkflowError::Actuation(_)),

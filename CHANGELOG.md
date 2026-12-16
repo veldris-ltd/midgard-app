@@ -67,6 +67,25 @@ CONTRIBUTING.md for the version policy.
   policy permits them. New `bifrost-fleet --assignment-ttl` (default 900 s).
   [RF-B-2] [RF-B-3] [AC-RF-B-2a] [AC-RF-B-2b] [AC-RF-B-2c] [AC-RF-B-2d] [AC-RF-B-2e]
   [AC-RF-B-2f] [AC-RF-B-3a] [AC-RF-B-3b] [AC-RF-B-3c] [AC-RF-B-3d]
+- **Heimdall carries out authorised actions: by signed hand-off, or by direct control.**
+  `connectors.json` (`heimdall-feed --action-connectors`) says how each action type is
+  carried out: as a `note` on the tracks it cites, shown in the picture; as a `handoff`,
+  a signed order written to the receiving system's inbox; or as `direct` control, which
+  runs the site's own command within declared limits. Orders go over PQ-mTLS to the new
+  `heimdall-receiver`, which checks them against its own limits, acts on each at most
+  once, and answers with a signed receipt. A type with no connector is refused, as
+  before. A proposal carries the parameters its type declares. `HoldOrders`
+  (`POST /api/v1/heimdall/orders/hold` and `/release`, `heimdall-options --hold-orders`)
+  stops every order until someone else releases them, up to the moment one is written,
+  and its answer lists the actions still executing. Stopping an overrunning command stops
+  everything it started before the next order runs (Linux only). **Changed:** whoever proposed an
+  action can no longer execute it, and an authorisation lasts 15 minutes unless the
+  action catalogue gives its type another lifetime; after that the action must be
+  authorised again. An approver may execute, sending a one-time code at the web edge.
+  **Upgrading:** an existing `policy.json` needs the new `approver-execute` and
+  `*-hold` rules from `deploy/compose/heimdall-policy.json`, and an action already
+  authorised more than 15 minutes ago needs authorising again. An earlier build does not
+  read a workflow state saved while an action is executing. [RF-H-4] [FR-H-5] [AC-H-4]
 - **Administrators grant roles online, within their own scope, under dual control.**
   `mg-admin grant request|approve|reject|list` (`POST /api/v1/admin/grants`,
   `/approve`, `/reject`, `/list`): an administrator who holds `iam.binding.write`

@@ -11,7 +11,7 @@
 //!               [--max-observation-skew S] [--max-observation-age S] [--stale-after S]
 //!               [--resource-marking BAND[:COMPARTMENT,...]]
 //!               [--feed-markings FEED=BAND[:COMPARTMENT,...];...]
-//!               [--action-catalog FILE]
+//!               [--action-catalog FILE] [--action-connectors FILE]
 //!               [--mimir-addr HOST:PORT [--mimir-server NAME] [--options-purpose P]
 //!                [--options-timeout SECONDS]]
 //! heimdall-feed --identity-dir DIR --state-dir DIR --compact [--service NAME]
@@ -85,8 +85,18 @@
 //! The human-gated workflow (`ProposeAction`, `DecideAction`, `ExecuteAction`,
 //! `ListWorkflows`) keeps its sealed ledger and in-flight state in `--state-dir`'s
 //! `workflow/`. `--action-catalog` names the action types that may be proposed, one
-//! `<type> consequential|informational` a line (default: `--state-dir`'s
+//! `<type> consequential|informational [SECONDS]` a line (default: `--state-dir`'s
 //! `actions.catalog`, when there is one); without either every proposal is refused.
+//! SECONDS is how long an authorisation of that type lasts (default 900).
+//!
+//! `--action-connectors` says how each type is carried out once authorised and executed
+//! (default: `--state-dir`'s `connectors.json`, when there is one): as a note inside
+//! Heimdall, or as a signed order to one receiver (`heimdall-receiver`), handed off or
+//! driving equipment directly; see [`heimdall_connector::config`]. There is no default
+//! receiver: a type with no connector fails closed at execution. `HoldOrders` stops
+//! every order until someone else releases them; the hold is sealed in
+//! `workflow/orders.hold`.
+//!
 //! `Relay` lets the gateway carry a signed-in user's request; policy decides which
 //! peers may relay. [RF-H-4]
 
@@ -96,10 +106,11 @@ use std::sync::{Arc, RwLock};
 
 use gateway::Gateway;
 use governance::Governance;
+use heimdall_connector::{Connectors, Sender};
 use heimdall_decision_support::{MimirOptionProvider, OptionProvider};
 use heimdall_feed_server::{
     describe_feed_markings, parse_feed_markings, FeedService, IngestLimits, OptionsProviderFactory,
-    PictureState, SequenceFile,
+    OrderHold, PictureState, SequenceFile,
 };
 use heimdall_picture::PictureLimits;
 use heimdall_store::{DurablePicture, DurableWorkflow};
@@ -122,7 +133,7 @@ const USAGE: &str = "usage: heimdall-feed --identity-dir DIR [--keystore-passphr
                      --state-dir DIR [--service NAME] \
                      [--purpose P] [--resource-marking BAND[:COMPARTMENT,...]] \
                      [--feed-markings FEED=BAND[:COMPARTMENT,...];...] \
-                     [--action-catalog FILE] [--mimir-addr HOST:PORT [--mimir-server NAME] \
+                     [--action-catalog FILE] [--action-connectors FILE] [--mimir-addr HOST:PORT [--mimir-server NAME] \
                      [--options-purpose P] [--options-timeout SECONDS]] [--bind ADDR] \
                      [--health-bind ADDR] \
                      [--max-connections N] [--idle-timeout SECONDS] [--rate-burst N] \
@@ -152,6 +163,7 @@ fn main() {
             "resource-marking",
             "feed-markings",
             "action-catalog",
+            "action-connectors",
             "mimir-addr",
             "mimir-server",
             "options-purpose",
@@ -381,7 +393,43 @@ fn run(args: &Args, limits: &MeshLimits, picture_limits: PictureLimits) -> Resul
         .map(|(t, c)| format!("{t}={c}"))
         .collect::<Vec<_>>()
         .join(",");
+    // How each type is carried out: --action-connectors, else the state directory's
+    // connectors.json, else nothing is. [RF-H-4]
+    let in_state = state_dir.join("connectors.json");
+    let connectors_path = match args.get("action-connectors") {
+        Some(path) => Some(std::path::PathBuf::from(path)),
+        None => in_state.exists().then_some(in_state),
+    };
+    let connectors = match &connectors_path {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            Connectors::parse(&text, &catalog).map_err(|e| format!("{}: {e}", path.display()))?
+        }
+        None => Connectors::default(),
+    };
+    let carried_out = connectors
+        .iter()
+        .map(|(t, c)| match &c.route {
+            Some(r) => format!("{t}={}:{}", c.mode.label(), r.server),
+            None => format!("{t}={}", c.mode.label()),
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let sender = match connectors.iter().any(|(_, c)| c.route.is_some()) {
+        true => Some(Sender::new(Arc::new(ServiceIdentity::load(
+            identity_dir,
+            service,
+            &wrap,
+        )?))),
+        false => None,
+    };
+    let hold = OrderHold::open(workflow_dir.join("orders.hold"), identity.data_sealer()?)
+        .map_err(|e| format!("the hold on orders does not open: {e}"))?;
+    let held_by = hold.held_by().unwrap_or_default();
     feed_service.set_workflow(workflow, catalog);
+    feed_service.set_connectors(connectors, sender);
+    feed_service.set_order_hold(Arc::new(hold));
     let options = match args.get("mimir-addr") {
         Some(addr) => {
             let timeout = seconds(args, "options-timeout", 60)?;
@@ -440,6 +488,8 @@ fn run(args: &Args, limits: &MeshLimits, picture_limits: PictureLimits) -> Resul
             ("feed_markings", &describe_feed_markings(&feed_markings)),
             ("options", &options),
             ("action_types", &action_types),
+            ("connectors", &carried_out),
+            ("orders_held_by", &held_by),
             ("recovered_audit_entries", &recovered.to_string()),
             ("entities", &entities.to_string()),
         ],

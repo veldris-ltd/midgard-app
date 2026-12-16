@@ -14,8 +14,8 @@ use audit_writer::{
 use pqc_agility::VerifyingKey;
 
 use crate::action::ProposedAction;
-use crate::actuator::{ActuationOutcome, Actuator};
-use crate::catalog::ActionTypeCatalog;
+use crate::actuator::{ActuationOutcome, ActuationStatus, Actuator, ActuatorError};
+use crate::catalog::{ActionTypeCatalog, DEFAULT_AUTHORISATION_TTL};
 use crate::error::WorkflowError;
 
 /// Where an action sits in its lifecycle.
@@ -33,6 +33,23 @@ pub enum WorkflowState {
         /// The denying human.
         actor: String,
     },
+    /// An order may have left for the effector and its outcome is not recorded yet. It
+    /// is saved before anything is sent, so a crash or a lost answer leaves the action
+    /// here, never `Authorised`: executing it again repeats the same order, which its
+    /// receiver acts on once. [RF-H-4]
+    Executing {
+        /// Who first executed it.
+        actor: String,
+        /// Who authorised it.
+        authorised_by: String,
+        /// When it was authorised (Unix seconds).
+        authorised_at: u64,
+        /// When that authorisation ends, as it was first sent: a lifetime changed in the
+        /// catalogue since must not change the order.
+        expires_at: u64,
+        /// Who it was sent to, and how, as the host named it.
+        via: String,
+    },
     /// Executed after authorisation (records who executed and the outcome).
     Executed {
         /// The executing actor.
@@ -40,6 +57,22 @@ pub enum WorkflowState {
         /// The recorded outcome.
         outcome: String,
     },
+}
+
+/// One authorised action on its way to an effector. Executing the same ticket again
+/// after a lost answer gives the same value, so what is sent is identical. [RF-H-4]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Execution {
+    /// The action. Its id is the ticket an effector acts on at most once.
+    pub action: ProposedAction,
+    /// Who authorised it.
+    pub authorised_by: String,
+    /// Who first executed it.
+    pub executed_by: String,
+    /// When it was authorised (Unix seconds).
+    pub authorised_at: u64,
+    /// When the authorisation ends (exclusive).
+    pub expires_at: u64,
 }
 
 /// A workflow's current action, state, and the audit sequence numbers of its
@@ -59,6 +92,8 @@ pub struct WorkflowEngine<S: LedgerStore> {
     writer: AuditWriter<S>,
     actions: BTreeMap<String, ActionRecord>,
     catalog: ActionTypeCatalog,
+    /// Tickets being executed now, and whether this is the first time each was sent.
+    in_flight: BTreeMap<String, bool>,
 }
 
 impl<S: LedgerStore> WorkflowEngine<S> {
@@ -70,6 +105,7 @@ impl<S: LedgerStore> WorkflowEngine<S> {
             writer,
             actions: BTreeMap::new(),
             catalog: ActionTypeCatalog::new(),
+            in_flight: BTreeMap::new(),
         }
     }
 
@@ -127,7 +163,7 @@ impl<S: LedgerStore> WorkflowEngine<S> {
 
     /// **The human gate.** A human authorises or denies a proposed action; the
     /// decision and its actor are audited. Only valid while the action is `Proposed`,
-    /// and only by someone other than whoever proposed it: the proposer deciding their
+    /// or `Authorised` by a decision that has expired, and only by someone other than whoever proposed it: the proposer deciding their
     /// own action is [`WorkflowError::SelfDecision`], refused before anything is
     /// audited, so one person cannot carry an action from proposal to execution
     /// alone. [FR-H-5] [NFR-AI-1] [RF-H-4]
@@ -140,10 +176,16 @@ impl<S: LedgerStore> WorkflowEngine<S> {
     ) -> Result<(), WorkflowError> {
         match self.actions.get(ticket) {
             None => return Err(WorkflowError::UnknownAction(ticket.to_string())),
-            Some(r) if !matches!(r.state, WorkflowState::Proposed) => {
-                return Err(WorkflowError::NotPending(ticket.to_string()))
+            Some(r) => {
+                let pending = match &r.state {
+                    WorkflowState::Proposed => true,
+                    WorkflowState::Authorised { .. } => self.expired(ticket, ts),
+                    _ => false,
+                };
+                if !pending || self.in_flight.contains_key(ticket) {
+                    return Err(WorkflowError::NotPending(ticket.to_string()));
+                }
             }
-            Some(_) => {}
         }
         if self.proposer_of(ticket).as_deref() == Some(human) {
             return Err(WorkflowError::SelfDecision(ticket.to_string()));
@@ -169,22 +211,9 @@ impl<S: LedgerStore> WorkflowEngine<S> {
     }
 
     /// Execute an authorised action by **invoking a real [`Actuator`]** and sealing
-    /// the outcome into the audit chain. [RT-44] [RC-44]
-    ///
-    /// **Every action can only execute from the `Authorised` state**, informational
-    /// or consequential — from `Proposed` it fails closed with
-    /// [`WorkflowError::NotAuthorised`], so the sealed lineage of every execution
-    /// shows a human decision; a denied or already-executed action cannot run. The
-    /// action's class is not a shortcut round the gate. Only after those gates pass
-    /// is the actuator called. The audit lineage is sealed in two phases so even a
-    /// crash mid-actuation leaves evidence of the attempt:
-    /// 1. an `execute-action` **intent** entry before the effector is touched, then
-    /// 2. an `actuation-succeeded` / `actuation-failed` entry with the effector's
-    ///    real outcome — or, if the actuator could not be invoked at all, an
-    ///    `actuation-error` entry, after which the action stays `Authorised`
-    ///    (retryable) and the call returns [`WorkflowError::Actuation`].
-    ///
-    /// [FR-H-5] [NFR-AI-1] [AC-H-4] [VLD-ANB-MIDGARD-0045]
+    /// the outcome into the audit chain: [`WorkflowEngine::begin`], the actuator, then
+    /// [`WorkflowEngine::finish`]. A host that must save its state before anything is
+    /// sent calls the three itself. [RT-44] [RC-44] [FR-H-5] [AC-H-4]
     pub fn execute(
         &mut self,
         executor: &str,
@@ -192,60 +221,196 @@ impl<S: LedgerStore> WorkflowEngine<S> {
         actuator: &mut dyn Actuator,
         ts: &str,
     ) -> Result<ActuationOutcome, WorkflowError> {
-        match self.actions.get(ticket) {
-            None => return Err(WorkflowError::UnknownAction(ticket.to_string())),
-            Some(r) => match &r.state {
-                WorkflowState::Executed { .. } => {
-                    return Err(WorkflowError::AlreadyExecuted(ticket.to_string()))
-                }
-                WorkflowState::Denied { .. } => {
-                    return Err(WorkflowError::Denied(ticket.to_string()))
-                }
-                // The core invariant: every execution requires a recorded human
-                // authorisation, whatever the action's class.
-                WorkflowState::Proposed => {
-                    return Err(WorkflowError::NotAuthorised(ticket.to_string()))
-                }
-                WorkflowState::Authorised { .. } => {}
-            },
-        }
+        let execution = self.begin(executor, ticket, "", ts)?;
+        let result = actuator.actuate(&execution);
+        self.finish(executor, ticket, result, ts)
+    }
 
-        // Phase 1: seal the execution intent BEFORE touching the effector.
-        let seq_intent = self.audit(executor, "execute-action", ticket, ts)?;
-
-        // Phase 2: invoke the real actuator on a clone of the action (no borrow of
-        // self is held across the call).
-        let action = self
+    /// Open an execution: every gate, then a sealed `execute-action` **intent** entry,
+    /// then the `Executing` state. Nothing has been sent yet.
+    ///
+    /// **Every action can only execute from the `Authorised` state**, informational or
+    /// consequential: from `Proposed` it fails closed with
+    /// [`WorkflowError::NotAuthorised`], so the sealed lineage of every execution shows
+    /// a human decision; a denied or already-executed action cannot run. The action's
+    /// class is not a shortcut round the gate. Whoever proposed it cannot execute it;
+    /// whoever authorised it can. An authorisation older than its type's lifetime is
+    /// [`WorkflowError::AuthorisationExpired`].
+    ///
+    /// An action already `Executing` (its outcome was lost) may be begun again, at any
+    /// age: the [`Execution`] is the one first sent, and its own expiry stops a receiver
+    /// that never saw it from acting on it late. `via` names who will carry it out and how;
+    /// once an order may have been sent, only the same `via` may ask for its outcome
+    /// ([`WorkflowError::SentElsewhere`]), so a changed configuration never has a second
+    /// system act on it.
+    /// [FR-H-5] [NFR-AI-1] [AC-H-4] [RF-H-4] [VLD-ANB-MIDGARD-0045]
+    pub fn begin(
+        &mut self,
+        executor: &str,
+        ticket: &str,
+        via: &str,
+        ts: &str,
+    ) -> Result<Execution, WorkflowError> {
+        let id = || ticket.to_string();
+        let record = self
             .actions
             .get(ticket)
-            .expect("checked above")
-            .action
-            .clone();
-        match actuator.actuate(&action) {
+            .ok_or_else(|| WorkflowError::UnknownAction(id()))?;
+        let (authorised_by, executed_by, sent) = match &record.state {
+            WorkflowState::Executed { .. } => return Err(WorkflowError::AlreadyExecuted(id())),
+            WorkflowState::Denied { .. } => return Err(WorkflowError::Denied(id())),
+            // The core invariant: every execution requires a recorded human
+            // authorisation, whatever the action's class.
+            WorkflowState::Proposed => return Err(WorkflowError::NotAuthorised(id())),
+            WorkflowState::Authorised { actor } => (actor.clone(), executor.to_string(), None),
+            WorkflowState::Executing {
+                actor,
+                authorised_by,
+                authorised_at,
+                expires_at,
+                via,
+            } => (
+                authorised_by.clone(),
+                actor.clone(),
+                Some((*authorised_at, *expires_at, via)),
+            ),
+        };
+        if self.in_flight.contains_key(ticket) {
+            return Err(WorkflowError::InFlight(id()));
+        }
+        // A proposer the ledger cannot name is refused too.
+        if self.proposer_of(ticket).map_or(true, |p| p == executor) {
+            return Err(WorkflowError::SelfExecution(id()));
+        }
+        let first = sent.is_none();
+        let (authorised_at, expires_at) = match sent {
+            Some((_, _, to)) if to != via => {
+                return Err(WorkflowError::SentElsewhere {
+                    ticket: id(),
+                    via: to.clone(),
+                })
+            }
+            Some((at, end, _)) => (at, end),
+            None if self.expired(ticket, ts) => {
+                return Err(WorkflowError::AuthorisationExpired(id()))
+            }
+            None => self
+                .authorisation_window(ticket)
+                .ok_or_else(|| WorkflowError::AuthorisationExpired(id()))?,
+        };
+        let action = record.action.clone();
+
+        let seq = self.audit(executor, "execute-action", ticket, ts)?;
+        let r = self.actions.get_mut(ticket).expect("checked above");
+        r.audit_seqs.push(seq);
+        r.state = WorkflowState::Executing {
+            actor: executed_by.clone(),
+            authorised_by: authorised_by.clone(),
+            authorised_at,
+            expires_at,
+            via: via.to_string(),
+        };
+        self.in_flight.insert(id(), first);
+        Ok(Execution {
+            action,
+            authorised_by,
+            executed_by,
+            authorised_at,
+            expires_at,
+        })
+    }
+
+    /// Close an execution [`WorkflowEngine::begin`] opened, sealing what came of it:
+    ///
+    /// - an outcome is an `actuation-succeeded` or `actuation-failed` entry, and the
+    ///   action is `Executed`;
+    /// - an order that may have been sent, with no outcome, is an
+    ///   `actuation-unconfirmed` entry and [`WorkflowError::Unconfirmed`]: the action
+    ///   stays `Executing`;
+    /// - an action the actuator never sent is an `actuation-error` entry and
+    ///   [`WorkflowError::Actuation`]: it returns to `Authorised`, unless an earlier
+    ///   attempt may have sent it, when it stays `Executing`.
+    pub fn finish(
+        &mut self,
+        executor: &str,
+        ticket: &str,
+        result: Result<ActuationOutcome, ActuatorError>,
+        ts: &str,
+    ) -> Result<ActuationOutcome, WorkflowError> {
+        let first = self
+            .in_flight
+            .remove(ticket)
+            .ok_or_else(|| WorkflowError::NotAuthorised(ticket.to_string()))?;
+        let phase = match &result {
+            Ok(o) if o.status == ActuationStatus::Succeeded => "actuation-succeeded",
+            Ok(_) => "actuation-failed",
+            Err(ActuatorError::Unconfirmed(_)) => "actuation-unconfirmed",
+            Err(_) => "actuation-error",
+        };
+        let seq = self.audit(executor, phase, ticket, ts)?;
+        let r = self
+            .actions
+            .get_mut(ticket)
+            .ok_or_else(|| WorkflowError::UnknownAction(ticket.to_string()))?;
+        r.audit_seqs.push(seq);
+        match result {
             Ok(outcome) => {
-                let phase = match outcome.status {
-                    crate::actuator::ActuationStatus::Succeeded => "actuation-succeeded",
-                    crate::actuator::ActuationStatus::Failed => "actuation-failed",
-                };
-                let seq_out = self.audit(executor, phase, ticket, ts)?;
-                let r = self.actions.get_mut(ticket).expect("checked above");
                 r.state = WorkflowState::Executed {
                     actor: executor.to_string(),
                     outcome: format!("{}: {}", outcome.status.label(), outcome.detail),
                 };
-                r.audit_seqs.push(seq_intent);
-                r.audit_seqs.push(seq_out);
                 Ok(outcome)
             }
+            Err(ActuatorError::Unconfirmed(m)) => Err(WorkflowError::Unconfirmed(m)),
             Err(e) => {
-                // Could not invoke the effector at all: audit the failed attempt and
-                // leave the action Authorised so it can be retried. Fail closed.
-                let seq_err = self.audit(executor, "actuation-error", ticket, ts)?;
-                let r = self.actions.get_mut(ticket).expect("checked above");
-                r.audit_seqs.push(seq_intent);
-                r.audit_seqs.push(seq_err);
+                if let (true, WorkflowState::Executing { authorised_by, .. }) = (first, &r.state) {
+                    r.state = WorkflowState::Authorised {
+                        actor: authorised_by.clone(),
+                    };
+                }
                 Err(WorkflowError::Actuation(e.to_string()))
             }
+        }
+    }
+
+    /// When `ticket`'s latest authorisation was recorded and when it ends, from the
+    /// sealed ledger and the catalogue's lifetime for its type (the default when the
+    /// type is no longer listed); for an action executing, the window it was sent with.
+    /// `None` if it has none, or its time does not read.
+    pub fn authorisation_window(&self, ticket: &str) -> Option<(u64, u64)> {
+        let r = self.actions.get(ticket)?;
+        if let WorkflowState::Executing {
+            authorised_at,
+            expires_at,
+            ..
+        } = &r.state
+        {
+            return Some((*authorised_at, *expires_at));
+        }
+        let at: u64 = self
+            .writer
+            .entries()
+            .iter()
+            .rev()
+            .find(|e| r.audit_seqs.contains(&e.seq) && e.record.action.0 == "authorise-action")?
+            .record
+            .ts
+            .0
+            .parse()
+            .ok()?;
+        let ttl = self
+            .catalog
+            .authorisation_ttl(&r.action.action_type)
+            .unwrap_or(DEFAULT_AUTHORISATION_TTL);
+        Some((at, at.saturating_add(ttl)))
+    }
+
+    /// Whether `ticket`'s authorisation no longer counts at `ts` (Unix seconds). A time
+    /// that does not read, on either side, counts as expired.
+    pub fn expired(&self, ticket: &str, ts: &str) -> bool {
+        match (self.authorisation_window(ticket), ts.parse::<u64>()) {
+            (Some((_, end)), Ok(now)) => now >= end,
+            _ => true,
         }
     }
 
@@ -258,6 +423,24 @@ impl<S: LedgerStore> WorkflowEngine<S> {
             .entries()
             .iter()
             .find(|e| e.seq == seq)
+            .map(|e| e.record.actor.0.clone())
+    }
+
+    /// Who last authorised or denied `ticket`, from the sealed ledger: still the decider
+    /// once someone else has executed it.
+    pub fn decider_of(&self, ticket: &str) -> Option<String> {
+        let r = self.actions.get(ticket)?;
+        self.writer
+            .entries()
+            .iter()
+            .rev()
+            .find(|e| {
+                r.audit_seqs.contains(&e.seq)
+                    && matches!(
+                        e.record.action.0.as_str(),
+                        "authorise-action" | "deny-action"
+                    )
+            })
             .map(|e| e.record.actor.0.clone())
     }
 
@@ -288,6 +471,7 @@ impl<S: LedgerStore> WorkflowEngine<S> {
             writer,
             actions,
             catalog: ActionTypeCatalog::new(),
+            in_flight: BTreeMap::new(),
         }
     }
 

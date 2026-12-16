@@ -14,7 +14,8 @@ use heimdall_picture::{
 };
 use heimdall_store::{DurablePicture, DurableWorkflow};
 use heimdall_workflow::{
-    ActionClass, ActionTypeCatalog, DispatchActuator, Effector, ProposedAction, WorkflowState,
+    ActionClass, ActionTypeCatalog, DispatchActuator, EffectError, Effector, Execution,
+    ProposedAction, WorkflowState,
 };
 
 /// The deployment's action-type catalogue for this test's action types.
@@ -28,7 +29,8 @@ fn catalog() -> ActionTypeCatalog {
 /// A success effector for the durable-restart workflow's action type.
 struct OkEffector;
 impl Effector for OkEffector {
-    fn effect(&mut self, action: &ProposedAction) -> Result<String, String> {
+    fn effect(&mut self, execution: &Execution) -> Result<String, EffectError> {
+        let action = &execution.action;
         Ok(format!("actuated {}", action.action_type))
     }
 }
@@ -487,17 +489,17 @@ fn in_flight_workflows_survive_restart() {
             "operator-1",
             ProposedAction::new("t-100", "dispatch-asset", "intercept the hostile vessel")
                 .with_citations(vec!["entity:v1".into(), "feed:radar".into()]),
-            "2026-07-24T00:00:00Z",
+            "1784851200",
         )
         .unwrap();
         wf.propose(
             "operator-1",
             ProposedAction::new("t-200", "cue-sensor", "get a closer look"),
-            "2026-07-24T00:01:00Z",
+            "1784851260",
         )
         .unwrap();
         // A human authorises t-100 but it has NOT executed yet (in-flight).
-        wf.authorise("t-100", "supervisor", true, "2026-07-24T00:02:00Z")
+        wf.authorise("t-100", "supervisor", true, "1784851320")
             .unwrap();
 
         assert_eq!(
@@ -534,7 +536,7 @@ fn in_flight_workflows_survive_restart() {
         wf.engine().proposer_of("t-200").as_deref(),
         Some("operator-1")
     );
-    match wf.authorise("t-200", "operator-1", true, "2026-07-24T00:03:00Z") {
+    match wf.authorise("t-200", "operator-1", true, "1784851380") {
         Err(heimdall_store::StoreError::Workflow(m)) => assert_eq!(
             m,
             heimdall_workflow::WorkflowError::SelfDecision("t-200".into()).to_string()
@@ -553,7 +555,7 @@ fn in_flight_workflows_survive_restart() {
     // ...and the workflow continues past the restart: execute the authorised action.
     let mut actuator = DispatchActuator::new().with_catalog(catalog());
     actuator.register("dispatch-asset", Box::new(OkEffector));
-    wf.execute("operator-2", "t-100", &mut actuator, "2026-07-24T00:05:00Z")
+    wf.execute("operator-2", "t-100", &mut actuator, "1784851500")
         .unwrap();
     assert!(matches!(
         wf.engine().state_of("t-100"),
@@ -568,5 +570,87 @@ fn in_flight_workflows_survive_restart() {
     ));
     verify_workflow_chain(wf2.audit_entries(), &fips_provider(), &vk);
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An effector that notes what is on disk when it is called, and loses its answer.
+struct LosesTheAnswer<'a> {
+    dir: &'a std::path::Path,
+    sent: std::rc::Rc<std::cell::RefCell<Vec<Execution>>>,
+}
+impl heimdall_workflow::Actuator for LosesTheAnswer<'_> {
+    fn actuate(
+        &mut self,
+        execution: &Execution,
+    ) -> Result<heimdall_workflow::ActuationOutcome, heimdall_workflow::ActuatorError> {
+        // Before anything is sent, a restart would already find the ticket executing.
+        let state = open_workflow_copy(self.dir);
+        assert!(
+            matches!(state, Some(WorkflowState::Executing { .. })),
+            "{state:?}"
+        );
+        self.sent.borrow_mut().push(execution.clone());
+        Err(heimdall_workflow::ActuatorError::Unconfirmed(
+            "timed out".into(),
+        ))
+    }
+}
+
+/// The state of `t-1` a restart would find, read from a copy of the directory.
+fn open_workflow_copy(dir: &std::path::Path) -> Option<WorkflowState> {
+    let copy = scratch("wf-copy");
+    for f in std::fs::read_dir(dir).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), copy.join(f.file_name())).unwrap();
+    }
+    let state = open_workflow(&copy).engine().state_of("t-1").cloned();
+    let _ = std::fs::remove_dir_all(&copy);
+    state
+}
+
+/// The executing state is on disk before the order leaves; after a lost answer and a
+/// restart the same order is repeated, even past its authorisation's end, and is never
+/// authorised afresh. [RF-H-4] [FR-H-5] [RC-13]
+#[test]
+fn a_lost_answer_survives_a_restart_and_repeats_the_same_order() {
+    let dir = scratch("wf-lost");
+    let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    {
+        let mut wf = open_workflow(&dir);
+        wf.propose(
+            "analyst",
+            ProposedAction::new("t-1", "dispatch-asset", "look closer"),
+            "1000",
+        )
+        .unwrap();
+        wf.authorise("t-1", "supervisor", true, "1001").unwrap();
+        let mut lost = LosesTheAnswer {
+            dir: &dir,
+            sent: sent.clone(),
+        };
+        let err = wf
+            .execute("supervisor", "t-1", &mut lost, "1002")
+            .unwrap_err();
+        assert!(format!("{err}").contains("not known"), "{err}");
+    }
+    let mut wf = open_workflow(&dir);
+    assert!(matches!(
+        wf.engine().state_of("t-1"),
+        Some(WorkflowState::Executing { .. })
+    ));
+    assert!(wf.authorise("t-1", "supervisor", true, "9000").is_err());
+    let again = wf.begin_execution("operator-2", "t-1", "", "9000").unwrap();
+    assert_eq!(again, sent.borrow()[0], "the identical order");
+    assert!(
+        wf.begin_execution("operator-2", "t-1", "", "9000").is_err(),
+        "one attempt at a time"
+    );
+    let outcome = heimdall_workflow::ActuationOutcome::succeeded("handed over");
+    wf.finish_execution("operator-2", "t-1", Ok(outcome), "9001")
+        .unwrap();
+    assert!(matches!(
+        open_workflow(&dir).engine().state_of("t-1"),
+        Some(WorkflowState::Executed { .. })
+    ));
     let _ = std::fs::remove_dir_all(&dir);
 }

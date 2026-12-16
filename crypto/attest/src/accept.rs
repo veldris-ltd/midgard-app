@@ -64,6 +64,12 @@ pub const BIFROST_BUNDLE: Domain = Domain::new(b"midgard-bifrost-bundle-v1");
 /// A fleet manager's assignment to one installation, signed by its mesh identity.
 /// [RF-B-2] [AC-RF-B-2f]
 pub const BIFROST_ASSIGNMENT: Domain = Domain::new(b"midgard-fleet-assignment-v1");
+/// An order Heimdall sends to a receiving system once people have authorised it, signed
+/// by `heimdall-feed`'s mesh identity. [RF-H-4] [FR-H-5]
+pub const HEIMDALL_ORDER: Domain = Domain::new(b"midgard-heimdall-order-v1");
+/// A receiving system's answer to one Heimdall order, signed by its mesh identity.
+/// [RF-H-4] [FR-H-5]
+pub const HEIMDALL_RECEIPT: Domain = Domain::new(b"midgard-heimdall-receipt-v1");
 /// A Mimir model manifest.
 pub const MIMIR_MODEL: Domain = Domain::new(b"midgard-mimir-model-v1");
 /// A Mimir model manifest **file**: the signature covers the file's bytes exactly as
@@ -334,6 +340,9 @@ mod tests {
             RELEASE_ARTEFACT,
             BIFROST_ARTEFACT,
             BIFROST_BUNDLE,
+            BIFROST_ASSIGNMENT,
+            HEIMDALL_ORDER,
+            HEIMDALL_RECEIPT,
             MIMIR_MODEL,
             MIMIR_MODEL_FILE,
             DEMO_DATASET,

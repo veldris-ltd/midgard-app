@@ -20,10 +20,20 @@
 //! rationale and citations that resolve in the picture the proposer may read. It is
 //! marked with the join of the markings of what it cites, and only callers cleared for
 //! that marking see it, decide it or execute it. Whoever proposed an action cannot
-//! decide it. The workflow keeps its own sealed ledger (`workflow/audit.ledger`) and
-//! in-flight state (`workflow/workflow.state`). Execution dispatches to the effectors
-//! the service registers; none is registered yet, so an authorised action fails
-//! closed at execution, audited, and stays authorised. [RF-H-4]
+//! decide it, and cannot execute it. The workflow keeps its own sealed ledger
+//! (`workflow/audit.ledger`) and in-flight state (`workflow/workflow.state`). [RF-H-4]
+//!
+//! ## Execution
+//! The deployment's connectors ([`heimdall_connector::Connectors`]) say how each action
+//! type is carried out: as a note on the tracks it cites, shown with them in the
+//! picture; or as a signed order to one receiver, handed off or driving equipment
+//! directly. A type with no connector fails closed at execution, audited, and stays
+//! authorised. A proposal for a type with a connector carries the parameters it
+//! declares, checked then, again before sending, and by the receiver. The order goes
+//! out with no lock held, after the workflow has saved that it is executing; a lost
+//! answer leaves the action executing, and executing it again asks for the same order's
+//! receipt. [`HOLD_ORDERS`] stops every order at once ([`crate::hold::OrderHold`]).
+//! [FR-H-5]
 //!
 //! ## Relay
 //! [`RELAY`] carries a request for a user the gateway signed in. Only a peer whose
@@ -33,18 +43,22 @@
 //! never raises what may be read. A relayed decision must say how the user stepped
 //! up at the gateway, and the ledger records it. Ingest is never relayed.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use audit_writer::LedgerStore;
 use governance::{AuditContext, GovContext, Outcome};
+use heimdall_connector::{Connector, Connectors, Mode, Sender};
 use heimdall_decision_support::{
     request_strict_options, CitationKind, GroundedOption, OptionProvider, OptionsLineage,
     OptionsVerdict,
 };
 use heimdall_picture::{EntityId, Picture, TrackedEntity};
 use heimdall_store::{DurableWorkflow, StoreError};
-use heimdall_workflow::{ActionTypeCatalog, DispatchActuator, ProposedAction, WorkflowState};
+use heimdall_workflow::{
+    ActionTypeCatalog, Actuator, DispatchActuator, EffectError, Effector, Execution,
+    ProposedAction, WorkflowState,
+};
 use policy::{dominates, join, meet, Clearance, Marking, Purpose, Role};
 use pq_mtls::{Authorization, WorkloadIdentity};
 use pqc_agility::{OsRng, Rng};
@@ -52,6 +66,7 @@ use service_runtime::json::{self, Json};
 use service_runtime::marking::{band, open_marking, parse_marking};
 use service_runtime::mesh::certified_clearance;
 
+use crate::hold::OrderHold;
 use crate::{outcome, FeedService, READ_PICTURE};
 
 /// The method a cleared caller asks for options with: `{"decisionPoint": "..."}`.
@@ -59,12 +74,15 @@ pub const REQUEST_OPTIONS: &str = "RequestOptions";
 /// The method a caller lists the workflows it may see with (empty payload).
 pub const LIST_WORKFLOWS: &str = "ListWorkflows";
 /// The method an action is proposed with: `{"actionType", "options", "rank"}` or
-/// `{"actionType", "rationale", "citations": [...]}`.
+/// `{"actionType", "rationale", "citations": [...]}`; either with the `"params"` the
+/// type's connector declares.
 pub const PROPOSE_ACTION: &str = "ProposeAction";
 /// The method a proposed action is authorised or denied with: `{"id", "approve"}`.
 pub const DECIDE_ACTION: &str = "DecideAction";
 /// The method an authorised action is executed with: `{"id"}`.
 pub const EXECUTE_ACTION: &str = "ExecuteAction";
+/// The method every outgoing order is held or let go with: `{"hold": true|false}`.
+pub const HOLD_ORDERS: &str = "HoldOrders";
 /// The method the gateway relays a signed-in user's request with.
 pub const RELAY: &str = "Relay";
 
@@ -78,6 +96,8 @@ pub const ACTION_PROPOSE: &str = "ProposeAction";
 pub const ACTION_DECIDE: &str = "DecideAction";
 /// The policy action an execution is authorised as.
 pub const ACTION_EXECUTE: &str = "ExecuteAction";
+/// The policy action holding or releasing orders is authorised as.
+pub const ACTION_HOLD: &str = "HoldOrders";
 /// The policy action a relayed request is authorised as, for the relaying peer.
 pub const ACTION_RELAY: &str = "Relay";
 
@@ -87,6 +107,9 @@ pub const MAX_TEXT_CHARS: usize = 2_000;
 pub const MAX_CITATIONS: usize = 32;
 /// How many offered option sets are kept for proposals, newest first.
 pub const OFFERED_CAPACITY: usize = 256;
+
+/// The most notes shown with one entity, newest first.
+pub const MAX_NOTES: usize = 8;
 
 /// The parameter a proposal's marking is kept under.
 const PARAM_MARKING: &str = "_marking";
@@ -157,6 +180,76 @@ pub(crate) struct Decide {
     offered: Mutex<VecDeque<Offered>>,
     workflow: Mutex<Option<DurableWorkflow>>,
     catalog: OnceLock<ActionTypeCatalog>,
+    connectors: OnceLock<(Connectors, Option<Sender>)>,
+    hold: OnceLock<Arc<OrderHold>>,
+}
+
+/// Carries out a note: whether the tracks it cites are still in the picture was asked
+/// just before. The note itself is the executed action; a picture read shows it.
+struct NoteEffector(Result<String, String>);
+
+impl Effector for NoteEffector {
+    fn effect(&mut self, _: &Execution) -> Result<String, EffectError> {
+        self.0.clone().map_err(EffectError::Rejected)
+    }
+}
+
+/// Sends an order, unless orders are held, up to the moment it would be written.
+struct OrderEffector {
+    sender: Sender,
+    connector: Connector,
+    hold: Option<Arc<OrderHold>>,
+}
+
+impl Effector for OrderEffector {
+    fn effect(&mut self, execution: &Execution) -> Result<String, EffectError> {
+        let free = || match self.hold.as_ref().and_then(|h| h.held_by()) {
+            Some(who) => Err(held(&who)),
+            None => Ok(()),
+        };
+        free().map_err(EffectError::NotSent)?;
+        let marking = marking_spec(&action_marking(&execution.action));
+        // And again once the channel is open, as the order is about to be written: opening
+        // it can take seconds, and a hold set meanwhile must stop the order.
+        self.sender
+            .send(&self.connector, execution, &marking, &free)
+    }
+}
+
+fn held(who: &str) -> String {
+    format!("every order is held by {who}; someone else must release them")
+}
+
+/// The entities a set of citations names, by entity or track.
+fn cited_entities(citations: &[String]) -> BTreeSet<String> {
+    citations
+        .iter()
+        .map(|raw| heimdall_decision_support::Citation::parse(raw))
+        .filter(|c| matches!(c.kind, CitationKind::Entity | CitationKind::Track))
+        .map(|c| c.id)
+        .collect()
+}
+
+/// The parameters a proposal gives: text, numbers and truth values, as text.
+fn given_params(body: &Json) -> Result<BTreeMap<String, String>, String> {
+    let fields = match body.get("params") {
+        None | Some(Json::Null) => return Ok(BTreeMap::new()),
+        Some(Json::Obj(fields)) => fields,
+        Some(_) => return Err("'params' must be an object".into()),
+    };
+    let mut out = BTreeMap::new();
+    for (name, value) in fields {
+        let value = match value {
+            Json::Str(s) => s.clone(),
+            Json::Int(i) => i.to_string(),
+            Json::Num(n) => n.to_string(),
+            _ => return Err(format!("parameter '{name}' must be text or a number")),
+        };
+        if out.insert(name.clone(), value).is_some() {
+            return Err(format!("parameter '{name}' is given twice"));
+        }
+    }
+    Ok(out)
 }
 
 /// A marking as `BAND[:COMPARTMENT,...]`, the form `--feed-markings` takes.
@@ -334,6 +427,23 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
         *self.workflow() = Some(workflow.with_catalog(catalog));
     }
 
+    /// Carry authorised actions out as `connectors` say, sending orders through
+    /// `sender`. Without it every execution fails closed. Set once; a second call is
+    /// ignored. [RF-H-4]
+    pub fn set_connectors(&self, connectors: Connectors, sender: Option<Sender>) {
+        let _ = self.decide.connectors.set((connectors, sender));
+    }
+
+    /// Let [`HOLD_ORDERS`] hold and release every outgoing order through `hold`. Set
+    /// once; a second call is ignored. [RF-H-4]
+    pub fn set_order_hold(&self, hold: Arc<OrderHold>) {
+        let _ = self.decide.hold.set(hold);
+    }
+
+    fn connector(&self, action_type: &str) -> Option<&Connector> {
+        self.decide.connectors.get()?.0.get(action_type)
+    }
+
     fn workflow(&self) -> MutexGuard<'_, Option<DurableWorkflow>> {
         let (guard, poisoned) = service_runtime::sync::recover_noting(
             &self.decide.workflow,
@@ -401,6 +511,7 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
             PROPOSE_ACTION => self.propose_as(&caller, payload),
             DECIDE_ACTION => self.decide_as(&caller, payload),
             EXECUTE_ACTION => self.execute_as(&caller, payload),
+            HOLD_ORDERS => self.hold_orders_as(&caller, payload),
             other => self.reply(
                 RELAY,
                 outcome::MALFORMED,
@@ -581,10 +692,11 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
             .iter()
             .filter(|(_, r)| visible(&r.action, &caller.clearance))
             .map(|(id, r)| {
-                let (state, actor, result) = match &r.state {
+                let (state, executor, result) = match &r.state {
                     WorkflowState::Proposed => ("proposed", None, None),
-                    WorkflowState::Authorised { actor } => ("authorised", Some(actor), None),
-                    WorkflowState::Denied { actor } => ("denied", Some(actor), None),
+                    WorkflowState::Authorised { .. } => ("authorised", None, None),
+                    WorkflowState::Executing { actor, .. } => ("executing", Some(actor), None),
+                    WorkflowState::Denied { .. } => ("denied", None, None),
                     WorkflowState::Executed { actor, outcome } => {
                         ("executed", Some(actor), Some(outcome))
                     }
@@ -600,10 +712,43 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
                     ),
                     ("state", Json::s(state)),
                     (
+                        "params",
+                        Json::Obj(
+                            r.action
+                                .params
+                                .iter()
+                                .filter(|(k, _)| !k.starts_with('_'))
+                                .map(|(k, v)| (k.clone(), Json::s(v)))
+                                .collect(),
+                        ),
+                    ),
+                    (
+                        "mode",
+                        self.connector(&r.action.action_type)
+                            .map_or(Json::Null, |c| Json::s(c.mode.label())),
+                    ),
+                    (
+                        "authorisedUntil",
+                        engine
+                            .authorisation_window(id)
+                            .map_or(Json::Null, |(_, end)| int(end)),
+                    ),
+                    (
+                        "expired",
+                        Json::Bool(
+                            matches!(r.state, WorkflowState::Authorised { .. })
+                                && engine.expired(id, &now.to_string()),
+                        ),
+                    ),
+                    (
                         "proposer",
                         engine.proposer_of(id).map_or(Json::Null, Json::Str),
                     ),
-                    ("decidedBy", actor.map_or(Json::Null, |a| Json::s(a))),
+                    (
+                        "decidedBy",
+                        engine.decider_of(id).map_or(Json::Null, Json::Str),
+                    ),
+                    ("executedBy", executor.map_or(Json::Null, |a| Json::s(a))),
                     ("outcome", result.map_or(Json::Null, |o| Json::s(o))),
                     (
                         "option",
@@ -621,7 +766,11 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
             })
             .collect();
         drop(workflow);
-        let body = Json::obj(vec![("workflows", Json::Arr(rows))]);
+        let held_by = self.decide.hold.get().and_then(|h| h.held_by());
+        let body = Json::obj(vec![
+            ("workflows", Json::Arr(rows)),
+            ("ordersHeldBy", held_by.map_or(Json::Null, Json::Str)),
+        ]);
         self.reply(LIST_WORKFLOWS, outcome::ACCEPTED, &body.encode())
     }
 
@@ -646,10 +795,34 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
             }
             None => self.proposal_from_citations(caller, &id, &action_type, &body),
         };
-        let action = match built {
+        let mut action = match built {
             Ok(a) => a,
             Err((code, e)) => return self.reply(PROPOSE_ACTION, code, &e),
         };
+        let params = given_params(&body).and_then(|given| {
+            match self.connector(&action_type) {
+                Some(c) => c.params.check(&given)?,
+                None if given.is_empty() => {}
+                None => return Err(format!("'{action_type}' takes no parameters")),
+            }
+            Ok(given)
+        });
+        match params {
+            // No declared name starts with `_`, so a proposer cannot set the marking.
+            Ok(given) => action.params.extend(given),
+            Err(e) => return self.reply(PROPOSE_ACTION, outcome::MALFORMED, &e),
+        }
+        if self
+            .connector(&action_type)
+            .is_some_and(|c| c.mode == Mode::Note)
+            && cited_entities(&action.citations).is_empty()
+        {
+            return self.reply(
+                PROPOSE_ACTION,
+                outcome::REFUSED,
+                "a note cites the entity or track it is on",
+            );
+        }
         let mut workflow = self.workflow();
         let Some(wf) = workflow.as_mut() else {
             return self.not_served(PROPOSE_ACTION);
@@ -812,8 +985,8 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
         self.reply(DECIDE_ACTION, outcome::ACCEPTED, &message.encode())
     }
 
-    /// Execute an authorised action for `caller`, through the registered effectors.
-    /// [RF-H-4]
+    /// Execute an authorised action for `caller`, as its type's connector says. See the
+    /// module docs. [RF-H-4] [FR-H-5]
     pub fn execute_as(&self, caller: &Caller, body: &[u8]) -> Vec<u8> {
         let now = (self.clock)();
         if let Err(reply) = self.admit(EXECUTE_ACTION, caller, ACTION_EXECUTE, now) {
@@ -824,25 +997,49 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
             Err(e) => return self.reply(EXECUTE_ACTION, outcome::MALFORMED, &e),
         };
         let catalog = self.decide.catalog.get().cloned().unwrap_or_default();
+
+        // Under the lock: every gate, and the executing state saved.
+        let execution = {
+            let mut workflow = self.workflow();
+            let Some(wf) = workflow.as_mut() else {
+                return self.not_served(EXECUTE_ACTION);
+            };
+            let Some(record) = wf
+                .engine()
+                .record(&id)
+                .filter(|r| visible(&r.action, &caller.clearance))
+            else {
+                return self.reply(
+                    EXECUTE_ACTION,
+                    outcome::REFUSED,
+                    &format!("unknown action '{id}'"),
+                );
+            };
+            let connector = self.connector(&record.action.action_type);
+            let leaves = connector.is_some_and(|c| c.mode != Mode::Note);
+            let via = connector.map(Connector::via).unwrap_or_default();
+            if let (true, Some(who)) = (leaves, self.decide.hold.get().and_then(|h| h.held_by())) {
+                return self.reply(EXECUTE_ACTION, outcome::REFUSED, &held(&who));
+            }
+            match wf.begin_execution(&caller.subject, &id, &via, &now.to_string()) {
+                Ok(e) => e,
+                Err(e) => return self.workflow_error(EXECUTE_ACTION, e),
+            }
+        };
+
+        // With no lock held: an order waits on another system.
+        let mut actuator = DispatchActuator::new().with_catalog(catalog);
+        if let Some(effector) = self.effector(&execution.action) {
+            actuator.register(execution.action.action_type.clone(), effector);
+        }
+        let result = actuator.actuate(&execution);
+
         let mut workflow = self.workflow();
         let Some(wf) = workflow.as_mut() else {
             return self.not_served(EXECUTE_ACTION);
         };
-        if !wf
-            .engine()
-            .record(&id)
-            .is_some_and(|r| visible(&r.action, &caller.clearance))
-        {
-            return self.reply(
-                EXECUTE_ACTION,
-                outcome::REFUSED,
-                &format!("unknown action '{id}'"),
-            );
-        }
-        // No effector is registered for any action type yet: an authorised action
-        // fails closed here, audited, and stays authorised.
-        let mut actuator = DispatchActuator::new().with_catalog(catalog);
-        match wf.execute(&caller.subject, &id, &mut actuator, &now.to_string()) {
+        let done = (self.clock)().to_string();
+        match wf.finish_execution(&caller.subject, &id, result, &done) {
             Ok(result) => {
                 let body = Json::obj(vec![
                     ("id", Json::s(&id)),
@@ -854,6 +1051,168 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
             }
             Err(e) => self.workflow_error(EXECUTE_ACTION, e),
         }
+    }
+
+    /// What carries `action` out, if anything does.
+    fn effector(&self, action: &ProposedAction) -> Option<Box<dyn Effector>> {
+        let connector = self.connector(&action.action_type)?;
+        if connector.mode == Mode::Note {
+            let state = self.state();
+            let on: Vec<String> = cited_entities(&action.citations)
+                .into_iter()
+                .filter(|e| state.picture().entity(&EntityId(e.clone())).is_some())
+                .collect();
+            return Some(Box::new(NoteEffector(if on.is_empty() {
+                Err("nothing the note cites is in the picture any more".into())
+            } else {
+                Ok(format!("noted on {}", on.join(", ")))
+            })));
+        }
+        let sender = self.decide.connectors.get()?.1.clone()?;
+        Some(Box::new(OrderEffector {
+            sender,
+            connector: connector.clone(),
+            hold: self.decide.hold.get().cloned(),
+        }))
+    }
+
+    /// Hold every outgoing order for `caller`, or release them. One person holds; a
+    /// different one releases, stepping up at the gateway when relayed. An order already
+    /// written cannot be recalled, so the answer lists what the hold may have come too late
+    /// for: every action executing that the caller is cleared to see. [RF-H-4]
+    pub fn hold_orders_as(&self, caller: &Caller, body: &[u8]) -> Vec<u8> {
+        let now = (self.clock)();
+        if let Err(reply) = self.admit(HOLD_ORDERS, caller, ACTION_HOLD, now) {
+            return reply;
+        }
+        let hold = match parse_object(body).map(|b| b.get("hold").cloned()) {
+            Ok(Some(Json::Bool(h))) => h,
+            Ok(_) => {
+                return self.reply(
+                    HOLD_ORDERS,
+                    outcome::MALFORMED,
+                    "'hold' must be true or false",
+                )
+            }
+            Err(e) => return self.reply(HOLD_ORDERS, outcome::MALFORMED, &e),
+        };
+        let Some(control) = self.decide.hold.get() else {
+            return self.not_served(HOLD_ORDERS);
+        };
+        if !hold && caller.relayed_by.is_some() && caller.step_up.is_none() {
+            return self.reply(
+                HOLD_ORDERS,
+                outcome::DENIED,
+                "a relayed release needs the user to step up at the gateway",
+            );
+        }
+        let changed = if hold {
+            control.hold(&caller.subject).map(|()| true)
+        } else {
+            control.release(&caller.subject)
+        };
+        let event = match &changed {
+            Ok(true) if hold => "HoldOrders: hold",
+            Ok(true) => "HoldOrders: release",
+            Ok(false) => "HoldOrders: release refused",
+            Err(_) => "HoldOrders: not saved",
+        };
+        let recorded = self.governance().record_event_with(
+            &caller.subject,
+            event,
+            "workflow:orders",
+            now,
+            AuditContext {
+                reason: caller.step_up.as_ref().map(|s| format!("step-up:{s}")),
+                ..caller.audit()
+            },
+        );
+        match (changed, recorded) {
+            (Ok(true), Ok(_)) => {
+                let by = control.held_by().map_or(Json::Null, Json::Str);
+                // Read after the hold took effect. An order passes its last check only while
+                // its action is already executing, so one that slipped past is in here.
+                let executing = self.executing(&caller.clearance);
+                let body = Json::obj(vec![
+                    ("ordersHeldBy", by),
+                    (
+                        "executing",
+                        Json::Arr(executing.into_iter().map(Json::Str).collect()),
+                    ),
+                ]);
+                self.reply(HOLD_ORDERS, outcome::ACCEPTED, &body.encode())
+            }
+            (Ok(false), _) => self.reply(
+                HOLD_ORDERS,
+                outcome::REFUSED,
+                "you set this hold: someone else must release it",
+            ),
+            (Err(e), _) => self.reply(
+                HOLD_ORDERS,
+                outcome::FAILED,
+                &format!("the change was not saved: {e}"),
+            ),
+            (_, Err(e)) => self.reply(
+                HOLD_ORDERS,
+                outcome::FAILED,
+                &format!("the change was not audited: {e}"),
+            ),
+        }
+    }
+
+    /// The tickets whose order may have left with no outcome recorded, that `clearance`
+    /// may see.
+    fn executing(&self, clearance: &Clearance) -> Vec<String> {
+        let workflow = self.workflow();
+        workflow.as_ref().map_or_else(Vec::new, |wf| {
+            wf.engine()
+                .records()
+                .iter()
+                .filter(|(_, r)| {
+                    matches!(r.state, WorkflowState::Executing { .. })
+                        && visible(&r.action, clearance)
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        })
+    }
+
+    /// The notes on each entity that `clearance` may read, newest first, at most
+    /// [`MAX_NOTES`] an entity: the executed actions whose type's connector is a note.
+    pub(crate) fn notes(&self, clearance: &Clearance) -> BTreeMap<String, Vec<Json>> {
+        let workflow = self.workflow();
+        let Some(wf) = workflow.as_ref() else {
+            return BTreeMap::new();
+        };
+        let engine = wf.engine();
+        let mut made: Vec<_> = engine
+            .records()
+            .iter()
+            .filter(|(_, r)| {
+                matches!(&r.state, WorkflowState::Executed { outcome, .. }
+                    if outcome.starts_with("succeeded"))
+                    && self
+                        .connector(&r.action.action_type)
+                        .is_some_and(|c| c.mode == Mode::Note)
+                    && visible(&r.action, clearance)
+            })
+            .collect();
+        made.sort_by_key(|(_, r)| std::cmp::Reverse(r.audit_seqs.last().copied()));
+        let mut notes: BTreeMap<String, Vec<Json>> = BTreeMap::new();
+        for (id, r) in made {
+            for entity in cited_entities(&r.action.citations) {
+                let on = notes.entry(entity).or_default();
+                if on.len() < MAX_NOTES {
+                    on.push(Json::obj(vec![
+                        ("id", Json::s(id)),
+                        ("text", Json::s(&r.action.rationale)),
+                        ("by", engine.proposer_of(id).map_or(Json::Null, Json::Str)),
+                        ("marking", marking_json(&action_marking(&r.action))),
+                    ]));
+                }
+            }
+        }
+        notes
     }
 
     fn not_served(&self, method: &str) -> Vec<u8> {
