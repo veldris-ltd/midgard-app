@@ -196,12 +196,14 @@ function actionType(t: WireActionType): HeimdallActionType {
   };
 }
 
-/** Where a decided workflow stands on its way to being carried out. */
+/** What a workflow will do, and where it stands on its way to being carried out: from
+ *  its proposal on, so whoever authorises it sees its values and receiver. [NFR-AI-1] */
 function execution(w: WireWorkflow, receiver: string | null): HeimdallExecution | undefined {
-  if (w.state === 'proposed' || w.state === 'denied') return undefined;
+  if (w.state === 'denied') return undefined;
   const failed = w.outcome?.startsWith('failed') ?? false;
   const state =
-    w.state === 'executed' ? (failed ? 'failed' : 'done')
+    w.state === 'proposed' ? 'proposed'
+    : w.state === 'executed' ? (failed ? 'failed' : 'done')
     : w.state === 'executing' ? 'unconfirmed'
     : w.expired ? 'expired'
     : 'ready';

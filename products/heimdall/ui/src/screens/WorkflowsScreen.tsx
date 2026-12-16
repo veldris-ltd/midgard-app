@@ -16,13 +16,15 @@ import { useAsync, useGateway } from '@midgard/ui-shared';
 import { HumanGateRequiredError } from '@midgard/sdk';
 import type { HeimdallControls, HeimdallGateway, HeimdallQueuedWorkflow } from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
+import { ActionDetails, consequence } from './ActionDetails';
 import { ExecutePanel } from './ExecutePanel';
 import { OrderHold } from './OrderHold';
 
 /** How often the queue is read again: others decide, execute and hold too. */
 const REFRESH_MS = 15_000;
 
-type GateState = { state: 'pending' | 'authorised' | 'rejected'; auditId?: string; error?: string };
+/** What came of a decision made here, and on which action. */
+type GateState = { id: string; state: 'pending' | 'authorised' | 'rejected'; auditId?: string; error?: string };
 
 export function WorkflowsScreen() {
   const gateway = useGateway<HeimdallGateway>();
@@ -38,12 +40,14 @@ export function WorkflowsScreen() {
   // By id, never by position: the queue is read again while it is open, and a row that
   // moves must not put another action under the buttons. [RF-H-4]
   const [sel, setSel] = React.useState<string | null>(null);
-  const [gate, setGate] = React.useState<GateState | null>(null);
+  const [decided, setDecided] = React.useState<GateState | null>(null);
   const [busy, setBusy] = React.useState(false);
 
   const found = rows.findIndex((r) => r.id === sel);
   const idx = sel === null ? (rows.length ? 0 : -1) : found;
   const w = rows[idx];
+  // A slow answer may arrive with another action selected: it shows only on its own.
+  const gate = decided !== null && decided.id === w?.id ? decided : null;
   const pendingGate = rows.filter((r) => r.humanGated).length;
 
   // Every decision needs a fresh one-time code from the decider's own authenticator,
@@ -51,26 +55,27 @@ export function WorkflowsScreen() {
   // cleared. [NFR-AI-1] [RF-H-4]
   const [code, setCode] = React.useState('');
 
-  const select = (i: number) => { setSel(rows[i]?.id ?? null); setGate(null); setCode(''); };
+  const select = (i: number) => { setSel(rows[i]?.id ?? null); setCode(''); };
   // The first row is chosen once, then kept wherever it moves.
   const first = rows[0]?.id;
   React.useEffect(() => { if (sel === null && first !== undefined) setSel(first); }, [sel, first]);
 
   const decide = async (approve: boolean) => {
     if (!w) return;
+    const { id } = w;
     setBusy(true);
     try {
       const oneTimeCode = code.trim() || undefined;
       if (approve) {
-        const res = await gateway.authoriseWorkflow(w.id, oneTimeCode);
-        setGate({ state: 'authorised', auditId: res.auditId });
+        const res = await gateway.authoriseWorkflow(id, oneTimeCode);
+        setDecided({ id, state: 'authorised', auditId: res.auditId });
       } else {
-        const res = await gateway.rejectWorkflow(w.id, oneTimeCode);
-        setGate({ state: 'rejected', auditId: res.auditId });
+        const res = await gateway.rejectWorkflow(id, oneTimeCode);
+        setDecided({ id, state: 'rejected', auditId: res.auditId });
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setGate({ state: 'pending', error: err instanceof HumanGateRequiredError ? `A one-time code is needed: ${message}` : message });
+      setDecided({ id, state: 'pending', error: err instanceof HumanGateRequiredError ? `A one-time code is needed: ${message}` : message });
     } finally {
       setCode('');
       setBusy(false);
@@ -87,7 +92,7 @@ export function WorkflowsScreen() {
         ['Anomaly detected', true],
         ['Options generated · cited', true],
         ['Operator review', true],
-        ['Human authorisation', !w.humanGated || authorised],
+        ['Human authorisation', !gatedPending],
         ['Execution', at ? at.state === 'done' : w.stage === 'executing' || w.stage === 'complete'],
         ['Signed lineage', at ? at.state === 'done' || at.state === 'failed' : w.stage === 'complete' || authorised],
       ]
@@ -123,6 +128,14 @@ export function WorkflowsScreen() {
               This was authorised, but not executed in time. Check the picture again before authorising it.
             </p>
           )}
+          {at && (
+            <section aria-label="What you are deciding" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <ActionDetails at={at} />
+              <p style={{ margin: 0, fontSize: 'var(--fs-xs)', color: at.mode === 'direct' ? 'var(--warn)' : 'var(--text-muted)', lineHeight: 1.55 }}>
+                {at.mode !== null && 'Once executed: '}{consequence(at)}
+              </p>
+            </section>
+          )}
           <Input
             label="Authenticator code"
             hint="Needed to authorise or reject: the 6-digit code your authenticator app shows now. The person who proposed the action cannot decide it."
@@ -146,7 +159,7 @@ export function WorkflowsScreen() {
         </>
       ) : gate?.state === 'rejected' ? (
         <HumanGate title={`${w.id} · decide`} state="rejected" auditId={gate.auditId} />
-      ) : at ? (
+      ) : at && at.state !== 'proposed' ? (
         <ExecutePanel key={w.id} workflow={w} at={at} heldBy={controls?.heldBy ?? null} onChanged={refresh} />
       ) : (
         <div style={{ padding: '12px 14px', background: 'var(--surface-inset)', border: '1px solid var(--secure)', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', gap: 9 }}>
@@ -158,7 +171,7 @@ export function WorkflowsScreen() {
         title="DECISION RECORD"
         lines={[
           'workflow  ' + w.id,
-          'authoriser ' + w.owner,
+          'authoriser ' + (at?.state === 'proposed' ? '—' : w.owner),
           'basis     ' + w.opts + ' cited options · reviewed',
           'sig       ML-DSA · decision lineage',
         ]}

@@ -34,11 +34,12 @@ export interface HeimdallControls {
   actionTypes: HeimdallActionType[];
 }
 
-/** Where an action stands once someone has authorised it. */
+/** What an action will do, to whom and with what values, and where it stands. Whoever
+ *  authorises it sees the same as whoever executes it. [NFR-AI-1] */
 export interface HeimdallExecution {
-  /** `ready` to execute; `expired`, to be authorised again; `unconfirmed`: sent, with no
+  /** `proposed`: awaiting a decision; `ready` to execute; `expired`, to be authorised again; `unconfirmed`: sent, with no
    *  receipt yet; `done` or `failed`: final. */
-  state: 'ready' | 'expired' | 'unconfirmed' | 'done' | 'failed';
+  state: 'proposed' | 'ready' | 'expired' | 'unconfirmed' | 'done' | 'failed';
   actionType: string;
   mode: HeimdallMode | null;
   receiver: string | null;
@@ -53,7 +54,7 @@ export interface HeimdallExecution {
 /** A workflow as the web console's queue shows it. Its own type, as the picture's is:
  *  `HeimdallWorkflow` is the read model the native clients' types are generated from. */
 export interface HeimdallQueuedWorkflow extends HeimdallWorkflow {
-  /** Set once someone has authorised it, where actions can be carried out. */
+  /** Set unless it was denied, where actions can be carried out. */
   execution?: HeimdallExecution;
 }
 

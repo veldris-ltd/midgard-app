@@ -5,7 +5,7 @@
  * [VLD-ANB-MIDGARD-0086] [AC-25.2] */
 
 import { isHeimdallActor } from '../products/heimdallOrders';
-import type { HeimdallActionType, HeimdallControls, HeimdallExecutionResult, HeimdallQueuedWorkflow } from '../products/heimdallOrders';
+import type { HeimdallActionType, HeimdallControls, HeimdallExecution, HeimdallExecutionResult, HeimdallQueuedWorkflow } from '../products/heimdallOrders';
 import type { AuditRecord, PolicyContext } from '../types';
 import { GatewayError, HumanGateRequiredError } from '../errors';
 import type {
@@ -91,6 +91,18 @@ const ACTION_TYPES: HeimdallActionType[] = [
   { id: 'dispatch-asset', mode: 'handoff', receiver: 'dispatch-desk', params: { asset: { kind: 'text', maxLength: 32 } } },
 ];
 
+/** What each gated fixture asks for, shown before and after it is authorised. */
+const PROPOSED: HeimdallExecution = {
+  state: 'proposed',
+  actionType: 'cue-sensor',
+  mode: 'direct',
+  receiver: 'sensor-manager',
+  params: { bearing: '42', field: 'narrow' },
+  until: null,
+  proposer: 'user:m.adeyemi',
+  outcome: null,
+};
+
 const DECISIONS: HeimdallDecision[] = [
   { id: 'D-4472', action: 'Re-task NORTH-2 → E-0871', authoriser: 'k.osei', basis: '3 options · opt 01', outcome: 'conf 54→86%', when: 'today 14:39', signature: 'ML-DSA ✓' },
   { id: 'D-4468', action: 'Ground aircraft AC-1180', authoriser: 'k.osei', basis: '1 option · manual', outcome: 'grounded · ME opened', when: 'today 12:11', signature: 'ML-DSA ✓' },
@@ -125,6 +137,9 @@ export interface HeimdallMockOptions {
   /** Simulated round-trip latency in ms (default 180). */
   latencyMs?: number;
   policy?: PolicyContext;
+  /** Give the gated fixtures what they ask for, as the web console shows it. Off by
+   *  default: the native clients' demo dataset is extracted from this mock. */
+  proposals?: boolean;
 }
 
 /**
@@ -136,7 +151,7 @@ export class HeimdallMock implements HeimdallGateway {
   private readonly ctx: PolicyContext;
   private audit: AuditRecord[];
   /** This session's workflows: the fixtures until someone decides or proposes. */
-  private workflows: HeimdallQueuedWorkflow[] = WORKFLOWS.map((w) => ({ ...w }));
+  private workflows: HeimdallQueuedWorkflow[];
   private heldBy: string | null = null;
   private seq = 4472; // last seeded decision id (D-4472)
   private poolIdx = 0;
@@ -147,6 +162,10 @@ export class HeimdallMock implements HeimdallGateway {
   constructor(opts: HeimdallMockOptions = {}) {
     this.latency = opts.latencyMs ?? 180;
     this.ctx = opts.policy ?? DEFAULT_POLICY;
+    this.workflows = WORKFLOWS.map((w) => ({
+      ...w,
+      ...(opts.proposals && w.humanGated ? { execution: PROPOSED } : {}),
+    }));
     this.audit = AUDIT_SEED.map((r) => ({ ...r }));
   }
 
@@ -271,16 +290,7 @@ export class HeimdallMock implements HeimdallGateway {
       status: 'secure',
       statusLabel: 'Authorised',
       humanGated: false,
-      execution: {
-        state: 'ready',
-        actionType: 'cue-sensor',
-        mode: 'direct',
-        receiver: 'sensor-manager',
-        params: { bearing: '42', field: 'narrow' },
-        until: Math.floor(Date.now() / 1000) + 900,
-        proposer: 'user:m.adeyemi',
-        outcome: null,
-      },
+      execution: { ...PROPOSED, state: 'ready', until: Math.floor(Date.now() / 1000) + 900 },
     });
     return this.wait({ auditId: audit.id, applied: true });
   }
@@ -296,7 +306,7 @@ export class HeimdallMock implements HeimdallGateway {
       resource: `workflow/${id}`,
       pqSignature: 'ML-DSA ✓',
     });
-    this.change(id, { stage: 'denied', status: 'offline', statusLabel: 'Denied', humanGated: false });
+    this.change(id, { stage: 'denied', status: 'offline', statusLabel: 'Denied', humanGated: false, execution: undefined });
     return this.wait({ auditId: audit.id });
   }
 

@@ -3,23 +3,10 @@ import { Button, Card, Icon, Input } from '@midgard/design-system';
 import { useGateway } from '@midgard/ui-shared';
 import { isHeimdallActor } from '@midgard/sdk';
 import type { HeimdallExecution, HeimdallGateway, HeimdallWorkflow } from '@midgard/sdk';
+import { ActionDetails, consequence } from './ActionDetails';
 
 const LABEL: React.CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 10, letterSpacing: '0.08em' };
 const NOTE: React.CSSProperties = { margin: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.55 };
-
-/** What executing does, in the words of whoever is about to press it. */
-function consequence(at: HeimdallExecution): string {
-  switch (at.mode) {
-    case 'direct':
-      return `${at.receiver ?? 'The receiver'} will act at once. Heimdall cannot stop it after that.`;
-    case 'handoff':
-      return `${at.receiver ?? 'The receiver'} will be handed this order, and its own people decide what to do.`;
-    case 'note':
-      return 'The note will show on the tracks this action cites. Nothing is sent.';
-    case null:
-      return 'Nothing is set up to carry out this type of action.';
-  }
-}
 
 function clock(seconds: number): string {
   return new Date(seconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -73,11 +60,7 @@ export function ExecutePanel({ workflow, at, heldBy, onChanged }: {
     }
   };
 
-  const params = Object.entries(at.params);
-  const details: [string, string][] = [
-    ['Receiver', at.receiver ?? (at.mode === 'note' ? 'Heimdall' : '—')],
-    ...params,
-    ['Proposed by', at.proposer ?? '—'],
+  const more: [string, string][] = [
     ...(at.state === 'ready' && at.until !== null ? [['Authorised until', clock(at.until)] as [string, string]] : []),
     ...(at.outcome ? [['Outcome', at.outcome] as [string, string]] : []),
   ];
@@ -95,6 +78,7 @@ export function ExecutePanel({ workflow, at, heldBy, onChanged }: {
   const asking = at.state === 'unconfirmed';
   const tone = at.state === 'done' ? 'var(--secure)' : at.state === 'failed' ? 'var(--danger)' : 'var(--warn)';
   const title = {
+    proposed: 'AWAITING A DECISION',
     ready: 'AUTHORISED · NOT YET CARRIED OUT',
     expired: 'AUTHORISATION EXPIRED',
     unconfirmed: 'SENT · NO RECEIPT YET',
@@ -109,14 +93,7 @@ export function ExecutePanel({ workflow, at, heldBy, onChanged }: {
           <Icon name={at.state === 'done' ? 'shield-check' : 'clock'} size={15} color={tone} />
           {title}
         </div>
-        <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '6px 14px', fontSize: 'var(--fs-xs)' }}>
-          {details.map(([name, value]) => (
-            <React.Fragment key={name}>
-              <dt style={{ color: 'var(--text-muted)' }}>{name}</dt>
-              <dd style={{ margin: 0, fontFamily: 'var(--font-mono)', color: 'var(--text-body)', overflowWrap: 'anywhere' }}>{value}</dd>
-            </React.Fragment>
-          ))}
-        </dl>
+        <ActionDetails at={at} more={more} />
         {open && blocked && <p role="status" style={{ ...NOTE, color: 'var(--warn)' }}>{blocked}</p>}
         {open && !blocked && (
           <>

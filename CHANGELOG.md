@@ -69,8 +69,8 @@ CONTRIBUTING.md for the version policy.
   [AC-RF-B-2f] [AC-RF-B-3a] [AC-RF-B-3b] [AC-RF-B-3c] [AC-RF-B-3d]
 - **The Heimdall console executes authorised actions and holds orders.** Proposing an
   option asks for the values its action type needs, within the limits the deployment
-  declares. Action workflows shows an authorised action's receiver, values, proposer and
-  expiry, executes it in two presses, offers to ask again when a receipt is missing, and
+  declares. Action workflows shows an action's receiver, values, proposer and effect to
+  whoever authorises it and again to whoever executes it, executes it in two presses, offers to ask again when a receipt is missing, and
   asks for a new decision once an authorisation has expired. One press holds every
   outgoing order; someone else releases them with a one-time code. Notes show on their
   track. The queue refreshes every 15 seconds and keeps the selected action by its id.

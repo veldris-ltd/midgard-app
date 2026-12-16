@@ -60,7 +60,7 @@ async function bootstrap() {
     window.addEventListener('pagehide', () => void session.invoke('follow_feeds', { on: false }).catch(() => undefined));
   } else if (import.meta.env.VITE_GATEWAY !== 'http') {
     const { HeimdallMock } = await import('@midgard/sdk/mock');
-    mockClient = new HeimdallMock();
+    mockClient = new HeimdallMock({ proposals: true });
   }
   createRoot(document.getElementById('root')!).render(
     <React.StrictMode>

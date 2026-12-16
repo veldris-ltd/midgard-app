@@ -181,7 +181,24 @@ test('a workflow says where it stands on its way to being carried out', () => {
   const failed = at({ state: 'executed', outcome: 'failed: jammed' });
   assert.equal(failed.execution?.state, 'failed');
   assert.equal(failed.status, 'warn');
-  assert.equal(at({ state: 'proposed', decidedBy: null }).execution, undefined);
+  assert.equal(at({ state: 'denied' }).execution, undefined);
+});
+
+/** [RF-H-4] [NFR-AI-1] */
+test('whoever decides sees the values and receiver, proposed or expired', async () => {
+  const actionTypes = [{ actionType: 'cue-sensor', class: 'consequential', mode: 'direct', receiver: 'sensors', params: {} }];
+  const proposed = { ...ROW, state: 'proposed', decidedBy: null, authorisedUntil: null };
+  const expired = { ...ROW, id: 'wf-2', state: 'authorised', expired: true };
+  fakeFetch({ 'GET /heimdall/workflows': [200, { workflows: [proposed, expired], ordersHeldBy: null, actionTypes }] });
+  const rows = await createHeimdallHttpGateway({ baseUrl: BASE, token: 't' }).listWorkflows();
+  assert.deepEqual(rows.map((r) => [r.humanGated, r.execution?.state]), [[true, 'proposed'], [true, 'expired']]);
+  for (const { execution } of rows) {
+    assert.equal(execution?.actionType, 'cue-sensor');
+    assert.equal(execution?.mode, 'direct');
+    assert.equal(execution?.receiver, 'sensors');
+    assert.deepEqual(execution?.params, { bearing: '90' });
+    assert.equal(execution?.proposer, 'user:alice');
+  }
 });
 
 /** [RF-H-4] [FR-H-5] */
