@@ -37,10 +37,12 @@
 //!   refused by anyone who holds the bundle that revoked it. A key may sign the bundle
 //!   that revokes itself, so a compromise can be declared with the key that was
 //!   compromised.
-//! - **The Bifrost registry keeps the newest bundle it has adopted**, so an older one
-//!   cannot be replayed to it. A verifier with no state (`mg-verify`, an image's
-//!   entrypoint) applies the bundle it is given: the one in the image, under the
-//!   image's digest, or the one the release published.
+//! - **The newest bundle known wins.** The Bifrost registry keeps the newest it has
+//!   adopted, and a host (`bifrost-agent`, `mg-verify --trust-state`) the newest it has
+//!   applied, so an older one cannot be replayed to either. A release image applies the
+//!   newest of the bundle it carries and one the operator places beside it
+//!   (`mg-verify --trust-update`), so a revocation reaches images built before it. See
+//!   [`crate::trust_pin`].
 //!
 //! ## Windows are enforced at signing and admission (owner decision, 14 Dec 2026)
 //! Attestations carry no timestamp (they are byte-reproducible), so a verifier cannot

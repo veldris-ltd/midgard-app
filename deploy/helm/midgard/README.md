@@ -60,9 +60,10 @@ disk. Outside the kind profile (`image.single` empty) the render fails until you
 (`services/kms-plugin`), a KMS v2 plugin whose key-encryption key is sealed to a
 Midgard keystore, serves the API server's socket as a static pod on the control plane,
 and `deploy/kind/kms.sh verify` reads etcd directly to show every Secret stored as
-`k8s:enc:kms:v2:midgard:` ciphertext. The same plugin serves any control plane whose
-operator runs it beside the API server; on kind its passphrase sits beside its
-keystore on the node, where a production control plane keeps the root in an HSM or TPM.
+`k8s:enc:kms:v2:midgard:` ciphertext. The same plugin is a signed release image for any
+control plane: [docs/ops/KMS_PLUGIN.md](../../../docs/ops/KMS_PLUGIN.md) installs it and
+rotates its key. On kind its passphrase sits beside its keystore on the node, where a
+production control plane keeps the root in an HSM or TPM.
 
 ### `csi`: Secrets Store CSI driver
 

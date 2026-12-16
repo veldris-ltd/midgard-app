@@ -4,6 +4,10 @@
 //! ```text
 //! mg-kms-plugin init  --dir DIR [--keystore-passphrase-file PATH]
 //! mg-kms-plugin serve --dir DIR --socket PATH [--keystore-passphrase-file PATH]
+//! mg-kms-plugin keys       --dir DIR
+//! mg-kms-plugin add-key    --dir DIR [--keystore-passphrase-file PATH]
+//! mg-kms-plugin use-key    --dir DIR --key-id ID [--keystore-passphrase-file PATH]
+//! mg-kms-plugin retire-key --dir DIR --key-id ID
 //! ```
 //!
 //! `init` makes the plugin's keys once: a keystore wrapped under the passphrase and a
@@ -12,6 +16,13 @@
 //! a stale socket file is replaced). The passphrase comes from
 //! `--keystore-passphrase-file` or `MIDGARD_KEYSTORE_PASSPHRASE_FILE`, as for every
 //! Midgard keystore. Each call is logged on stderr: method, request id and outcome.
+//!
+//! The last four rotate the key-encryption key, in this order, with every control-plane
+//! node's directory brought up to date after each step (docs/ops/KMS_PLUGIN.md):
+//! `add-key` makes a key that only decrypts and prints its id; `use-key` encrypts new
+//! data under it; then every Secret is written again; then `retire-key` moves the old key
+//! to `retired/`. `keys` lists the ids held, the one that encrypts first. A running
+//! plugin picks up each change by itself within about a minute.
 
 use std::path::PathBuf;
 
@@ -19,7 +30,8 @@ use attest::keystore::{load_passphrase, PASSPHRASE_ENV};
 use attest::RootWrap;
 use mg_kms_plugin::Plugin;
 
-const USAGE: &str = "usage: mg-kms-plugin (init --dir DIR | serve --dir DIR --socket PATH) \
+const USAGE: &str = "usage: mg-kms-plugin (init | serve --socket PATH | keys | add-key | \
+                     use-key --key-id ID | retire-key --key-id ID) --dir DIR \
                      [--keystore-passphrase-file PATH]";
 
 fn main() {
@@ -39,7 +51,12 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 
 fn run(args: &[String]) -> Result<(), String> {
     let command = args.first().map(String::as_str).ok_or(USAGE)?;
-    let known = ["--dir", "--socket", "--keystore-passphrase-file"];
+    let known = [
+        "--dir",
+        "--socket",
+        "--key-id",
+        "--keystore-passphrase-file",
+    ];
     let mut i = 1;
     while i < args.len() {
         if !known.contains(&args[i].as_str()) || i + 1 >= args.len() {
@@ -48,6 +65,24 @@ fn run(args: &[String]) -> Result<(), String> {
         i += 2;
     }
     let dir = PathBuf::from(flag(args, "--dir").ok_or(USAGE)?);
+    // These two unlock nothing, so they ask for no passphrase.
+    match command {
+        "keys" => {
+            let (primary, all) = Plugin::list_keys(&dir)?;
+            println!("{primary} encrypts");
+            for id in all.iter().filter(|id| **id != primary) {
+                println!("{id} decrypts");
+            }
+            return Ok(());
+        }
+        "retire-key" => {
+            let id = flag(args, "--key-id").ok_or(USAGE)?;
+            let to = Plugin::retire_key(&dir, id)?;
+            println!("{id} moved to {}", to.display());
+            return Ok(());
+        }
+        _ => {}
+    }
     let passphrase = load_passphrase(
         flag(args, "--keystore-passphrase-file"),
         std::env::var(PASSPHRASE_ENV).ok(),
@@ -57,6 +92,16 @@ fn run(args: &[String]) -> Result<(), String> {
         "init" => {
             let key_id = Plugin::init(&dir, &wrap)?;
             println!("{key_id}");
+            Ok(())
+        }
+        "add-key" => {
+            println!("{}", Plugin::add_key(&dir, &wrap)?);
+            Ok(())
+        }
+        "use-key" => {
+            let id = flag(args, "--key-id").ok_or(USAGE)?;
+            Plugin::use_key(&dir, &wrap, id)?;
+            println!("{id} encrypts");
             Ok(())
         }
         "serve" => serve(
@@ -88,7 +133,7 @@ fn serve(plugin: Plugin, socket: &str) -> Result<(), String> {
     if !plugin.healthy() {
         return Err("the KEK round trip fails".into());
     }
-    eprintln!("mg-kms-plugin: serving key {} on {socket}", plugin.key_id());
+    eprintln!("mg-kms-plugin: serving on {socket}: {}", plugin.describe());
     let plugin = Arc::new(plugin);
     for conn in listener.incoming() {
         let conn = match conn {

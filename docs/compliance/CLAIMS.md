@@ -96,15 +96,15 @@ Services talk to each other over PQ-mTLS: a mutually authenticated handshake wit
   - [`deploy/kind/smoke.sh:115`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:140`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:454`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:471`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:17`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:33`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:33`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:33`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:38`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:470`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:458`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:545`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:475`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:562`](../../CHANGELOG.md)
 
 ### `mesh-certificate-lifecycle` (reference)
 
@@ -141,10 +141,10 @@ The five running services keep their state in sealed, append-only journals: AES-
   - [`deploy/kind/smoke.sh:80`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:105`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:502`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:519`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:471`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:506`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:593`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:523`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:610`](../../CHANGELOG.md)
 
 ### `hardware-key-custody` (reference)
 
@@ -162,15 +162,15 @@ A hardware trust root (HSM or TPM) in which the root secret never enters process
   - [`services/kms/tests/rc_28.rs::root_attestation_verifies_and_fails_closed_on_tamper`](../../services/kms/tests/rc_28.rs)
   - [`crypto/attest/tests/keystore_v2.rs::external_root_wrap_round_trips`](../../crypto/attest/tests/keystore_v2.rs)
 - Stated at:
-  - [`CHANGELOG.md:489`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:506`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:112`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:128`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:128`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:128`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:166`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:483`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:493`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:580`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:510`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:597`](../../CHANGELOG.md)
 
 ## Core: fabric, identity and governance
 
@@ -218,10 +218,10 @@ Edge admission and every object-fabric call are written to one append-only ledge
   - [`services/http-gateway/tests/http.rs::real_socket_round_trip`](../../services/http-gateway/tests/http.rs)
   - [`deploy/compose/smoke.sh:24`](../../deploy/compose/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:445`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:462`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:334`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:449`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:536`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:466`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:553`](../../CHANGELOG.md)
   - [`README.md:24`](../../README.md)
 
 ### `object-fabric` (operable)
@@ -470,11 +470,11 @@ Enrolling a principal online needs two different administrators, each proving po
   - [`tools/mg-admin/tests/enrol.rs::administration_needs_the_passphrase_and_a_one_time_code`](../../tools/mg-admin/tests/enrol.rs)
   - [`tools/mg-admin/tests/enrol.rs::a_wrong_passkey_passphrase_stops_before_the_gateway`](../../tools/mg-admin/tests/enrol.rs)
 - Stated at:
-  - [`CHANGELOG.md:452`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:437`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:519`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:456`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:543`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:469`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:454`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:536`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:473`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:560`](../../CHANGELOG.md)
 
 ## Admin
 
@@ -535,7 +535,7 @@ An administrator grants roles online only within their own scope, under dual con
 - Service tests:
   - [`tools/mg-admin/tests/enrol.rs::two_administrators_grant_a_role_within_their_scope_through_a_running_gateway`](../../tools/mg-admin/tests/enrol.rs)
 - Stated at:
-  - [`CHANGELOG.md:89`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:106`](../../CHANGELOG.md)
 
 ### `break-glass` (reference)
 
@@ -595,16 +595,16 @@ Seven console interfaces: Midgard core, Forge, Mimir, Bifrost, Heimdall, Admin a
 - Tests:
   - [`services/http-gateway/tests/rc_37.rs::login_issues_a_pq_token_that_authorises_data_requests`](../../services/http-gateway/tests/rc_37.rs)
 - Stated at:
-  - [`CHANGELOG.md:478`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:495`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:118`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:134`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:134`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:134`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:172`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:544`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:493`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:497`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:584`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:510`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:514`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:601`](../../CHANGELOG.md)
   - [`README.md:144`](../../README.md)
   - [`docs/guides/RUNNING.md:141`](../../docs/guides/RUNNING.md)
   - [`docs/guides/RUNNING.md:118`](../../docs/guides/RUNNING.md)
@@ -642,16 +642,16 @@ mimir-server answers inference requests from a real model inside the enclosure: 
   - [`deploy/kind/smoke.sh:73`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:98`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:453`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:470`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:22`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:38`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:38`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:38`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:43`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:381`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:468`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:472`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:559`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:485`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:489`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:576`](../../CHANGELOG.md)
 
 ### `mimir-inference-gpu` (reference)
 
@@ -667,15 +667,15 @@ GPU serving through vLLM, with a first token in under 800 ms.
 - Tests:
   - [`mimir/mimir-server/tests/serve.rs::a_signed_model_is_served_through_its_sidecar_and_a_tampered_one_never_starts`](../../mimir/mimir-server/tests/serve.rs)
 - Stated at:
-  - [`CHANGELOG.md:490`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:507`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:114`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:130`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:130`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:130`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:168`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:541`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:494`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:581`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:511`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:598`](../../CHANGELOG.md)
 
 ### `signed-model-manifest` (operable)
 
@@ -706,10 +706,10 @@ A model loads only from a manifest signed with ML-DSA, and its weights are check
   - [`mimir/mimir-server/tests/serve.rs::a_trust_anchor_inside_the_model_dir_is_refused_at_start`](../../mimir/mimir-server/tests/serve.rs)
   - [`deploy/compose/granite-smoke.sh:40`](../../deploy/compose/granite-smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:470`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:487`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:380`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:474`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:561`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:491`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:578`](../../CHANGELOG.md)
 
 ### `model-family-routing` (reference)
 
@@ -862,16 +862,16 @@ forge-worker syncs delimited files, PostgreSQL and S3-compatible stores into sea
   - [`deploy/kind/smoke.sh:105`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:130`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:448`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:465`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:20`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:36`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:36`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:36`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:41`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:367`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:463`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:467`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:554`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:480`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:484`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:571`](../../CHANGELOG.md)
 
 ### `forge-compute-engine` (reference)
 
@@ -887,10 +887,10 @@ A partitioned compute engine in Rust: filter, derive, join, aggregate, sort and 
   - [`forge/engine/tests/partitioned.rs::partitioned_matches_reference_with_shuffle_and_spill`](../../forge/engine/tests/partitioned.rs)
   - [`forge/engine/tests/relational.rs::inner_join_then_aggregate`](../../forge/engine/tests/relational.rs)
 - Stated at:
-  - [`CHANGELOG.md:509`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:526`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:371`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:513`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:600`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:530`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:617`](../../CHANGELOG.md)
 
 ### `forge-data-expectations` (reference)
 
@@ -961,7 +961,7 @@ bifrost-fleet drives ringed rollouts against real agents. Each host is handed as
   - [`bifrost/fleet/src/campaign.rs:761:fn advance_all`](../../bifrost/fleet/src/campaign.rs)
   - [`bifrost/fleet/src/durable.rs:337:pub fn issue`](../../bifrost/fleet/src/durable.rs)
   - [`bifrost/fleet-server/src/lib.rs:382:pub fn fetch_assignment`](../../bifrost/fleet-server/src/lib.rs)
-  - [`bifrost/fleet-server/src/bin/bifrost-agent.rs:291:fn apply`](../../bifrost/fleet-server/src/bin/bifrost-agent.rs)
+  - [`bifrost/fleet-server/src/bin/bifrost-agent.rs:296:fn apply`](../../bifrost/fleet-server/src/bin/bifrost-agent.rs)
 - Tests:
   - [`bifrost/fleet/tests/rollout_agent.rs::assignments_are_signed_bound_to_one_installation_and_expire`](../../bifrost/fleet/tests/rollout_agent.rs)
   - [`bifrost/fleet/tests/rollout_agent.rs::a_replayed_assignment_is_never_acted_on_twice`](../../bifrost/fleet/tests/rollout_agent.rs)
@@ -1020,14 +1020,14 @@ mg-bundle packs gate-verified artefacts into one signed bundle and imports it of
   - [`tools/mg-bundle/tests/cli.rs::a_bundle_from_a_sealed_keystore_imports_offline_and_refuses_everything_else`](../../tools/mg-bundle/tests/cli.rs)
   - [`tools/mg-bundle/tests/cli.rs::image_archives_and_deploy_files_pack_and_import_byte_for_byte`](../../tools/mg-bundle/tests/cli.rs)
 - Stated at:
-  - [`CHANGELOG.md:267`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:284`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:25`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:41`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:41`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:41`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:46`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/compliance/GA_READINESS.md:77`](../../docs/compliance/GA_READINESS.md)
-  - [`CHANGELOG.md:158`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:175`](../../CHANGELOG.md)
 
 ## Heimdall
 
@@ -1217,7 +1217,7 @@ An authorised Heimdall action is carried out only through the connector its depl
   - [`heimdall/connector/tests/orders.rs::the_binary_drives_a_command_once_and_reports_what_came_of_it`](../../heimdall/connector/tests/orders.rs)
   - [`heimdall/connector/tests/orders.rs::stopping_a_command_stops_all_it_started_before_the_next_order`](../../heimdall/connector/tests/orders.rs)
 - Stated at:
-  - [`CHANGELOG.md:70`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:87`](../../CHANGELOG.md)
 
 ## Clients
 
@@ -1268,9 +1268,9 @@ Native applications for iOS, Android and Linux, a Tauri desktop application, a w
 
 ### `supply-chain-gate` (operable)
 
-Each release artefact passes one gate, in order, and each stage fails closed: built twice and proven bit-identical, described by a CycloneDX SBOM with component hashes, scanned offline for advisories and licences, signed with ML-DSA with a provenance attestation, then verified. The tooling the release jobs run is pinned too: the shell-audit server comes from a lockfile with registry integrity hashes, not fetched by name, and no checkout keeps the workflow token. A release tag is verified independently of the commit it tags: against the signing runner's own copy of allowed_signers, which the committed copy must equal, on a commit that must be on main, by scripts from a separate checkout of main; tag creation is restricted to a release-managers team by a ruleset applied as code. History is signed and reviewed: the commits job, in both pipelines, refuses a change set holding a commit that is neither signed by a key the base commit lists in allowed_signers nor a two-parent forge merge that GitHub verifies or that adds nothing of its own; the signed history ruleset on main and dev (required signatures, no force push or deletion, a pull request with code-owner review, no bypass) is applied as code and its live state exported for review; both maintainers own the trust set and the pipelines. Release keys carry signing windows and revocation in a trust bundle a release key signs: a key signs and is admitted to Bifrost only inside its window, nothing a revoked key signed verifies, in mg-verify, the installer or an image's entrypoint, a newer bundle can never take a revocation back, and the Bifrost registry quarantines and refuses to deploy what a revoked key signed.
+Each release artefact passes one gate, in order, and each stage fails closed: built twice and proven bit-identical, described by a CycloneDX SBOM with component hashes, scanned offline for advisories and licences, signed with ML-DSA with a provenance attestation, then verified. The tooling the release jobs run is pinned too: the shell-audit server comes from a lockfile with registry integrity hashes, not fetched by name, and no checkout keeps the workflow token. A release tag is verified independently of the commit it tags: against the signing runner's own copy of allowed_signers, which the committed copy must equal, on a commit that must be on main, by scripts from a separate checkout of main; tag creation is restricted to a release-managers team by a ruleset applied as code. History is signed and reviewed: the commits job, in both pipelines, refuses a change set holding a commit that is neither signed by a key the base commit lists in allowed_signers nor a two-parent forge merge that GitHub verifies or that adds nothing of its own; the signed history ruleset on main and dev (required signatures, no force push or deletion, a pull request with code-owner review, no bypass) is applied as code and its live state exported for review; both maintainers own the trust set and the pipelines. Release keys carry signing windows and revocation in a trust bundle a release key signs: a key signs and is admitted to Bifrost only inside its window, nothing a revoked key signed verifies, in mg-verify, the installer or an image's entrypoint, a newer bundle can never take a revocation back, a machine that keeps the newest bundle it has applied never goes back to an older one, a newer bundle mounted beside a release image reaches one built before it, and the Bifrost registry quarantines and refuses to deploy what a revoked key signed.
 
-**Limit.** The gate has run with throwaway keys only (a rehearsal on 2026-09-15). No trust bundle is committed until the release key signs the first one (supply-chain/KEYS.md); until then releases verify against the anchor alone. The release key signs its own bundle (owner decision, 14 Dec 2026), so a stolen key can extend its own window, though not undo a revocation a verifier holds, and only the Bifrost registry refuses an older bundle. Every CI job image is pinned by digest on both forges (GitLab images by digest, GitHub actions by commit), but the GitLab images are still pulled from Docker Hub until the owner mirrors them. The advisory scan refuses a snapshot more than 45 days old; the weekly advisory-refresh job and Renovate are configured on both forges but have not yet run on either. The tag-creation ruleset, the runner's copy of allowed_signers and an ephemeral runner are owner actions not yet confirmed by exported evidence. No maintainer commit key is in allowed_signers yet, so the commits job passes only where GitHub verifies a commit and fails on CodeLab; that the signed history ruleset is live will be shown by docs/compliance/evidence/rulesets-<date>.json, which no maintainer has exported and committed yet.
+**Limit.** The gate has run with throwaway keys only (a rehearsal on 2026-09-15). No trust bundle is committed until the release key signs the first one (supply-chain/KEYS.md); until then releases verify against the anchor alone. The release key signs its own bundle (owner decision, 14 Dec 2026), so a stolen key can extend its own window, though not undo a revocation a verifier holds. Whoever is root on a host can delete the bundle it keeps, and a pod applies a newer bundle only when it starts. Every CI job image is pinned by digest on both forges (GitLab images by digest, GitHub actions by commit), but the GitLab images are still pulled from Docker Hub until the owner mirrors them. The advisory scan refuses a snapshot more than 45 days old; the weekly advisory-refresh job and Renovate are configured on both forges but have not yet run on either. The tag-creation ruleset, the runner's copy of allowed_signers and an ephemeral runner are owner actions not yet confirmed by exported evidence. No maintainer commit key is in allowed_signers yet, so the commits job passes only where GitHub verifies a commit and fails on CodeLab; that the signed history ruleset is live will be shown by docs/compliance/evidence/rulesets-<date>.json, which no maintainer has exported and committed yet.
 
 - Criteria: AC-M-6, AC-B-1
 - Source:
@@ -1302,6 +1302,9 @@ Each release artefact passes one gate, in order, and each stage fails closed: bu
   - [`tools/mg-scan/tests/cli.rs::snapshot_older_than_fail_after_days_fails`](../../tools/mg-scan/tests/cli.rs)
   - [`crypto/attest/tests/ac_rf_sc_8.rs::a_revoked_key_verifies_nothing_and_signs_no_later_bundle`](../../crypto/attest/tests/ac_rf_sc_8.rs)
   - [`tools/mg-verify/tests/trust_bundle.rs::the_entrypoint_applies_the_bundle_beside_its_anchor`](../../tools/mg-verify/tests/trust_bundle.rs)
+  - [`tools/mg-verify/tests/trust_bundle.rs::a_machine_that_keeps_a_bundle_never_goes_back_to_an_older_one`](../../tools/mg-verify/tests/trust_bundle.rs)
+  - [`tools/mg-verify/tests/trust_bundle.rs::an_update_beside_an_image_reaches_one_built_before_the_revocation`](../../tools/mg-verify/tests/trust_bundle.rs)
+  - [`crypto/attest/tests/ac_rf_sc_8.rs::the_newest_bundle_known_is_applied_and_held`](../../crypto/attest/tests/ac_rf_sc_8.rs)
   - [`tools/mg-sign/tests/trust_bundle.rs::sign_refuses_a_key_outside_its_window`](../../tools/mg-sign/tests/trust_bundle.rs)
   - [`bifrost/artefact/tests/quarantine.rs::the_deploy_gate_refuses_what_a_revoked_key_signed`](../../bifrost/artefact/tests/quarantine.rs)
   - [`tools/mg-register/tests/cli.rs::ac_rf_sc_8c_a_revoked_release_key_quarantines_what_it_signed`](../../tools/mg-register/tests/cli.rs)
@@ -1353,7 +1356,7 @@ Each service image re-verifies the ML-DSA signature, SBOM and provenance of its 
 
 - Criteria: AC-B-1
 - Source:
-  - [`tools/mg-verify/src/main.rs:334`](../../tools/mg-verify/src/main.rs)
+  - [`tools/mg-verify/src/main.rs:452`](../../tools/mg-verify/src/main.rs)
   - [`deploy/images/service.Dockerfile`](../../deploy/images/service.Dockerfile)
   - [`deploy/images/service.Dockerfile:52`](../../deploy/images/service.Dockerfile)
   - [`tools/ci/release-preflight.sh:124`](../../tools/ci/release-preflight.sh)
@@ -1374,10 +1377,10 @@ Each service image re-verifies the ML-DSA signature, SBOM and provenance of its 
   - [`docs/releases/v0.1.0-rc.4.md:40`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:45`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/compliance/GA_READINESS.md:114`](../../docs/compliance/GA_READINESS.md)
-  - [`CHANGELOG.md:464`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:479`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:483`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:570`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:481`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:496`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:500`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:587`](../../CHANGELOG.md)
   - [`docs/guides/VERIFYING.md:80`](../../docs/guides/VERIFYING.md)
   - [`docs/guides/VERIFYING.md:72`](../../docs/guides/VERIFYING.md)
   - [`README.md:208`](../../README.md)
@@ -1420,30 +1423,31 @@ Five services (http-gateway, mimir-server, bifrost-fleet, heimdall-feed, forge-w
   - [`deploy/kind/smoke.sh:73`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:98`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:444`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:461`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:18`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:34`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:34`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:34`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:39`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:323`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:459`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:463`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:550`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:476`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:480`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:567`](../../CHANGELOG.md)
 
 ### `kubernetes-custody` (operable)
 
-On Kubernetes, etcd encrypts Secrets at rest under mg-kms-plugin, a KMS v2 plugin whose key-encryption key is sealed to a Midgard keystore, and the chart takes each workload's identity, keystore passphrase and seed from the Secrets Store CSI driver (Vault SecretProviderClasses it renders), external-secrets, or Kubernetes Secrets. Each workload runs as its own service account, and with Vault it cannot read another workload's material. Every provider is exercised against a real API server in kind.
+On Kubernetes, etcd encrypts Secrets at rest under mg-kms-plugin, a KMS v2 plugin whose key-encryption keys are sealed to a Midgard keystore and can be rotated across control-plane nodes with every Secret readable throughout, and the chart takes each workload's identity, keystore passphrase and seed from the Secrets Store CSI driver (Vault SecretProviderClasses it renders), external-secrets, or Kubernetes Secrets. Each workload runs as its own service account, and with Vault it cannot read another workload's material. Every provider is exercised against a real API server in kind.
 
-**Limit.** mg-kms-plugin is built into the development image, not yet a signed release artefact, and holds one key-encryption key with no rotation procedure. kind runs Vault in dev mode as a rehearsal of the wiring; on a real cluster the store, its access policy and the KMS root are the operator's.
+**Limit.** mg-kms-plugin is in the release matrix as an image of its own, but no release has been published with it, and its static pod has run only from the development image. Rotation was run on kind with one control-plane node; several nodes are tested in the plugin, not on a cluster. The keystore that seals the keys is not itself rotated. kind runs Vault in dev mode as a rehearsal of the wiring; on a real cluster the store, its access policy and the KMS root are the operator's.
 
 - Criteria: VLD-ANB-MIDGARD-0018
 - Source:
-  - [`services/kms-plugin/src/plugin.rs:137:pub fn encrypt`](../../services/kms-plugin/src/plugin.rs)
-  - [`services/kms-plugin/src/plugin.rs:111:pub fn open`](../../services/kms-plugin/src/plugin.rs)
+  - [`services/kms-plugin/src/plugin.rs:311:pub fn encrypt`](../../services/kms-plugin/src/plugin.rs)
+  - [`services/kms-plugin/src/plugin.rs:267:pub fn use_key`](../../services/kms-plugin/src/plugin.rs)
+  - [`services/kms-plugin/src/plugin.rs:222:pub fn open`](../../services/kms-plugin/src/plugin.rs)
   - [`services/kms-plugin/src/h2.rs:135:pub fn serve`](../../services/kms-plugin/src/h2.rs)
   - [`services/kms-plugin/src/hpack.rs:112:pub fn decode`](../../services/kms-plugin/src/hpack.rs)
-  - [`deploy/kind/kms.sh:143:verify()`](../../deploy/kind/kms.sh)
+  - [`deploy/kind/kms.sh:260:verify()`](../../deploy/kind/kms.sh)
   - [`deploy/helm/midgard/templates/secret-provider-classes.yaml:26:kind: SecretProviderClass`](../../deploy/helm/midgard/templates/secret-provider-classes.yaml)
   - [`deploy/helm/midgard/templates/workload.yaml:77:kind: ServiceAccount`](../../deploy/helm/midgard/templates/workload.yaml)
   - [`deploy/kind/custody.sh`](../../deploy/kind/custody.sh)
@@ -1452,6 +1456,8 @@ On Kubernetes, etcd encrypts Secrets at rest under mg-kms-plugin, a KMS v2 plugi
   - [`services/kms-plugin/tests/grpc.rs::status_encrypt_and_decrypt_answer_as_the_kms_v2_api_requires`](../../services/kms-plugin/tests/grpc.rs)
   - [`services/kms-plugin/tests/grpc.rs::a_peer_that_breaks_the_protocol_is_sent_goaway`](../../services/kms-plugin/tests/grpc.rs)
   - [`services/kms-plugin/tests/grpc.rs::the_keys_are_made_once_and_reopen_under_the_passphrase`](../../services/kms-plugin/tests/grpc.rs)
+  - [`services/kms-plugin/tests/grpc.rs::a_kek_is_rotated_across_nodes_without_losing_what_the_old_one_encrypted`](../../services/kms-plugin/tests/grpc.rs)
+  - [`services/kms-plugin/tests/grpc.rs::status_reports_a_new_key_without_a_restart`](../../services/kms-plugin/tests/grpc.rs)
   - [`services/kms-plugin/src/hpack.rs::the_rfc_request_examples_with_huffman_decode_in_sequence`](../../services/kms-plugin/src/hpack.rs)
   - [`services/kms-plugin/src/huffman.rs::the_rfc_examples_decode`](../../services/kms-plugin/src/huffman.rs)
 - Service tests:
@@ -1499,9 +1505,9 @@ Each service exposes liveness, readiness and Prometheus metrics, and writes stru
 - Service tests:
   - [`deploy/compose/smoke.sh:15`](../../deploy/compose/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:521`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:525`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:612`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:538`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:542`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:629`](../../CHANGELOG.md)
 
 ### `compliance-mapping` (spec)
 

@@ -13,7 +13,8 @@ image:
   # every image by digest, and does not render while a service's digest is empty.
   # deploy/helm/set-digests.sh writes them from the signed images.lock of a release,
   # which names every release image (supply-chain/release-artefacts.txt), so each has an
-  # entry here. mimir-probe is one the chart does not run: it is the image for the
+  # entry here. mg-kms-plugin is one the chart does not run: the API server needs it
+  # before any pod starts, so it is a static pod (deploy/kms). mimir-probe is another: it is the image for the
   # mimir-probe mesh client (`clients`, below), which runs as a Job, and its digest is
   # here so that Job can be pinned too. [VLD-ANB-MIDGARD-0012]
   registry: registry.enclosure.local/midgard
@@ -21,6 +22,7 @@ image:
     http-gateway: ""
     mimir-server: ""
     mimir-probe: ""
+    mg-kms-plugin: ""
     bifrost-fleet: ""
     heimdall-feed: ""
     forge-worker: ""
@@ -37,6 +39,13 @@ image:
 # The pinned public release trust key mg-verify checks every image against before it
 # runs. Provisioned by the key ceremony (RT-35). Unused with image.single.
 trustKeyConfigMap: midgard-release-trust
+
+# A ConfigMap holding a newer signed trust bundle (keys release-trust.bundle and
+# release-trust.bundle.sig) than the images carry, so that revoking a release key reaches
+# services already deployed (supply-chain/KEYS.md, "Revoking a key"). Every service's
+# entrypoint applies the newest bundle it finds when it starts. Empty: the images' own
+# bundle alone. Unused with image.single. [AC-RF-SC-8b]
+trustUpdateConfigMap: ""
 
 # The image the `seed` init container unpacks a service's seed.tar with (services with
 # seed: true). A release service image runs on distroless, with no shell or tar, so

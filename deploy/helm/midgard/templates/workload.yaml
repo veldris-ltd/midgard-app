@@ -156,6 +156,9 @@ spec:
             - { name: jobs, mountPath: /jobs, readOnly: true }
             {{- if not $.Values.image.single }}
             - { name: trust, mountPath: /trust, readOnly: true }
+            {{- if $.Values.trustUpdateConfigMap }}
+            - { name: trust-update, mountPath: /etc/midgard/trust-update, readOnly: true }
+            {{- end }}
             {{- end }}
       {{- end }}
       {{- if .seed }}
@@ -290,6 +293,9 @@ spec:
             {{- end }}
             {{- if not $.Values.image.single }}
             - { name: trust, mountPath: /trust, readOnly: true }
+            {{- if $.Values.trustUpdateConfigMap }}
+            - { name: trust-update, mountPath: /etc/midgard/trust-update, readOnly: true }
+            {{- end }}
             {{- end }}
         {{- if $model }}
         # The model engine, on the pod's loopback only. It never sees the model volume:
@@ -366,6 +372,11 @@ spec:
         {{- if not $.Values.image.single }}
         - name: trust
           configMap: { name: {{ $.Values.trustKeyConfigMap }} }
+        {{- if $.Values.trustUpdateConfigMap }}
+        # Not optional: a pod told to apply an update does not start without it.
+        - name: trust-update
+          configMap: { name: {{ $.Values.trustUpdateConfigMap }} }
+        {{- end }}
         {{- end }}
   volumeClaimTemplates:
     - metadata:
