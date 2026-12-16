@@ -7,7 +7,8 @@
 
 use std::path::PathBuf;
 
-use attest::trust_bundle::{fingerprint, now, BundleError, TrustBundle};
+use attest::trust_bundle::{fingerprint, now, sig_path, BundleError, TrustBundle};
+use attest::trust_pin::{settle, Authenticated, HeldBundle};
 use attest::{
     verify_artefact_under, Keystore, KmsSigner, Provenance, ReproEntry, TrustAnchors, VerifyError,
 };
@@ -206,4 +207,80 @@ fn the_bundle_binds_each_id_to_its_key() {
         fingerprint(anchors(&[&a]).get("release-a").unwrap()),
         fingerprint(anchors(&[&impostor]).get("release-a").unwrap())
     );
+}
+
+/// The newest bundle known is the one applied: an older one replayed, or none given,
+/// never takes a revocation back; what is held survives a restart and is authenticated
+/// each time; and bundles that contradict each other are refused. [AC-RF-SC-8b]
+#[test]
+fn the_newest_bundle_known_is_applied_and_held() {
+    let s = Scratch::new("pin");
+    let old = keystore("release-old");
+    let new = keystore("release-new");
+    let trusted = anchors(&[&old, &new]);
+    let write = |name: &str, version: u64, lines: &[String], by: &Keystore| {
+        let path = s.0.join(name);
+        let bytes = bundle(version, lines);
+        std::fs::write(&path, &bytes).unwrap();
+        let sig = TrustBundle::sign(&bytes, &signer(by)).unwrap();
+        std::fs::write(sig_path(&path), sig).unwrap();
+        path
+    };
+    let revoked = format!("revoked {} key-compromise", now());
+    let keep = line(&new, "active");
+    let v1 = write("v1", 1, &[line(&old, "active"), keep.clone()], &old);
+    // The windows must match v1's lines only in key and fingerprint; the status differs.
+    let v2 = write("v2", 2, &[line(&old, &revoked), keep.clone()], &new);
+    let read = |p: &PathBuf| Authenticated::read(p, &trusted).unwrap();
+
+    let file = s.0.join("held");
+    let held = HeldBundle::at(&file);
+    let version = |given: Vec<Authenticated>| {
+        settle(given, Some(&held), &trusted)
+            .unwrap()
+            .map(|b| (b.version, b.admit_signature("release-old").is_ok()))
+    };
+    assert_eq!(version(vec![]), None);
+    assert!(!file.exists(), "nothing to hold");
+    assert_eq!(version(vec![read(&v1)]), Some((1, true)));
+    assert_eq!(version(vec![read(&v2)]), Some((2, false)));
+    // Replayed, left out, or given beside the newer one: version 2 still applies.
+    assert_eq!(version(vec![read(&v1)]), Some((2, false)));
+    assert_eq!(version(vec![]), Some((2, false)));
+    assert_eq!(version(vec![read(&v2), read(&v1)]), Some((2, false)));
+    // With nothing held, the newest of those given, in any order.
+    let b = settle(vec![read(&v2), read(&v1)], None, &trusted).unwrap();
+    assert_eq!(b.unwrap().version, 2);
+
+    // A later version that takes the revocation back, or a second version 2.
+    let back = write("back", 3, &[line(&old, "active"), keep.clone()], &new);
+    let rival = write("rival", 2, &[line(&old, "active"), keep], &new);
+    for bad in [&back, &rival] {
+        let e = settle(vec![read(bad)], Some(&held), &trusted).unwrap_err();
+        assert!(e.contains("contradict"), "{e}");
+        assert_eq!(
+            version(vec![]),
+            Some((2, false)),
+            "what is held is unchanged"
+        );
+    }
+
+    // A held file that does not verify is a refusal, never "nothing held".
+    let good = std::fs::read(&file).unwrap();
+    for cut in [0, 10, good.len() - 1] {
+        std::fs::write(&file, &good[..cut]).unwrap();
+        assert!(
+            settle(vec![read(&v2)], Some(&held), &trusted).is_err(),
+            "{cut}"
+        );
+    }
+    let mut forged = good.clone();
+    forged[60] ^= 1;
+    std::fs::write(&file, &forged).unwrap();
+    assert!(settle(vec![], Some(&held), &trusted).is_err());
+    std::fs::write(&file, &good).unwrap();
+    assert_eq!(version(vec![]), Some((2, false)));
+    // Nor one that cannot be kept: no verdict is given under it.
+    let nowhere = HeldBundle::at(s.0.join("no/such/dir/held"));
+    assert!(settle(vec![read(&v1)], Some(&nowhere), &trusted).is_err());
 }

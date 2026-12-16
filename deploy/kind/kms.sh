@@ -6,6 +6,7 @@
 #
 #   bash deploy/kind/kms.sh            enable, then verify
 #   bash deploy/kind/kms.sh verify     verify only
+#   bash deploy/kind/kms.sh rotate     replace the key-encryption key, then verify
 #   bash deploy/kind/kms.sh config identity|kms   print an EncryptionConfiguration
 #
 # The cluster is created (deploy/kind/cluster.yaml) with the API server reading its
@@ -27,6 +28,12 @@
 # The passphrase sits beside the keystore on the node: on kind the node is the custody
 # boundary. A production control plane keeps the root in an HSM or TPM behind the same
 # KMS seam (docs/security/PKI.md).
+#
+# `rotate` is docs/ops/KMS_PLUGIN.md's procedure on one control-plane node: add a key that
+# only decrypts, copy the keys to the node, wait for the plugin to hold it, use it, copy
+# again, wait until the API server writes under it, write every Secret again, check in
+# etcd that none is under the old key, and only then retire the old key. Nothing is
+# restarted. Stopped at any point, it leaves every Secret readable; run it again.
 #
 # For kind only: it refuses any context whose name does not start with kind-.
 set -euo pipefail
@@ -83,6 +90,22 @@ etcd_keys() {
         get /registry/secrets/ --prefix --keys-only | tr -d '\r' | awk 'NF'
 }
 
+# stored_has <key> <text>: 0 if the stored value holds the text, 1 if it does not, 2 if it
+# could not be read. The value is read whole first: a grep that stops at a match would
+# break the pipe, and with pipefail a match would then read as none.
+stored_has() {
+    local value found
+    value="$(mktemp)"
+    if ! etcd_value "$1" > "$value" 2>/dev/null || ! [ -s "$value" ]; then
+        rm -f "$value"
+        return 2
+    fi
+    found=1
+    grep -aqF -e "$2" "$value" && found=0
+    rm -f "$value"
+    return "$found"
+}
+
 # encrypted <key>: whether the stored value starts with the provider's prefix. (kubectl
 # complains when head closes the pipe early; that is expected, so it is not shown.)
 encrypted() { etcd_value "$1" 2>/dev/null | head -c "${#PREFIX}" | grep -qxF "$PREFIX"; }
@@ -95,10 +118,104 @@ keys() {
         umask 077
         head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > /identity/passphrase
         mg-kms-plugin init --dir /identity/keys --keystore-passphrase-file /identity/passphrase'
+    push_keys
+}
+
+# The keys volume onto the node, root-owned and 0600. Files are only added or replaced:
+# one retire-key takes out of keks/ is moved aside on the node by rotate.
+push_keys() {
     docker run --rm --network none -v "$VOLUME:/identity" --entrypoint tar "$IMAGE" -C /identity -cf - . \
         | docker exec -i "$NODE" sh -c 'mkdir -p /etc/midgard-kms && tar -C /etc/midgard-kms -xf - \
-            && chown -R 0:0 /etc/midgard-kms && chmod 0700 /etc/midgard-kms /etc/midgard-kms/keys \
-            && chmod 0600 /etc/midgard-kms/passphrase /etc/midgard-kms/keys/*'
+            && chown -R 0:0 /etc/midgard-kms && find /etc/midgard-kms -type d -exec chmod 0700 {} + \
+            && find /etc/midgard-kms -type f -exec chmod 0600 {} +'
+}
+
+# plugin_keys COMMAND...: mg-kms-plugin on the keys volume.
+plugin_keys() {
+    docker run --rm --network none -u 10001 -v "$VOLUME:/identity" --entrypoint mg-kms-plugin "$IMAGE" \
+        "$@" --dir /identity/keys
+}
+
+# until_logged PATTERN WHAT: wait for the plugin to say it. The API server asks for its
+# status, which is when it looks for new keys, about once a minute.
+until_logged() {
+    local log
+    for _ in $(seq 60); do
+        log="$($KUBECTL -n kube-system logs "mg-kms-plugin-$NODE" 2>/dev/null || true)"
+        grep -qE "$1" <<<"$log" && return 0
+        sleep 3
+    done
+    echo "kms: the plugin did not $2 within three minutes" >&2
+    return 1
+}
+
+# under KEY_ID: how many Secrets in etcd are encrypted under it. The API server stores
+# the key id beside each ciphertext, in the clear. Fails if any cannot be read: one that
+# was not looked at must never count as "not under the old key".
+under() {
+    local key n=0 found keys
+    keys="$(etcd_keys)" || return 1
+    while read -r key; do
+        [ -n "$key" ] || continue
+        found=0
+        stored_has "$key" "$1" || found=$?
+        case "$found" in
+            0) n=$((n + 1)) ;;
+            2) echo "kms: $key could not be read from etcd" >&2; return 1 ;;
+        esac
+    done <<<"$keys"
+    echo "$n"
+}
+
+# volume_sh COMMAND: a shell command over the keys volume.
+volume_sh() {
+    docker run --rm --network none -u 10001 -v "$VOLUME:/identity" --entrypoint sh "$IMAGE" -c "$1"
+}
+
+rotate() {
+    local old new probe=midgard-kms-rotate left
+    # Which key is being replaced by which is written down, so a rotation stopped part way
+    # goes on from there: which key encrypts does not say which is the older.
+    read -r old new <<<"$(volume_sh 'cat /identity/rotating 2>/dev/null || true')" || true
+    if [ -z "$old" ] || [ -z "$new" ]; then
+        old="$(plugin_keys keys | awk '$2 == "encrypts" { print $1 }')"
+        [ -n "$old" ] || { echo "kms: no key is in use" >&2; return 1; }
+        new="$(plugin_keys add-key --keystore-passphrase-file /identity/passphrase)"
+        volume_sh "echo '$old $new' > /identity/rotating.tmp && mv /identity/rotating.tmp /identity/rotating"
+    fi
+    echo "kms: rotating from $old to $new"
+    push_keys
+    until_logged "encrypts.*$new|$new encrypts" "take up the new key" || return 1
+    plugin_keys use-key --key-id "$new" --keystore-passphrase-file /identity/passphrase
+    push_keys
+    until_logged "$new encrypts" "encrypt under the new key" || return 1
+    for _ in $(seq 60); do
+        $KUBECTL -n default delete secret "$probe" --ignore-not-found >/dev/null
+        $KUBECTL -n default create secret generic "$probe" --from-literal=v=1 >/dev/null
+        stored_has "/registry/secrets/default/$probe" "$new" && break
+        sleep 3
+    done
+    $KUBECTL -n default delete secret "$probe" >/dev/null
+    for _ in 1 2 3; do
+        $KUBECTL get secrets --all-namespaces -o json | $KUBECTL replace -f - >/dev/null || true
+        left="$(under "$old")" || return 1
+        [ "$left" = 0 ] && break
+    done
+    if [ "$left" != 0 ]; then
+        echo "kms: $left Secret(s) are still under $old, so it is NOT retired; run rotate again" >&2
+        return 1
+    fi
+    [ "$(under "$new")" != 0 ] || { echo "kms: no Secret is under $new, so $old is NOT retired" >&2; return 1; }
+    # Already retired here, if a run stopped just after.
+    if plugin_keys keys | awk '{ print $1 }' | grep -xF "$old" >/dev/null; then
+        plugin_keys retire-key --key-id "$old"
+    fi
+    docker exec "$NODE" sh -c "mkdir -p /etc/midgard-kms/keys/retired && \
+        if [ -e /etc/midgard-kms/keys/keks/$old.sealed ]; then \
+            mv /etc/midgard-kms/keys/keks/$old.sealed /etc/midgard-kms/keys/retired/; fi"
+    until_logged "keys changed: $new encrypts\$" "drop the old key" || return 1
+    volume_sh 'rm -f /identity/rotating'
+    echo "kms: $(under "$new") Secret(s) are under $new, none under $old, which is retired"
 }
 
 static_pod() {
@@ -145,10 +262,12 @@ verify() {
     marker="midgard-plaintext-$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     $KUBECTL -n default delete secret "$probe" --ignore-not-found >/dev/null
     $KUBECTL -n default create secret generic "$probe" --from-literal=value="$marker" >/dev/null
-    if etcd_value "/registry/secrets/default/$probe" | grep -aqF "$marker"; then
-        echo "kms: FAIL the probe Secret's value is in etcd in the clear" >&2
-        bad=1
-    fi
+    local found=0
+    stored_has "/registry/secrets/default/$probe" "$marker" || found=$?
+    case "$found" in
+        0) echo "kms: FAIL the probe Secret's value is in etcd in the clear" >&2; bad=1 ;;
+        2) echo "kms: FAIL the probe Secret could not be read from etcd" >&2; bad=1 ;;
+    esac
     $KUBECTL -n default delete secret "$probe" >/dev/null
     while read -r key; do
         n=$((n + 1))
@@ -191,5 +310,6 @@ case "${1:-enable}" in
     config) encryption_config "${2:-kms}" ;;
     enable) enable && verify ;;
     verify) verify ;;
-    *) echo "usage: kms.sh [enable|verify|config identity|kms]" >&2; exit 2 ;;
+    rotate) rotate && verify ;;
+    *) echo "usage: kms.sh [enable|verify|rotate|config identity|kms]" >&2; exit 2 ;;
 esac

@@ -134,6 +134,18 @@ done
     && pass "every workload runs as its own service account, with no token mounted" \
     || fail "a workload shares an account or mounts a token"
 
+# trust_update_reaches_every_workload [AC-RF-SC-8b]
+if grep -q "trust-update" <<<"$out"; then
+    fail "a trust update is mounted though none is named"
+else
+    pass "no trust update is mounted unless one is named"
+fi
+out="$(render --set secrets.acknowledgeEtcdEncryption=true --set trustUpdateConfigMap=midgard-trust-update)"
+[ "$(grep -c 'name: trust-update, mountPath: /etc/midgard/trust-update, readOnly: true' <<<"$out")" -ge "${#workloads[@]}" ] \
+    && [ "$(grep -c 'configMap: { name: midgard-trust-update }' <<<"$out")" -eq "${#workloads[@]}" ] \
+    && pass "a named trust update reaches every workload" \
+    || fail "a named trust update does not reach every workload"
+
 # Every provider: the service reads its passphrase from memory it owns, never the source.
 out="$(render --set secrets.provider=csi)"
 [ "$(grep -c 'value: /keystore-passphrase/passphrase' <<<"$out")" -eq "${#workloads[@]}" ] \

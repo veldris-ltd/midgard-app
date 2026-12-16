@@ -49,7 +49,8 @@
 //! 4. The installer ([`bifrost_fleet::install`]) stages the artefact and its sidecars
 //!    from `--artefact-source`, refuses them unless their bytes match the assigned
 //!    SHA-256 and the release signature verifies here, under `--trust-anchor` and
-//!    `--trust-bundle` (the host verifies for itself, whatever the manager says), and
+//!    the newest trust bundle it has been given (`--trust-bundle`, kept in `--root` as
+//!    `release-trust.held`; the host verifies for itself, whatever the manager says), and
 //!    switches to the release with one rename. `--health-cmd` is then run with the
 //!    release directory as its one argument, without a shell; if it fails, the
 //!    installer switches back. No contact with the manager is needed for any of that.
@@ -70,7 +71,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use attest::trust_bundle::{self, TrustBundle};
+use attest::trust_bundle::TrustBundle;
+use attest::trust_pin::{settle, Authenticated, HeldBundle};
 use attest::{TrustAnchors, ATT_SUFFIX, SIG_SUFFIX};
 use bifrost_fleet::assignment;
 use bifrost_fleet::install::{Installer, ReleaseCheck};
@@ -82,6 +84,9 @@ use bifrost_fleet_server::{
 use bifrost_rollout::VersionId;
 use pqc_agility::backend::fips::provider as fips_provider;
 use service_runtime::{client, unix_seconds, Args, ServiceIdentity};
+
+/// Where this host keeps the newest trust bundle it has applied, under `--root`.
+const HELD_BUNDLE: &str = "release-trust.held";
 
 const USAGE: &str = "usage: bifrost-agent --identity-dir DIR [--keystore-passphrase-file PATH] \
                      --addr HOST:PORT \
@@ -293,25 +298,27 @@ fn apply(link: &Link<'_>, install_id: &str, args: &Args) -> Result<String, Strin
     let root = args.require("root")?;
     let source = PathBuf::from(args.require("artefact-source")?);
     let anchors = load_anchors(Path::new(args.require("trust-anchor")?))?;
-    let bundle = match args.get("trust-bundle") {
-        None => None,
-        Some(path) => Some(
-            trust_bundle::read_verified(Path::new(path), &anchors)
-                .map(|(bundle, _, _)| bundle)
-                .map_err(|e| format!("trust bundle refused: {e}"))?,
-        ),
-    };
-    let check = HostCheck {
-        anchors,
-        bundle,
-        health_cmd: args.get("health-cmd").map(PathBuf::from),
-    };
     let installer = Installer::open(
         root,
         install_id,
         &[attest::sbom::SBOM_SUFFIX, ATT_SUFFIX, SIG_SUFFIX],
     )
     .map_err(|e| e.to_string())?;
+    // The newest bundle this host has applied is kept with its releases, so an older one
+    // handed to it later, or none, never brings a revoked key back. [AC-RF-SC-8b]
+    let given = match args.get("trust-bundle") {
+        None => Vec::new(),
+        Some(path) => vec![Authenticated::read(Path::new(path), &anchors)
+            .map_err(|e| format!("trust bundle refused: {e}"))?],
+    };
+    let held = HeldBundle::at(Path::new(root).join(HELD_BUNDLE));
+    let bundle =
+        settle(given, Some(&held), &anchors).map_err(|e| format!("trust bundle refused: {e}"))?;
+    let check = HostCheck {
+        anchors,
+        bundle,
+        health_cmd: args.get("health-cmd").map(PathBuf::from),
+    };
 
     // 1. Finish an assignment a crash interrupted, then report what this host runs,
     //    whether it is healthy now, and the outcome of its last assignment.

@@ -53,12 +53,29 @@ else
 fi
 
 # 3. The entrypoint is mg-verify --run-service, exec form, with the pinned key only.
-entry="$(grep '^ENTRYPOINT' <<<"$df")"
-want='ENTRYPOINT ["/usr/local/bin/mg-verify", "--trust-anchor", "/trust/release-trust.pub", "--run-service"]'
+entry="$(sed -e ':a' -e '/\\$/{N;s/\\\n */ /;ba' -e '}' <<<"$df" | tr -s ' ' | grep '^ENTRYPOINT')"
+built=/etc/midgard/release-trust/release-trust.bundle
+update=/etc/midgard/trust-update/release-trust.bundle
+want="ENTRYPOINT [\"/usr/local/bin/mg-verify\", \"--trust-anchor\", \"/trust/release-trust.pub\", \"--trust-update\", \"$built\", \"--trust-update\", \"$update\", \"--run-service\"]"
 [ "$entry" = "$want" ] && pass "the entrypoint verifies against the pinned key, then runs the service" \
     || fail "the entrypoint must be: $want (got: ${entry:-<none>})"
 [ "$(grep -c '^ENTRYPOINT\|^CMD' <<<"$df")" -eq 1 ] && pass "no CMD supplies default options" \
     || fail "only one ENTRYPOINT and no CMD: a container must be given its options"
+
+# The bundle the image was built with is where no mount hides it. The chart mounts the
+# operator's anchor over /trust: a bundle only there would never be applied in a
+# cluster, and a revoked key would go on verifying. [AC-RF-SC-8b]
+grep -q '^COPY --from=prep /etc/midgard/release-trust /etc/midgard/release-trust$' <<<"$df" \
+    && pass "the image's trust bundle is also outside /trust" \
+    || fail "the runtime stage must carry /etc/midgard/release-trust"
+for mounts in "$root/deploy/helm/midgard/templates/workload.yaml" "$root/deploy/kms/mg-kms-plugin.yaml"; do
+    if grep -oE 'mountPath: [^ ,}]+' "$mounts" | awk '{print $2}' \
+        | awk -v b="$built" 'index(b, $1 "/") == 1 { bad = 1 } END { exit !bad }'; then
+        fail "$(basename "$mounts") mounts something over the image's trust bundle"
+    else
+        pass "$(basename "$mounts") mounts nothing over the image's trust bundle"
+    fi
+done
 
 # 4. No trust-key or bind variable in the image or in the entrypoint's code.
 if grep -q "MIDGARD_RELEASE_TRUST_KEY\|MIDGARD_BIND" "$dockerfile" "$root/tools/mg-verify/src/main.rs"; then

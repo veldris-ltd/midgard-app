@@ -53,6 +53,7 @@ pub mod preimage;
 pub mod release_floor;
 pub mod sbom;
 pub mod trust_bundle;
+pub mod trust_pin;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

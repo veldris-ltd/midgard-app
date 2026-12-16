@@ -1,0 +1,42 @@
+# mg-kms-plugin from a signed release, as a static pod on a control-plane node: copy it
+# to /etc/kubernetes/manifests/ on EVERY control-plane node, with the image's digest from
+# the release's signed images.lock in place of the zeros. docs/ops/KMS_PLUGIN.md has the
+# whole procedure. [VLD-ANB-MIDGARD-0018] [RC-18]
+#
+# The image verifies its binary against the release key before it runs it, and is built
+# with the release's trust bundle. A newer bundle placed in /etc/midgard-kms/trust-update
+# is applied too, so revoking a release key reaches this pod. [AC-RF-SC-8b]
+#
+# It runs as root because the API server does: the socket is made 0600 for its user, and
+# the keys are root's alone.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mg-kms-plugin
+  namespace: kube-system
+  labels: { app.kubernetes.io/name: mg-kms-plugin, app.kubernetes.io/part-of: midgard }
+spec:
+  hostNetwork: true
+  priorityClassName: system-node-critical
+  containers:
+    - name: plugin
+      image: registry.enclosure.local/midgard/mg-kms-plugin@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      imagePullPolicy: IfNotPresent
+      args: ["--", "serve", "--dir", "/etc/midgard-kms/keys",
+             "--socket", "/var/run/kmsplugin/socket.sock",
+             "--keystore-passphrase-file", "/etc/midgard-kms/passphrase"]
+      securityContext:
+        runAsUser: 0
+        runAsNonRoot: false
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: { drop: [ALL] }
+        seccompProfile: { type: RuntimeDefault }
+      volumeMounts:
+        - { name: keys, mountPath: /etc/midgard-kms, readOnly: true }
+        - { name: socket, mountPath: /var/run/kmsplugin }
+        - { name: trust-update, mountPath: /etc/midgard/trust-update, readOnly: true }
+  volumes:
+    - { name: keys, hostPath: { path: /etc/midgard-kms, type: Directory } }
+    - { name: socket, hostPath: { path: /var/run/kmsplugin, type: DirectoryOrCreate } }
+    - { name: trust-update, hostPath: { path: /etc/midgard-kms/trust-update, type: DirectoryOrCreate } }
