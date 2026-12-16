@@ -10,6 +10,23 @@ CONTRIBUTING.md for the version policy.
 ## [Unreleased]
 
 ### Security
+- **A revoked release key stays revoked, and a revocation reaches what is already
+  deployed.** Verifiers now apply the newest trust bundle they know: `mg-verify
+  --trust-state` and `bifrost-agent` keep the newest they have applied, and `get.sh` and
+  `mg-install --release` use it, so an older bundle or none never brings a revoked key
+  back. `mg-verify --adopt-trust-bundle` takes a bundle on its own, with no release, on an
+  air-gapped machine too. The chart's `trustUpdateConfigMap` gives every service a newer
+  bundle than its image carries. Two bundles that contradict each other are refused.
+  **Fixed:** in a cluster, an image's own trust bundle was hidden by the chart's mount over
+  `/trust` and never applied, so a revoked key would still have verified there. No bundle
+  has been published yet. [AC-RF-SC-8b] [RF-SC-8]
+- **`mg-kms-plugin` is a signed release image, and its key can be rotated.** The plugin
+  holds several key-encryption keys, one that encrypts and others that only decrypt, and
+  takes up a change without a restart. `add-key`, `use-key` and `retire-key` rotate it
+  across any number of control-plane nodes with every Secret readable throughout;
+  `deploy/kind/kms.sh rotate` does it on kind. `deploy/kms/mg-kms-plugin.yaml` runs the
+  release image as a static pod (`docs/ops/KMS_PLUGIN.md`). **Fixed:** `kms.sh verify`
+  could miss a Secret stored in the clear. [VLD-ANB-MIDGARD-0018] [NFR-SEC-1]
 - **etcd encrypts Secrets at rest under a key in Midgard custody, and Kubernetes custody
   is proven in kind for every provider.** New `mg-kms-plugin` (`services/kms-plugin`): a
   Kubernetes KMS v2 plugin whose key-encryption key is sealed to a Midgard keystore with

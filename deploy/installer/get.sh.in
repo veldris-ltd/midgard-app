@@ -75,6 +75,12 @@ if [ "@TRUST_BUNDLE@" = yes ]; then
     bundle=(--trust-bundle "$dir/release-trust.bundle")
 fi
 
+# This server keeps the newest trust bundle it has applied, so installing an older
+# release later never brings back a key revoked since. [AC-RF-SC-8b]
+export MIDGARD_TRUST_STATE="${MIDGARD_TRUST_STATE:-/var/lib/midgard-release/release-trust.held}"
+install -d -m 0700 "$(dirname "$MIDGARD_TRUST_STATE")"
+bundle+=(--trust-state "$MIDGARD_TRUST_STATE")
+
 kit=midgard-installer-kit.tar.gz
 for f in "$kit" "$kit.sig" "$kit.att" "$kit.sbom.cdx.json"; do fetch "$f"; done
 "$dir/$verify" "$dir/$kit" --trust-anchor "$dir/release-trust.pub" "${bundle[@]}" >/dev/null \

@@ -327,7 +327,8 @@ fn the_keys_are_made_once_and_reopen_under_the_passphrase() {
     let plugin = Plugin::open(&dir, &wrap).unwrap();
     assert_eq!(plugin.key_id(), key_id);
     assert!(plugin.healthy());
-    let ct = plugin.encrypt(b"seed").unwrap();
+    let (ct, under) = plugin.encrypt(b"seed").unwrap();
+    assert_eq!(under, key_id);
     // Reopened, the same key decrypts what it made.
     let reopened = Plugin::open(&dir, &wrap).unwrap();
     assert_eq!(reopened.decrypt(&key_id, &ct).unwrap(), b"seed");
@@ -339,5 +340,102 @@ fn the_keys_are_made_once_and_reopen_under_the_passphrase() {
     sealed[n - 3] ^= 1;
     std::fs::write(&kek, &sealed).unwrap();
     assert!(Plugin::open(&dir, &wrap).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A KEK is rotated as a cluster of control-plane nodes must rotate it: the new key
+/// decrypts on every node before it encrypts on any, a running plugin takes each step at
+/// its next Status call, nothing encrypted before is lost until the old key is retired,
+/// and a retired key can be put back. [VLD-ANB-MIDGARD-0018] [NFR-SEC-1]
+#[test]
+fn a_kek_is_rotated_across_nodes_without_losing_what_the_old_one_encrypted() {
+    let passphrase = test_passphrase();
+    let wrap = RootWrap::Passphrase(&passphrase);
+    let (a, b) = (scratch("node-a"), scratch("node-b"));
+    let old = Plugin::init(&a, &wrap).unwrap();
+    copy(&a, &b);
+    let node_a = Plugin::open(&a, &wrap).unwrap();
+    let node_b = Plugin::open(&b, &wrap).unwrap();
+    let (before, _) = node_a.encrypt(b"before").unwrap();
+
+    let new = Plugin::add_key(&a, &wrap).unwrap();
+    assert_ne!(new, old);
+    copy(&a, &b);
+    for node in [&node_a, &node_b] {
+        assert!(node.reload().unwrap());
+        assert!(!node.reload().unwrap(), "unchanged");
+        assert_eq!(node.key_id(), old, "adding a key does not use it");
+        assert_eq!(node.key_ids().len(), 2);
+    }
+
+    // Node A moves first. What it writes is already readable on B, and the reverse.
+    Plugin::use_key(&a, &wrap, &new).unwrap();
+    Plugin::use_key(&a, &wrap, &new).unwrap();
+    assert!(node_a.reload().unwrap());
+    let (after, under) = node_a.encrypt(b"after").unwrap();
+    assert_eq!(under, new);
+    assert_eq!(node_b.decrypt(&new, &after).unwrap(), b"after");
+    let (late, under) = node_b.encrypt(b"late").unwrap();
+    assert_eq!(under, old);
+    assert_eq!(node_a.decrypt(&old, &late).unwrap(), b"late");
+    assert!(node_a.decrypt(&new, &late).is_err(), "bound to its key id");
+    // A restart finds the same keys.
+    let restarted = Plugin::open(&a, &wrap).unwrap();
+    assert_eq!(restarted.key_id(), new);
+    assert_eq!(restarted.decrypt(&old, &before).unwrap(), b"before");
+
+    assert!(Plugin::retire_key(&a, &new).is_err(), "it encrypts");
+    assert!(Plugin::retire_key(&a, "../kek").is_err());
+    let moved = Plugin::retire_key(&a, &old).unwrap();
+    assert!(node_a.reload().unwrap());
+    assert!(node_a.decrypt(&old, &before).is_err());
+    assert_eq!(node_a.decrypt(&new, &after).unwrap(), b"after");
+    // Retired too soon: putting the file back is enough.
+    let back = a.join("keks").join(moved.file_name().unwrap());
+    std::fs::rename(&moved, &back).unwrap();
+    assert!(node_a.reload().unwrap());
+    assert_eq!(node_a.decrypt(&old, &before).unwrap(), b"before");
+
+    // A key file that is not the key it says, or does not unseal, changes nothing.
+    std::fs::write(&back, b"not a sealed key").unwrap();
+    assert!(node_a.reload().is_err());
+    assert_eq!(node_a.decrypt(&old, &before).unwrap(), b"before");
+    assert!(Plugin::open(&a, &wrap).is_err(), "a start fails closed");
+    for dir in [a, b] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Bring node `to`'s directory up to date with `from`, as an operator copying it does.
+fn copy(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let dest = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy(&path, &dest);
+        } else {
+            std::fs::copy(&path, &dest).unwrap();
+        }
+    }
+}
+
+/// A running plugin changes keys at a Status call, over the wire. [VLD-ANB-MIDGARD-0018]
+#[test]
+fn status_reports_a_new_key_without_a_restart() {
+    let passphrase = test_passphrase();
+    let wrap = RootWrap::Passphrase(&passphrase);
+    let dir = scratch("status");
+    let old = Plugin::init(&dir, &wrap).unwrap();
+    let addr = serve(Plugin::open(&dir, &wrap).unwrap());
+    let mut c = Client::connect(addr, 65_535);
+    let id = |r: &Reply| string_field(r.message(), 3);
+    assert_eq!(id(&c.call(1, method::STATUS, &[], 1 << 16)), old);
+    let new = Plugin::add_key(&dir, &wrap).unwrap();
+    assert_eq!(id(&c.call(3, method::STATUS, &[], 1 << 16)), old);
+    Plugin::use_key(&dir, &wrap, &new).unwrap();
+    let status = c.call(5, method::STATUS, &[], 1 << 16);
+    assert_eq!(id(&status), new);
+    assert_eq!(string_field(status.message(), 2), "ok");
     let _ = std::fs::remove_dir_all(&dir);
 }

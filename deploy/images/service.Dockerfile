@@ -70,6 +70,9 @@ COPY bundle-${TARGETARCH}/ /app/
 # The anchor, and the trust bundle beside it when there is one: the entrypoint applies
 # a bundle it finds beside its anchor, under this image's digest. [AC-RF-SC-8b]
 COPY trust/ /trust/
+# The bundle again, where no mount covers it: the chart mounts the operator's anchor over
+# /trust, which would hide a bundle that was only there. [AC-RF-SC-8b]
+COPY trust/ /etc/midgard/release-trust/
 # The pinned trust set, read-only (root-owned, not writable by the service account).
 # mimir-server's load gate trusts /etc/midgard/trust/model-signing.pub, never a key in
 # the volume that holds the weights. [VLD-ANB-MIDGARD-0028]
@@ -96,6 +99,7 @@ COPY --from=prep /etc/group /etc/group
 COPY --from=prep --chown=10001:10001 /app /app
 # The trust key and the verifier stay owned by root: the service cannot replace them.
 COPY --from=prep /trust /trust
+COPY --from=prep /etc/midgard/release-trust /etc/midgard/release-trust
 COPY --from=prep /usr/local/bin/mg-verify /usr/local/bin/mg-verify
 
 USER 10001
@@ -107,4 +111,11 @@ EXPOSE 7710
 # are the service's own options. The trust key is fixed here; nothing in the
 # environment or the arguments can name another, and a container given no options
 # refuses to start. [MG-SEC-06] [MG-SEC-14]
-ENTRYPOINT ["/usr/local/bin/mg-verify", "--trust-anchor", "/trust/release-trust.pub", "--run-service"]
+#
+# The trust bundle applied is the newest of the one this image was built with and one the
+# operator mounts at /etc/midgard/trust-update (the chart's trustUpdateConfigMap): a
+# revocation reaches an image built before it. Either may be absent. [AC-RF-SC-8b]
+ENTRYPOINT ["/usr/local/bin/mg-verify", "--trust-anchor", "/trust/release-trust.pub", \
+            "--trust-update", "/etc/midgard/release-trust/release-trust.bundle", \
+            "--trust-update", "/etc/midgard/trust-update/release-trust.bundle", \
+            "--run-service"]

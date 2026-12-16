@@ -1535,6 +1535,8 @@ release_verify() {
     # verifies nothing. [AC-RF-SC-8b]
     local bundle=()
     [ -f "$RELEASE_DIR/release-trust.bundle" ] && bundle=(--trust-bundle "$RELEASE_DIR/release-trust.bundle")
+    # And the newest bundle this server has applied, which get.sh set up. [AC-RF-SC-8b]
+    [ -n "${MIDGARD_TRUST_STATE:-}" ] && bundle+=(--trust-state "$MIDGARD_TRUST_STATE")
     "$RELEASE_DIR/mg-verify-linux-$(release_arch)" "$RELEASE_DIR/$1" \
         --trust-anchor "$RELEASE_DIR/release-trust.pub" "${bundle[@]}" || { echo "$1 does not verify against the release key" >&2; return 1; }
 }

@@ -71,11 +71,15 @@ impl Fixture {
     /// Write a bundle listing this fixture's key with `status` at `path`, signed, and
     /// return the path.
     fn bundle_at(&self, path: &Path, status: &str) -> PathBuf {
+        self.bundle_version_at(path, 1, status)
+    }
+
+    fn bundle_version_at(&self, path: &Path, version: u64, status: &str) -> PathBuf {
         let anchors = TrustAnchors::parse(&self.keystore.export_verifying_key()).unwrap();
         let key = anchors.get("release-key-1").unwrap();
         let t = now();
         let text = format!(
-            "midgard-trust-bundle 1\nversion 1\nissued {t}\n\
+            "midgard-trust-bundle 1\nversion {version}\nissued {t}\n\
              key release-key-1 ML-DSA-87 sha256:{} not-before {} not-after {} {status}\n",
             attest::hex::hex(&fingerprint(key)),
             t - 60,
@@ -176,4 +180,87 @@ fn the_entrypoint_applies_the_bundle_beside_its_anchor() {
         "{}",
         stderr(&out)
     );
+}
+
+/// `mg-verify svc --trust-anchor A` with more arguments.
+fn verify_with(f: &Fixture, more: &[&Path], flags: &[&str]) -> Output {
+    let mut cmd = Command::new(EXE);
+    cmd.arg(f.svc()).arg("--trust-anchor").arg(f.anchors());
+    for (flag, path) in flags.iter().zip(more) {
+        cmd.arg(flag).arg(path);
+    }
+    cmd.output().unwrap()
+}
+
+/// A machine that has applied a revocation keeps applying it, whatever bundle comes with
+/// the next artefact. [AC-RF-SC-8b]
+#[test]
+fn a_machine_that_keeps_a_bundle_never_goes_back_to_an_older_one() {
+    let f = Fixture::new("state");
+    let state = f.dir.join("held");
+    let v1 = f.bundle_version_at(&f.dir.join("v1.bundle"), 1, "active");
+    let revoked = format!("revoked {} key-compromise", now());
+    let v2 = f.bundle_version_at(&f.dir.join("v2.bundle"), 2, &revoked);
+    let both = ["--trust-bundle", "--trust-state"];
+    assert!(verify_with(&f, &[&v1, &state], &both).status.success());
+
+    // The revocation arrives on its own, with no artefact and no release.
+    let adopt = |bundle: &Path| {
+        Command::new(EXE)
+            .arg("--adopt-trust-bundle")
+            .arg(bundle)
+            .arg("--trust-anchor")
+            .arg(f.anchors())
+            .arg("--trust-state")
+            .arg(&state)
+            .output()
+            .unwrap()
+    };
+    let line = |o: &Output| String::from_utf8_lossy(&o.stdout).trim().to_string();
+    let said = adopt(&v2);
+    assert!(said.status.success(), "{}", stderr(&said));
+    let held = "trust-bundle version=2 signed-by=release-key-1 revoked=release-key-1";
+    assert_eq!(line(&said), held);
+    assert_eq!(line(&adopt(&v1)), held, "an older one changes nothing");
+
+    for out in [
+        verify_with(&f, &[&v1, &state], &both),
+        verify_with(&f, &[&state], &["--trust-state"]),
+    ] {
+        assert!(!out.status.success());
+        assert!(stderr(&out).contains("revoked"), "{}", stderr(&out));
+    }
+    // Without the state the older bundle still passes: the state is what remembers.
+    assert!(f.verify(Some(&v1)).status.success());
+}
+
+/// A release image's command line: the bundle it was built with, where no mount covers
+/// it, and an update the operator mounts. Either may be absent; the newest applies.
+/// [AC-RF-SC-8b]
+#[test]
+fn an_update_beside_an_image_reaches_one_built_before_the_revocation() {
+    let f = Fixture::new("update");
+    let built = f.dir.join("image/release-trust.bundle");
+    let mounted = f.dir.join("update/release-trust.bundle");
+    for p in [&built, &mounted] {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    }
+    let run = || {
+        verify_with(
+            &f,
+            &[&built, &mounted],
+            &["--trust-update", "--trust-update"],
+        )
+    };
+    assert!(run().status.success(), "neither is there");
+    f.bundle_version_at(&built, 1, "active");
+    assert!(run().status.success());
+    let revoked = format!("revoked {} key-compromise", now());
+    f.bundle_version_at(&mounted, 2, &revoked);
+    let out = run();
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("revoked"), "{}", stderr(&out));
+    // One that is there and cannot be authenticated stops the start.
+    std::fs::remove_file(sig_path(&mounted)).unwrap();
+    assert!(!run().status.success());
 }

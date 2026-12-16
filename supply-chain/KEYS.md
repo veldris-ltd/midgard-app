@@ -52,8 +52,11 @@ offline root. Because of that, these rules hold:
   Whoever holds a key can extend its window, but cannot un-revoke it.
 - **A revoked key signs no later bundle.** A key may sign the bundle that revokes it, so a
   compromise can be declared with the compromised key itself.
-- **The Bifrost registry keeps the newest bundle it has adopted**, and refuses an older
-  one.
+- **The newest bundle known is the one applied.** The Bifrost registry keeps the newest
+  bundle it has adopted and refuses an older one. A server installed with `get.sh`, and a
+  host running `bifrost-agent`, keep the newest they have applied. A release image applies
+  the newest of the one it was built with and one the operator mounts. An older bundle, or
+  none, never brings a revoked key back, and two that contradict each other are refused.
 
 **Where each rule is enforced.** Attestations carry no timestamp, so nothing can tell when
 an artefact was signed. A key's window therefore binds the moments that can be dated.
@@ -64,8 +67,10 @@ Revocation binds everything (owner decision, 14 December 2026).
 | `mg-sign sign --trust-bundle` (`just sign`, every release) | the key is listed, not revoked, and inside its window now |
 | `mg-register register` (admission to the registry) | the same |
 | `mg-register trust` | the bundle verifies against the release anchor and replaces the one the registry holds. Everything signed by a key it revokes is quarantined: kept, listed as `quarantined`, and refused at deploy |
-| `mg-verify --trust-bundle` (`just verify`, `get.sh`, `mg-install --release`) | the key is listed and not revoked |
-| Every release image's entrypoint (`mg-verify --run-service`) | the same, using the bundle the image carries at `/trust/release-trust.bundle` |
+| `mg-verify --trust-bundle` (`just verify`) | the key is listed and not revoked |
+| `get.sh`, `mg-install --release` (`mg-verify --trust-state`) | the same, under the newest of the release's bundle and the one the server keeps in `/var/lib/midgard-release/release-trust.held` |
+| `bifrost-agent --apply` | the same, under the newest of `--trust-bundle` and the one the host keeps in its `--root` |
+| Every release image's entrypoint (`mg-verify --run-service`) | the same, under the newest of the bundle the image was built with and one mounted at `/etc/midgard/trust-update` |
 
 An expired key keeps verifying what it signed inside its window, so a running enclosure
 does not stop when a key expires. A revoked key verifies nothing.
@@ -127,9 +132,33 @@ this one bundle. Use `--previous`, as for a rotation, then commit it. After that
   deploy/trust/bifrost-trust.pub` quarantines at once everything resting on the key.
 - **New installs and upgrades:** `get.sh` and the next release's images carry the new
   bundle.
-- **An enclosure still running images built before the revocation** keeps the bundle
-  those images carry until it is upgraded. Upgrade it, or stop the services, as part of
-  the incident (`docs/ops/INCIDENT_RESPONSE.md`).
+- **A cluster still running images built before the revocation:** give it the new bundle,
+  then restart. Each pod applies the newest bundle it finds **when it starts**, so a pod
+  that is not restarted is not checked again:
+
+  ```bash
+  kubectl -n midgard create configmap midgard-trust-update \
+      --from-file=release-trust.bundle --from-file=release-trust.bundle.sig
+  helm upgrade midgard deploy/helm/midgard --reuse-values \
+      --set trustUpdateConfigMap=midgard-trust-update
+  kubectl -n midgard rollout restart statefulset
+  ```
+
+  Pods whose binary the revoked key signed will not start again. That is the point, so
+  have the re-signed release ready. For `mg-kms-plugin`, put both files in
+  `/etc/midgard-kms/trust-update` on every control-plane node.
+- **A server installed with `get.sh`, or any host, with no new release:**
+
+  ```bash
+  mg-verify --adopt-trust-bundle release-trust.bundle --trust-anchor release-trust.pub \
+      --trust-state /var/lib/midgard-release/release-trust.held
+  ```
+
+  It prints the version now held and the keys it revokes. Nothing is downloaded, so this
+  is also how an air-gapped site takes a revocation. For a `bifrost-agent` host, name
+  `release-trust.held` in its `--root` instead.
+
+Use the incident procedure for the rest (`docs/ops/INCIDENT_RESPONSE.md`).
 
 A revoked key cannot sign a release. Re-sign anything still needed with a key that is
 not revoked, in a new release.
@@ -140,10 +169,12 @@ not revoked, in a new release.
   extend its own window, but cannot undo a revocation already in a bundle the verifier
   holds. RF-SC-8 proposes an offline SLH-DSA root, and the owner decided against it for
   now.
-- **Stateless verifiers keep no version.** `mg-verify` and an image's entrypoint apply
-  the bundle they are given. Only the Bifrost registry refuses to go back to an older
-  bundle.
+- **A machine can be made to forget.** The bundle a host keeps is a file only root
+  writes; whoever is root there can delete it. `mg-verify` run by hand with no
+  `--trust-state` keeps nothing.
+- **A pod is checked when it starts.** A running one is not stopped by a revocation until
+  it is restarted.
+- **A `get.sh` from before this release** keeps no bundle, so running an old one can still
+  install what its own bundle allowed.
 - **Only the release key is covered.** The admission and model keys are not in the
   bundle.
-- **No air-gapped bundle-only update.** A bundle reaches an air-gapped site inside the
-  next release's kit and images. Nothing imports a bundle on its own.
