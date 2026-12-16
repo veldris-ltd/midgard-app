@@ -175,6 +175,33 @@ impl Params {
         Ok(Self(out))
     }
 
+    /// What is declared, as a connector file declares it: for a client to ask for the
+    /// right values. The service checks them whatever the client did.
+    pub fn to_json(&self) -> Json {
+        let number = |v: f64| match v {
+            v if v.fract() == 0.0 && v.abs() < 1e15 => Json::Int(v as i64),
+            v => Json::Num(v),
+        };
+        Json::Obj(
+            self.0
+                .iter()
+                .map(|(name, spec)| {
+                    let spec = match spec {
+                        ParamSpec::Number { min, max } => {
+                            Json::obj(vec![("min", number(*min)), ("max", number(*max))])
+                        }
+                        ParamSpec::Choice(words) => Json::obj(vec![(
+                            "choice",
+                            Json::Arr(words.iter().map(|w| Json::s(w)).collect()),
+                        )]),
+                        ParamSpec::Text(n) => Json::obj(vec![("text", Json::Int(*n as i64))]),
+                    };
+                    (name.clone(), spec)
+                })
+                .collect(),
+        )
+    }
+
     /// Check `given` against what is declared.
     pub fn check(&self, given: &BTreeMap<String, String>) -> Result<(), String> {
         if let Some(extra) = given.keys().find(|k| !self.0.contains_key(*k)) {
@@ -404,6 +431,14 @@ mod tests {
         ] {
             assert!(params.check(&given(b, f)).is_err(), "{b} {f}");
         }
+        // What a client is told is what the file declared.
+        assert_eq!(
+            params.to_json(),
+            parse(
+                r#"{"bearing": {"min": 0, "max": 359.9}, "field": {"choice": ["wide", "narrow"]}}"#
+            )
+            .unwrap()
+        );
         let mut extra = given("90", "wide");
         extra.insert("power".into(), "9".into());
         assert!(params.check(&extra).is_err());

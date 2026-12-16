@@ -1,3 +1,5 @@
+import type { HeimdallActionType, HeimdallControls } from '@midgard/sdk';
+import { ActionParams, paramsReady } from './ActionParams';
 import * as React from 'react';
 import {
   Badge,
@@ -83,9 +85,13 @@ type LayerState = Record<HeimdallPictureLayerId, boolean>;
 /** What proposing an option did: the workflow it opened, or why it could not. */
 type Proposal = { rank: number; id?: string; error?: string } | null;
 
-/** The action types an option may be proposed as: the deployment's catalogue
- *  (deploy/compose/heimdall-actions.catalog) decides which are allowed. */
-const ACTION_TYPES = ['cue-sensor', 'dispatch-asset', 'annotate-track'] as const;
+/** The action types offered until the gateway says which the deployment allows. */
+const ACTION_TYPES: readonly HeimdallActionType[] = ['cue-sensor', 'dispatch-asset', 'annotate-track'].map((id) => ({
+  id,
+  mode: null,
+  receiver: null,
+  params: {},
+}));
 
 /** What each options status means to the operator. */
 const ANSWER_NOTE: Record<HeimdallOptionsAnswer['status'], string> = {
@@ -114,7 +120,12 @@ export function OperatingPictureScreen() {
   const [chosen, setChosen] = React.useState(1);
   const [hover, setHover] = React.useState<string | null>(null);
   const [answer, setAnswer] = React.useState<{ track: string; answer: HeimdallOptionsAnswer } | null>(null);
-  const [actionType, setActionType] = React.useState<(typeof ACTION_TYPES)[number]>('cue-sensor');
+  const { data: controls } = useAsync<HeimdallControls, HeimdallGateway>((c) => c.getControls(), []);
+  const actionTypes = controls?.actionTypes.length ? controls.actionTypes : ACTION_TYPES;
+  const [actionId, setActionId] = React.useState('cue-sensor');
+  const action = actionTypes.find((t) => t.id === actionId) ?? actionTypes[0]!;
+  // Each option and type is proposed with values of its own: changing either clears them.
+  const [params, setParams] = React.useState<Record<string, string>>({});
   const [proposal, setProposal] = React.useState<Proposal>(null);
   const [busy, setBusy] = React.useState(false);
   const [view, setView] = usePictureView();
@@ -128,7 +139,7 @@ export function OperatingPictureScreen() {
 
   // Stable while the switches are unchanged, so the globe re-places tracks only when one moves.
   const layerOn = React.useCallback((id: HeimdallPictureLayerId) => layers?.[id] !== false, [layers]);
-  const select = React.useCallback((id: string) => { setSel(id); setProposal(null); }, []);
+  const select = React.useCallback((id: string) => { setSel(id); setProposal(null); setParams({}); }, []);
   const setLayer = (id: HeimdallPictureLayerId, v: boolean) => setLayers((l) => ({ ...(l ?? ({} as LayerState)), [id]: v }));
 
   const e = tracks.find((t) => t.id === sel);
@@ -161,7 +172,7 @@ export function OperatingPictureScreen() {
   const propose = async () => {
     setBusy(true);
     try {
-      const res = await gateway.proposeFromOption(asked?.id ?? 'opt-demo', chosen, actionType);
+      const res = await gateway.proposeFromOption(asked?.id ?? 'opt-demo', chosen, action.id, params);
       setProposal({ rank: chosen, id: res.id });
     } catch (err) {
       setProposal({ rank: chosen, error: err instanceof Error ? err.message : String(err) });
@@ -189,6 +200,17 @@ export function OperatingPictureScreen() {
         </div>
       </Card>
 
+      {e.notes && e.notes.length > 0 && (
+        <section aria-label="Notes">
+          <div className="mg-label" style={{ color: 'var(--text-faint)', marginBottom: 8 }}>NOTES</div>
+          {e.notes.map((n, i) => (
+            <p key={i} style={{ margin: '0 0 8px', fontSize: 'var(--fs-xs)', color: 'var(--text-body)', lineHeight: 1.5, overflowWrap: 'anywhere' }}>
+              {n.text}{n.by && <span style={{ color: 'var(--text-faint)' }}> · {n.by}</span>}
+            </p>
+          ))}
+        </section>
+      )}
+
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <Button size="sm" variant="secondary" onClick={busy ? undefined : ask} disabled={busy}>
           {asked ? 'Ask again' : 'Ask for options'}
@@ -210,7 +232,7 @@ export function OperatingPictureScreen() {
                 key={o.rank}
                 size="sm"
                 interactive
-                onClick={() => { setChosen(o.rank); setProposal(null); }}
+                onClick={() => { setChosen(o.rank); setProposal(null); setParams({}); }}
                 style={{ borderColor: chosen === o.rank ? 'var(--accent)' : undefined }}
               >
                 <div style={{ display: 'flex', gap: 9, alignItems: 'baseline' }}>
@@ -241,13 +263,16 @@ export function OperatingPictureScreen() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <label style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
               Action{' '}
-              <select value={actionType} onChange={(ev) => setActionType(ev.target.value as (typeof ACTION_TYPES)[number])}>
-                {ACTION_TYPES.map((t) => (
-                  <option key={t} value={t}>{t}</option>
+              <select value={action.id} onChange={(ev) => { setActionId(ev.target.value); setParams({}); setProposal(null); }}>
+                {actionTypes.map((t) => (
+                  <option key={t.id} value={t.id}>{t.id}</option>
                 ))}
               </select>
             </label>
-            <Button size="sm" onClick={busy ? undefined : propose} disabled={busy || proposal?.id !== undefined}>
+          </div>
+          <ActionParams specs={action.params} values={params} onChange={setParams} />
+          <div>
+            <Button size="sm" onClick={busy ? undefined : propose} disabled={busy || proposal?.id !== undefined || !paramsReady(action.params, params)}>
               {`Propose option ${String(chosen).padStart(2, '0')}`}
             </Button>
           </div>

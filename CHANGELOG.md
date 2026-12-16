@@ -84,6 +84,15 @@ CONTRIBUTING.md for the version policy.
   policy permits them. New `bifrost-fleet --assignment-ttl` (default 900 s).
   [RF-B-2] [RF-B-3] [AC-RF-B-2a] [AC-RF-B-2b] [AC-RF-B-2c] [AC-RF-B-2d] [AC-RF-B-2e]
   [AC-RF-B-2f] [AC-RF-B-3a] [AC-RF-B-3b] [AC-RF-B-3c] [AC-RF-B-3d]
+- **The Heimdall console executes authorised actions and holds orders.** Proposing an
+  option asks for the values its action type needs, within the limits the deployment
+  declares. Action workflows shows an action's receiver, values, proposer and effect to
+  whoever authorises it and again to whoever executes it, executes it in two presses, offers to ask again when a receipt is missing, and
+  asks for a new decision once an authorisation has expired. One press holds every
+  outgoing order; someone else releases them with a one-time code. Notes show on their
+  track. The queue refreshes every 15 seconds and keeps the selected action by its id.
+  `ListWorkflows` now also says which action types exist, how each is carried out and
+  its limits. [RF-H-4] [FR-H-5] [NFR-AI-1]
 - **Heimdall carries out authorised actions: by signed hand-off, or by direct control.**
   `connectors.json` (`heimdall-feed --action-connectors`) says how each action type is
   carried out: as a `note` on the tracks it cites, shown in the picture; as a `handoff`,

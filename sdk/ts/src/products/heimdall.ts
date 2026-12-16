@@ -21,6 +21,7 @@
  * [VLD-ANB-MIDGARD-0086] [AC-25.2]
  */
 
+import type { HeimdallControls, HeimdallExecutionResult, HeimdallQueuedWorkflow } from './heimdallOrders';
 import type { AuditRecord, MarkingLevel, PolicyContext } from '../types';
 import type { HeimdallPictureView } from './heimdallPicture';
 
@@ -208,7 +209,7 @@ export interface HeimdallGateway {
 
   // Decide -------------------------------------------------------------------
   /** Human-gated action workflows (queue / approvals / execution). */
-  listWorkflows(): Promise<HeimdallWorkflow[]>;
+  listWorkflows(): Promise<HeimdallQueuedWorkflow[]>;
   /** Authorise a workflow, with the decider's one-time code. Gated workflows refuse a
    *  call without one. Returns the decision's PQ-signed audit id. */
   authoriseWorkflow(id: string, oneTimeCode?: string): Promise<{ auditId: string; applied: boolean }>;
@@ -219,7 +220,23 @@ export interface HeimdallGateway {
   requestOptions(decisionPoint: string): Promise<HeimdallOptionsAnswer>;
   /** Propose option `rank` of answer `optionsId` as an action of `actionType`; someone
    *  else then decides it. */
-  proposeFromOption(optionsId: string, rank: number, actionType: string): Promise<{ id: string }>;
+  proposeFromOption(
+    optionsId: string,
+    rank: number,
+    actionType: string,
+    params?: Record<string, string>,
+  ): Promise<{ id: string }>;
+  /** What may be proposed and carried out, and whether orders are held. */
+  getControls(): Promise<HeimdallControls>;
+  /** Carry out an authorised action, or ask again for the receipt of one already sent.
+   *  Anyone permitted but its proposer may; an approver sends a one-time code. Rejects
+   *  when nothing was sent, or when it was sent and its outcome is not known. */
+  executeWorkflow(id: string, oneTimeCode?: string): Promise<HeimdallExecutionResult>;
+  /** Stop every order leaving Heimdall, at once. An order already sent cannot be
+   *  recalled: the answer is the actions still executing that the user may see. */
+  holdOrders(): Promise<{ executing: string[] }>;
+  /** Let orders go again, with a one-time code: not by whoever held them. */
+  releaseOrders(oneTimeCode?: string): Promise<void>;
   /** Signed, replayable decision records. */
   listDecisions(): Promise<HeimdallDecision[]>;
 

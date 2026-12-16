@@ -27,5 +27,6 @@ export * from './products/mimir';
 export * from './products/bifrost';
 export * from './products/heimdall';
 export * from './products/heimdallPicture';
+export * from './products/heimdallOrders';
 export * from './products/admin';
 export * from './products/clients';

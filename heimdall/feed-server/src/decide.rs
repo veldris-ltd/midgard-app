@@ -770,8 +770,40 @@ impl<S: LedgerStore + Send + 'static> FeedService<S> {
         let body = Json::obj(vec![
             ("workflows", Json::Arr(rows)),
             ("ordersHeldBy", held_by.map_or(Json::Null, Json::Str)),
+            ("actionTypes", self.action_types()),
         ]);
         self.reply(LIST_WORKFLOWS, outcome::ACCEPTED, &body.encode())
+    }
+
+    /// The action types that may be proposed, and for each how it is carried out, by whom
+    /// and with what parameters; `mode` is null for one nothing carries out. [RF-H-4]
+    fn action_types(&self) -> Json {
+        let catalog = self.decide.catalog.get().cloned().unwrap_or_default();
+        Json::Arr(
+            catalog
+                .entries()
+                .map(|(action_type, class)| {
+                    let connector = self.connector(action_type);
+                    let receiver = connector.and_then(|c| c.route.as_ref());
+                    Json::obj(vec![
+                        ("actionType", Json::s(action_type)),
+                        ("class", Json::s(class.label())),
+                        (
+                            "mode",
+                            connector.map_or(Json::Null, |c| Json::s(c.mode.label())),
+                        ),
+                        (
+                            "receiver",
+                            receiver.map_or(Json::Null, |r| Json::s(&r.server)),
+                        ),
+                        (
+                            "params",
+                            connector.map_or(Json::Obj(Vec::new()), |c| c.params.to_json()),
+                        ),
+                    ])
+                })
+                .collect(),
+        )
     }
 
     /// Propose an action for `caller`. See the module docs. [RF-H-4]

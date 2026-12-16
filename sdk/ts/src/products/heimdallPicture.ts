@@ -24,6 +24,8 @@ export interface HeimdallPictureTrack extends Omit<HeimdallTrack, 'layer'> {
   origin?: 'file' | 'feed' | 'objects';
   /** When a user's observation was made, Unix seconds (`file` and `feed` only). */
   observedAt?: number;
+  /** Notes people have put on it, newest first. [RF-H-4] */
+  notes?: { text: string; by: string | null }[];
 }
 
 /** The picture a gateway gives: the read model's, with room for the user's layers. A
