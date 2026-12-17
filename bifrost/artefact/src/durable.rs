@@ -13,6 +13,14 @@
 //! below the floor for its id, and at the floor's version must be the very release the
 //! floor recorded. A registry written before it kept a floor adopts one on first open,
 //! from the highest release it holds per id. [MG-SEC-14]
+//!
+//! The release-key trust bundle is kept beside them (`release-trust.bundle` and its
+//! `.sig`), once [`DurableArtefactRegistry::adopt_trust_bundle`] has authenticated it
+//! against the release anchors and found it a successor of the one held. An artefact
+//! whose release signature (its `<id>.sig` attestation) was made by a key that bundle
+//! revokes, or does not list, is **quarantined** with its siblings: it stays in the
+//! registry, listed as such, and the deploy gate refuses it. Nothing is deleted, so
+//! the evidence stays where it was. [AC-RF-SC-8c] [AC-RF-B-1b] [RF-SC-8]
 
 // The module is gated at its declaration in lib.rs; repeating the cfg here is
 // the same attribute applied twice (clippy::duplicated_attributes).
@@ -23,7 +31,8 @@ use std::path::{Path, PathBuf};
 
 use pqc_agility::{SigId, Signature, VerifyingKey};
 
-use attest::ReleaseFloor;
+use attest::trust_bundle::{self, TrustBundle};
+use attest::{ReleaseFloor, TrustAnchors};
 
 use crate::error::RegistryError;
 use crate::manifest::{ArtefactManifest, ArtefactRef};
@@ -35,10 +44,22 @@ const EXT: &str = "artefact";
 /// The persisted anti-rollback floor's file name. [MG-SEC-14]
 const FLOOR_FILE: &str = "release.floor";
 
+/// An artefact the trust bundle held here quarantines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Quarantined {
+    /// The artefact.
+    pub artefact: ArtefactRef,
+    /// The release key whose signature it rests on.
+    pub key_id: String,
+    /// Why the bundle refuses that key.
+    pub reason: String,
+}
+
 /// An [`ArtefactRegistry`] whose contents survive a restart, re-verified on boot.
 pub struct DurableArtefactRegistry {
     inner: ArtefactRegistry,
     dir: PathBuf,
+    release_trust: Option<TrustBundle>,
 }
 
 impl DurableArtefactRegistry {
@@ -89,7 +110,87 @@ impl DurableArtefactRegistry {
             }
         }
 
-        Ok(Self { inner, dir })
+        // The trust bundle was authenticated when it was adopted; what is on disk must
+        // still parse, and its signature is checked again by the next adoption.
+        let release_trust = match fs::read(dir.join(trust_bundle::BUNDLE_FILE)) {
+            Ok(bytes) => Some(
+                TrustBundle::parse(&String::from_utf8_lossy(&bytes))
+                    .map_err(|e| RegistryError::Io(format!("held trust bundle: {e}")))?,
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(io(e)),
+        };
+
+        Ok(Self {
+            inner,
+            dir,
+            release_trust,
+        })
+    }
+
+    /// The release-key trust bundle held here, if one has been adopted.
+    pub fn release_trust(&self) -> Option<&TrustBundle> {
+        self.release_trust.as_ref()
+    }
+
+    /// Adopt a release-key trust bundle: it must verify against the release anchors
+    /// and replace the one held (a later version that keeps every key and every
+    /// revocation, signed by a key the held bundle does not revoke). It is persisted
+    /// before it takes effect. Returns what it quarantines. [AC-RF-SC-8c]
+    pub fn adopt_trust_bundle(
+        &mut self,
+        bytes: &[u8],
+        sig: &[u8],
+        release_anchors: &TrustAnchors,
+    ) -> Result<Vec<Quarantined>, RegistryError> {
+        let next = TrustBundle::verify(bytes, sig, release_anchors)
+            .map_err(|e| RegistryError::Trust(e.to_string()))?;
+        if let Some(held) = &self.release_trust {
+            next.check_successor(held)
+                .map_err(|e| RegistryError::Trust(e.to_string()))?;
+        }
+        let path = self.dir.join(trust_bundle::BUNDLE_FILE);
+        atomic_write(&trust_bundle::sig_path(&path), sig)?;
+        atomic_write(&path, bytes)?;
+        self.release_trust = Some(next);
+        Ok(self.quarantined())
+    }
+
+    /// The release key an artefact's release signature was made by: the key id in the
+    /// `<id>.sig` attestation admitted beside it, at the same version.
+    pub fn release_key_of(&self, id: &str, version: &str) -> Option<String> {
+        let base = base_id(id);
+        let sig = self.inner.get(&format!("{base}.sig"), version)?;
+        let env = attest::envelope::SigEnvelope::parse(&sig.payload).ok()?;
+        (env.domain == attest::DOMAIN_LABEL).then_some(env.key_id)
+    }
+
+    /// Every artefact the held trust bundle quarantines, sorted. Empty with no bundle.
+    pub fn quarantined(&self) -> Vec<Quarantined> {
+        let Some(bundle) = &self.release_trust else {
+            return Vec::new();
+        };
+        self.inner
+            .refs()
+            .into_iter()
+            .filter_map(|r| {
+                let (key_id, reason) = match self.release_key_of(&r.id, &r.version) {
+                    Some(key_id) => {
+                        let reason = bundle.admit_signature(&key_id).err()?.to_string();
+                        (key_id, reason)
+                    }
+                    None => (
+                        String::new(),
+                        "no release signature is held beside it".to_string(),
+                    ),
+                };
+                Some(Quarantined {
+                    artefact: r,
+                    key_id,
+                    reason,
+                })
+            })
+            .collect()
     }
 
     /// Ingest (verify + anti-rollback + store) an artefact and durably persist it: the
@@ -116,7 +217,26 @@ impl DurableArtefactRegistry {
         id: &str,
         version: &str,
     ) -> Result<&SignedArtefact, RegistryError> {
-        self.inner.verify_for_deploy(id, version)
+        let artefact = self.inner.verify_for_deploy(id, version)?;
+        if let Some(bundle) = &self.release_trust {
+            // An artefact whose release signature cannot be found is not deployable
+            // under a bundle: which key it rests on is the question asked.
+            let key_id =
+                self.release_key_of(id, version)
+                    .ok_or_else(|| RegistryError::Quarantined {
+                        id: id.to_string(),
+                        version: version.to_string(),
+                        reason: "no release signature is held beside it".into(),
+                    })?;
+            bundle
+                .admit_signature(&key_id)
+                .map_err(|e| RegistryError::Quarantined {
+                    id: id.to_string(),
+                    version: version.to_string(),
+                    reason: e.to_string(),
+                })?;
+        }
+        Ok(artefact)
     }
 
     /// Every registered artefact's reference, sorted. [AC-RF-SC-5c]
@@ -253,4 +373,15 @@ fn hex(bytes: &[u8]) -> String {
         s.push(LUT[(b & 0x0f) as usize] as char);
     }
     s
+}
+
+/// The artefact a bundle file belongs to: `x` for `x`, `x.sig`, `x.att` and
+/// `x.repro.json`, as mg-register admits them.
+fn base_id(id: &str) -> &str {
+    for suffix in [".repro.json", ".sig", ".att"] {
+        if let Some(base) = id.strip_suffix(suffix) {
+            return base;
+        }
+    }
+    id
 }

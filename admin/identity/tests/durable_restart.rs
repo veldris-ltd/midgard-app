@@ -60,6 +60,7 @@ fn identity_bindings_survive_restart() {
                 scope: kms_scope.clone(),
                 not_before: 0,
                 not_after: 1_000_000,
+                granted_by: None,
             })
             .unwrap();
         store
@@ -69,6 +70,7 @@ fn identity_bindings_survive_restart() {
                 scope: kms_scope.clone(),
                 not_before: 0,
                 not_after: 500,
+                granted_by: None,
             })
             .unwrap();
         assert!(store.directory().holds_role(
@@ -128,6 +130,7 @@ fn a_conflicting_binding_is_refused_and_not_journalled() {
         scope: ResourceScope::all("iam"),
         not_before: 0,
         not_after: 10_000,
+        granted_by: None,
     };
     {
         let mut store = open(&path);

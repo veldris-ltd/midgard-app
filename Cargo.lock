@@ -266,6 +266,7 @@ dependencies = [
 name = "bifrost-fleet"
 version = "0.1.0-rc.5"
 dependencies = [
+ "attest",
  "audit-writer",
  "bifrost-rollout",
  "kms",
@@ -285,6 +286,7 @@ dependencies = [
  "gateway",
  "governance",
  "iam",
+ "kms",
  "policy",
  "pq-mtls",
  "pqc-agility",
@@ -693,6 +695,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "heimdall-connector"
+version = "0.1.0-rc.5"
+dependencies = [
+ "attest",
+ "audit-writer",
+ "gateway",
+ "governance",
+ "heimdall-workflow",
+ "iam",
+ "libc",
+ "policy",
+ "pq-mtls",
+ "pqc-agility",
+ "service-runtime",
+ "telemetry",
+]
+
+[[package]]
 name = "heimdall-decision-support"
 version = "0.1.0-rc.5"
 dependencies = [
@@ -721,6 +741,7 @@ dependencies = [
  "audit-writer",
  "gateway",
  "governance",
+ "heimdall-connector",
  "heimdall-decision-support",
  "heimdall-feed-gateway",
  "heimdall-fusion",
@@ -921,6 +942,17 @@ dependencies = [
  "bifrost-artefact",
  "bifrost-bundle",
  "pqc-agility",
+]
+
+[[package]]
+name = "mg-kms-plugin"
+version = "0.1.0-rc.5"
+dependencies = [
+ "attest",
+ "audit-writer",
+ "kms",
+ "pqc-agility",
+ "zeroize",
 ]
 
 [[package]]

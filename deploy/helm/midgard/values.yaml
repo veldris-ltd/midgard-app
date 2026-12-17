@@ -13,7 +13,8 @@ image:
   # every image by digest, and does not render while a service's digest is empty.
   # deploy/helm/set-digests.sh writes them from the signed images.lock of a release,
   # which names every release image (supply-chain/release-artefacts.txt), so each has an
-  # entry here. mimir-probe is one the chart does not run: it is the image for the
+  # entry here. mg-kms-plugin is one the chart does not run: the API server needs it
+  # before any pod starts, so it is a static pod (deploy/kms). mimir-probe is another: it is the image for the
   # mimir-probe mesh client (`clients`, below), which runs as a Job, and its digest is
   # here so that Job can be pinned too. [VLD-ANB-MIDGARD-0012]
   registry: registry.enclosure.local/midgard
@@ -21,6 +22,7 @@ image:
     http-gateway: ""
     mimir-server: ""
     mimir-probe: ""
+    mg-kms-plugin: ""
     bifrost-fleet: ""
     heimdall-feed: ""
     forge-worker: ""
@@ -37,6 +39,13 @@ image:
 # The pinned public release trust key mg-verify checks every image against before it
 # runs. Provisioned by the key ceremony (RT-35). Unused with image.single.
 trustKeyConfigMap: midgard-release-trust
+
+# A ConfigMap holding a newer signed trust bundle (keys release-trust.bundle and
+# release-trust.bundle.sig) than the images carry, so that revoking a release key reaches
+# services already deployed (supply-chain/KEYS.md, "Revoking a key"). Every service's
+# entrypoint applies the newest bundle it finds when it starts. Empty: the images' own
+# bundle alone. Unused with image.single. [AC-RF-SC-8b]
+trustUpdateConfigMap: ""
 
 # The image the `seed` init container unpacks a service's seed.tar with (services with
 # seed: true). A release service image runs on distroless, with no shell or tar, so
@@ -65,14 +74,29 @@ seedImage:
 #                    once etcd encrypts Secrets at rest (EncryptionConfiguration with a
 #                    KMS v2 provider).
 #   csi              Secrets Store CSI driver volumes, from SecretProviderClass objects
-#                    of the same names that the operator supplies; nothing is written to
-#                    etcd.
-#   externalSecrets  ExternalSecret objects (external-secrets.io/v1beta1) from
+#                    of the same names; nothing is written to etcd. The operator supplies
+#                    them, or, for HashiCorp Vault's provider, csi.vault renders them.
+#   externalSecrets  ExternalSecret objects (external-secrets.io/v1) from
 #                    externalSecrets.storeRef populate the same Secret names, so the pod
 #                    template is the same as for kubernetes.
 secrets:
   provider: kubernetes
   acknowledgeEtcdEncryption: false
+  csi:
+    # SecretProviderClasses for HashiCorp Vault's Secrets Store CSI provider: each reads
+    # <kvMount>/data/<keyPrefix><secret name> (KV v2), one property per file,
+    # base64-encoded, as Vault Kubernetes-auth role <rolePrefix><service>, bound to the
+    # service's own service account. [VLD-ANB-MIDGARD-0018]
+    vault:
+      enabled: false
+      kvMount: secret
+      keyPrefix: midgard/
+      rolePrefix: midgard-
+      # Vault's address; empty uses the one the provider was installed with (Vault
+      # recommends that: setting it here bypasses the provider's agent cache).
+      address: ""
+      # The audience of the service-account token presented to Vault.
+      audience: vault
   externalSecrets:
     # The SecretStore or ClusterSecretStore holding the files. Required for the
     # externalSecrets provider.

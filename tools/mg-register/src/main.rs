@@ -33,7 +33,17 @@
 //!                        [--component <kind>] [--repro <path>] --keystore <path>
 //!                        --release-anchor <file> --admission-anchor <file>
 //! mg-register list       --registry <dir> --admission-anchor <file> [--key-id <id>]
+//! mg-register trust      --registry <dir> --trust-bundle <file> --release-anchor <file>
+//!                        --admission-anchor <file> [--key-id <id>]
 //! ```
+//!
+//! ## The release-key trust bundle
+//! `trust` adopts a signed trust bundle (`release-trust.bundle` and its `.sig`): it
+//! must verify against the release anchor and replace the one the registry holds.
+//! Once one is held, an artefact is admitted only if its release key is listed,
+//! active and inside its signing window now, and everything resting on a key the
+//! bundle revokes is quarantined: listed as such, and refused at deploy.
+//! [AC-RF-SC-8c] [AC-RF-B-1b] [RF-SC-8]
 //!
 //! Every input is explicit. There is no search path and no default location: a
 //! release that cannot say which registry it is publishing to, under which key,
@@ -60,6 +70,8 @@ USAGE:
                          --release-anchor <file> --admission-anchor <file> \\
                          [--keystore-passphrase-file <file>]
   mg-register list       --registry <dir> --admission-anchor <file> [--key-id <id>]
+  mg-register trust      --registry <dir> --trust-bundle <file> --release-anchor <file> \
+                         --admission-anchor <file> [--key-id <id>]
 
 REGISTER:
   --registry          directory holding the durable artefact registry. Created if
@@ -81,10 +93,20 @@ REGISTER:
   --admission-anchor  the pinned admission anchor (deploy/trust/bifrost-trust.pub).
                       The keystore must be the key pinned there.
 
+  Once the registry holds a trust bundle, the artefact's release key must be listed
+  in it, not revoked, and inside its signing window now.
+
 LIST:
   Prints one line per registered artefact — `<id> <version> <component> <sha256>` —
-  sorted, after re-verifying every one of them. --key-id picks the anchor when the
-  file pins more than one.
+  sorted, after re-verifying every one of them, with `quarantined` after any the
+  held trust bundle quarantines. --key-id picks the anchor when the file pins more
+  than one.
+
+TRUST:
+  Adopts the trust bundle (and the .sig beside it). It must verify against
+  --release-anchor and replace the bundle held: a later version that keeps every key
+  and every revocation, signed by a key the held one does not revoke. Prints what
+  it quarantines.
 ";
 
 /// The component kind the bundle's own files are admitted under.
@@ -108,6 +130,7 @@ fn main() -> ExitCode {
     }
     let result = match argv.first().map(String::as_str) {
         Some("list") => list(&argv[1..]),
+        Some("trust") => trust(&argv[1..]),
         Some("register") => register(&argv[1..]),
         _ => register(&argv),
     };
@@ -358,6 +381,13 @@ fn register(argv: &[String]) -> Result<String, Failure> {
     // these before it is persisted. Either failing aborts the release.
     let mut registry = DurableArtefactRegistry::open(registry_dir, trust_key)
         .map_err(|e| Failure::Run(format!("cannot open registry {registry_dir}: {e}")))?;
+    // Under a trust bundle, the release key must be one that may sign now: listed,
+    // not revoked, inside its window. [AC-RF-SC-8b]
+    if let Some(bundle) = registry.release_trust() {
+        bundle
+            .usable_to_sign(&verdict.key_id, attest::trust_bundle::now())
+            .map_err(|e| Failure::Run(format!("{id} {version} is not admitted: {e}")))?;
+    }
     let admitted = batch.len() - 1;
     for artefact in batch {
         let name = artefact.manifest.id.clone();
@@ -376,13 +406,14 @@ fn register(argv: &[String]) -> Result<String, Failure> {
     ))
 }
 
-fn list(argv: &[String]) -> Result<String, Failure> {
-    let args = parse(argv, &["registry", "admission-anchor", "key-id"])?;
-    let registry_dir = require(&args, "registry")?;
-    let admission_anchor = require(&args, "admission-anchor")?;
+/// Open an existing registry under the admission key `--admission-anchor` pins
+/// (`--key-id` picks one when it pins several).
+fn open_existing(args: &[(String, String)]) -> Result<DurableArtefactRegistry, Failure> {
+    let registry_dir = require(args, "registry")?;
+    let admission_anchor = require(args, "admission-anchor")?;
 
     let anchors = read_anchors(admission_anchor, "admission")?;
-    let trust_key = match get(&args, "key-id") {
+    let trust_key = match get(args, "key-id") {
         Some(id) => anchors
             .get(id)
             .ok_or_else(|| Failure::Run(format!("{admission_anchor} pins no key {id:?}")))?,
@@ -408,8 +439,18 @@ fn list(argv: &[String]) -> Result<String, Failure> {
             "{registry_dir} is not a registry directory"
         )));
     }
-    let registry = DurableArtefactRegistry::open(registry_dir, trust_key)
-        .map_err(|e| Failure::Run(format!("cannot open registry {registry_dir}: {e}")))?;
+    DurableArtefactRegistry::open(registry_dir, trust_key)
+        .map_err(|e| Failure::Run(format!("cannot open registry {registry_dir}: {e}")))
+}
+
+fn list(argv: &[String]) -> Result<String, Failure> {
+    let args = parse(argv, &["registry", "admission-anchor", "key-id"])?;
+    let registry = open_existing(&args)?;
+    let quarantined: Vec<_> = registry
+        .quarantined()
+        .into_iter()
+        .map(|q| q.artefact)
+        .collect();
 
     let mut lines = Vec::new();
     for r in registry.refs() {
@@ -417,11 +458,55 @@ fn list(argv: &[String]) -> Result<String, Failure> {
             .get(&r.id, &r.version)
             .expect("a listed reference resolves");
         lines.push(format!(
-            "{} {} {} {}",
+            "{} {} {} {}{}",
             r.id,
             r.version,
             artefact.manifest.component,
-            attest::hex::hex(&artefact.manifest.payload_sha256)
+            attest::hex::hex(&artefact.manifest.payload_sha256),
+            if quarantined.contains(&r) {
+                " quarantined"
+            } else {
+                ""
+            }
+        ));
+    }
+    Ok(lines.join("\n"))
+}
+
+fn trust(argv: &[String]) -> Result<String, Failure> {
+    let args = parse(
+        argv,
+        &[
+            "registry",
+            "admission-anchor",
+            "key-id",
+            "trust-bundle",
+            "release-anchor",
+        ],
+    )?;
+    let bundle_path = Path::new(require(&args, "trust-bundle")?);
+    let release_anchors = read_anchors(require(&args, "release-anchor")?, "release")?;
+    let mut registry = open_existing(&args)?;
+    let read = |path: &Path| {
+        std::fs::read(path)
+            .map_err(|e| Failure::Run(format!("cannot read {}: {e}", path.display())))
+    };
+    let bytes = read(bundle_path)?;
+    let sig = read(&attest::trust_bundle::sig_path(bundle_path))?;
+    let quarantined = registry
+        .adopt_trust_bundle(&bytes, &sig, &release_anchors)
+        .map_err(|e| Failure::Run(e.to_string()))?;
+    let held = registry.release_trust().expect("just adopted");
+    let mut lines = vec![format!(
+        "trust bundle version={} adopted; revoked keys={} quarantined={}",
+        held.version,
+        held.revoked().count(),
+        quarantined.len()
+    )];
+    for q in quarantined {
+        lines.push(format!(
+            "quarantined {} {} key={} {}",
+            q.artefact.id, q.artefact.version, q.key_id, q.reason
         ));
     }
     Ok(lines.join("\n"))

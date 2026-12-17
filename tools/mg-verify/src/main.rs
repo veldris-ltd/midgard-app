@@ -11,13 +11,40 @@
 //! implementation of "reject unless proven".
 //!
 //! ```text
-//! mg-verify <artefact> --trust-anchor <path> [--trust-anchor <path>…] [--quiet]
-//! mg-verify --trust-anchor <path> --run-service <service options>…
+//! mg-verify <artefact> --trust-anchor <path>… [--trust-bundle <path>] [--trust-update <path>…]
+//!           [--trust-state <path>] [--quiet]
+//! mg-verify --trust-anchor <path>… [the same options] --run-service <service options>…
+//! mg-verify --adopt-trust-bundle <path> --trust-anchor <path>… --trust-state <path>
 //! ```
 //!
 //! Trust anchors are mandatory and explicit. There is no default anchor location
 //! and no "no anchors means accept anything" path: absence is a refusal.
-//! Distribution, rotation and revocation of anchors are RF-SC-8.
+//!
+//! `--trust-bundle` names a signed release-key trust bundle (and, beside it, its
+//! `.sig`). It must verify against the same anchors, and then an artefact signed by a
+//! key the bundle revokes, or does not list, is refused. Under `--run-service` with no
+//! `--trust-bundle`, a `release-trust.bundle` beside the first anchor file is applied
+//! when it is there: in a release image both are under the image's digest. A bundle
+//! that is named or found and does not verify is a refusal, never a skip.
+//! [AC-RF-SC-8b] [RF-SC-8]
+//!
+//! Two more places a bundle may be, so an older one cannot bring a revoked key back:
+//!
+//! - `--trust-update` names where an update may have been placed; it may be repeated,
+//!   and a path with nothing at it is passed over. A release image's command line names
+//!   the bundle it was built with and the one an operator mounts.
+//! - `--trust-state` names a file where this machine keeps the newest bundle it has
+//!   applied, written before any verdict is given.
+//!
+//! The newest of them all is applied, and each must be a proper successor of the one
+//! before; two that contradict each other are a refusal ([`attest::trust_pin`]).
+//! `--adopt-trust-bundle` verifies a bundle and keeps it in `--trust-state` without
+//! verifying an artefact: how a revocation reaches a machine, an air-gapped one
+//! included, with no release. It prints one line:
+//!
+//! ```text
+//! trust-bundle version=<n> signed-by=<id> revoked=<id>[,<id>…]|none
+//! ```
 //!
 //! On success it prints one machine-readable line to **stdout** and exits 0:
 //!
@@ -44,12 +71,16 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use attest::trust_bundle::{self, TrustBundle};
+use attest::trust_pin::{settle, Authenticated, HeldBundle};
 use attest::{verify_artefact, verify_artefact_bytes, TrustAnchors};
 
 const USAGE: &str = "\
 usage:
-  mg-verify <artefact> --trust-anchor <path> [--trust-anchor <path>...] [--quiet]
-  mg-verify --trust-anchor <path> [--quiet] --run-service [--] <service options>...
+  mg-verify <artefact> --trust-anchor <path>... [--trust-bundle <path>] [--trust-update <path>...]
+            [--trust-state <path>] [--quiet]
+  mg-verify --trust-anchor <path>... [the same options] --run-service [--] <service options>...
+  mg-verify --adopt-trust-bundle <path> --trust-anchor <path>... --trust-state <path>
 
 Verifies, and refuses unless every one of these holds:
   * <artefact>.sig, <artefact>.sbom.cdx.json and <artefact>.att all exist
@@ -57,14 +88,21 @@ Verifies, and refuses unless every one of these holds:
   * the algorithm is approved for release signing
   * the signing key id is present in the trust anchor set
   * the anchor and the signature agree on the algorithm
-  * the signature verifies over the artefact, SBOM and attestation digests
+  * the signature verifies over the artefact, SBOM and attestation digests,
     recomputed from disk
+  * with a trust bundle: the bundle verifies against the same anchors, and it
+    lists the signing key and does not revoke it
   * the SBOM is well-formed CycloneDX 1.5 with at least one component, each
     carrying a purl
 
 Trust anchors are lines of `<alg> <key-id> <hex>`, as written by
 `mg-sign keygen --export-verifying-key`. They are mandatory: with none supplied,
 verification refuses.
+
+--trust-update names a bundle that may or may not be there. --trust-state names a
+file where this machine keeps the newest bundle it has applied. The newest bundle of
+all is the one applied; bundles that contradict each other are refused.
+--adopt-trust-bundle keeps a verified bundle in --trust-state and verifies nothing else.
 
 --run-service verifies $MIDGARD_APP_DIR/$MIDGARD_SERVICE ($MIDGARD_APP_DIR is /app
 when unset) the same way and, only if it verifies, runs it in place of mg-verify
@@ -143,20 +181,104 @@ fn is_help(arg: &str) -> bool {
 struct Options {
     artefact: Option<PathBuf>,
     anchor_paths: Vec<PathBuf>,
+    bundle_path: Option<PathBuf>,
+    update_paths: Vec<PathBuf>,
+    state_path: Option<PathBuf>,
+    adopt_path: Option<PathBuf>,
     quiet: bool,
 }
 
 fn run(argv: &[String]) -> Result<String, Failure> {
     let opts = parse(argv)?;
+    if let Some(path) = &opts.adopt_path {
+        return adopt(path, &opts);
+    }
     let artefact = opts
         .artefact
+        .as_deref()
         .ok_or_else(|| Failure::Usage("no artefact given".into()))?;
-    verify(&artefact, None, &opts.anchor_paths, opts.quiet)
+    verify(artefact, None, &opts)
+}
+
+/// `--adopt-trust-bundle`: keep a verified bundle as the newest this machine knows. An
+/// older one than is held changes nothing, and the line says which is held.
+fn adopt(path: &Path, opts: &Options) -> Result<String, Failure> {
+    if opts.artefact.is_some() || opts.bundle_path.is_some() || !opts.update_paths.is_empty() {
+        return Err(Failure::Usage(
+            "--adopt-trust-bundle takes only --trust-anchor and --trust-state".into(),
+        ));
+    }
+    if opts.state_path.is_none() {
+        return Err(Failure::Usage(
+            "--adopt-trust-bundle needs --trust-state, where to keep it".into(),
+        ));
+    }
+    let anchors = load_anchors(&opts.anchor_paths)?;
+    let given = vec![read_bundle(path, &anchors)?];
+    let held = settled(given, opts, &anchors)?
+        .ok_or_else(|| Failure::Refused("no trust bundle is held".into()))?;
+    let revoked: Vec<&str> = held.revoked().map(|k| k.key_id.as_str()).collect();
+    Ok(format!(
+        "trust-bundle version={} signed-by={} revoked={}",
+        held.version,
+        held.signed_by.as_deref().unwrap_or("?"),
+        if revoked.is_empty() {
+            "none".to_string()
+        } else {
+            revoked.join(",")
+        }
+    ))
+}
+
+fn read_bundle(path: &Path, anchors: &TrustAnchors) -> Result<Authenticated, Failure> {
+    Authenticated::read(path, anchors)
+        .map_err(|e| Failure::Refused(format!("trust bundle refused: {e}")))
+}
+
+fn settled(
+    given: Vec<Authenticated>,
+    opts: &Options,
+    anchors: &TrustAnchors,
+) -> Result<Option<TrustBundle>, Failure> {
+    let held = opts.state_path.as_ref().map(HeldBundle::at);
+    settle(given, held.as_ref(), anchors)
+        .map_err(|e| Failure::Refused(format!("trust bundle refused: {e}")))
+}
+
+/// The trust bundle to apply: the newest of the one named, any update placed where
+/// `--trust-update` says, and the one this machine holds.
+fn effective_bundle(
+    opts: &Options,
+    anchors: &TrustAnchors,
+) -> Result<Option<TrustBundle>, Failure> {
+    let mut given = Vec::new();
+    if let Some(path) = &opts.bundle_path {
+        given.push(read_bundle(path, anchors)?);
+    }
+    for path in &opts.update_paths {
+        // Only "there is nothing there" passes it over. A path that cannot be looked at,
+        // or that holds something unreadable, is a refusal.
+        match path.try_exists() {
+            Ok(false) => {}
+            Ok(true) => given.push(read_bundle(path, anchors)?),
+            Err(e) => {
+                return Err(Failure::Refused(format!(
+                    "cannot look for a trust bundle at {}: {e}",
+                    path.display()
+                )))
+            }
+        }
+    }
+    settled(given, opts, anchors)
 }
 
 fn parse(argv: &[String]) -> Result<Options, Failure> {
     let mut artefact: Option<PathBuf> = None;
     let mut anchor_paths: Vec<PathBuf> = Vec::new();
+    let mut bundle_path: Option<PathBuf> = None;
+    let mut update_paths: Vec<PathBuf> = Vec::new();
+    let mut state_path: Option<PathBuf> = None;
+    let mut adopt_path: Option<PathBuf> = None;
     let mut quiet = false;
 
     let mut i = 0;
@@ -168,6 +290,35 @@ fn parse(argv: &[String]) -> Result<Options, Failure> {
                     .filter(|v| !v.starts_with("--"))
                     .ok_or_else(|| Failure::Usage("--trust-anchor requires a path".into()))?;
                 anchor_paths.push(PathBuf::from(v));
+                i += 2;
+            }
+            "--trust-bundle" => {
+                let v = argv
+                    .get(i + 1)
+                    .filter(|v| !v.starts_with("--"))
+                    .ok_or_else(|| Failure::Usage("--trust-bundle requires a path".into()))?;
+                if bundle_path.replace(PathBuf::from(v)).is_some() {
+                    return Err(Failure::Usage("--trust-bundle is given once".into()));
+                }
+                i += 2;
+            }
+            flag @ ("--trust-update" | "--trust-state" | "--adopt-trust-bundle") => {
+                let v = argv
+                    .get(i + 1)
+                    .filter(|v| !v.starts_with("--"))
+                    .map(PathBuf::from)
+                    .ok_or_else(|| Failure::Usage(format!("{flag} requires a path")))?;
+                let once = match flag {
+                    "--trust-update" => {
+                        update_paths.push(v);
+                        None
+                    }
+                    "--trust-state" => state_path.replace(v),
+                    _ => adopt_path.replace(v),
+                };
+                if once.is_some() {
+                    return Err(Failure::Usage(format!("{flag} is given once")));
+                }
                 i += 2;
             }
             "--quiet" => {
@@ -197,20 +348,20 @@ fn parse(argv: &[String]) -> Result<Options, Failure> {
     Ok(Options {
         artefact,
         anchor_paths,
+        bundle_path,
+        update_paths,
+        state_path,
+        adopt_path,
         quiet,
     })
 }
 
-/// Verify one artefact against the anchor files, giving its verdict line. With
+/// Verify one artefact against the anchor files and the newest trust bundle known,
+/// giving its verdict line. With
 /// `bytes`, those are the artefact (already read), and the file at `artefact` is not
 /// opened; only its sidecars are read.
-fn verify(
-    artefact: &Path,
-    bytes: Option<&[u8]>,
-    anchor_paths: &[PathBuf],
-    quiet: bool,
-) -> Result<String, Failure> {
-    if anchor_paths.is_empty() {
+fn verify(artefact: &Path, bytes: Option<&[u8]>, opts: &Options) -> Result<String, Failure> {
+    if opts.anchor_paths.is_empty() {
         // Explicit, because "I forgot the anchors" and "this artefact is fine"
         // must never look the same to an operator or a script.
         return Err(Failure::Usage(
@@ -218,18 +369,27 @@ fn verify(
         ));
     }
 
-    let anchors = load_anchors(anchor_paths)?;
+    let anchors = load_anchors(&opts.anchor_paths)?;
+    let bundle = effective_bundle(opts, &anchors)?;
     let verdict = match bytes {
         Some(bytes) => verify_artefact_bytes(bytes, artefact, &anchors),
         None => verify_artefact(artefact, &anchors),
     }
     .map_err(|e| Failure::Refused(format!("{} — {e}", artefact.display())))?;
+    if let Some(bundle) = &bundle {
+        bundle.admit_signature(&verdict.key_id).map_err(|e| {
+            Failure::Refused(format!(
+                "{} — the trust bundle refuses the signing key: {e}",
+                artefact.display()
+            ))
+        })?;
+    }
 
-    if !quiet {
+    if !opts.quiet {
         eprintln!(
             "mg-verify: {} verified against {} trust anchor(s)",
             artefact.display(),
-            anchor_paths.len()
+            opts.anchor_paths.len()
         );
     }
     Ok(verdict.line())
@@ -289,12 +449,7 @@ fn run_service(own: &[String], service: &[String]) -> ExitCode {
             return code;
         }
     };
-    match verify(
-        &plan.bin,
-        Some(&bytes),
-        &plan.opts.anchor_paths,
-        plan.opts.quiet,
-    ) {
+    match verify(&plan.bin, Some(&bytes), &plan.opts) {
         Ok(line) => println!("{line}"),
         Err(failure) => {
             let code = failure.report();
@@ -312,7 +467,20 @@ fn run_service(own: &[String], service: &[String]) -> ExitCode {
 
 /// Work out what `--run-service` would start, refusing anything it must not.
 fn service_plan<'a>(own: &[String], service: &'a [String]) -> Result<ServicePlan<'a>, Failure> {
-    let opts = parse(own)?;
+    let mut opts = parse(own)?;
+    // A release image carries its trust bundle beside its anchor; apply it when it is
+    // there. [AC-RF-SC-8b]
+    if opts.bundle_path.is_none() {
+        opts.bundle_path = opts.anchor_paths.first().and_then(|a| {
+            let beside = a.with_file_name(trust_bundle::BUNDLE_FILE);
+            beside.is_file().then_some(beside)
+        });
+    }
+    if opts.adopt_path.is_some() {
+        return Err(Failure::Usage(format!(
+            "--adopt-trust-bundle and {RUN_SERVICE} are separate commands"
+        )));
+    }
     if opts.artefact.is_some() {
         return Err(Failure::Usage(format!(
             "{RUN_SERVICE} verifies $MIDGARD_SERVICE; it takes no artefact path"

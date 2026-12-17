@@ -1,0 +1,20 @@
+# The secrets backend a kind rehearsal of Kubernetes custody runs, pinned: each chart
+# by version, each image by its index digest (read with `docker buildx imagetools
+# inspect` on 2026-12-15). deploy/kind/custody.sh installs exactly these. They are for
+# kind only: a real cluster brings its own Secrets Store CSI driver and provider, or
+# its own external-secrets and store, and they are not in the air-gap bundle.
+# [VLD-ANB-MIDGARD-0018]
+#
+# chart  name                      repository                                                    version
+chart    vault                     https://helm.releases.hashicorp.com                           0.35.0
+chart    secrets-store-csi-driver  https://kubernetes-sigs.github.io/secrets-store-csi-driver/charts  1.6.2
+chart    external-secrets          https://charts.external-secrets.io                            2.15.0
+#
+# image  reference                                                   index digest
+image    hashicorp/vault:2.2.2                                       sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6
+image    hashicorp/vault-csi-provider:1.8.0                          sha256:d8898bbd3493b9797a8cadc5b2e8d9838e98f8a85809006978c9919ad737e09b
+image    registry.k8s.io/csi-secrets-store/driver:v1.6.2             sha256:939ef17f3840e0902fe5d6d16574bdc2e70636994ca0107f52bb3b9bc67df081
+image    registry.k8s.io/csi-secrets-store/driver-crds:v1.6.2        sha256:e3fc331a603b4e14a6acc8e897c78b6170c4ca40e1759f58fc122e5df71c89e5
+image    registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.16.0  sha256:ab482308a4921e28a6df09a16ab99a457e9af9641ff44fb1be1a690d07ce8b70
+image    registry.k8s.io/sig-storage/livenessprobe:v2.18.0           sha256:c4cc074199c045dd73ab85f28897e2a32f4d6f38ffdba4f3b13b8007ccbd3570
+image    ghcr.io/external-secrets/external-secrets:v2.15.0           sha256:6888f243e5f8f7592c6d7fae2a5547c9e33531441b47b53807b9093b25a00e31

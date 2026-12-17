@@ -31,10 +31,14 @@ fn the_gateway_serves_exactly_the_listed_administration_routes() {
         // Reads and sign-in: change nothing.
         "/api/v1/admin/challenge",
         "/api/v1/admin/enrolments/list",
+        "/api/v1/admin/grants/list",
         // Changes: each runs through the guarded transaction.
         "/api/v1/admin/enrolments",
         "/api/v1/admin/enrolments/approve",
         "/api/v1/admin/enrolments/reject",
+        "/api/v1/admin/grants",
+        "/api/v1/admin/grants/approve",
+        "/api/v1/admin/grants/reject",
     ]
     .into_iter()
     .collect();
@@ -46,7 +50,9 @@ fn the_gateway_serves_exactly_the_listed_administration_routes() {
 
 #[test]
 fn administration_reaches_dual_control_only_through_the_orchestrator() {
-    let admin = squeezed(&source("admin_api.rs"));
+    // Enrolments, and delegated grants of administrator roles. [RF-IAM-5]
+    let grants = squeezed(&source("admin_api/grants.rs"));
+    let admin = squeezed(&source("admin_api.rs")) + &grants;
     // The privilege service is held only inside the orchestrator.
     assert!(
         admin.contains("orchestrator:GuardedActionOrchestrator<DurablePrivilege>"),
@@ -57,9 +63,9 @@ fn administration_reaches_dual_control_only_through_the_orchestrator() {
         "no field reaches it directly"
     );
     for (call, times) in [
-        ("self.orchestrator.submit(", 1),
-        ("self.orchestrator.approve(", 1),
-        ("self.orchestrator.commit_with(", 1),
+        ("self.orchestrator.submit(", 2),
+        ("self.orchestrator.approve(", 2),
+        ("self.orchestrator.commit_with(", 2),
     ] {
         assert_eq!(admin.matches(call).count(), times, "{call}");
     }
@@ -86,4 +92,14 @@ fn administration_reaches_dual_control_only_through_the_orchestrator() {
         write > commit && write - commit < 200,
         "the write runs inside commit_with"
     );
+    // So is the role binding a grant's approval writes.
+    let commit = grants.find("self.orchestrator.commit_with(").unwrap();
+    let write = grants
+        .find("||{roles.grant(&requester,grant,now)")
+        .expect("the grant write");
+    assert!(
+        write > commit && write - commit < 200,
+        "the grant runs inside commit_with"
+    );
+    assert_eq!(grants.matches("roles.grant(").count(), 1, "one write");
 }

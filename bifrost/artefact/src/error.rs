@@ -57,6 +57,19 @@ pub enum RegistryError {
     /// for its id, or the same version with a different manifest; or the release floor
     /// could not be kept. [MG-SEC-14]
     Rollback(attest::RollbackError),
+    /// A release-key trust bundle was refused: it does not verify, or does not
+    /// replace the one held. [AC-RF-SC-8c]
+    Trust(String),
+    /// The artefact rests on a release key the held trust bundle refuses: it is
+    /// quarantined, and not deployed. [AC-RF-SC-8c] [AC-RF-B-1b]
+    Quarantined {
+        /// The artefact id.
+        id: String,
+        /// Its version.
+        version: String,
+        /// Why.
+        reason: String,
+    },
 }
 
 impl std::fmt::Display for RegistryError {
@@ -68,6 +81,12 @@ impl std::fmt::Display for RegistryError {
             }
             RegistryError::Io(m) => write!(f, "durable registry i/o: {m}"),
             RegistryError::Rollback(e) => write!(f, "anti-rollback: {e}"),
+            RegistryError::Trust(m) => write!(f, "trust bundle refused: {m}"),
+            RegistryError::Quarantined {
+                id,
+                version,
+                reason,
+            } => write!(f, "{id}@{version} is quarantined: {reason}"),
         }
     }
 }

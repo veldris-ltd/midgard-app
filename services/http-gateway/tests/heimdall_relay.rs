@@ -340,3 +340,50 @@ fn deciding_is_an_approval_at_the_edge_and_executing_is_applying() {
     );
     assert_eq!(r.status, 404, "{}", r.body);
 }
+
+/// Whoever authorised may execute, with a fresh one-time code; anyone who may read can
+/// ask for every order to be held; releasing is an approval and takes a code.
+/// [RF-H-4] [FR-H-5]
+#[test]
+fn an_approver_executes_and_releases_orders_with_a_code() {
+    let fake = Fake::new();
+    let gw = gateway(Some(&fake));
+    let at = t0();
+    let operator = login(&gw, "olive", at);
+    let approver = login(&gw, "abel", at);
+    let post = |path: &str, body: &str, token: &str, at: u64| {
+        call(&gw, "POST", path, "", body, Some(token), at)
+    };
+    let execute = "/api/v1/heimdall/workflows/wf-3/execute";
+
+    let wrong = post(execute, r#"{"totp":"000000"}"#, &approver, at + 30);
+    assert_eq!(wrong.status, 403, "{}", wrong.body);
+    // An operator's code does not make an operator an approver.
+    let code = format!(r#"{{"totp":"{}"}}"#, secret("olive").code_at(at + 30));
+    assert_eq!(post(execute, &code, &operator, at + 30).status, 403);
+    assert_eq!(fake.count(), 0);
+    let code = format!(r#"{{"totp":"{}"}}"#, secret("abel").code_at(at + 30));
+    let r = post(execute, &code, &approver, at + 30);
+    assert_eq!(r.status, 200, "{}", r.body);
+    let sent = fake.last();
+    assert_eq!(sent.str_field("method"), Some("ExecuteAction"));
+    assert_eq!(sent.str_field("payload"), Some(r#"{"id":"wf-3"}"#));
+    assert!(sent.str_field("stepUp").is_some());
+
+    for who in [&operator, &approver] {
+        let r = post("/api/v1/heimdall/orders/hold", "", who, at + 31);
+        assert_eq!(r.status, 200, "{}", r.body);
+        let sent = fake.last();
+        assert_eq!(sent.str_field("method"), Some("HoldOrders"));
+        assert_eq!(sent.str_field("payload"), Some(r#"{"hold":true}"#));
+    }
+    let release = "/api/v1/heimdall/orders/release";
+    let count = fake.count();
+    assert_eq!(post(release, "{}", &approver, at + 60).status, 403);
+    assert_eq!(post(release, "{}", &operator, at + 60).status, 403);
+    assert_eq!(fake.count(), count);
+    let code = format!(r#"{{"totp":"{}"}}"#, secret("abel").code_at(at + 60));
+    let r = post(release, &code, &approver, at + 60);
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(fake.last().str_field("payload"), Some(r#"{"hold":false}"#));
+}

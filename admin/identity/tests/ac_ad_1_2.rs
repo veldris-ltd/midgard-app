@@ -90,6 +90,7 @@ fn ac_ad_2_bindings_are_scoped_and_expiring() {
         scope: kms.clone(),
         not_before: 100,
         not_after: 200,
+        granted_by: None,
     })
     .expect("the binding holds no conflicting roles");
 

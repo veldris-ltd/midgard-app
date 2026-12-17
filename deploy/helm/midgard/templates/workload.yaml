@@ -70,6 +70,19 @@ does not render without every digest. [VLD-ANB-MIDGARD-0012] */ -}}
 {{- $tolerations = $ms.tolerations | default $tolerations }}
 {{- end }}
 ---
+# The workload's own service account, with no API token mounted: a secrets provider
+# that authenticates pods by service account (Vault's Kubernetes auth through the CSI
+# driver) can then give each workload its own material only. [VLD-ANB-MIDGARD-0018]
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .name }}
+  namespace: {{ $.Values.namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .name }}
+    app.kubernetes.io/part-of: midgard
+automountServiceAccountToken: false
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -94,6 +107,7 @@ spec:
         # pods that are not. [VLD-ANB-MIDGARD-0012]
         midgard.veldris.io/image-pinned: {{ contains "@sha256:" $image | toString | quote }}
     spec:
+      serviceAccountName: {{ .name }}
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -142,6 +156,9 @@ spec:
             - { name: jobs, mountPath: /jobs, readOnly: true }
             {{- if not $.Values.image.single }}
             - { name: trust, mountPath: /trust, readOnly: true }
+            {{- if $.Values.trustUpdateConfigMap }}
+            - { name: trust-update, mountPath: /etc/midgard/trust-update, readOnly: true }
+            {{- end }}
             {{- end }}
       {{- end }}
       {{- if .seed }}
@@ -276,6 +293,9 @@ spec:
             {{- end }}
             {{- if not $.Values.image.single }}
             - { name: trust, mountPath: /trust, readOnly: true }
+            {{- if $.Values.trustUpdateConfigMap }}
+            - { name: trust-update, mountPath: /etc/midgard/trust-update, readOnly: true }
+            {{- end }}
             {{- end }}
         {{- if $model }}
         # The model engine, on the pod's loopback only. It never sees the model volume:
@@ -352,6 +372,11 @@ spec:
         {{- if not $.Values.image.single }}
         - name: trust
           configMap: { name: {{ $.Values.trustKeyConfigMap }} }
+        {{- if $.Values.trustUpdateConfigMap }}
+        # Not optional: a pod told to apply an update does not start without it.
+        - name: trust-update
+          configMap: { name: {{ $.Values.trustUpdateConfigMap }} }
+        {{- end }}
         {{- end }}
   volumeClaimTemplates:
     - metadata:

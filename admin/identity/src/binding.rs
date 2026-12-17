@@ -47,6 +47,11 @@ pub struct RoleBinding {
     pub not_before: u64,
     /// End of validity (Unix seconds, exclusive) — the binding expires here.
     pub not_after: u64,
+    /// The administrator who delegated this grant, or `None` for a grant made when
+    /// the enclosure was set up (`mg-admin admin add`). A delegated grant counts only
+    /// while its grantor still holds `iam.binding.write` over its scope
+    /// ([`crate::IdentityDirectory::check_grant`]). [RF-IAM-5]
+    pub granted_by: Option<AdminId>,
 }
 
 impl RoleBinding {

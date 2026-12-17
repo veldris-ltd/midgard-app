@@ -11,6 +11,11 @@
 #                                              mounts those Secret names unchanged
 #   kubernetes_without_ack_fails               kubernetes outside the kind profile fails
 #                                              without the etcd-encryption acknowledgement
+#   csi_vault_renders_one_class_per_secret     csi with csi.vault renders a Vault
+#                                              SecretProviderClass for each mounted name,
+#                                              each read as the workload's own role
+#   every_workload_has_its_own_account         each workload runs as its own service
+#                                              account, with no API token mounted
 #
 # Needs helm on PATH (or HELM set).
 set -uo pipefail
@@ -94,6 +99,52 @@ grep -q "kind: StatefulSet" <<<"$out" && pass "kubernetes: the kind profile rend
 out="$(render --set secrets.provider=vault)"
 grep -q "secrets.provider must be kubernetes, csi or externalSecrets" <<<"$out" \
     && pass "an unknown provider fails the render" || fail "an unknown provider rendered"
+
+# csi_vault_renders_one_class_per_secret [VLD-ANB-MIDGARD-0018]
+out="$(render --set secrets.provider=csi --set secrets.csi.vault.enabled=true)"
+total=$(( ${#workloads[@]} * 2 + ${#seeded[@]} ))
+[ "$(grep -c '^kind: SecretProviderClass' <<<"$out")" -eq "$total" ] \
+    && pass "csi.vault: one SecretProviderClass per mounted name ($total)" \
+    || fail "csi.vault: expected $total SecretProviderClasses, got $(grep -c '^kind: SecretProviderClass' <<<"$out")"
+for w in "${workloads[@]}"; do
+    classes="$(awk -v w="$w" '/^kind: SecretProviderClass/{c=1} c&&/^  name: /{n=$2} c&&/roleName:/{print n, $2; c=0}' <<<"$out")"
+    while read -r name role; do
+        case "$name" in "$w"-*) [ "$role" = "\"midgard-$w\"" ] || fail "csi.vault: $name is read as $role" ;; esac
+    done <<<"$classes"
+done
+grep -q 'secretPath: "secret/data/midgard/http-gateway-keystore-passphrase"' <<<"$out" \
+    && grep -q 'encoding: base64' <<<"$out" \
+    && pass "csi.vault: each object reads its own KV v2 path, base64-decoded" \
+    || fail "csi.vault: objects do not read secret/data/midgard/<name> as base64"
+[ "$(grep -c '^kind: SecretProviderClass' <<<"$(render --set secrets.provider=csi)")" -eq 0 ] \
+    && pass "csi: without csi.vault no SecretProviderClass is rendered" \
+    || fail "csi: renders SecretProviderClasses without csi.vault"
+grep -q '^apiVersion: external-secrets.io/v1$' <<<"$(render --set secrets.provider=externalSecrets --set secrets.externalSecrets.storeRef.name=custody)" \
+    && pass "externalSecrets: rendered as external-secrets.io/v1" \
+    || fail "externalSecrets: not external-secrets.io/v1"
+
+# every_workload_has_its_own_account [VLD-ANB-MIDGARD-0018]
+out="$(render --set secrets.acknowledgeEtcdEncryption=true)"
+for w in "${workloads[@]}"; do
+    grep -A3 '^kind: ServiceAccount' <<<"$out" | grep -q "^  name: $w$" \
+        || fail "$w has no service account of its own"
+done
+[ "$(grep -c "serviceAccountName: " <<<"$out")" -eq "${#workloads[@]}" ] \
+    && [ "$(grep -A8 '^kind: ServiceAccount' <<<"$out" | grep -c '^automountServiceAccountToken: false')" -eq "${#workloads[@]}" ] \
+    && pass "every workload runs as its own service account, with no token mounted" \
+    || fail "a workload shares an account or mounts a token"
+
+# trust_update_reaches_every_workload [AC-RF-SC-8b]
+if grep -q "trust-update" <<<"$out"; then
+    fail "a trust update is mounted though none is named"
+else
+    pass "no trust update is mounted unless one is named"
+fi
+out="$(render --set secrets.acknowledgeEtcdEncryption=true --set trustUpdateConfigMap=midgard-trust-update)"
+[ "$(grep -c 'name: trust-update, mountPath: /etc/midgard/trust-update, readOnly: true' <<<"$out")" -ge "${#workloads[@]}" ] \
+    && [ "$(grep -c 'configMap: { name: midgard-trust-update }' <<<"$out")" -eq "${#workloads[@]}" ] \
+    && pass "a named trust update reaches every workload" \
+    || fail "a named trust update does not reach every workload"
 
 # Every provider: the service reads its passphrase from memory it owns, never the source.
 out="$(render --set secrets.provider=csi)"

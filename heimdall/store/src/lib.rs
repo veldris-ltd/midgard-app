@@ -22,4 +22,5 @@ pub mod workflow_store;
 
 pub use error::StoreError;
 pub use picture_store::DurablePicture;
+pub use util::atomic_write;
 pub use workflow_store::DurableWorkflow;

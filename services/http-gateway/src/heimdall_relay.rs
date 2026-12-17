@@ -20,6 +20,9 @@
 //! | `POST /api/v1/heimdall/workflows/{id}/authorise` `{totp}` | `DecideAction` | `Approve` |
 //! | `POST /api/v1/heimdall/workflows/{id}/deny` `{totp}` | `DecideAction` | `Approve` |
 //! | `POST /api/v1/heimdall/workflows/{id}/execute` | `ExecuteAction` | `Apply` |
+//! | `POST /api/v1/heimdall/workflows/{id}/execute` `{totp}` | `ExecuteAction` | `Approve` |
+//! | `POST /api/v1/heimdall/orders/hold` | `HoldOrders` | `Read` |
+//! | `POST /api/v1/heimdall/orders/release` `{totp}` | `HoldOrders` | `Approve` |
 //!
 //! `heimdall-feed`'s answer becomes the HTTP status: accepted 200 with its JSON,
 //! denied 403, malformed 400, refused by the workflow 409, failed 502; and 503 when the
@@ -39,6 +42,16 @@ mod feed_outcome {
     pub const DENIED: u8 = 1;
     pub const MALFORMED: u8 = 2;
     pub const REFUSED: u8 = 4;
+}
+
+/// The route that holds every outgoing order.
+pub const HOLD_PATH: &str = "/api/v1/heimdall/orders/hold";
+/// The route that releases them.
+pub const RELEASE_PATH: &str = "/api/v1/heimdall/orders/release";
+
+/// Whether a request body offers a one-time code.
+pub fn carries_code(body: &str) -> bool {
+    crate::json::parse(body).is_ok_and(|b| b.get("totp").is_some())
 }
 
 /// One relayed call to `heimdall-feed`: the [`RELAY_METHOD`] payload in, its response
@@ -159,8 +172,11 @@ fn error(status: u16, message: &str) -> Response {
 }
 
 /// A Heimdall workflow step's path: the workflow id and the step (`authorise`,
-/// `deny` or `execute`).
+/// `deny` or `execute`), or `("orders", "release")` for [`RELEASE_PATH`].
 pub fn workflow_step(path: &str) -> Option<(&str, &str)> {
+    if path == RELEASE_PATH {
+        return Some(("orders", "release"));
+    }
     let rest = path.strip_prefix("/api/v1/heimdall/workflows/")?;
     let (id, step) = rest.split_once('/')?;
     if id.is_empty() || id.contains('/') || !matches!(step, "authorise" | "deny" | "execute") {

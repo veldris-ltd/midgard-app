@@ -27,3 +27,7 @@ backend-fips = [
 attest = { path = "../../crypto/attest" }
 pqc-agility = { path = "../../crypto/pqc-agility" }
 kms = { path = "../../services/kms" }
+
+[dev-dependencies]
+# Keystore fixtures: the inert test passphrase. [VLD-ANB-MIDGARD-0007]
+attest = { path = "../../crypto/attest", features = ["test-support"] }

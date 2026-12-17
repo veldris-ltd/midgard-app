@@ -10,15 +10,18 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
+use attest::Keystore;
 use audit_writer::{AuditError, LedgerId, Outcome, Sealer};
 use governance::Governance;
+use heimdall_connector::receiver::{Accepts, Driver, Receiver, Setup};
+use heimdall_connector::{Connectors, Order, Sender};
 use heimdall_decision_support::{
     AssembledPrompt, DecisionError, ModelTrace, OptionProvider, UnavailableOptionProvider,
 };
 use heimdall_feed_gateway::{encode_signed_observation, sign_observation, FeedSequencer};
 use heimdall_feed_server::{
-    outcome, parse_feed_markings, FeedService, IngestLimits, OptionsProviderFactory, PictureState,
-    SequenceFile, DECIDE_ACTION, LIST_WORKFLOWS, READ_PICTURE, REQUEST_OPTIONS,
+    outcome, parse_feed_markings, FeedService, IngestLimits, OptionsProviderFactory, OrderHold,
+    PictureState, SequenceFile, DECIDE_ACTION, LIST_WORKFLOWS, READ_PICTURE, REQUEST_OPTIONS,
 };
 use heimdall_picture::{FeedId, Observation};
 use heimdall_store::{DurablePicture, DurableWorkflow};
@@ -33,6 +36,7 @@ use pqc_agility::{OsRng, SignatureScheme, SigningKey};
 use service_runtime::json::{parse, Json};
 use service_runtime::marking::open_marking;
 use service_runtime::policy_file::parse_policy;
+use service_runtime::ServiceIdentity;
 use telemetry::MetricsRegistry;
 
 const POLICY: &str = r#"{
@@ -55,6 +59,14 @@ const POLICY: &str = r#"{
     { "id": "d-decide", "role": "workflow-decider", "action": "DecideAction",
       "resource": "*", "effect": "permit" },
     { "id": "d-execute", "role": "workflow-decider", "action": "ExecuteAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "r-execute", "role": "picture-reader", "action": "ExecuteAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "d-hold", "role": "workflow-decider", "action": "HoldOrders",
+      "resource": "*", "effect": "permit" },
+    { "id": "r-hold", "role": "picture-reader", "action": "HoldOrders",
+      "resource": "*", "effect": "permit" },
+    { "id": "ap-hold", "role": "approver", "action": "HoldOrders",
       "resource": "*", "effect": "permit" },
     { "id": "relay", "role": "heimdall-relay", "action": "Relay",
       "resource": "*", "effect": "permit" },
@@ -188,6 +200,7 @@ struct Fixture {
     seen: Seen,
     response: Arc<Mutex<String>>,
     dir: PathBuf,
+    clock: Arc<AtomicU64>,
 }
 
 impl Drop for Fixture {
@@ -242,7 +255,10 @@ fn fixture_with(tag: &str, provider: Provider) -> Fixture {
             allowed_purposes: [Purpose(PURPOSE.into())].into_iter().collect(),
         },
         Purpose(PURPOSE.into()),
-        Arc::new(move || clock.load(Ordering::SeqCst)),
+        {
+            let clock = clock.clone();
+            Arc::new(move || clock.load(Ordering::SeqCst))
+        },
         Arc::new(MetricsRegistry::new()),
         IngestLimits::default(),
     );
@@ -286,6 +302,7 @@ fn fixture_with(tag: &str, provider: Provider) -> Fixture {
         seen,
         response,
         dir,
+        clock,
     };
     for (feed, entity) in [("radar-1", "R"), ("ais", "O")] {
         let s = source(feed);
@@ -357,6 +374,10 @@ impl Fixture {
             "ProposeAction" => self.service.propose_as(&caller, body.as_bytes()),
             DECIDE_ACTION => self.service.decide_as(&caller, body.as_bytes()),
             "ExecuteAction" => self.service.execute_as(&caller, body.as_bytes()),
+            "HoldOrders" => self.service.hold_orders_as(&caller, body.as_bytes()),
+            "Relay" => self
+                .service
+                .relay(&who.identity, &who.channel, body.as_bytes()),
             READ_PICTURE => self.service.read_picture_as(&caller, body.as_bytes()),
             other => panic!("{other}"),
         }
@@ -864,4 +885,417 @@ fn no_path_from_an_option_to_the_fabric() {
             "heimdall-feed depends on {forbidden}: {deps:?}"
         );
     }
+}
+
+// ---- carrying authorised actions out -------------------------------------------------
+
+/// A mesh identity on disk, as `mg-admin mesh issue` writes it, loaded.
+fn issued(idp: &iam::Idp, dir: &std::path::Path, service: &str, role: &str) -> ServiceIdentity {
+    let key = Keystore::generate(service, IDP_SIG_ALG, &mut OsRng).unwrap();
+    let audit = Keystore::generate(&format!("{service}-audit"), IDP_SIG_ALG, &mut OsRng).unwrap();
+    let cert = idp
+        .certify(
+            &WorkloadIdentity {
+                id: ServiceId(service.into()),
+                roles: [Role(role.into())].into_iter().collect(),
+                sig_alg: IDP_SIG_ALG,
+                verifying_key: key.verifying_key.clone(),
+            },
+            pq_mtls::CertTerms::new(1, 0, u64::MAX, Posture::unclassified()),
+        )
+        .unwrap();
+    let passphrase = attest::keystore::test_support::test_passphrase();
+    let wrap = attest::RootWrap::Passphrase(&passphrase);
+    for (name, store) in [("keystore", &key), ("audit.keystore", &audit)] {
+        let path = dir.join(format!("{service}.{name}"));
+        store.write(&path, &wrap, &mut OsRng).unwrap();
+    }
+    std::fs::write(
+        dir.join(format!("{service}.cert")),
+        pq_mtls::encode_cert(&cert),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("mesh.anchor"),
+        pq_mtls::encode_anchor(&idp.trust_anchor()),
+    )
+    .unwrap();
+    let crl = idp.sign_crl(1, 0, Default::default()).unwrap();
+    std::fs::write(dir.join("mesh.crl"), pq_mtls::encode_crl(&crl)).unwrap();
+    ServiceIdentity::load(dir, service, &wrap).unwrap()
+}
+
+/// Equipment that notes each order it is given.
+#[derive(Clone, Default)]
+struct Equipment(Arc<Mutex<Vec<Order>>>);
+
+impl Driver for Equipment {
+    fn act(&self, order: &Order, _: &[u8]) -> Result<String, String> {
+        self.0.lock().unwrap().push(order.clone());
+        Ok("pointed".into())
+    }
+}
+
+/// Serve a receiver named `sensors` over PQ-mTLS on a local port, and give `f` the
+/// connectors that reach it: `cue-sensor` by direct control, `annotate-track` as a note.
+fn connect(f: &Fixture) -> Equipment {
+    connect_over(f, std::time::Duration::ZERO)
+}
+
+/// [`connect`], over a link that delivers everything sent to the receiver `late`.
+fn connect_over(f: &Fixture, late: std::time::Duration) -> Equipment {
+    let idp = iam::Idp::generate("midgard-idp", &mut OsRng).unwrap();
+    let feed = issued(&idp, &f.dir, "heimdall-feed", "feed-gateway");
+    let sensors = issued(&idp, &f.dir, "sensors", "order-receiver");
+    let policy = r#"{ "version": 1, "rules": [
+        { "id": "c", "role": "feed-gateway", "action": "OpenChannel",
+          "resource": "*", "effect": "permit" },
+        { "id": "o", "role": "feed-gateway", "action": "SubmitOrder",
+          "resource": "*", "effect": "permit" } ] }"#;
+    let pdp = || DefaultPdp::new(parse_policy(policy).unwrap());
+    let resource = Resource {
+        id: ResourceId("receiver".into()),
+        marking: open_marking(),
+        allowed_purposes: [Purpose(PURPOSE.into())].into_iter().collect(),
+    };
+    let equipment = Equipment::default();
+    let metrics = Arc::new(MetricsRegistry::new());
+    let clock = f.clock.clone();
+    let receiver = Receiver::open(
+        Setup {
+            cert: sensors.cert.clone(),
+            key: sensors.signing_key.clone(),
+            anchor: sensors.anchor.clone(),
+            accepts: Accepts::parse(
+                r#"{ "version": 1, "from": "heimdall-feed", "accepts": [
+                    { "actionType": "cue-sensor", "mode": "direct",
+                      "params": { "bearing": { "min": 0, "max": 180 } } } ] }"#,
+            )
+            .unwrap(),
+            handoff: None,
+            direct: Some(Box::new(equipment.clone())),
+            stop_file: None,
+            resource: resource.clone(),
+            purpose: Purpose(PURPOSE.into()),
+            clock: Arc::new(move || clock.load(Ordering::SeqCst)),
+            metrics: metrics.clone(),
+        },
+        Governance::new(pdp(), &mut OsRng).unwrap(),
+        f.dir.join("orders.journal"),
+        Box::new(AadSealer),
+    )
+    .unwrap();
+    let gateway = gateway::Gateway::new(
+        Arc::new(fips_provider()),
+        sensors.cert.clone(),
+        sensors.signing_key.clone(),
+        sensors.anchor.clone(),
+        Arc::new(pdp()),
+        resource,
+        Arc::new(receiver.router()),
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || service_runtime::serve_mesh("sensors", listener, gateway, metrics));
+    let addr = if late.is_zero() {
+        addr
+    } else {
+        slow_link(addr, late)
+    };
+    let connectors = Connectors::parse(
+        &format!(
+            r#"{{ "version": 1, "connectors": [
+                {{ "actionType": "annotate-track", "mode": "note" }},
+                {{ "actionType": "cue-sensor", "mode": "direct", "addr": "{addr}",
+                   "server": "sensors", "maxMarking": "open",
+                   "params": {{ "bearing": {{ "min": 0, "max": 359 }} }} }} ] }}"#
+        ),
+        &ActionTypeCatalog::new()
+            .with("cue-sensor", ActionClass::Consequential)
+            .with("annotate-track", ActionClass::Informational),
+    )
+    .unwrap();
+    f.service
+        .set_connectors(connectors, Some(Sender::new(Arc::new(feed))));
+    f.service.set_order_hold(Arc::new(
+        OrderHold::open(f.dir.join("orders.hold"), Box::new(AadSealer)).unwrap(),
+    ));
+    equipment
+}
+
+/// A local address whose connections reach `to` with everything sent there `late`.
+fn slow_link(to: std::net::SocketAddr, late: std::time::Duration) -> std::net::SocketAddr {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    fn pump(mut from: TcpStream, mut to: TcpStream, late: std::time::Duration) {
+        std::thread::spawn(move || {
+            let mut buf = vec![0u8; 64 << 10];
+            while let Ok(n @ 1..) = from.read(&mut buf) {
+                std::thread::sleep(late);
+                if to.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+            let _ = to.shutdown(std::net::Shutdown::Write);
+        });
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for client in listener.incoming().flatten() {
+            let server = TcpStream::connect(to).unwrap();
+            pump(
+                client.try_clone().unwrap(),
+                server.try_clone().unwrap(),
+                late,
+            );
+            pump(server, client, std::time::Duration::ZERO);
+        }
+    });
+    addr
+}
+
+/// Propose as `who`; the ticket.
+fn propose(f: &Fixture, who: &Peer, body: &str) -> String {
+    json(&f.call(who, "ProposeAction", body))
+        .str_field("id")
+        .unwrap()
+        .to_string()
+}
+
+fn cue(bearing: &str, cites: &str) -> String {
+    format!(
+        r#"{{"actionType": "cue-sensor", "rationale": "look closer", "citations": ["entity:{cites}"],
+            "params": {{"bearing": {bearing}}}}}"#
+    )
+}
+
+fn authorise(f: &Fixture, id: &str) {
+    let body = format!(r#"{{"id": "{id}", "approve": true}}"#);
+    json(&f.call(&commander(), DECIDE_ACTION, &body));
+}
+
+fn execute(f: &Fixture, who: &Peer, id: &str) -> Vec<u8> {
+    f.call(who, "ExecuteAction", &format!(r#"{{"id": "{id}"}}"#))
+}
+
+fn row(f: &Fixture, id: &str) -> Json {
+    let list = json(&f.call(&commander(), LIST_WORKFLOWS, ""));
+    match list.get("workflows") {
+        Some(Json::Arr(rows)) => rows
+            .iter()
+            .find(|r| r.str_field("id") == Some(id))
+            .cloned()
+            .unwrap(),
+        _ => panic!("{list:?}"),
+    }
+}
+
+/// From a proposal to equipment and back: the parameters are bounded when proposed and
+/// again by the receiver, the proposer cannot execute, the authoriser can, and the
+/// equipment is told who authorised it. [RF-H-4] [FR-H-5] [AC-H-4]
+#[test]
+fn an_authorised_order_reaches_the_equipment_and_its_receipt_is_the_outcome() {
+    let f = fixture("order");
+    let equipment = connect(&f);
+    let analyst = cleared_analyst();
+    // A client is told what each type takes and who receives it.
+    let types = json(&f.call(&analyst, LIST_WORKFLOWS, "")).encode();
+    assert!(
+        types.contains(
+            r#"{"actionType":"cue-sensor","class":"consequential","mode":"direct","receiver":"sensors","params":{"bearing":{"min":0,"max":359}}}"#
+        ),
+        "{types}"
+    );
+    for bad in [cue("360", "O"), cue("\"north\"", "O")] {
+        let r = f.call(&analyst, "ProposeAction", &bad);
+        assert_eq!(r[0], outcome::MALFORMED, "{}", text(&r));
+    }
+    let marking = cue(r#"90, "_marking": "open""#, "R");
+    let r = f.call(&analyst, "ProposeAction", &marking);
+    assert_eq!(r[0], outcome::MALFORMED, "{}", text(&r));
+
+    let id = propose(&f, &analyst, &cue("90", "O"));
+    assert_eq!(execute(&f, &commander(), &id)[0], outcome::REFUSED);
+    authorise(&f, &id);
+    let own = execute(&f, &analyst, &id);
+    assert_eq!(own[0], outcome::REFUSED);
+    assert!(
+        text(&own).contains("someone else must execute"),
+        "{}",
+        text(&own)
+    );
+    assert!(equipment.0.lock().unwrap().is_empty());
+
+    let done = json(&execute(&f, &commander(), &id));
+    assert_eq!(done.str_field("outcome"), Some("succeeded"));
+    assert_eq!(
+        done.str_field("detail"),
+        Some("completed by sensors: pointed")
+    );
+    let order = equipment.0.lock().unwrap()[0].clone();
+    assert_eq!(order.ticket, id);
+    assert_eq!(order.params["bearing"], "90");
+    assert_eq!(order.authorised_by, "commander");
+    assert_eq!(order.expires_at, NOW + 900);
+    assert_eq!(execute(&f, &commander(), &id)[0], outcome::REFUSED);
+
+    // Executed by someone other than its authoriser: each is named for what they did.
+    let id = propose(&f, &analyst, &cue("10", "O"));
+    authorise(&f, &id);
+    let operator = peer(
+        "duty-operator",
+        "workflow-decider",
+        ClassificationLevel::SECRET,
+        &["OPS-N"],
+    );
+    json(&execute(&f, &operator, &id));
+    let listed = row(&f, &id);
+    assert_eq!(listed.str_field("decidedBy"), Some("commander"));
+    assert_eq!(listed.str_field("executedBy"), Some("duty-operator"));
+
+    // Within Heimdall's limit and outside the site's own: declined, and final.
+    let id = propose(&f, &analyst, &cue("270", "O"));
+    authorise(&f, &id);
+    let done = json(&execute(&f, &commander(), &id));
+    assert_eq!(done.str_field("outcome"), Some("failed"));
+    assert!(done.str_field("detail").unwrap().contains("from 0 to 180"));
+
+    // Resting on something marked above what the receiver may be sent: never sent.
+    let id = propose(&f, &analyst, &cue("90", "R"));
+    authorise(&f, &id);
+    let r = execute(&f, &commander(), &id);
+    assert!(text(&r).contains("marked above"), "{}", text(&r));
+    assert_eq!(row(&f, &id).str_field("state"), Some("authorised"));
+    assert_eq!(equipment.0.lock().unwrap().len(), 2);
+}
+
+/// An authorisation not used in its lifetime must be given again. [RF-H-4] [FR-H-5]
+#[test]
+fn an_order_is_not_sent_on_an_expired_authorisation() {
+    let f = fixture("expiry");
+    let equipment = connect(&f);
+    let id = propose(&f, &cleared_analyst(), &cue("90", "O"));
+    authorise(&f, &id);
+    assert_eq!(row(&f, &id).get("expired"), Some(&Json::Bool(false)));
+    f.clock.store(NOW + 900, Ordering::SeqCst);
+    assert_eq!(row(&f, &id).get("expired"), Some(&Json::Bool(true)));
+    let r = execute(&f, &commander(), &id);
+    assert_eq!(r[0], outcome::REFUSED);
+    assert!(text(&r).contains("expired"), "{}", text(&r));
+    assert!(equipment.0.lock().unwrap().is_empty());
+    authorise(&f, &id);
+    json(&execute(&f, &commander(), &id));
+    assert_eq!(equipment.0.lock().unwrap().len(), 1);
+}
+
+/// One person stops every order; only someone else lets them go; it survives a restart;
+/// and a relayed release needs a step-up. Notes are not orders. [RF-H-4] [FR-H-5]
+#[test]
+fn held_orders_do_not_leave_until_someone_else_releases_them() {
+    let f = fixture("hold");
+    let equipment = connect(&f);
+    let analyst = cleared_analyst();
+    let id = propose(&f, &analyst, &cue("90", "O"));
+    authorise(&f, &id);
+    let hold = |who: &Peer, on: bool| f.call(who, "HoldOrders", &format!(r#"{{"hold": {on}}}"#));
+    let held = json(&hold(&commander(), true));
+    assert_eq!(held.str_field("ordersHeldBy"), Some("commander"));
+    let r = execute(&f, &commander(), &id);
+    assert_eq!(r[0], outcome::REFUSED);
+    assert!(text(&r).contains("held by commander"), "{}", text(&r));
+    assert_eq!(hold(&commander(), false)[0], outcome::REFUSED);
+    let list = json(&f.call(&commander(), LIST_WORKFLOWS, ""));
+    assert_eq!(list.str_field("ordersHeldBy"), Some("commander"));
+    let reopened = OrderHold::open(f.dir.join("orders.hold"), Box::new(AadSealer)).unwrap();
+    assert_eq!(reopened.held_by().as_deref(), Some("commander"));
+    std::fs::write(f.dir.join("damaged.hold"), b"x").unwrap();
+    assert!(OrderHold::open(f.dir.join("damaged.hold"), Box::new(AadSealer)).is_err());
+
+    let note =
+        r#"{"actionType": "annotate-track", "rationale": "ours", "citations": ["entity:O"]}"#;
+    let note = propose(&f, &analyst, note);
+    authorise(&f, &note);
+    json(&execute(&f, &commander(), &note));
+
+    let relay = peer(
+        "http-gateway",
+        "heimdall-relay",
+        ClassificationLevel::UNCLASSIFIED,
+        &[],
+    );
+    let release = |step_up: &str| {
+        let body = format!(
+            r#"{{"user": {{"subject": "carol", "roles": ["approver"], "clearance": "open"}},
+                "method": "HoldOrders", "payload": "{{\"hold\": false}}"{step_up}}}"#
+        );
+        f.call(&relay, "Relay", &body)
+    };
+    assert_eq!(release("")[0], outcome::DENIED);
+    json(&release(r#", "stepUp": "totp""#));
+    assert!(equipment.0.lock().unwrap().is_empty());
+    json(&execute(&f, &commander(), &id));
+    assert_eq!(equipment.0.lock().unwrap().len(), 1);
+}
+
+/// A hold set while an order's channel is still opening stops that order: nobody is told
+/// every order is held and then has one leave. The answer names what was under way, and
+/// the action is still authorised, not lost. [RF-H-4] [FR-H-5]
+#[test]
+fn a_hold_stops_an_order_whose_channel_is_still_opening() {
+    let f = fixture("slow");
+    let equipment = connect_over(&f, std::time::Duration::from_millis(800));
+    let id = propose(&f, &cleared_analyst(), &cue("90", "O"));
+    authorise(&f, &id);
+    std::thread::scope(|s| {
+        let executing = s.spawn(|| execute(&f, &commander(), &id));
+        while row(&f, &id).str_field("state") != Some("executing") {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let held = json(&f.call(&commander(), "HoldOrders", r#"{"hold": true}"#));
+        assert_eq!(held.str_field("ordersHeldBy"), Some("commander"));
+        assert_eq!(held.get("executing"), Some(&Json::Arr(vec![Json::s(&id)])));
+        let answer = executing.join().unwrap();
+        assert_eq!(answer[0], outcome::REFUSED);
+        assert!(
+            text(&answer).contains("held by commander"),
+            "{}",
+            text(&answer)
+        );
+    });
+    assert!(equipment.0.lock().unwrap().is_empty());
+    assert_eq!(row(&f, &id).str_field("state"), Some("authorised"));
+}
+
+/// A note shows on the track it cites once carried out, and only to readers cleared for
+/// what it rests on. [RF-H-4] [NFR-SEC-2]
+#[test]
+fn a_note_shows_on_its_track_to_those_cleared_for_it() {
+    let f = fixture("note");
+    connect(&f);
+    let analyst = cleared_analyst();
+    let feed_only =
+        r#"{"actionType": "annotate-track", "rationale": "x", "citations": ["feed:ais"]}"#;
+    assert_eq!(
+        f.call(&analyst, "ProposeAction", feed_only)[0],
+        outcome::REFUSED
+    );
+    let id = propose(
+        &f,
+        &analyst,
+        r#"{"actionType": "annotate-track", "rationale": "seen with R",
+            "citations": ["entity:O", "entity:R"]}"#,
+    );
+    authorise(&f, &id);
+    let picture = |who: &Peer| text(&f.call(who, READ_PICTURE, ""));
+    assert!(
+        !picture(&analyst).contains("seen with R"),
+        "not before it is carried out"
+    );
+    let done = json(&execute(&f, &commander(), &id));
+    assert_eq!(done.str_field("detail"), Some("noted on O, R"));
+    assert_eq!(picture(&analyst).matches("seen with R").count(), 2);
+    let open = picture(&open_analyst());
+    assert!(open.contains(r#""id":"O""#), "{open}");
+    assert!(!open.contains("seen with R"), "the note rests on R: {open}");
 }

@@ -3,7 +3,9 @@
 //! cannot approve it herself, and the other approves it, receiving a single-use
 //! activation code; the principal activates with it, takes their TOTP factor and logs
 //! in with both factors. A waiting enrolment can be rejected. A gateway that is not on
-//! loopback is refused. [FR-AD-5] [RC-29] [RC-30] [AC-15.3] [AC-15.5]
+//! loopback is refused. Two IAM administrators over several subsystems grant a role
+//! within them, and nothing outside. [FR-AD-5] [RC-29] [RC-30] [AC-15.3] [AC-15.5]
+//! [RF-IAM-5]
 //! [VLD-ANB-MIDGARD-0002] [VLD-ANB-MIDGARD-0066]
 //!
 //! Every enrol command also sends a one-time code from the TOTP secret `admin add`
@@ -835,4 +837,141 @@ fn a_sealed_enclosure_refuses_offline_changes_to_who_may_do_what() {
     let listed = mg_admin(&["user", "list", "--state-dir", &dir_arg], "");
     assert!(listed.status.success(), "{}", stderr(&listed));
     assert!(!stdout(&listed).contains("late"), "{}", stdout(&listed));
+}
+
+/// `mg-admin admin add` `admin` as `role` over the comma-separated `scope`, learning
+/// their TOTP secret.
+fn add_administrator_over(
+    dir: &Path,
+    keystore: &Path,
+    admin: &str,
+    role: &str,
+    scope: &str,
+    codes: &Codes,
+) {
+    let dir_arg = dir.display().to_string();
+    let path = keystore.display().to_string();
+    let added = mg_admin(
+        &[
+            "admin",
+            "add",
+            "--state-dir",
+            &dir_arg,
+            "--admin",
+            admin,
+            "--role",
+            role,
+            "--scope",
+            scope,
+            "--keystore",
+            &path,
+        ],
+        "",
+    );
+    assert!(added.status.success(), "{}", stderr(&added));
+    codes.learn(admin, &stdout(&added));
+}
+
+#[test]
+fn two_administrators_grant_a_role_within_their_scope_through_a_running_gateway() {
+    // [RF-IAM-5] alice and bob administer iam and bifrost; alice asks that bob also
+    // manage bifrost releases, and only within what she administers.
+    let (dir, keystore, codes) = initialised("grant");
+    for admin in ["alice", "bob"] {
+        add_administrator_over(
+            &dir,
+            &keystore(admin),
+            admin,
+            "IAM-Admin",
+            "iam,bifrost",
+            &codes,
+        );
+    }
+    let gateway = serve(&dir);
+    let run = |command: &[&str], admin: &str, extra: &[&str]| {
+        let mut args: Vec<String> = command.iter().map(|s| s.to_string()).collect();
+        args.extend([
+            "--gateway".to_string(),
+            gateway.clone(),
+            "--admin".to_string(),
+            admin.to_string(),
+            "--keystore".to_string(),
+            keystore(admin).display().to_string(),
+            "--totp".to_string(),
+            codes.code(admin),
+        ]);
+        args.extend(extra.iter().map(|s| s.to_string()));
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        mg_admin(&refs, "")
+    };
+    let grant = |scope: &str| {
+        vec![
+            "--subject".to_string(),
+            "bob".to_string(),
+            "--role".to_string(),
+            "Release-Manager".to_string(),
+            "--scope".to_string(),
+            scope.to_string(),
+            "--days".to_string(),
+            "30".to_string(),
+            "--justification".to_string(),
+            "release rota".to_string(),
+        ]
+    };
+    let ask = |scope: &str| {
+        let args = grant(scope);
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        run(&["grant", "request"], "alice", &refs)
+    };
+
+    // Outside what alice administers: refused, and nothing parked.
+    let outside = ask("kms");
+    assert_eq!(outside.status.code(), Some(1), "{}", stdout(&outside));
+    assert!(stderr(&outside).contains("(403)"), "{}", stderr(&outside));
+    assert!(stdout(&run(&["grant", "list"], "bob", &[])).starts_with("0 grant(s)"));
+
+    let requested = ask("bifrost");
+    assert!(requested.status.success(), "{}", stderr(&requested));
+    let text = stdout(&requested);
+    let id = text
+        .split_whitespace()
+        .find(|w| w.starts_with("grant-bob-"))
+        .unwrap_or_else(|| panic!("a grant id in: {text}"))
+        .to_string();
+    assert!(
+        text.contains("'bob' Release-Manager over bifrost/*"),
+        "{text}"
+    );
+
+    let listed = stdout(&run(&["grant", "list"], "bob", &[]));
+    assert!(
+        listed.contains(&id) && listed.contains("requested-by=alice"),
+        "{listed}"
+    );
+
+    // alice cannot approve her own request.
+    let own = run(
+        &["grant", "approve"],
+        "alice",
+        &["--id", &id, "--subject", "bob"],
+    );
+    assert_eq!(own.status.code(), Some(1));
+
+    let approved = run(
+        &["grant", "approve"],
+        "bob",
+        &["--id", &id, "--subject", "bob"],
+    );
+    assert!(approved.status.success(), "{}", stderr(&approved));
+    assert!(
+        stdout(&approved).contains("delegated by 'alice'"),
+        "{}",
+        stdout(&approved)
+    );
+    assert!(stdout(&run(&["grant", "list"], "alice", &[])).starts_with("0 grant(s)"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+    for admin in ["alice", "bob"] {
+        let _ = std::fs::remove_file(keystore(admin));
+    }
 }

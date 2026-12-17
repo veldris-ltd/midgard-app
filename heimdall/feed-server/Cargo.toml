@@ -19,6 +19,7 @@ backend-fips = [
     "heimdall-fusion/backend-fips",
     "heimdall-store/backend-fips",
     "heimdall-workflow/backend-fips",
+    "heimdall-connector/backend-fips",
     "mimir-bridge/backend-fips",
 ]
 
@@ -32,6 +33,8 @@ heimdall-store = { path = "../store" }
 # workflow, both served. [RF-CA-10] [RF-H-4]
 heimdall-decision-support = { path = "../decision-support" }
 heimdall-workflow = { path = "../workflow" }
+# Signed orders to the systems that carry authorised actions out. [RF-H-4]
+heimdall-connector = { path = "../connector" }
 mimir-bridge = { path = "../../mimir/bridge" }
 audit-writer = { path = "../../crypto/audit-writer" }
 pqc-agility = { path = "../../crypto/pqc-agility" }

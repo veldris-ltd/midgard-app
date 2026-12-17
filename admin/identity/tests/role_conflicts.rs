@@ -16,6 +16,7 @@ fn binding(admin: &str, role: &str, subsystem: &str, from: u64, to: u64) -> Role
         scope: ResourceScope::all(subsystem),
         not_before: from,
         not_after: to,
+        granted_by: None,
     }
 }
 

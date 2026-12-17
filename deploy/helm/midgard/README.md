@@ -56,6 +56,15 @@ disk. Outside the kind profile (`image.single` empty) the render fails until you
 `secrets.acknowledgeEtcdEncryption: true`, so the decision is recorded in your values.
 `deploy/k8s/enclosure.yaml` is not: it is rendered with the `csi` provider.
 
+`deploy/kind` runs exactly this, proven against a real API server: `mg-kms-plugin`
+(`services/kms-plugin`), a KMS v2 plugin whose key-encryption key is sealed to a
+Midgard keystore, serves the API server's socket as a static pod on the control plane,
+and `deploy/kind/kms.sh verify` reads etcd directly to show every Secret stored as
+`k8s:enc:kms:v2:midgard:` ciphertext. The same plugin is a signed release image for any
+control plane: [docs/ops/KMS_PLUGIN.md](../../../docs/ops/KMS_PLUGIN.md) installs it and
+rotates its key. On kind its passphrase sits beside its keystore on the node, where a
+production control plane keeps the root in an HSM or TPM.
+
 ### `csi`: Secrets Store CSI driver
 
 ```yaml
@@ -65,10 +74,29 @@ secrets:
 
 Each volume is `csi: { driver: secrets-store.csi.k8s.io, readOnly: true,
 volumeAttributes: { secretProviderClass: <name> } }` for `<name>-identity`,
-`<name>-keystore-passphrase` and `<name>-seed`. **You supply the SecretProviderClass
-objects**, one per name, in the namespace, for your store's provider (Vault, Azure Key
-Vault, AWS Secrets Manager, GCP Secret Manager), each mapping the files in the table
-above. Nothing reaches etcd unless you enable the driver's `secretObjects` sync; do not.
+`<name>-keystore-passphrase` and `<name>-seed`. For HashiCorp Vault's provider the chart
+renders the SecretProviderClass objects:
+
+```yaml
+secrets:
+  provider: csi
+  csi:
+    vault:
+      enabled: true
+      kvMount: secret        # a KV v2 mount
+      keyPrefix: midgard/    # <kvMount>/data/<keyPrefix><name>-identity, ...
+      rolePrefix: midgard-   # Kubernetes-auth role <rolePrefix><service>
+      audience: vault
+```
+
+Each class reads `<kvMount>/data/<keyPrefix><secret name>`, one property per file,
+base64-encoded, as the Kubernetes-auth role `<rolePrefix><service>`. Every workload runs
+as its own service account (named for the service, with no API token mounted), so bind
+each role to that account alone and let its policy read only that workload's paths: a
+workload then cannot read another's keys. Otherwise **you supply the
+SecretProviderClass objects**, one per name, in the namespace, for your store's provider
+(Azure Key Vault, AWS Secrets Manager, GCP Secret Manager), each mapping the files in
+the table above. Nothing reaches etcd unless you enable the driver's `secretObjects` sync; do not.
 The driver and the provider are installed by the cluster operator; the chart does not
 install them.
 
@@ -84,7 +112,7 @@ secrets:
     decodingStrategy: Base64
 ```
 
-The chart renders one `external-secrets.io/v1beta1` `ExternalSecret` per Secret each
+The chart renders one `external-secrets.io/v1` `ExternalSecret` per Secret each
 workload mounts, populating exactly the names the `kubernetes` provider expects, so the
 pod template is the same. Secret `<name>-identity` reads remote key
 `<keyPrefix><name>-identity` with one property per file (`<name>.keystore`,
@@ -111,7 +139,12 @@ at rest here too; the store remains the source of truth for rotation and revocat
 ## Provisioning
 
 - **kind only:** `deploy/kind/bootstrap-secrets.sh` (run by `deploy/kind/up.sh`) mints
-  throwaway keys with the compose `init` and creates the Secrets. It refuses any kubectl
+  throwaway keys with the compose `init` and creates the Secrets, or, with
+  `MIDGARD_KIND_SECRETS=csi` or `externalSecrets`, writes the workloads' material to the
+  Vault that `deploy/kind/custody.sh` runs (the charts and images it installs are pinned
+  in `deploy/kind/custody.lock`). `deploy/kind/custody-check.sh` proves the result:
+  etcd encrypted under the KMS plugin, and for `csi` no workload Secret at all and no
+  workload able to read another's material. It refuses any kubectl
   context whose name does not start with `kind-`.
 - **A real cluster:** issue identities from your key custody (`mg-admin init` and
   `mg-admin mesh issue`, [docs/ops/KEY_CEREMONY.md](../../../docs/ops/KEY_CEREMONY.md)),

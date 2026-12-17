@@ -11,7 +11,7 @@ The short version, for each way of running Midgard:
 |---|---|
 | `mg-install` on a server | Run the new release's `get.sh` (or update the checkout and run `sudo deploy/installer/mg-install`) and choose **Upgrade it**. It takes and checks the backup of step 1 itself, runs every step below, and puts the previous release back from that backup if a step or check fails ([deploy/installer/README.md](../../deploy/installer/README.md#upgrade)). |
 | docker compose (`just compose-up`) | `just compose-down`, update the checkout, `just compose-up`. The `init` service runs every step below before anything starts. |
-| kind (`deploy/kind/up.sh`) | A local cluster is not upgraded in place: delete the namespace and run `deploy/kind/up.sh` again. |
+| kind (`deploy/kind/up.sh`) | A local cluster is not upgraded in place: delete the namespace and run `deploy/kind/up.sh` again. A cluster created before etcd was encrypted at rest under the Midgard KMS plugin cannot be switched: `deploy/kind/kms.sh` refuses it; delete it (`kind delete cluster --name midgard`) and run `deploy/kind/up.sh` again. |
 | The Helm chart on a real cluster | Choose `secrets.provider` (`csi` or `externalSecrets`, or `kubernetes` with etcd encrypted at rest and `secrets.acknowledgeEtcdEncryption: true`; the render fails otherwise) and add a `<name>-keystore-passphrase` for every workload: [deploy/helm/midgard/README.md](../../deploy/helm/midgard/README.md). Keystores are migrated as in [Keystores](#keystores-wrap-the-custody-root) before they are loaded into the store. [VLD-ANB-MIDGARD-0018] |
 | The binaries by hand | Follow the steps below. |
 
@@ -33,6 +33,8 @@ The short version, for each way of running Midgard:
 | Administrators prove each request with a passkey **and** a one-time code the gateway checks. | VLD-ANB-MIDGARD-0008 | An administrator with no TOTP secret gets 401 on every administration route, `enrol` included, until one is set. → [Step 5a](#5a--give-every-administrator-a-totp-secret). |
 | Session tokens are `midgard-token-v2`. | VLD-ANB-MIDGARD-0021 | A token minted before the upgrade no longer verifies: **everyone signs in again**. Nothing to run; tell your users. |
 | Heimdall observations are format version 2 (a sequence inside the signed bytes). | VLD-ANB-MIDGARD-0041 | A version 1 observation is refused. **Rebuild every feed source** and deploy it with `heimdall-feed`. → [Step 6a](#6a--rebuild-every-heimdall-feed-source). |
+| Release images apply the trust bundle they were built with in a cluster too. The chart mounted the release anchor over the directory that held it, so it was never read there. | RF-SC-8 | Nothing to do. To revoke a key on a running cluster, see `supply-chain/KEYS.md`, "Revoking a key". |
+| `mg-kms-plugin` holds several keys and can change the one it encrypts under. | VLD-ANB-MIDGARD-0018 | Nothing to do: an existing key directory opens as it is. To rotate, upgrade the plugin on **every** control-plane node first. → [KMS_PLUGIN.md](KMS_PLUGIN.md). |
 
 ## 1 — Back up
 

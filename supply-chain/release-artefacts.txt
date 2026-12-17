@@ -21,8 +21,12 @@ bifrost-fleet-server    bifrost-fleet     service    bifrost-fleet
 bifrost-fleet-server    bifrost-agent     tool       -
 heimdall-feed-server    heimdall-feed     service    heimdall-feed
 heimdall-feed-server    heimdall-source   tool       -
+heimdall-feed-server    heimdall-options  tool       -
+# Runs beside the system it drives, with the site's own command: a bare binary.
+heimdall-connector      heimdall-receiver service    -
 forge-worker            forge-worker      service    forge-worker
 forge-worker            forge-egress      service    forge-worker
+mg-kms-plugin           mg-kms-plugin     service    mg-kms-plugin
 mg-admin                mg-admin          tool       -
 mg-bundle               mg-bundle         tool       -
 mg-model                mg-model          tool       -

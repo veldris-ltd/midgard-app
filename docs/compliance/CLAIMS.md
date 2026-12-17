@@ -27,11 +27,11 @@ talks to it over its own listener.
 | Status | Rows |
 |---|---|
 | `production` | 0 |
-| `operable` | 28 |
+| `operable` | 32 |
 | `reference` | 16 |
 | `spec` | 5 |
 | `external` | 1 |
-| **Total** | **50** |
+| **Total** | **54** |
 
 No document is listed as wording a capability above its status.
 
@@ -96,15 +96,15 @@ Services talk to each other over PQ-mTLS: a mutually authenticated handshake wit
   - [`deploy/kind/smoke.sh:115`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:140`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:416`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:478`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:17`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:33`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:33`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:33`](../../docs/releases/v0.1.0-rc.4.md)
-  - [`docs/releases/v0.1.0-rc.5.md:38`](../../docs/releases/v0.1.0-rc.5.md)
+  - [`docs/releases/v0.1.0-rc.5.md:44`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:470`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:420`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:507`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:482`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:569`](../../CHANGELOG.md)
 
 ### `mesh-certificate-lifecycle` (reference)
 
@@ -141,10 +141,10 @@ The five running services keep their state in sealed, append-only journals: AES-
   - [`deploy/kind/smoke.sh:80`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:105`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:464`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:526`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:471`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:468`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:555`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:530`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:617`](../../CHANGELOG.md)
 
 ### `hardware-key-custody` (reference)
 
@@ -162,15 +162,15 @@ A hardware trust root (HSM or TPM) in which the root secret never enters process
   - [`services/kms/tests/rc_28.rs::root_attestation_verifies_and_fails_closed_on_tamper`](../../services/kms/tests/rc_28.rs)
   - [`crypto/attest/tests/keystore_v2.rs::external_root_wrap_round_trips`](../../crypto/attest/tests/keystore_v2.rs)
 - Stated at:
-  - [`CHANGELOG.md:451`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:513`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:112`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:128`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:128`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:128`](../../docs/releases/v0.1.0-rc.4.md)
-  - [`docs/releases/v0.1.0-rc.5.md:166`](../../docs/releases/v0.1.0-rc.5.md)
+  - [`docs/releases/v0.1.0-rc.5.md:210`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:483`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:455`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:542`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:517`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:604`](../../CHANGELOG.md)
 
 ## Core: fabric, identity and governance
 
@@ -218,10 +218,10 @@ Edge admission and every object-fabric call are written to one append-only ledge
   - [`services/http-gateway/tests/http.rs::real_socket_round_trip`](../../services/http-gateway/tests/http.rs)
   - [`deploy/compose/smoke.sh:24`](../../deploy/compose/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:407`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:469`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:334`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:411`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:498`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:473`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:560`](../../CHANGELOG.md)
   - [`README.md:24`](../../README.md)
 
 ### `object-fabric` (operable)
@@ -470,11 +470,11 @@ Enrolling a principal online needs two different administrators, each proving po
   - [`tools/mg-admin/tests/enrol.rs::administration_needs_the_passphrase_and_a_one_time_code`](../../tools/mg-admin/tests/enrol.rs)
   - [`tools/mg-admin/tests/enrol.rs::a_wrong_passkey_passphrase_stops_before_the_gateway`](../../tools/mg-admin/tests/enrol.rs)
 - Stated at:
-  - [`CHANGELOG.md:414`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:399`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:481`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:418`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:505`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:476`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:461`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:543`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:480`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:567`](../../CHANGELOG.md)
 
 ## Admin
 
@@ -482,7 +482,7 @@ Enrolling a principal online needs two different administrators, each proving po
 
 A guarded-action orchestrator that makes a mutating admin action one transaction: authenticate, simulate, require a second approver for high-risk changes, commit with a single-use token, and audit. Every administration change the gateway serves runs through it: principal enrolment is requested and simulated against the served policy, approved by a second administrator, and written to the identity directory only under the commit token, sealed in the same chain as the request and approval. Once an enclosure holds its two administrators, mg-admin refuses offline every change to who may do what (users, administrators, second factors, imports, new mesh identities). One administrator may not hold two roles that defeat separation of duties: the auditor with any role that changes something, and the break-glass approver with any role that requests it.
 
-**Limit.** Principal enrolment is the only administration change served online: configuration and policy changes, role bindings and break-glass are not, and the admin console runs on fixture data. A sealed enclosure has no online way to issue a new mesh identity, reset a lost second factor or add an administrator, so it relies on its administrators keeping their passkeys and authenticators. With one administrator an enclosure is still bootstrapping, and mg-admin changes it offline.
+**Limit.** Principal enrolment and delegated role grants are the only administration changes served online: configuration and policy changes and break-glass are not, and the admin console runs on fixture data. A sealed enclosure has no online way to issue a new mesh identity, reset a lost second factor or add an administrator, so it relies on its administrators keeping their passkeys and authenticators. With one administrator an enclosure is still bootstrapping, and mg-admin changes it offline.
 
 - Criteria: AC-AD-9
 - Source:
@@ -508,6 +508,34 @@ A guarded-action orchestrator that makes a mutating admin action one transaction
   - [`admin/identity/tests/durable_restart.rs::a_conflicting_binding_is_refused_and_not_journalled`](../../admin/identity/tests/durable_restart.rs)
 - Service tests:
   - [`tools/mg-admin/tests/enrol.rs::two_administrators_enrol_a_principal_through_a_running_gateway`](../../tools/mg-admin/tests/enrol.rs)
+
+### `delegated-grants` (operable)
+
+An administrator grants roles online only within their own scope, under dual control: a grant must be to another administrator, within a subsystem (or the part of one) where the requester holds iam.binding.write, and end no later than the requester's own authority there. A second administrator qualified over the same scope approves it through the guarded transaction, the checks run again at approval, and the binding records its grantor and counts only while the grantor's authority does.
+
+**Limit.** A grant ends only at its expiry; there is no early revocation, entitlement review or dormancy report. Delegation is bounded by scope and time, not capability: an administrator over a scope may grant any catalogue role in it, with a second administrator's approval.
+
+- Criteria: AC-AD-3, AC-AD-4
+- Source:
+  - [`admin/identity/src/directory.rs:1`](../../admin/identity/src/directory.rs)
+  - [`admin/identity/src/durable.rs:1`](../../admin/identity/src/durable.rs)
+  - [`services/http-gateway/src/admin_api/grants.rs:1`](../../services/http-gateway/src/admin_api/grants.rs)
+  - [`tools/mg-admin/src/admin.rs:1`](../../tools/mg-admin/src/admin.rs)
+- Tests:
+  - [`admin/identity/tests/delegated_grants.rs::nobody_grants_outside_the_scope_they_administer`](../../admin/identity/tests/delegated_grants.rs)
+  - [`admin/identity/tests/delegated_grants.rs::nobody_grants_themselves_a_role`](../../admin/identity/tests/delegated_grants.rs)
+  - [`admin/identity/tests/delegated_grants.rs::a_grant_never_outlives_its_grantors_authority`](../../admin/identity/tests/delegated_grants.rs)
+  - [`admin/identity/tests/delegated_grants.rs::a_delegated_administrator_delegates_only_within_what_they_were_given`](../../admin/identity/tests/delegated_grants.rs)
+  - [`admin/identity/tests/delegated_grants.rs::a_grant_counts_only_while_its_grantors_authority_does`](../../admin/identity/tests/delegated_grants.rs)
+  - [`admin/identity/tests/delegated_grants.rs::a_durable_grant_is_checked_before_it_is_journalled_and_replays_with_its_grantor`](../../admin/identity/tests/delegated_grants.rs)
+  - [`services/http-gateway/tests/admin_grants.rs::a_grant_needs_a_second_qualified_administrator_and_records_its_grantor`](../../services/http-gateway/tests/admin_grants.rs)
+  - [`services/http-gateway/tests/admin_grants.rs::a_grant_beyond_the_requesters_scope_or_authority_is_refused_and_nothing_is_parked`](../../services/http-gateway/tests/admin_grants.rs)
+  - [`services/http-gateway/tests/admin_grants.rs::two_people_grant_a_role_and_a_lapsed_requester_grants_nothing`](../../services/http-gateway/tests/admin_grants.rs)
+  - [`services/http-gateway/tests/admin_bypass.rs::administration_reaches_dual_control_only_through_the_orchestrator`](../../services/http-gateway/tests/admin_bypass.rs)
+- Service tests:
+  - [`tools/mg-admin/tests/enrol.rs::two_administrators_grant_a_role_within_their_scope_through_a_running_gateway`](../../tools/mg-admin/tests/enrol.rs)
+- Stated at:
+  - [`CHANGELOG.md:124`](../../CHANGELOG.md)
 
 ### `break-glass` (reference)
 
@@ -567,16 +595,16 @@ Seven console interfaces: Midgard core, Forge, Mimir, Bifrost, Heimdall, Admin a
 - Tests:
   - [`services/http-gateway/tests/rc_37.rs::login_issues_a_pq_token_that_authorises_data_requests`](../../services/http-gateway/tests/rc_37.rs)
 - Stated at:
-  - [`CHANGELOG.md:440`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:502`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:118`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:134`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:134`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:134`](../../docs/releases/v0.1.0-rc.4.md)
-  - [`docs/releases/v0.1.0-rc.5.md:172`](../../docs/releases/v0.1.0-rc.5.md)
+  - [`docs/releases/v0.1.0-rc.5.md:216`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:544`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:455`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:459`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:546`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:517`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:521`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:608`](../../CHANGELOG.md)
   - [`README.md:144`](../../README.md)
   - [`docs/guides/RUNNING.md:141`](../../docs/guides/RUNNING.md)
   - [`docs/guides/RUNNING.md:118`](../../docs/guides/RUNNING.md)
@@ -614,16 +642,16 @@ mimir-server answers inference requests from a real model inside the enclosure: 
   - [`deploy/kind/smoke.sh:73`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:98`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:415`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:477`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:22`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:38`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:38`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:38`](../../docs/releases/v0.1.0-rc.4.md)
-  - [`docs/releases/v0.1.0-rc.5.md:43`](../../docs/releases/v0.1.0-rc.5.md)
+  - [`docs/releases/v0.1.0-rc.5.md:49`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:381`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:430`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:434`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:521`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:492`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:496`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:583`](../../CHANGELOG.md)
 
 ### `mimir-inference-gpu` (reference)
 
@@ -639,15 +667,15 @@ GPU serving through vLLM, with a first token in under 800 ms.
 - Tests:
   - [`mimir/mimir-server/tests/serve.rs::a_signed_model_is_served_through_its_sidecar_and_a_tampered_one_never_starts`](../../mimir/mimir-server/tests/serve.rs)
 - Stated at:
-  - [`CHANGELOG.md:452`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:514`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:114`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:130`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:130`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:130`](../../docs/releases/v0.1.0-rc.4.md)
-  - [`docs/releases/v0.1.0-rc.5.md:168`](../../docs/releases/v0.1.0-rc.5.md)
+  - [`docs/releases/v0.1.0-rc.5.md:212`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:541`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:456`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:543`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:518`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:605`](../../CHANGELOG.md)
 
 ### `signed-model-manifest` (operable)
 
@@ -678,10 +706,10 @@ A model loads only from a manifest signed with ML-DSA, and its weights are check
   - [`mimir/mimir-server/tests/serve.rs::a_trust_anchor_inside_the_model_dir_is_refused_at_start`](../../mimir/mimir-server/tests/serve.rs)
   - [`deploy/compose/granite-smoke.sh:40`](../../deploy/compose/granite-smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:432`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:494`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:380`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:436`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:523`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:498`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:585`](../../CHANGELOG.md)
 
 ### `model-family-routing` (reference)
 
@@ -834,16 +862,16 @@ forge-worker syncs delimited files, PostgreSQL and S3-compatible stores into sea
   - [`deploy/kind/smoke.sh:105`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:130`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:410`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:472`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:20`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:36`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:36`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:36`](../../docs/releases/v0.1.0-rc.4.md)
-  - [`docs/releases/v0.1.0-rc.5.md:41`](../../docs/releases/v0.1.0-rc.5.md)
+  - [`docs/releases/v0.1.0-rc.5.md:47`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:367`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:425`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:429`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:516`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:487`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:491`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:578`](../../CHANGELOG.md)
 
 ### `forge-compute-engine` (reference)
 
@@ -859,10 +887,10 @@ A partitioned compute engine in Rust: filter, derive, join, aggregate, sort and 
   - [`forge/engine/tests/partitioned.rs::partitioned_matches_reference_with_shuffle_and_spill`](../../forge/engine/tests/partitioned.rs)
   - [`forge/engine/tests/relational.rs::inner_join_then_aggregate`](../../forge/engine/tests/relational.rs)
 - Stated at:
-  - [`CHANGELOG.md:471`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:533`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:371`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:475`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:562`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:537`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:624`](../../CHANGELOG.md)
 
 ### `forge-data-expectations` (reference)
 
@@ -892,15 +920,15 @@ Ingest of imagery, audio and video, with georeferencing, captioning and transcri
 
 bifrost-fleet records each installation's version, liveness and drift from its channel. An agent checks in over PQ-mTLS, every request is authorised and audited, and fleet state survives a restart. A check-in must name a configured channel and the installation's registered channel (only an operator moves it), report fields are bounded, check-ins are rate limited per identity, and the journal records changes and is compacted.
 
-**Limit.** The agent reports a version and a health flag. It does not install, verify or roll back anything.
+**Limit.** Installing, verifying and rolling back releases is the bifrost-fleet-rollout row.
 
 - Source:
-  - [`bifrost/fleet-server/src/lib.rs:126`](../../bifrost/fleet-server/src/lib.rs)
-  - [`bifrost/fleet/src/lib.rs:191`](../../bifrost/fleet/src/lib.rs)
+  - [`bifrost/fleet-server/src/lib.rs:230`](../../bifrost/fleet-server/src/lib.rs)
+  - [`bifrost/fleet/src/lib.rs:199`](../../bifrost/fleet/src/lib.rs)
   - [`bifrost/fleet/src/agent.rs:19`](../../bifrost/fleet/src/agent.rs)
-  - [`bifrost/fleet/src/durable.rs:231`](../../bifrost/fleet/src/durable.rs)
-  - [`bifrost/fleet-server/src/main.rs:75`](../../bifrost/fleet-server/src/main.rs)
-  - [`bifrost/fleet-server/src/lib.rs:104`](../../bifrost/fleet-server/src/lib.rs)
+  - [`bifrost/fleet/src/durable.rs:255`](../../bifrost/fleet/src/durable.rs)
+  - [`bifrost/fleet-server/src/main.rs:81`](../../bifrost/fleet-server/src/main.rs)
+  - [`bifrost/fleet-server/src/lib.rs:207`](../../bifrost/fleet-server/src/lib.rs)
 - Tests:
   - [`bifrost/fleet/tests/durable_restart.rs::fleet_state_survives_restart`](../../bifrost/fleet/tests/durable_restart.rs)
   - [`bifrost/fleet/tests/security_checkin.rs::oversized_and_control_fields_are_refused_by_the_decoder`](../../bifrost/fleet/tests/security_checkin.rs)
@@ -916,13 +944,47 @@ bifrost-fleet records each installation's version, liveness and drift from its c
 - Stated at:
   - [`docs/launch/pipeline/build-deck.js:405`](../../docs/launch/pipeline/build-deck.js)
 
+### `bifrost-fleet-rollout` (operable)
+
+bifrost-fleet drives ringed rollouts against real agents. Each host is handed assignments signed by the fleet manager's mesh identity, bound to that host and fleet, expiring, and never acted on twice. bifrost-agent verifies the release itself, against the release anchors and the trust bundle, and switches to it with one rename. It switches back on its own if the health check fails, and it reports drift from the installed digest. A ring is promoted only once every member is healthy on the new version and has stayed so for the soak. No more installs are in flight than the rollout allows. A failure in any reached ring rolls every reached ring back. A kill switch, engaged and cleared under dual control, halts every rollout.
+
+**Limit.** Rings are taken in installation-id order by size, not chosen by node attributes. Promotion and abort read the agents' health flag, not error rate or SLO burn (RF-OBS-1). One failure aborts a rollout; there is no configurable failure threshold. Freeze windows, service ordering and assignments carried to a disconnected site on removable media are not implemented (RF-B-2, RF-B-3).
+
+- Criteria: AC-RF-B-2a, AC-RF-B-2b, AC-RF-B-2c, AC-RF-B-2d, AC-RF-B-2e, AC-RF-B-2f, AC-RF-B-3a, AC-RF-B-3b, AC-RF-B-3c, AC-RF-B-3d
+- Source:
+  - [`bifrost/fleet/src/assignment.rs:222:pub fn verify`](../../bifrost/fleet/src/assignment.rs)
+  - [`bifrost/fleet/src/install.rs:180:pub fn apply`](../../bifrost/fleet/src/install.rs)
+  - [`bifrost/fleet/src/install.rs:401:pub fn drift`](../../bifrost/fleet/src/install.rs)
+  - [`bifrost/fleet/src/campaign.rs:423:pub fn plan_rollout`](../../bifrost/fleet/src/campaign.rs)
+  - [`bifrost/fleet/src/campaign.rs:498:pub fn plan_switch`](../../bifrost/fleet/src/campaign.rs)
+  - [`bifrost/fleet/src/campaign.rs:553:pub fn directive_for`](../../bifrost/fleet/src/campaign.rs)
+  - [`bifrost/fleet/src/campaign.rs:761:fn advance_all`](../../bifrost/fleet/src/campaign.rs)
+  - [`bifrost/fleet/src/durable.rs:337:pub fn issue`](../../bifrost/fleet/src/durable.rs)
+  - [`bifrost/fleet-server/src/lib.rs:382:pub fn fetch_assignment`](../../bifrost/fleet-server/src/lib.rs)
+  - [`bifrost/fleet-server/src/bin/bifrost-agent.rs:296:fn apply`](../../bifrost/fleet-server/src/bin/bifrost-agent.rs)
+- Tests:
+  - [`bifrost/fleet/tests/rollout_agent.rs::assignments_are_signed_bound_to_one_installation_and_expire`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::a_replayed_assignment_is_never_acted_on_twice`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::a_release_is_staged_verified_and_switched_with_one_rename`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::the_host_refuses_a_tampered_artefact_whatever_the_manager_says`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::a_failed_health_check_switches_back_without_the_manager`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::a_changed_running_release_is_reported_as_drift`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::a_rollout_reaches_each_ring_only_after_the_one_before_is_healthy`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::a_failure_in_a_reached_ring_rolls_every_reached_ring_back`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::the_kill_switch_halts_every_rollout_and_moves_only_under_dual_control`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::rollouts_the_kill_switch_and_sequence_numbers_survive_a_restart`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::a_ring_is_promoted_only_after_it_has_soaked_healthy`](../../bifrost/fleet/tests/rollout_agent.rs)
+  - [`bifrost/fleet/tests/rollout_agent.rs::no_more_installs_are_in_flight_than_the_rollout_allows`](../../bifrost/fleet/tests/rollout_agent.rs)
+- Service tests:
+  - [`bifrost/fleet-server/tests/rollout.rs::a_ringed_rollout_installs_rolls_back_and_halts_on_real_hosts`](../../bifrost/fleet-server/tests/rollout.rs)
+
 ### `bifrost-rollout` (reference)
 
 Ring-by-ring rollout with health gates between rings and automatic rollback, without downtime.
 
 **Until it is operable, say:** "Rolling and blue-green upgrade logic with health-gated rollback is implemented and tested as a library (AC-M-7, AC-B-2). Only roll_out_live observes availability, from live install counts; the roll_out model reports the fleet size by construction and is not evidence of zero downtime. Deployed services run one replica each and restart on their recovered state (RC-40.1); upgrading one interrupts it."
 
-**Milestone.** RF-CA-9, after the replica-model decision: the fleet manager drives a rollout against real agents (RF-B-2, RF-B-3).
+**Milestone.** RF-CA-9, after the replica-model decision: blue-green promotion without downtime on a real fleet. The fleet manager already drives ringed rollouts against real agents (bifrost-fleet-rollout), switching each host by one rename rather than blue-green.
 
 - Criteria: AC-M-7, AC-B-2
 - Source:
@@ -934,7 +996,7 @@ Ring-by-ring rollout with health gates between rings and automatic rollback, wit
   - [`docs/releases/v0.1.0-rc.2.md:135`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:135`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:135`](../../docs/releases/v0.1.0-rc.4.md)
-  - [`docs/releases/v0.1.0-rc.5.md:173`](../../docs/releases/v0.1.0-rc.5.md)
+  - [`docs/releases/v0.1.0-rc.5.md:217`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:545`](../../docs/launch/pipeline/build-deck.js)
 
 ### `air-gap-bundle` (operable)
@@ -958,14 +1020,14 @@ mg-bundle packs gate-verified artefacts into one signed bundle and imports it of
   - [`tools/mg-bundle/tests/cli.rs::a_bundle_from_a_sealed_keystore_imports_offline_and_refuses_everything_else`](../../tools/mg-bundle/tests/cli.rs)
   - [`tools/mg-bundle/tests/cli.rs::image_archives_and_deploy_files_pack_and_import_byte_for_byte`](../../tools/mg-bundle/tests/cli.rs)
 - Stated at:
-  - [`CHANGELOG.md:229`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:235`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:25`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:41`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:41`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:41`](../../docs/releases/v0.1.0-rc.4.md)
-  - [`docs/releases/v0.1.0-rc.5.md:46`](../../docs/releases/v0.1.0-rc.5.md)
+  - [`docs/releases/v0.1.0-rc.5.md:52`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/compliance/GA_READINESS.md:77`](../../docs/compliance/GA_READINESS.md)
-  - [`CHANGELOG.md:120`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:63`](../../CHANGELOG.md)
 
 ## Heimdall
 
@@ -976,14 +1038,14 @@ heimdall-feed accepts an observation only over PQ-mTLS, only from the feed whose
 **Limit.** A timestamp inside the accepted window is still the feed's own assertion. A feed that restarts its sequence below its last is refused until it continues above it or is re-registered.
 
 - Source:
-  - [`heimdall/feed-server/src/lib.rs:346`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:349`](../../heimdall/feed-server/src/lib.rs)
   - [`heimdall/store/src/picture_store.rs:115`](../../heimdall/store/src/picture_store.rs)
-  - [`heimdall/feed-server/src/lib.rs:804`](../../heimdall/feed-server/src/lib.rs)
-  - [`heimdall/feed-server/src/lib.rs:333`](../../heimdall/feed-server/src/lib.rs)
-  - [`heimdall/feed-server/src/lib.rs:395`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:810`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:336`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:398`](../../heimdall/feed-server/src/lib.rs)
   - [`heimdall/feed-gateway/src/authenticator.rs:138`](../../heimdall/feed-gateway/src/authenticator.rs)
   - [`heimdall/feed-gateway/src/replay.rs:105`](../../heimdall/feed-gateway/src/replay.rs)
-  - [`heimdall/feed-server/src/lib.rs:187`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:190`](../../heimdall/feed-server/src/lib.rs)
 - Tests:
   - [`heimdall/picture-sync/tests/rc_26.rs::rc_26_unsigned_feed_is_rejected_at_the_boundary`](../../heimdall/picture-sync/tests/rc_26.rs)
   - [`heimdall/feed-server/tests/limits.rs::a_flood_of_distinct_keys_ten_times_the_cap_keeps_the_picture_bounded`](../../heimdall/feed-server/tests/limits.rs)
@@ -1021,10 +1083,10 @@ Each feed's observations carry the marking its operator declares for that feed (
 **Limit.** A marking is declared per feed, not per observation: a source with data at several sensitivities needs a certified identity for each. Lowering a feed's declared marking does not lower what it has already fed. The picture's layer names are shown to every permitted reader. The Heimdall console reads the live picture only when built with VITE_GATEWAY=http, through the gateway's relay.
 
 - Source:
-  - [`heimdall/feed-server/src/lib.rs:1043`](../../heimdall/feed-server/src/lib.rs)
-  - [`heimdall/feed-server/src/decide.rs:123`](../../heimdall/feed-server/src/decide.rs)
-  - [`heimdall/feed-server/src/lib.rs:1085`](../../heimdall/feed-server/src/lib.rs)
-  - [`heimdall/feed-server/src/lib.rs:255`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:1054`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/decide.rs:146`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/lib.rs:1096`](../../heimdall/feed-server/src/lib.rs)
+  - [`heimdall/feed-server/src/lib.rs:258`](../../heimdall/feed-server/src/lib.rs)
   - [`heimdall/fusion/src/engine.rs:113`](../../heimdall/fusion/src/engine.rs)
   - [`heimdall/fusion/src/engine.rs:60`](../../heimdall/fusion/src/engine.rs)
   - [`heimdall/picture/src/delta.rs:73`](../../heimdall/picture/src/delta.rs)
@@ -1032,7 +1094,7 @@ Each feed's observations carry the marking its operator declares for that feed (
   - [`heimdall/picture/src/marking.rs:63`](../../heimdall/picture/src/marking.rs)
   - [`heimdall/fusion/src/fabric_sync.rs:65`](../../heimdall/fusion/src/fabric_sync.rs)
   - [`crypto/policy/src/lattice.rs:16`](../../crypto/policy/src/lattice.rs)
-  - [`services/runtime/src/client.rs:53`](../../services/runtime/src/client.rs)
+  - [`services/runtime/src/client.rs:107`](../../services/runtime/src/client.rs)
 - Tests:
   - [`heimdall/fusion/tests/ac_h_1_6_7.rs::an_entity_carries_the_join_of_its_feeds_markings`](../../heimdall/fusion/tests/ac_h_1_6_7.rs)
   - [`heimdall/picture/src/delta.rs::a_merge_never_lowers_a_marking_and_still_converges`](../../heimdall/picture/src/delta.rs)
@@ -1064,28 +1126,28 @@ Replication of the common picture between nodes over PQ-mTLS.
 
 heimdall-feed serves decision support and the human-gated workflow. RequestOptions asks Mimir over PQ-mTLS for ranked options over only the entities the caller's clearance dominates, declaring their joined marking; one option that cites nothing or cites what that picture does not hold refuses the whole answer, audited; no option is an explicit insufficient-evidence answer; Mimir down, refusing or past its time budget is a typed unavailable answer while picture reads carry on; and each answer's lineage (prompt id and version, a digest of the picture the prompt held, the model and Mimir's audit sequence, the caller and the time) is a signed ledger entry. An option becomes a proposal only at a person's request; an action's class comes from the deployment's catalogue; whoever proposed an action cannot decide it, also after a restart; a proposal is seen, decided and executed only by callers cleared for what it cites; and no action runs without a recorded human decision. The gateway relays the Heimdall console's requests for the signed-in user, who reads at the meet of their clearance and the gateway's certificate's, and a decision needs their one-time code first.
 
-**Limit.** No effector is registered for any action type, so an authorised action is refused at execution and stays authorised. The option sets offered are held in memory for proposing: after a restart, ask again. The running-service tests answer options as unavailable; grounding and refusal are proved against the service in-process with a stand-in model, and no recorded run with the Granite model exists yet. heimdall-feed takes the relaying gateway's word for who the user is and which roles they hold, bounded by the gateway certificate's clearance. The Heimdall console uses it only when built with VITE_GATEWAY=http.
+**Limit.** The option sets offered are held in memory for proposing: after a restart, ask again. The running-service tests answer options as unavailable; grounding and refusal are proved against the service in-process with a stand-in model, and no recorded run with the Granite model exists yet. heimdall-feed takes the relaying gateway's word for who the user is and which roles they hold, bounded by the gateway certificate's clearance. The Heimdall console uses it only when built with VITE_GATEWAY=http.
 
 - Criteria: AC-H-3, AC-H-4, AC-RF-CA-10b, AC-RF-CA-10c, AC-RF-CA-10d, AC-RF-CA-10e
 - Source:
-  - [`heimdall/feed-server/src/decide.rs:414`](../../heimdall/feed-server/src/decide.rs)
-  - [`heimdall/feed-server/src/decide.rs:180`](../../heimdall/feed-server/src/decide.rs)
-  - [`heimdall/feed-server/src/decide.rs:243`](../../heimdall/feed-server/src/decide.rs)
-  - [`heimdall/feed-server/src/decide.rs:380`](../../heimdall/feed-server/src/decide.rs)
-  - [`heimdall/feed-server/src/decide.rs:750`](../../heimdall/feed-server/src/decide.rs)
-  - [`heimdall/feed-server/src/decide.rs:890`](../../heimdall/feed-server/src/decide.rs)
-  - [`heimdall/feed-server/src/decide.rs:909`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/decide.rs:525`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/decide.rs:273`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/decide.rs:336`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/decide.rs:490`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/decide.rs:955`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/decide.rs:1281`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/decide.rs:1300`](../../heimdall/feed-server/src/decide.rs)
   - [`heimdall/decision-support/src/adapter.rs:125`](../../heimdall/decision-support/src/adapter.rs)
   - [`heimdall/decision-support/src/mimir_bridge.rs:64`](../../heimdall/decision-support/src/mimir_bridge.rs)
-  - [`heimdall/workflow/src/engine.rs:149`](../../heimdall/workflow/src/engine.rs)
-  - [`heimdall/workflow/src/engine.rs:255`](../../heimdall/workflow/src/engine.rs)
-  - [`heimdall/workflow/src/catalog.rs:89`](../../heimdall/workflow/src/catalog.rs)
-  - [`services/http-gateway/src/heimdall_relay.rs:102`](../../services/http-gateway/src/heimdall_relay.rs)
+  - [`heimdall/workflow/src/engine.rs:191`](../../heimdall/workflow/src/engine.rs)
+  - [`heimdall/workflow/src/engine.rs:420`](../../heimdall/workflow/src/engine.rs)
+  - [`heimdall/workflow/src/catalog.rs:122`](../../heimdall/workflow/src/catalog.rs)
+  - [`services/http-gateway/src/heimdall_relay.rs:115`](../../services/http-gateway/src/heimdall_relay.rs)
   - [`services/http-gateway/src/lib.rs:1668`](../../services/http-gateway/src/lib.rs)
   - [`services/http-gateway/src/lib.rs:1367`](../../services/http-gateway/src/lib.rs)
   - [`crypto/policy/src/lattice.rs:27`](../../crypto/policy/src/lattice.rs)
   - [`mimir/bridge/src/lib.rs:153`](../../mimir/bridge/src/lib.rs)
-  - [`heimdall/feed-server/src/main.rs:453`](../../heimdall/feed-server/src/main.rs)
+  - [`heimdall/feed-server/src/main.rs:503`](../../heimdall/feed-server/src/main.rs)
 - Tests:
   - [`heimdall/decision-support/tests/ac_h_3.rs::ac_h_3_options_are_ranked_and_cite_evidence`](../../heimdall/decision-support/tests/ac_h_3.rs)
   - [`heimdall/decision-support/tests/strict_options.rs::one_uncited_option_refuses_the_whole_response`](../../heimdall/decision-support/tests/strict_options.rs)
@@ -1114,6 +1176,48 @@ heimdall-feed serves decision support and the human-gated workflow. RequestOptio
   - [`heimdall/feed-server/tests/serve.rs::the_workflow_is_served_and_survives_a_restart`](../../heimdall/feed-server/tests/serve.rs)
   - [`deploy/compose/smoke.sh:52`](../../deploy/compose/smoke.sh)
   - [`deploy/compose/smoke.sh:58`](../../deploy/compose/smoke.sh)
+
+### `heimdall-carries-out-actions` (operable)
+
+An authorised Heimdall action is carried out only through the connector its deployment declares for its type: a note inside Heimdall, or an order signed by heimdall-feed's mesh identity and sent over PQ-mTLS to one named receiver, which hands it over or drives equipment through the site's own command. The proposer cannot execute it, its authorisation lasts 15 minutes unless the catalogue says otherwise, and its parameters are checked against declared limits in Heimdall and again by the receiver. The executing state is saved before an order leaves, the receiver acts on a ticket at most once and answers with a signed receipt, and a lost answer is asked for again rather than repeated. One person can hold every outgoing order; only someone else can release them. A type with no connector is refused.
+
+**Limit.** No connector has been run against a real sensor or dispatch system: the tests drive a recording stand-in and a shell script, and as shipped only annotate-track has a connector. A site's driver command needs its own safety assessment. A hand-off receipt says the order was taken, not that anything was done. A command already running cannot be stopped from Heimdall; the receiver stops one that overruns with everything it started, except a process that detached itself. The web console, the edge API and heimdall-options execute and hold; the Windows, Apple and Android clients do not.
+
+- Criteria: AC-H-4
+- Source:
+  - [`heimdall/connector/src/receiver.rs:349`](../../heimdall/connector/src/receiver.rs)
+  - [`heimdall/connector/src/receiver.rs:453`](../../heimdall/connector/src/receiver.rs)
+  - [`heimdall/connector/src/order.rs:204`](../../heimdall/connector/src/order.rs)
+  - [`heimdall/connector/src/send.rs:35`](../../heimdall/connector/src/send.rs)
+  - [`heimdall/connector/src/config.rs:206`](../../heimdall/connector/src/config.rs)
+  - [`heimdall/workflow/src/engine.rs:247`](../../heimdall/workflow/src/engine.rs)
+  - [`heimdall/store/src/workflow_store.rs:174`](../../heimdall/store/src/workflow_store.rs)
+  - [`heimdall/feed-server/src/decide.rs:1022`](../../heimdall/feed-server/src/decide.rs)
+  - [`heimdall/feed-server/src/decide.rs:1115`](../../heimdall/feed-server/src/decide.rs)
+- Tests:
+  - [`heimdall/workflow/tests/ac_h_4.rs::the_proposer_never_executes_and_the_authoriser_may`](../../heimdall/workflow/tests/ac_h_4.rs)
+  - [`heimdall/workflow/tests/ac_h_4.rs::an_expired_authorisation_must_be_given_again`](../../heimdall/workflow/tests/ac_h_4.rs)
+  - [`heimdall/workflow/tests/ac_h_4.rs::an_order_that_may_have_left_is_never_authorised_again`](../../heimdall/workflow/tests/ac_h_4.rs)
+  - [`heimdall/workflow/tests/ac_h_4.rs::a_changed_configuration_never_changes_an_order_already_sent`](../../heimdall/workflow/tests/ac_h_4.rs)
+  - [`heimdall/store/tests/durable_restart.rs::a_lost_answer_survives_a_restart_and_repeats_the_same_order`](../../heimdall/store/tests/durable_restart.rs)
+  - [`heimdall/connector/tests/orders.rs::an_order_is_acted_on_once_however_often_it_is_sent`](../../heimdall/connector/tests/orders.rs)
+  - [`heimdall/connector/tests/orders.rs::an_order_interrupted_while_acting_is_never_run_again`](../../heimdall/connector/tests/orders.rs)
+  - [`heimdall/connector/tests/orders.rs::a_copy_sent_while_the_order_runs_is_told_to_ask_again`](../../heimdall/connector/tests/orders.rs)
+  - [`heimdall/connector/tests/orders.rs::an_order_outside_this_receivers_own_terms_is_declined`](../../heimdall/connector/tests/orders.rs)
+  - [`heimdall/connector/tests/orders.rs::only_the_trusted_heimdall_can_order_and_only_this_receiver`](../../heimdall/connector/tests/orders.rs)
+  - [`heimdall/connector/tests/orders.rs::a_receipt_counts_only_for_its_order_from_its_receiver`](../../heimdall/connector/tests/orders.rs)
+  - [`heimdall/feed-server/tests/decide.rs::an_authorised_order_reaches_the_equipment_and_its_receipt_is_the_outcome`](../../heimdall/feed-server/tests/decide.rs)
+  - [`heimdall/feed-server/tests/decide.rs::an_order_is_not_sent_on_an_expired_authorisation`](../../heimdall/feed-server/tests/decide.rs)
+  - [`heimdall/feed-server/tests/decide.rs::held_orders_do_not_leave_until_someone_else_releases_them`](../../heimdall/feed-server/tests/decide.rs)
+  - [`heimdall/feed-server/tests/decide.rs::a_hold_stops_an_order_whose_channel_is_still_opening`](../../heimdall/feed-server/tests/decide.rs)
+  - [`heimdall/feed-server/tests/decide.rs::a_note_shows_on_its_track_to_those_cleared_for_it`](../../heimdall/feed-server/tests/decide.rs)
+  - [`services/http-gateway/tests/heimdall_relay.rs::an_approver_executes_and_releases_orders_with_a_code`](../../services/http-gateway/tests/heimdall_relay.rs)
+- Service tests:
+  - [`heimdall/connector/tests/orders.rs::the_binary_takes_a_hand_off_into_its_inbox`](../../heimdall/connector/tests/orders.rs)
+  - [`heimdall/connector/tests/orders.rs::the_binary_drives_a_command_once_and_reports_what_came_of_it`](../../heimdall/connector/tests/orders.rs)
+  - [`heimdall/connector/tests/orders.rs::stopping_a_command_stops_all_it_started_before_the_next_order`](../../heimdall/connector/tests/orders.rs)
+- Stated at:
+  - [`CHANGELOG.md:105`](../../CHANGELOG.md)
 
 ## Clients
 
@@ -1164,16 +1268,16 @@ Native applications for iOS, Android and Linux, a Tauri desktop application, a w
 
 ### `supply-chain-gate` (operable)
 
-Each release artefact passes one gate, in order, and each stage fails closed: built twice and proven bit-identical, described by a CycloneDX SBOM with component hashes, scanned offline for advisories and licences, signed with ML-DSA with a provenance attestation, then verified. The tooling the release jobs run is pinned too: the shell-audit server comes from a lockfile with registry integrity hashes, not fetched by name, and no checkout keeps the workflow token. A release tag is verified independently of the commit it tags: against the signing runner's own copy of allowed_signers, which the committed copy must equal, on a commit that must be on main, by scripts from a separate checkout of main; tag creation is restricted to a release-managers team by a ruleset applied as code. History is signed and reviewed: the commits job, in both pipelines, refuses a change set holding a commit that is neither signed by a key the base commit lists in allowed_signers nor a two-parent forge merge that GitHub verifies or that adds nothing of its own; the signed history ruleset on main and dev (required signatures, no force push or deletion, a pull request with code-owner review, no bypass) is applied as code and its live state exported for review; both maintainers own the trust set and the pipelines.
+Each release artefact passes one gate, in order, and each stage fails closed: built twice and proven bit-identical, described by a CycloneDX SBOM with component hashes, scanned offline for advisories and licences, signed with ML-DSA with a provenance attestation, then verified. The tooling the release jobs run is pinned too: the shell-audit server comes from a lockfile with registry integrity hashes, not fetched by name, and no checkout keeps the workflow token. A release tag is verified independently of the commit it tags: against the signing runner's own copy of allowed_signers, which the committed copy must equal, on a commit that must be on main, by scripts from a separate checkout of main; tag creation is restricted to a release-managers team by a ruleset applied as code. History is signed and reviewed: the commits job, in both pipelines, refuses a change set holding a commit that is neither signed by a key the base commit lists in allowed_signers nor a two-parent forge merge that GitHub verifies or that adds nothing of its own; the signed history ruleset on main and dev (required signatures, no force push or deletion, a pull request with code-owner review, no bypass) is applied as code and its live state exported for review; both maintainers own the trust set and the pipelines. Release keys carry signing windows and revocation in a trust bundle a release key signs: a key signs and is admitted to Bifrost only inside its window, nothing a revoked key signed verifies, in mg-verify, the installer or an image's entrypoint, a newer bundle can never take a revocation back, a machine that keeps the newest bundle it has applied never goes back to an older one, a newer bundle mounted beside a release image reaches one built before it, and the Bifrost registry quarantines and refuses to deploy what a revoked key signed.
 
-**Limit.** The gate has run with throwaway keys only (a rehearsal on 2026-09-15). No key ceremony has been held, release keys have no revocation, and the release workflow has not run on a signing runner. Every CI job image is pinned by digest on both forges (GitLab images by digest, GitHub actions by commit), but the GitLab images are still pulled from Docker Hub until the owner mirrors them. The advisory scan refuses a snapshot more than 45 days old; the weekly advisory-refresh job and Renovate are configured on both forges but have not yet run on either. The tag-creation ruleset, the runner's copy of allowed_signers and an ephemeral runner are owner actions not yet confirmed by exported evidence. No maintainer commit key is in allowed_signers yet, so the commits job passes only where GitHub verifies a commit and fails on CodeLab; that the signed history ruleset is live will be shown by docs/compliance/evidence/rulesets-<date>.json, which no maintainer has exported and committed yet.
+**Limit.** The gate has run with throwaway keys only (a rehearsal on 2026-09-15). No trust bundle is committed until the release key signs the first one (supply-chain/KEYS.md); until then releases verify against the anchor alone. The release key signs its own bundle (owner decision, 14 Dec 2026), so a stolen key can extend its own window, though not undo a revocation a verifier holds. Whoever is root on a host can delete the bundle it keeps, and a pod applies a newer bundle only when it starts. Every CI job image is pinned by digest on both forges (GitLab images by digest, GitHub actions by commit), but the GitLab images are still pulled from Docker Hub until the owner mirrors them. The advisory scan refuses a snapshot more than 45 days old; the weekly advisory-refresh job and Renovate are configured on both forges but have not yet run on either. The tag-creation ruleset, the runner's copy of allowed_signers and an ephemeral runner are owner actions not yet confirmed by exported evidence. No maintainer commit key is in allowed_signers yet, so the commits job passes only where GitHub verifies a commit and fails on CodeLab; that the signed history ruleset is live will be shown by docs/compliance/evidence/rulesets-<date>.json, which no maintainer has exported and committed yet.
 
 - Criteria: AC-M-6, AC-B-1
 - Source:
   - [`justfile:373`](../../justfile)
-  - [`tools/ci/release.sh:178`](../../tools/ci/release.sh)
+  - [`tools/ci/release.sh:202`](../../tools/ci/release.sh)
   - [`tools/ci/pipelines.sh:56`](../../tools/ci/pipelines.sh)
-  - [`tools/ci/release.sh:190`](../../tools/ci/release.sh)
+  - [`tools/ci/release.sh:214`](../../tools/ci/release.sh)
   - [`justfile:389`](../../justfile)
   - [`tools/ci/tests/js-toolchain.test.sh`](../../tools/ci/tests/js-toolchain.test.sh)
   - [`vendor/advisory-db/snapshot.toml:27`](../../vendor/advisory-db/snapshot.toml)
@@ -1196,6 +1300,14 @@ Each release artefact passes one gate, in order, and each stage fails closed: bu
   - [`tools/mg-verify/tests/ac_rf_sc_2.rs::an_artefact_that_was_never_signed_is_refused`](../../tools/mg-verify/tests/ac_rf_sc_2.rs)
   - [`tools/mg-scan/tests/cli.rs::ac_rf_sc_4a_a_critical_or_high_advisory_blocks_and_names_the_component`](../../tools/mg-scan/tests/cli.rs)
   - [`tools/mg-scan/tests/cli.rs::snapshot_older_than_fail_after_days_fails`](../../tools/mg-scan/tests/cli.rs)
+  - [`crypto/attest/tests/ac_rf_sc_8.rs::a_revoked_key_verifies_nothing_and_signs_no_later_bundle`](../../crypto/attest/tests/ac_rf_sc_8.rs)
+  - [`tools/mg-verify/tests/trust_bundle.rs::the_entrypoint_applies_the_bundle_beside_its_anchor`](../../tools/mg-verify/tests/trust_bundle.rs)
+  - [`tools/mg-verify/tests/trust_bundle.rs::a_machine_that_keeps_a_bundle_never_goes_back_to_an_older_one`](../../tools/mg-verify/tests/trust_bundle.rs)
+  - [`tools/mg-verify/tests/trust_bundle.rs::an_update_beside_an_image_reaches_one_built_before_the_revocation`](../../tools/mg-verify/tests/trust_bundle.rs)
+  - [`crypto/attest/tests/ac_rf_sc_8.rs::the_newest_bundle_known_is_applied_and_held`](../../crypto/attest/tests/ac_rf_sc_8.rs)
+  - [`tools/mg-sign/tests/trust_bundle.rs::sign_refuses_a_key_outside_its_window`](../../tools/mg-sign/tests/trust_bundle.rs)
+  - [`bifrost/artefact/tests/quarantine.rs::the_deploy_gate_refuses_what_a_revoked_key_signed`](../../bifrost/artefact/tests/quarantine.rs)
+  - [`tools/mg-register/tests/cli.rs::ac_rf_sc_8c_a_revoked_release_key_quarantines_what_it_signed`](../../tools/mg-register/tests/cli.rs)
 - Service tests:
   - [`tools/ci/run.sh:321`](../../tools/ci/run.sh)
   - [`tools/ci/tests/pipelines.test.sh:73`](../../tools/ci/tests/pipelines.test.sh)
@@ -1244,9 +1356,9 @@ Each service image re-verifies the ML-DSA signature, SBOM and provenance of its 
 
 - Criteria: AC-B-1
 - Source:
-  - [`tools/mg-verify/src/main.rs:292`](../../tools/mg-verify/src/main.rs)
+  - [`tools/mg-verify/src/main.rs:452`](../../tools/mg-verify/src/main.rs)
   - [`deploy/images/service.Dockerfile`](../../deploy/images/service.Dockerfile)
-  - [`deploy/images/service.Dockerfile:50`](../../deploy/images/service.Dockerfile)
+  - [`deploy/images/service.Dockerfile:52`](../../deploy/images/service.Dockerfile)
   - [`tools/ci/release-preflight.sh:124`](../../tools/ci/release-preflight.sh)
 - Tests:
   - [`tools/mg-verify/tests/ac_rf_sc_2.rs::run_service_refuses_an_unverified_binary_and_does_not_exec`](../../tools/mg-verify/tests/ac_rf_sc_2.rs)
@@ -1263,12 +1375,12 @@ Each service image re-verifies the ML-DSA signature, SBOM and provenance of its 
   - [`docs/releases/v0.1.0-rc.2.md:40`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:40`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:40`](../../docs/releases/v0.1.0-rc.4.md)
-  - [`docs/releases/v0.1.0-rc.5.md:45`](../../docs/releases/v0.1.0-rc.5.md)
+  - [`docs/releases/v0.1.0-rc.5.md:51`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/compliance/GA_READINESS.md:114`](../../docs/compliance/GA_READINESS.md)
-  - [`CHANGELOG.md:426`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:441`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:445`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:532`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:488`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:503`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:507`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:594`](../../CHANGELOG.md)
   - [`docs/guides/VERIFYING.md:80`](../../docs/guides/VERIFYING.md)
   - [`docs/guides/VERIFYING.md:72`](../../docs/guides/VERIFYING.md)
   - [`README.md:208`](../../README.md)
@@ -1311,16 +1423,48 @@ Five services (http-gateway, mimir-server, bifrost-fleet, heimdall-feed, forge-w
   - [`deploy/kind/smoke.sh:73`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:98`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:406`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:468`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:18`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:34`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:34`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:34`](../../docs/releases/v0.1.0-rc.4.md)
-  - [`docs/releases/v0.1.0-rc.5.md:39`](../../docs/releases/v0.1.0-rc.5.md)
+  - [`docs/releases/v0.1.0-rc.5.md:45`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:323`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:421`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:425`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:512`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:483`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:487`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:574`](../../CHANGELOG.md)
+
+### `kubernetes-custody` (operable)
+
+On Kubernetes, etcd encrypts Secrets at rest under mg-kms-plugin, a KMS v2 plugin whose key-encryption keys are sealed to a Midgard keystore and can be rotated across control-plane nodes with every Secret readable throughout, and the chart takes each workload's identity, keystore passphrase and seed from the Secrets Store CSI driver (Vault SecretProviderClasses it renders), external-secrets, or Kubernetes Secrets. Each workload runs as its own service account, and with Vault it cannot read another workload's material. Every provider is exercised against a real API server in kind.
+
+**Limit.** mg-kms-plugin is in the release matrix as an image of its own, but no release has been published with it, and its static pod has run only from the development image. Rotation was run on kind with one control-plane node; several nodes are tested in the plugin, not on a cluster. The keystore that seals the keys is not itself rotated. kind runs Vault in dev mode as a rehearsal of the wiring; on a real cluster the store, its access policy and the KMS root are the operator's.
+
+- Criteria: VLD-ANB-MIDGARD-0018
+- Source:
+  - [`services/kms-plugin/src/plugin.rs:311:pub fn encrypt`](../../services/kms-plugin/src/plugin.rs)
+  - [`services/kms-plugin/src/plugin.rs:267:pub fn use_key`](../../services/kms-plugin/src/plugin.rs)
+  - [`services/kms-plugin/src/plugin.rs:222:pub fn open`](../../services/kms-plugin/src/plugin.rs)
+  - [`services/kms-plugin/src/h2.rs:135:pub fn serve`](../../services/kms-plugin/src/h2.rs)
+  - [`services/kms-plugin/src/hpack.rs:112:pub fn decode`](../../services/kms-plugin/src/hpack.rs)
+  - [`deploy/kind/kms.sh:260:verify()`](../../deploy/kind/kms.sh)
+  - [`deploy/helm/midgard/templates/secret-provider-classes.yaml:26:kind: SecretProviderClass`](../../deploy/helm/midgard/templates/secret-provider-classes.yaml)
+  - [`deploy/helm/midgard/templates/workload.yaml:77:kind: ServiceAccount`](../../deploy/helm/midgard/templates/workload.yaml)
+  - [`deploy/kind/custody.sh`](../../deploy/kind/custody.sh)
+  - [`deploy/kind/custody.lock`](../../deploy/kind/custody.lock)
+- Tests:
+  - [`services/kms-plugin/tests/grpc.rs::status_encrypt_and_decrypt_answer_as_the_kms_v2_api_requires`](../../services/kms-plugin/tests/grpc.rs)
+  - [`services/kms-plugin/tests/grpc.rs::a_peer_that_breaks_the_protocol_is_sent_goaway`](../../services/kms-plugin/tests/grpc.rs)
+  - [`services/kms-plugin/tests/grpc.rs::the_keys_are_made_once_and_reopen_under_the_passphrase`](../../services/kms-plugin/tests/grpc.rs)
+  - [`services/kms-plugin/tests/grpc.rs::a_kek_is_rotated_across_nodes_without_losing_what_the_old_one_encrypted`](../../services/kms-plugin/tests/grpc.rs)
+  - [`services/kms-plugin/tests/grpc.rs::status_reports_a_new_key_without_a_restart`](../../services/kms-plugin/tests/grpc.rs)
+  - [`services/kms-plugin/src/hpack.rs::the_rfc_request_examples_with_huffman_decode_in_sequence`](../../services/kms-plugin/src/hpack.rs)
+  - [`services/kms-plugin/src/huffman.rs::the_rfc_examples_decode`](../../services/kms-plugin/src/huffman.rs)
+- Service tests:
+  - [`deploy/kind/custody-check.sh:35`](../../deploy/kind/custody-check.sh)
+  - [`deploy/kind/custody-check.sh:52`](../../deploy/kind/custody-check.sh)
+  - [`deploy/kind/custody-check.sh:75`](../../deploy/kind/custody-check.sh)
+  - [`deploy/kind/custody-check.sh:84`](../../deploy/kind/custody-check.sh)
 
 ### `high-availability` (spec)
 
@@ -1337,7 +1481,7 @@ Highly available clusters, replication between sites, zero-downtime operation an
   - [`docs/releases/v0.1.0-rc.2.md:135`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:135`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:135`](../../docs/releases/v0.1.0-rc.4.md)
-  - [`docs/releases/v0.1.0-rc.5.md:173`](../../docs/releases/v0.1.0-rc.5.md)
+  - [`docs/releases/v0.1.0-rc.5.md:217`](../../docs/releases/v0.1.0-rc.5.md)
 
 ### `telemetry` (operable)
 
@@ -1361,9 +1505,9 @@ Each service exposes liveness, readiness and Prometheus metrics, and writes stru
 - Service tests:
   - [`deploy/compose/smoke.sh:15`](../../deploy/compose/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:483`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:487`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:574`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:545`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:549`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:636`](../../CHANGELOG.md)
 
 ### `compliance-mapping` (spec)
 

@@ -271,7 +271,7 @@ Make two administrators first, with the gateway stopped. Each gets a passkey in 
 ./target/release/mg-admin admin add --state-dir ./enclosure --admin bob   --role IAM-Admin --keystore ./bob.passkey
 ```
 
-Roles are `IAM-Admin`, `Security-Officer`, `Model-Steward`, `Release-Manager` and `Auditor`. A binding covers `--scope` (default `iam`) for `--days` (default 365). Enrolling needs `IAM-Admin`. An administrator who loses their authenticator gets a new secret with `mg-admin admin totp-reset --state-dir ./enclosure --admin <name>`, with the gateway stopped; administrators made by an earlier release need one too before they can administer.
+Roles are `IAM-Admin`, `Security-Officer`, `Model-Steward`, `Release-Manager` and `Auditor`. A binding covers `--scope` (default `iam`; several subsystems separated by commas give one binding each, as in `--scope iam,bifrost`) for `--days` (default 365). Enrolling needs `IAM-Admin`. An administrator who loses their authenticator gets a new secret with `mg-admin admin totp-reset --state-dir ./enclosure --admin <name>`, with the gateway stopped; administrators made by an earlier release need one too before they can administer.
 
 Then, with the gateway running, alice requests and bob approves. Each command asks for the current code from the administrator's authenticator app, or takes it as `--totp <code>`:
 
@@ -305,6 +305,24 @@ The reply's `otpauth` URI goes into her authenticator app; she logs in with her 
 - A waiting request survives a gateway restart. Each command signs a fresh single-use challenge, issued to the administrator it names and answerable by no one else, and the gateway accepts each one-time code once, so a second command within the same 30 seconds waits for the next code. The passkey alone is refused.
 - Requests, approvals and refusals all appear in the audit ledger.
 - `--gateway` must be a loopback address, because administration runs over plain HTTP.
+
+#### Granting administrator roles
+
+An `IAM-Admin` may grant roles within the subsystems their own binding covers, online and under the same dual control. With alice and bob added with `--scope iam,bifrost`, alice asks that bob also manage releases, and bob approves:
+
+```bash
+./target/release/mg-admin grant request --gateway http://127.0.0.1:7710 --admin alice --keystore ./alice.passkey \
+  --subject bob --role Release-Manager --scope bifrost --days 30 --justification "release rota"
+./target/release/mg-admin grant list    --gateway http://127.0.0.1:7710 --admin bob --keystore ./bob.passkey
+./target/release/mg-admin grant approve --gateway http://127.0.0.1:7710 --admin bob --keystore ./bob.passkey \
+  --id <grant id> --subject bob
+```
+
+- A grant must be to another administrator, within a subsystem where the requester holds `iam.binding.write` (all of it, or the one `--selector` they hold), and end no later than the requester's own binding there. Anything else is refused and nothing is parked.
+- It runs from its approval for `--days` (at most 366). The approver must hold `iam.binding.write` over the same scope and must not be the requester. At approval the gateway checks again against what the requester may grant then.
+- The binding records who granted it, and counts only while that administrator's own authority over the scope does.
+- A role that conflicts with one the grantee holds is refused, as at `admin add`.
+- `grant reject --id <grant id> --reason <text>` discards a waiting grant. Requests, approvals and refusals appear in the audit ledger.
 
 ### Limits of a real enclosure today
 
@@ -353,7 +371,7 @@ just compose-up
 
   Each feed's observations are marked as `--feed-markings` declares (for example `--feed-markings "feed-source-1=restricted:OPS-N"`; a feed not named is marked at `--resource-marking`, default `open`). An entity carries the join of the markings of every feed behind it, and an analyst reads only the entities their certificate's clearance dominates: issue the analyst to match, with `mg-admin mesh issue --clearance restricted --compartments OPS-N` (a certificate issued without them is open, and reads only what is marked open). A marking only rises; lowering a feed's declaration later leaves what it already fed as marked.
 
-  It also answers options and serves the human-gated workflow. With `--mimir-addr mimir-server:7720` (set in compose), `RequestOptions` asks Mimir for ranked, cited options over only the entities the caller may read; one ungrounded option refuses the whole answer, and with Mimir down the answer is `unavailable` while the picture still reads. The analyst asks and proposes with `heimdall-options` (`docker compose ... run --rm options --ask "What should we do about AC-1?"`, then `--propose cue-sensor --from <id> --rank 1`); someone else, holding a role the policy lets decide (`workflow-decider`, or a signed-in `approver`), runs `--authorise <workflow id>`. The proposer cannot decide their own action. The action types that may be proposed are in the state directory's `actions.catalog` (from `deploy/compose/heimdall-actions.catalog`). No effector is registered yet, so execution is refused and audited.
+  It also answers options and serves the human-gated workflow. With `--mimir-addr mimir-server:7720` (set in compose), `RequestOptions` asks Mimir for ranked, cited options over only the entities the caller may read; one ungrounded option refuses the whole answer, and with Mimir down the answer is `unavailable` while the picture still reads. The analyst asks and proposes with `heimdall-options` (`docker compose ... run --rm options --ask "What should we do about AC-1?"`, then `--propose cue-sensor --from <id> --rank 1`); someone else, holding a role the policy lets decide (`workflow-decider`, or a signed-in `approver`), runs `--authorise <workflow id>`. The proposer cannot decide or execute their own action. The action types that may be proposed are in the state directory's `actions.catalog` (from `deploy/compose/heimdall-actions.catalog`), with how long an authorisation of each lasts (15 minutes unless it says). How each is carried out is in `connectors.json`; as shipped only `annotate-track` is, as a note shown on the track. See [Carrying out Heimdall actions](#carrying-out-heimdall-actions).
 - **`forge-worker`** runs the jobs in `deploy/compose/forge/jobs.json`: each at start, then at its own interval. A run does four things:
   1. It reads a CSV source through Forge's file connector, under the air-gapped sandbox.
   2. It commits the rows to the worker's sealed, content-addressed dataset store with ingest lineage. An unchanged source is the same version.
@@ -361,6 +379,56 @@ just compose-up
   4. It syncs the objects and links through the gateway's door.
 
   Every run is audited in the worker's own ledger and logged as a JSON line.
+
+### Carrying out Heimdall actions
+
+An authorised action leaves Heimdall only if its type has a connector. There are three modes:
+
+| Mode | What happens | For |
+|---|---|---|
+| `note` | A note is shown on the tracks the action cites. Nothing is sent. | informational types |
+| `handoff` | A signed order is written to the receiving system's inbox, and its own people decide what to do. | consequential types |
+| `direct` | The receiving side runs a command that drives the equipment at once, within declared limits. | consequential types |
+
+Both order modes go to `heimdall-receiver`, which runs beside the receiving system:
+
+1. Issue it a mesh identity: `mg-admin mesh issue --service sensor-manager --roles order-receiver ...`.
+2. Give it a state directory holding `policy.json`, which permits the `feed-gateway` role to `OpenChannel` and `SubmitOrder`, and `receiver.json`, which says what it accepts and its own limits:
+
+   ```json
+   { "version": 1, "from": "heimdall-feed", "accepts": [
+     { "actionType": "cue-sensor", "mode": "direct",
+       "params": { "bearing": { "min": 0, "max": 180 } } } ] }
+   ```
+
+3. Start it, with `--inbox DIR` for hand-offs and `--driver COMMAND` for direct control:
+
+   ```bash
+   heimdall-receiver --identity-dir /identity --state-dir /state --service sensor-manager \
+     --driver /opt/site/point-sensor --stop-file /run/heimdall-stop
+   ```
+
+4. Name it in `heimdall-feed`'s `connectors.json` (in its state directory, or `--action-connectors`), and restart `heimdall-feed`:
+
+   ```json
+   { "version": 1, "connectors": [
+     { "actionType": "annotate-track", "mode": "note" },
+     { "actionType": "cue-sensor", "mode": "direct",
+       "addr": "sensors:7750", "server": "sensor-manager", "maxMarking": "open",
+       "params": { "bearing": { "min": 0, "max": 359.9 } } } ] }
+   ```
+
+The driver command gets the order as one JSON object on its standard input, no arguments and an empty environment. Every value in `params` is a string, numbers in plain decimal. Exit status 0 means it was carried out; its output is the detail recorded. An order is over only when everything the command started has ended. One that runs past `--driver-timeout` is killed with all of it before the next order runs. A process that detaches itself (`setsid`, or a tool that becomes a daemon) cannot be followed or stopped this way, so the command must not start one; and run the receiver under a supervisor that stops its whole group, as systemd and containers do. Direct control runs on Linux only. The command must check the order against the equipment's own safety limits: Heimdall and the receiver check only that each value is in its declared range.
+
+What to rely on:
+
+- **Who.** One person proposes with the parameters (`--propose cue-sensor ... --params bearing=90`), another authorises, and anyone permitted except the proposer executes (`--execute <id>`). On the web edge an approver executes by sending a one-time code.
+- **Once.** The receiver acts on a ticket at most once. If the answer is lost, the action shows as `executing`: execute it again to ask for the same order's receipt. Keep the type's connector pointing at the same receiver until then: if it has changed, nothing is sent and the action says who it went to. If the receiver stopped while acting, the receipt says so and asks someone to check the equipment; it is never run again.
+- **In the console.** Built with `VITE_GATEWAY=http`, the Heimdall console asks for the parameters when an option is proposed, and Action workflows shows what each action will do, to whom and with what values before it is authorised and again before it is executed, executes it in two presses, asks again for a missing receipt, and holds or releases every order.
+- **Stopping.** `heimdall-options --hold-orders` (or `POST /api/v1/heimdall/orders/hold`) stops every order leaving Heimdall, including one whose connection is still opening; someone else must release them. An order already written cannot be recalled, so the answer lists the actions still `executing`; any marked above your clearance are not listed. At the site, creating the `--stop-file` declines every order. Neither stops a command already running, though it is still killed at its time limit: use the equipment's own stop for that.
+- **Marking.** An action resting on anything marked above the connector's `maxMarking` (default `open`) is never sent.
+
+Direct control is for equipment such as sensors and dispatch systems. It is not designed or assessed for controlling weapons or any system where a wrong command could itself injure someone.
 
 Make one inference call as a certified consumer:
 

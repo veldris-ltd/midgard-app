@@ -44,6 +44,14 @@
     { "id": "approver-workflows", "role": "approver", "action": "ReadWorkflows",
       "resource": "*", "effect": "permit" },
     { "id": "approver-decide", "role": "approver", "action": "DecideAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "approver-execute", "role": "approver", "action": "ExecuteAction",
+      "resource": "*", "effect": "permit" },
+    { "id": "approver-hold", "role": "approver", "action": "HoldOrders",
+      "resource": "*", "effect": "permit" },
+    { "id": "operator-hold", "role": "operator", "action": "HoldOrders",
+      "resource": "*", "effect": "permit" },
+    { "id": "decider-hold", "role": "workflow-decider", "action": "HoldOrders",
       "resource": "*", "effect": "permit" }
   ]
 }

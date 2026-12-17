@@ -1170,7 +1170,14 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                             .map(|(json, actor)| {
                                 let subject =
                                     json.str_field("subject").unwrap_or_default().to_string();
-                                (json, Some((actor, "ENROLL requested", subject)))
+                                (
+                                    json,
+                                    Some((
+                                        actor,
+                                        "ENROLL requested",
+                                        format!("principal:{subject}"),
+                                    )),
+                                )
                             })
                     }
                 }
@@ -1187,18 +1194,56 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                     admin
                         .approve_enrolment(&body, &policies, &self.hasher, &mut enrol, now)
                         .map(|(json, actor, subject)| {
-                            (json, Some((actor, "ENROLL approved", subject)))
+                            (
+                                json,
+                                Some((actor, "ENROLL approved", format!("principal:{subject}"))),
+                            )
                         })
                 }
                 "/api/v1/admin/enrolments/reject" => {
                     admin
                         .reject_enrolment(&body, now)
                         .map(|(json, actor, subject)| {
-                            (json, Some((actor, "ENROLL rejected", subject)))
+                            (
+                                json,
+                                Some((actor, "ENROLL rejected", format!("principal:{subject}"))),
+                            )
                         })
                 }
                 "/api/v1/admin/enrolments/list" => {
                     admin.list_enrolments(&body, now).map(|json| (json, None))
+                }
+                // Delegated grants of administrator roles, dual-controlled. [RF-IAM-5]
+                "/api/v1/admin/grants" => {
+                    admin
+                        .request_grant(&body, &policies, now)
+                        .map(|(json, actor, what)| {
+                            (
+                                json,
+                                Some((actor, "GRANT requested", format!("grant:{what}"))),
+                            )
+                        })
+                }
+                "/api/v1/admin/grants/approve" => {
+                    admin
+                        .approve_grant(&body, &policies, now)
+                        .map(|(json, actor, what)| {
+                            (
+                                json,
+                                Some((actor, "GRANT approved", format!("grant:{what}"))),
+                            )
+                        })
+                }
+                "/api/v1/admin/grants/reject" => {
+                    admin.reject_grant(&body, now).map(|(json, actor, what)| {
+                        (
+                            json,
+                            Some((actor, "GRANT rejected", format!("grant:{what}"))),
+                        )
+                    })
+                }
+                "/api/v1/admin/grants/list" => {
+                    admin.list_grants(&body, now).map(|json| (json, None))
                 }
                 _ => {
                     return Response::json(404, error_json("no such administration route").encode())
@@ -1210,8 +1255,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             Ok((json, event)) => (
                 Response::ok(json.encode()),
                 event.map(|(actor, action, subject): (admin_api::AdminActor, _, _)| {
-                    let resource =
-                        audit_resource(&format!("principal:{subject} {}", actor.evidence()));
+                    let resource = audit_resource(&format!("{subject} {}", actor.evidence()));
                     (actor.admin, action.to_string(), resource)
                 }),
             ),
@@ -1711,8 +1755,12 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             ("POST", "/api/v1/heimdall/workflows") => {
                 relay(transport, &user, "ProposeAction", &req.body, None)
             }
+            ("POST", heimdall_relay::HOLD_PATH) => {
+                let body = Json::obj(vec![("hold", Json::Bool(true))]).encode();
+                relay(transport, &user, "HoldOrders", &body, None)
+            }
             ("POST", path) => match workflow_step(path) {
-                Some((id, "execute")) => {
+                Some((id, "execute")) if !heimdall_relay::carries_code(&req.body) => {
                     let body = Json::obj(vec![("id", Json::s(id))]).encode();
                     relay(transport, &user, "ExecuteAction", &body, None)
                 }
@@ -1728,16 +1776,22 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                         }
                         Ok(Ok(step_up)) => step_up,
                     };
-                    let body = Json::obj(vec![
-                        ("id", Json::s(id)),
-                        ("approve", Json::Bool(step == "authorise")),
-                    ])
-                    .encode();
+                    let (method, body) = match step {
+                        "execute" => ("ExecuteAction", vec![("id", Json::s(id))]),
+                        "release" => ("HoldOrders", vec![("hold", Json::Bool(false))]),
+                        _ => (
+                            "DecideAction",
+                            vec![
+                                ("id", Json::s(id)),
+                                ("approve", Json::Bool(step == "authorise")),
+                            ],
+                        ),
+                    };
                     relay(
                         transport,
                         &user,
-                        "DecideAction",
-                        &body,
+                        method,
+                        &Json::obj(body).encode(),
                         Some(step_up.relay_name()),
                     )
                 }
@@ -2323,9 +2377,13 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             ),
             // Deciding a Heimdall action is an approval, and proposing, asking for
             // options or executing is applying; heimdall-feed then authorises each under
-            // its own policy, for the user's roles. [RF-H-4]
+            // its own policy, for the user's roles. Whoever authorised an action may
+            // execute it too: an execution that carries a one-time code is admitted as
+            // an approval, and the code is checked. [RF-H-4]
             ("POST", path)
-                if heimdall_relay::workflow_step(path).is_some_and(|(_, s)| s != "execute") =>
+                if heimdall_relay::workflow_step(path).is_some_and(|(_, s)| {
+                    s != "execute" || heimdall_relay::carries_code(&req.body)
+                }) =>
             {
                 (
                     audit_resource(path),
@@ -2333,6 +2391,13 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                     "Approve",
                 )
             }
+            // Stopping every order is for whoever heimdall-feed's policy lets, operator or
+            // approver, so the edge asks only that they may read. [RF-H-4]
+            ("POST", heimdall_relay::HOLD_PATH) => (
+                audit_resource(&req.path),
+                self.marking_for(&req.path),
+                "Read",
+            ),
             ("POST", path) if path.starts_with("/api/v1/heimdall/") => (
                 audit_resource(path),
                 self.marking_for("__actions__"),
@@ -2873,7 +2938,12 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/admin/challenge"),
     ("POST", "/api/v1/admin/enrolments"),
     ("POST", "/api/v1/admin/enrolments/approve"),
+    ("POST", "/api/v1/admin/enrolments/reject"),
     ("POST", "/api/v1/admin/enrolments/list"),
+    ("POST", "/api/v1/admin/grants"),
+    ("POST", "/api/v1/admin/grants/approve"),
+    ("POST", "/api/v1/admin/grants/reject"),
+    ("POST", "/api/v1/admin/grants/list"),
     ("GET", "/api/v1/object-types"),
     ("POST", "/api/v1/query"),
     ("POST", "/api/v1/actions"),
@@ -2896,6 +2966,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/heimdall/options"),
     ("GET", "/api/v1/heimdall/workflows"),
     ("POST", "/api/v1/heimdall/workflows"),
+    ("POST", "/api/v1/heimdall/orders/hold"),
+    ("POST", "/api/v1/heimdall/orders/release"),
 ];
 
 /// A proposal state's name, for a refusal message.
@@ -3206,8 +3278,29 @@ mod tests {
             ),
             (
                 "POST",
+                "/api/v1/admin/enrolments/reject",
+                "/api/v1/admin/enrolments/reject",
+            ),
+            (
+                "POST",
                 "/api/v1/admin/enrolments/list",
                 "/api/v1/admin/enrolments/list",
+            ),
+            ("POST", "/api/v1/admin/grants", "/api/v1/admin/grants"),
+            (
+                "POST",
+                "/api/v1/admin/grants/approve",
+                "/api/v1/admin/grants/approve",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/grants/reject",
+                "/api/v1/admin/grants/reject",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/grants/list",
+                "/api/v1/admin/grants/list",
             ),
             ("GET", "/api/v1/object-types", "/api/v1/object-types"),
             ("POST", "/api/v1/query", "/api/v1/query"),

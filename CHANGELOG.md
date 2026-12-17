@@ -11,19 +11,22 @@ CONTRIBUTING.md for the version policy.
 
 ## [0.1.0-rc.5] — release candidate
 
-The fifth release candidate. `v0.1.0-rc.4` was published as a pre-release on
-2026-12-08. rc.5 is the first release built for both Linux architectures, x86_64 and
-aarch64. It adds a server installer that installs the signed release, with a browser
-wizard, host hardening, upgrades and optional publishing over HTTPS, and it fixes the
-advisories the 8 December refresh found. It closes five High residual risks: a second
-factor on every human-gate decision, Heimdall marked per entity, Heimdall's options and
-workflow served for real, Mimir's governed agent loop in the gateway, and every
-administration change as one guarded transaction, with a sealed enclosure taking no
-offline changes to who may do what. It also carries the Windows client's source, which
-this release does not build or sign. **Upgrading from rc.4 changes three `policy.json`
-files and seals an enclosure with two administrators**: see "Upgrading from rc.4" in
-`docs/releases/v0.1.0-rc.5.md`. **A release candidate is not a supported release**; GA
-remains blocked as under 0.1.0-rc.1. See `docs/releases/v0.1.0-rc.5.md`.
+The fifth release candidate. `v0.1.0-rc.4` was published as a pre-release on 2026-12-08.
+rc.5 is the first release built for both Linux architectures, x86_64 and aarch64. It
+adds a server installer that installs the signed release, with a browser wizard, host
+hardening, upgrades and optional publishing over HTTPS, and it fixes the advisories the
+8 December refresh found. It closes five High residual risks: a second factor on every
+human-gate decision, Heimdall marked per entity, Heimdall's options and workflow served
+for real, Mimir's governed agent loop in the gateway, and every administration change as
+one guarded transaction, with a sealed enclosure taking no offline changes to who may do
+what. It narrows the five that stay open: signing windows and revocation for release
+keys, ringed rollouts that roll themselves back, Secrets encrypted at rest under a key
+in Midgard custody, Heimdall actions carried out by signed order, and roles granted
+online within an administrator's own scope. It also carries the Windows client's source,
+which this release does not build or sign. **Upgrading from rc.4 changes three
+`policy.json` files and seals an enclosure with two administrators**: see "Upgrading
+from rc.4" in `docs/releases/v0.1.0-rc.5.md`. **A release candidate is not a supported
+release**; GA remains blocked as under 0.1.0-rc.1. See `docs/releases/v0.1.0-rc.5.md`.
 
 ### Added
 - **Releases for x86_64 and aarch64.** Every Rust binary is gated once per Linux
@@ -67,6 +70,69 @@ remains blocked as under 0.1.0-rc.1. See `docs/releases/v0.1.0-rc.5.md`.
   before every unseal, the idle lock, Reset this device, and Microsoft Store packages
   for x64 and ARM64 (`packaging/package.sh`) on the app's own Rust 1.98.1. This
   release does not build or sign it; it is not a release artefact. [RF-CL-5]
+- **The fleet manager drives ringed rollouts, and the agent installs and rolls back.**
+  `bifrost-agent --start-rollout CHANNEL --version V --artefact NAME --sha256 HEX
+  [--rings N,N] [--soak SECONDS] [--max-in-flight N]` rolls a channel out to the
+  version `channels.json` declares for it: canary first, each ring promoted only once
+  every member is healthy on the new version and has stayed so for the soak, checking
+  in at least every `--stale-after` seconds (a member that falls silent stops the
+  soak), with no more installs in flight than allowed. `bifrost-agent --apply` (run by a timer on each
+  host) fetches its assignment, which is signed by the fleet manager's mesh identity,
+  bound to the host and fleet, expiring, and numbered so the host acts on none twice.
+  It verifies the release itself against `--trust-anchor` and `--trust-bundle`, stages
+  it, and switches to it with one rename. If `--health-cmd` fails it switches back on
+  its own, and it reports the outcome and any drift from the installed digest. The
+  health command runs again on every round, so a release that degrades later is
+  reported unhealthy, and an install a crash interrupted is finished on the next
+  round: checked again and switched back if it fails, never reported healthy unchecked. A
+  failure in any reached ring rolls the rollout back and reverts every reached ring.
+  `bifrost-agent --kill-switch engage|clear` halts every rollout; each action takes two
+  operators, one to ask and a different one to approve. New fleet policy actions:
+  `FetchAssignment` (agents), `StartRollout` and `KillSwitch` (operators); the compose
+  policy permits them. New `bifrost-fleet --assignment-ttl` (default 900 s).
+  [RF-B-2] [RF-B-3] [AC-RF-B-2a] [AC-RF-B-2b] [AC-RF-B-2c] [AC-RF-B-2d] [AC-RF-B-2e]
+  [AC-RF-B-2f] [AC-RF-B-3a] [AC-RF-B-3b] [AC-RF-B-3c] [AC-RF-B-3d]
+- **The Heimdall console executes authorised actions and holds orders.** Proposing an
+  option asks for the values its action type needs, within the limits the deployment
+  declares. Action workflows shows an action's receiver, values, proposer and effect to
+  whoever authorises it and again to whoever executes it, executes it in two presses,
+  offers to ask again when a receipt is missing, and asks for a new decision once an
+  authorisation has expired. One press holds every
+  outgoing order; someone else releases them with a one-time code. Notes show on their
+  track. The queue refreshes every 15 seconds and keeps the selected action by its id.
+  `ListWorkflows` now also says which action types exist, how each is carried out and
+  its limits. [RF-H-4] [FR-H-5] [NFR-AI-1]
+- **Heimdall carries out authorised actions: by signed hand-off, or by direct control.**
+  `connectors.json` (`heimdall-feed --action-connectors`) says how each action type is
+  carried out: as a `note` on the tracks it cites, shown in the picture; as a `handoff`,
+  a signed order written to the receiving system's inbox; or as `direct` control, which
+  runs the site's own command within declared limits. Orders go over PQ-mTLS to the new
+  `heimdall-receiver`, which checks them against its own limits, acts on each at most
+  once, and answers with a signed receipt. A type with no connector is refused, as
+  before. A proposal carries the parameters its type declares. `HoldOrders`
+  (`POST /api/v1/heimdall/orders/hold` and `/release`, `heimdall-options --hold-orders`)
+  stops every order until someone else releases them, up to the moment one is written,
+  and its answer lists the actions still executing. Stopping an overrunning command stops
+  everything it started before the next order runs (Linux only). **Changed:** whoever proposed an
+  action can no longer execute it, and an authorisation lasts 15 minutes unless the
+  action catalogue gives its type another lifetime; after that the action must be
+  authorised again. An approver may execute, sending a one-time code at the web edge.
+  **Upgrading:** an existing `policy.json` needs the new `approver-execute` and
+  `*-hold` rules from `deploy/compose/heimdall-policy.json`, and an action already
+  authorised more than 15 minutes ago needs authorising again. An earlier build does not
+  read a workflow state saved while an action is executing. [RF-H-4] [FR-H-5] [AC-H-4]
+- **Administrators grant roles online, within their own scope, under dual control.**
+  `mg-admin grant request|approve|reject|list` (`POST /api/v1/admin/grants`,
+  `/approve`, `/reject`, `/list`): an administrator who holds `iam.binding.write`
+  over a subsystem asks that another administrator be granted a role within it, and a
+  second administrator qualified over the same scope approves it, through the same
+  guarded transaction as enrolment. A grant to oneself, outside the requester's scope
+  (another subsystem, or all of one when they hold a part), or ending after the
+  requester's own authority there is refused, and checked again at approval. The
+  binding records its grantor and counts only while the grantor's authority does.
+  `mg-admin admin add --scope` takes several subsystems. The gateway's route metrics
+  now also name `/api/v1/admin/enrolments/reject`. [RF-IAM-5] [FR-AD-5] [AC-AD-3]
+  [AC-AD-4]
 
 ### Changed
 - **The weekly advisory refresh on GitHub no longer pushes or opens a pull request.**
@@ -125,8 +191,8 @@ remains blocked as under 0.1.0-rc.1. See `docs/releases/v0.1.0-rc.5.md`.
   `DecideAction`, `ExecuteAction` and `ListWorkflows` serve the workflow from
   `--state-dir`'s `workflow/`, with the action types in `actions.catalog` (or
   `--action-catalog`); whoever proposed an action cannot decide it, and a proposal is
-  seen only by callers cleared for what it cites. No effector is registered yet, so an
-  authorised action fails closed at execution and stays authorised.
+  seen only by callers cleared for what it cites. An action type with no
+  connector fails closed at execution and stays authorised.
   `http-gateway --heimdall-addr heimdall-feed:7730` relays `/api/v1/heimdall/...`
   (picture, options, workflows) for the signed-in user: heimdall-feed authorises and
   audits each as `user:<subject>` by the user's roles, at the meet of their clearance
@@ -187,10 +253,66 @@ remains blocked as under 0.1.0-rc.1. See `docs/releases/v0.1.0-rc.5.md`.
   every console UI (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj). `curve25519-dalek` 4.1.3
   (RUSTSEC-2026-0620, the AVX-512 backend on a nightly compiler only) has an owned
   exception expiring 2027-03-08. [AC-P4.5] [AC-RF-SC-4d]
+- **A revoked release key stays revoked, and a revocation reaches what is already
+  deployed.** Verifiers now apply the newest trust bundle they know: `mg-verify
+  --trust-state` and `bifrost-agent` keep the newest they have applied, and `get.sh` and
+  `mg-install --release` use it, so an older bundle or none never brings a revoked key
+  back. `mg-verify --adopt-trust-bundle` takes a bundle on its own, with no release, on an
+  air-gapped machine too. The chart's `trustUpdateConfigMap` gives every service a newer
+  bundle than its image carries. Two bundles that contradict each other are refused.
+  **Fixed:** in a cluster, an image's own trust bundle was hidden by the chart's mount over
+  `/trust` and never applied, so a revoked key would still have verified there. No bundle
+  has been published yet. [AC-RF-SC-8b] [RF-SC-8]
+- **`mg-kms-plugin` is a signed release image, and its key can be rotated.** The plugin
+  holds several key-encryption keys, one that encrypts and others that only decrypt, and
+  takes up a change without a restart. `add-key`, `use-key` and `retire-key` rotate it
+  across any number of control-plane nodes with every Secret readable throughout;
+  `deploy/kind/kms.sh rotate` does it on kind. `deploy/kms/mg-kms-plugin.yaml` runs the
+  release image as a static pod (`docs/ops/KMS_PLUGIN.md`). **Fixed:** `kms.sh verify`
+  could miss a Secret stored in the clear. [VLD-ANB-MIDGARD-0018] [NFR-SEC-1]
+- **etcd encrypts Secrets at rest under a key in Midgard custody, and Kubernetes custody
+  is proven in kind for every provider.** New `mg-kms-plugin` (`services/kms-plugin`): a
+  Kubernetes KMS v2 plugin whose key-encryption key is sealed to a Midgard keystore with
+  the Midgard KMS envelope; it speaks gRPC over the API server's Unix socket through a
+  minimal HTTP/2 and HPACK implementation of its own, so no dependency is added. kind
+  runs it as a static pod on the control plane (`deploy/kind/kms.sh`), and
+  `kms.sh verify` reads etcd directly to show every Secret stored as KMS ciphertext.
+  `deploy/kind/up.sh` takes `MIDGARD_KIND_SECRETS=kubernetes|csi|externalSecrets`: `csi`
+  and `externalSecrets` run HashiCorp Vault with the Secrets Store CSI driver and
+  external-secrets (`deploy/kind/custody.sh`, pinned in `deploy/kind/custody.lock`), and
+  `deploy/kind/custody-check.sh` proves the result. The chart gives each workload its
+  own service account (no token mounted), renders Vault SecretProviderClasses with
+  `secrets.csi.vault`, each read as that workload's own Vault role, and renders
+  ExternalSecrets as `external-secrets.io/v1`. **Upgrading:** an existing kind cluster
+  must be recreated (docs/ops/UPGRADING.md); the externalSecrets provider needs an
+  external-secrets release that serves the v1 API. [VLD-ANB-MIDGARD-0018] [NFR-SEC-1]
+- **Release keys have signing windows and revocation, in a signed trust bundle.**
+  `deploy/trust/release-trust.bundle` (with its `.sig`) lists each release key with the
+  window in which it may sign and whether it is revoked. A release key it lists signs
+  it (owner decision, 14 Dec 2026); a newer bundle must keep every key and every
+  revocation, and a revoked key signs no later one. `mg-sign sign --trust-bundle` and
+  Bifrost admission refuse a key outside its window or revoked; `mg-verify
+  --trust-bundle`, `get.sh`, `mg-install --release` and every image's entrypoint (which
+  applies `/trust/release-trust.bundle` when the image carries it) refuse what a
+  revoked or unlisted key signed. `mg-register trust` adopts a bundle into the Bifrost
+  registry, which then quarantines everything resting on a revoked key: kept, listed
+  as `quarantined`, and refused at deploy. New: `mg-sign trust-bundle draft|sign|check`.
+  The release checks, publishes and carries the bundle once one is committed; a dry
+  run exercises the whole path with a throwaway one. `supply-chain/KEYS.md` lists the
+  keys and says how to make the first bundle, rotate and revoke. **Owner action:** sign
+  and commit the first bundle (`supply-chain/KEYS.md`, "The first bundle"); until then
+  releases verify against the anchor alone. [RF-SC-8] [AC-RF-SC-8b] [AC-RF-SC-8c]
+  [AC-RF-B-1b]
 
 ### Fixed
 - The gateway's busy-login test proves the refusal with every check held open, rather
   than racing a burst, which failed now and then on a loaded runner.
+- **Apple apps: two accessibility faults the rc.5 on-device audit found.** On the
+  iPhone, Your Data's "Done" follows the text size: it is a row of its own, because the
+  navigation bar caps its items' text. On the Mac, the 3D view's HEIGHTS slider no longer
+  exposes an unlabelled knob to VoiceOver. The keyboard audit now requires Tab to reach
+  every numbered control of the sign-in screen (it failed when the first press landed on
+  "Back to sign in") and checks ⌘1 to ⌘6 with the console window open. [RC-49] [AC-C-11]
 
 ## [0.1.0-rc.4] — release candidate, published 2026-12-08
 

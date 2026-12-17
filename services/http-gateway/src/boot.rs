@@ -131,6 +131,7 @@ pub fn open_state_dir_mirrored(
     let privilege_ledger_sealer = sealer(&audit_keystore);
     let privilege_state_sealer = sealer(&audit_keystore);
     let pending_sealer = sealer(&audit_keystore);
+    let grants_sealer = sealer(&audit_keystore);
     let approvals_sealer = sealer(&audit_keystore);
     let audit_alg = audit_keystore.alg;
     let (audit_vk, audit_sk) = unseal(&audit_keystore, "audit")?;
@@ -230,7 +231,7 @@ pub fn open_state_dir_mirrored(
         LedgerId(PRIVILEGE_LEDGER_ID.into()),
     )
     .map_err(|e| format!("the dual-control service does not open: {e:?}"))?;
-    let admin = AdminControl::open(
+    let mut admin = AdminControl::open(
         passkeys,
         totp,
         roles,
@@ -238,6 +239,9 @@ pub fn open_state_dir_mirrored(
         state.admin_pending(),
         pending_sealer,
     )?;
+    // Delegated role grants parked for a second administrator, under the audit root
+    // like parked enrolments. [RF-IAM-5]
+    admin.open_grants(state.admin_pending_grants(), grants_sealer)?;
     let administrators = admin.administrators();
     let administrators_with_totp = admin.administrators_with_totp();
 

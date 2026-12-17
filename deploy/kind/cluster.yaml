@@ -3,7 +3,11 @@
 # kind's default CNI enforces NetworkPolicy, so the enclosure's default-deny posture
 # is exercised as it would be on a real cluster. [NFR-SEC-1] [NFR-PRV-1]
 #
-#   kind create cluster --name midgard --config deploy/kind/cluster.yaml
+# deploy/kind/up.sh creates it, after replacing @MIDGARD_KIND_ENC@ with the directory
+# that holds the API server's EncryptionConfiguration ($MIDGARD_KIND_STATE/enc). The API
+# server reads that file and reloads it when it changes, and mounts /var/run/kmsplugin,
+# where deploy/kind/kms.sh runs the Midgard KMS v2 plugin: etcd encrypts Secrets at rest
+# under a key in Midgard custody. [VLD-ANB-MIDGARD-0018]
 #
 # Every node runs the kind node image pinned by its index digest, the one kind v0.33.0's
 # release notes publish for Kubernetes 1.37.0, never whatever kind defaults to. It is in
@@ -14,6 +18,29 @@ apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
   - role: control-plane
     image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraMounts:
+      - hostPath: "@MIDGARD_KIND_ENC@"
+        containerPath: /etc/kubernetes/enc
+        readOnly: true
+    kubeadmConfigPatches:
+      - |
+        kind: ClusterConfiguration
+        apiServer:
+          extraArgs:
+            - name: encryption-provider-config
+              value: /etc/kubernetes/enc/encryption.yaml
+            - name: encryption-provider-config-automatic-reload
+              value: "true"
+          extraVolumes:
+            - name: encryption-config
+              hostPath: /etc/kubernetes/enc
+              mountPath: /etc/kubernetes/enc
+              readOnly: true
+              pathType: Directory
+            - name: kms-plugin
+              hostPath: /var/run/kmsplugin
+              mountPath: /var/run/kmsplugin
+              pathType: DirectoryOrCreate
   - role: worker
     image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
   - role: worker

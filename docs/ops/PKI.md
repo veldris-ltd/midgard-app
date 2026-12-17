@@ -235,7 +235,7 @@ put it on the runners too.
 | Workload certs | 30 days by default (`--days`), renew at ~⅔ | `mg-admin mesh renew --within` on a timer (rekey) |
 | Mesh CA key | annually, or on suspicion | new ceremony → dual trust-anchor overlap → re-issue workloads → retire old CA |
 | KMS trust root | per RT-28 policy | `RotatingKms::rotate_to` (old blobs unchanged) |
-| Release signing key | annually | ceremony → update `deploy/trust/release-trust.pub` |
+| Release signing key | annually | ceremony → append to `deploy/trust/release-trust.pub` → next trust bundle version with both keys' windows (`supply-chain/KEYS.md`) |
 | Bifrost admission key | annually | ceremony → re-open the registry under the new anchor (every resident artefact is re-verified on open, so rotation re-proves the whole registry) |
 
 CA rotation is downtime-free the same way workload renewal is: publish the new CA
