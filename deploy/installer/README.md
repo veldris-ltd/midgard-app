@@ -19,7 +19,7 @@ That is the whole install. The rest of this page explains each screen, the choic
 
 Both the wizard and the full-screen terminal need Python 3.8 or later, as the host checks do. With either, the first user's password goes only to the server, into a file only root can read, deleted when the install ends. The authenticator key is shown once and never written down. `mg-install describe` prints, as JSON, what all three show: the server, its checks, the profiles, the products and the feeds. It changes nothing.
 
-**From a signed release instead.** Each release from 0.1.0-rc.5 publishes `get.sh` with its assets. Download it from the release page and run it:
+**From a signed release instead.** Each release from 0.1.0-rc.6 publishes `get.sh` with its assets. Download it from the release page and run it:
 
 ```bash
 curl -fsSLO https://github.com/veldris-ltd/midgard-app/releases/download/v<version>/get.sh

@@ -9,7 +9,31 @@ CONTRIBUTING.md for the version policy.
 
 ## [Unreleased]
 
-## [0.1.0-rc.5] — release candidate
+## [0.1.0-rc.6] — release candidate
+
+The sixth release candidate. `v0.1.0-rc.5` was tagged on 2026-12-18 and never
+released: its run gated, signed and admitted every artefact for both architectures,
+then hung at the images step, on the fault fixed below, which no earlier run had
+reached. The Bifrost registry holds rc.5 as admitted, so it cannot be released by
+running again. Apart from that fix and the version, rc.6 is the tree rc.5 tagged, and
+the entries under 0.1.0-rc.5 describe it, including "Upgrading from rc.4", which
+applies to rc.6 unchanged. **A release candidate is not a supported release**; GA
+remains blocked as under 0.1.0-rc.1. See `docs/releases/v0.1.0-rc.6.md`.
+
+### Fixed
+- **An image start that hangs fails the release in minutes, not hours.** The images
+  step starts every binary of every image through its entrypoint, on both
+  architectures. On the aarch64 signing runner, Ubuntu 24.04's QEMU 8.2 crashed as it
+  started the first x86_64 binary and never exited, and `docker run` waited with it
+  until the forge cancelled the job six hours later. Each start now runs detached
+  through `deploy/images/start.sh`, which stops it after
+  `MIDGARD_IMAGES_START_TIMEOUT` seconds (120 by default) and fails the build with
+  what it printed; the air-gap deploy kit carries `start.sh` with `build.sh`
+  (`tools/ci/tests/image-start.test.sh`). `docs/ops/PKI.md` ("Signing runner") now
+  registers QEMU 10 for x86_64 on an aarch64 runner, pinned by digest, and keeps it
+  across restarts.
+
+## [0.1.0-rc.5] — release candidate, tagged 2026-12-18, never released
 
 The fifth release candidate. `v0.1.0-rc.4` was published as a pre-release on 2026-12-08.
 rc.5 is the first release built for both Linux architectures, x86_64 and aarch64. It

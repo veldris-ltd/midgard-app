@@ -4,7 +4,7 @@
 [![CI on main](https://github.com/veldris-ltd/midgard-app/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/veldris-ltd/midgard-app/actions/workflows/ci.yml?query=branch%3Amain)
 [![Licence: Apache-2.0](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
 [![Rust 1.82](https://img.shields.io/badge/rust-1.82-orange)](rust-toolchain.toml)
-[![Release: v0.1.0-rc.5 candidate, not yet published](https://img.shields.io/badge/release-v0.1.0--rc.5%20candidate%2C%20not%20yet%20published-lightgrey)](docs/releases/v0.1.0-rc.5.md)
+[![Release: v0.1.0-rc.6 candidate, not yet published](https://img.shields.io/badge/release-v0.1.0--rc.6%20candidate%2C%20not%20yet%20published-lightgrey)](docs/releases/v0.1.0-rc.6.md)
 [![GA: NO-GO](https://img.shields.io/badge/GA-NO--GO-red)](docs/compliance/GA_READINESS.md)
 [![Post-quantum: ML-KEM, ML-DSA, SLH-DSA](https://img.shields.io/badge/post--quantum-ML--KEM%20%7C%20ML--DSA%20%7C%20SLH--DSA-informational)](docs/compliance/CLAIMS.md)
 [![Air-gap capable](https://img.shields.io/badge/air--gap-capable-informational)](docs/guides/VERIFYING.md)
@@ -40,7 +40,7 @@ The gate was last recorded at commit [`4d6d4e07cc9a`](docs/compliance/gate-runs/
 | Exit | acceptance `0` (`>>> FULL SUITE PASSED`) · `just test` `0` |
 <!-- gate-record:end -->
 
-`v0.1.0-rc.4` is published as a pre-release (2026-12-08), after `v0.1.0-rc.3` (2026-11-12), the first candidate to complete a release run; `v0.1.0-rc.1` and `v0.1.0-rc.2` were tagged but never released. Version `0.1.0-rc.5` is the next candidate ([release candidate notes](docs/releases/v0.1.0-rc.5.md)). A release candidate is not a supported release. GA is NO-GO until FIPS 140-3 certification and deployment-tier assurance on real hardware; [GA_READINESS.md](docs/compliance/GA_READINESS.md) names every blocker.
+`v0.1.0-rc.4` is published as a pre-release (2026-12-08), after `v0.1.0-rc.3` (2026-11-12), the first candidate to complete a release run; `v0.1.0-rc.1`, `v0.1.0-rc.2` and `v0.1.0-rc.5` were tagged but never released. Version `0.1.0-rc.6` is the next candidate ([release candidate notes](docs/releases/v0.1.0-rc.6.md)). A release candidate is not a supported release. GA is NO-GO until FIPS 140-3 certification and deployment-tier assurance on real hardware; [GA_READINESS.md](docs/compliance/GA_READINESS.md) names every blocker.
 
 ## Quick start
 
