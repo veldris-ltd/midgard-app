@@ -32,13 +32,12 @@ Counted from tracked files. `vendor/` is other people's code and is not counted.
 
 Read from the gate record and from nowhere else. A test count here is of tests that ran and passed in that run. It is a different measure from the count of test functions above, and the two are never quoted as one figure.
 
-The gate was run at commit [`14a5a5c443d99b58855d1f8bec16ca2f596cb7de`](gate-runs/14a5a5c443d99b58855d1f8bec16ca2f596cb7de.md). This tree is that commit, apart from the record itself and the prose generated from it, so its results are this tree's.
+The gate has not been run at this commit. Files it covers have changed since the last recorded run, so that run's results are not this tree's and are shown only as what they are: the results of another commit.
 
-| Figure | Value | Counting rule |
+| Figure | Value | Last recorded run |
 |---|---|---|
-| Gate result | **PASS** | the acceptance suite and `just test` both exited 0 and no criterion failed |
-| Acceptance criteria passed | **72 / 72** | criteria of Part C with a PASS verdict line in the acceptance log |
-| Tests passed, `just test` | **2,077** | sum of the `test result:` lines of the `just test` log; 0 failed, 2 ignored, in 445 test binaries across 53 of 53 invocations |
-| Tests passed, acceptance suite | **301** | sum of the `test result:` lines between each step's header and its verdict; 0 failed, 0 ignored. The suite runs selected tests, some more than once, so this is not comparable with the figure above |
+| Acceptance criteria passed | not run at this commit | at `14a5a5c443d99b58855d1f8bec16ca2f596cb7de`: 72 / 72 |
+| Tests passed, `just test` | not run at this commit | at `14a5a5c443d99b58855d1f8bec16ca2f596cb7de`: 2,077 |
+| Tests passed, acceptance suite | not run at this commit | at `14a5a5c443d99b58855d1f8bec16ca2f596cb7de`: 301 |
 
-Reproduce: `bash tools/ci/gate-record.sh --check` makes these from the logs under [`gate-runs/14a5a5c443d99b58855d1f8bec16ca2f596cb7de/`](gate-runs/14a5a5c443d99b58855d1f8bec16ca2f596cb7de/); [the record](gate-runs/14a5a5c443d99b58855d1f8bec16ca2f596cb7de.md) says how to make the run again.
+The record of that run is [`gate-runs/14a5a5c443d99b58855d1f8bec16ca2f596cb7de.md`](gate-runs/14a5a5c443d99b58855d1f8bec16ca2f596cb7de.md).
