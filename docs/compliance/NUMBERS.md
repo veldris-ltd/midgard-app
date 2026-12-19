@@ -36,8 +36,8 @@ The gate has not been run at this commit. Files it covers have changed since the
 
 | Figure | Value | Last recorded run |
 |---|---|---|
-| Acceptance criteria passed | not run at this commit | at `4d6d4e07cc9aa01d9dfb037115dbb1a11afb9560`: 72 / 72 |
-| Tests passed, `just test` | not run at this commit | at `4d6d4e07cc9aa01d9dfb037115dbb1a11afb9560`: 1,933 |
-| Tests passed, acceptance suite | not run at this commit | at `4d6d4e07cc9aa01d9dfb037115dbb1a11afb9560`: 288 |
+| Acceptance criteria passed | not run at this commit | at `14a5a5c443d99b58855d1f8bec16ca2f596cb7de`: 72 / 72 |
+| Tests passed, `just test` | not run at this commit | at `14a5a5c443d99b58855d1f8bec16ca2f596cb7de`: 2,077 |
+| Tests passed, acceptance suite | not run at this commit | at `14a5a5c443d99b58855d1f8bec16ca2f596cb7de`: 301 |
 
-The record of that run is [`gate-runs/4d6d4e07cc9aa01d9dfb037115dbb1a11afb9560.md`](gate-runs/4d6d4e07cc9aa01d9dfb037115dbb1a11afb9560.md).
+The record of that run is [`gate-runs/14a5a5c443d99b58855d1f8bec16ca2f596cb7de.md`](gate-runs/14a5a5c443d99b58855d1f8bec16ca2f596cb7de.md).
