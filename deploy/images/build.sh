@@ -31,7 +31,8 @@
 #      not on a cluster. This machine's architecture always runs. The other runs where
 #      the machine can emulate it (QEMU through binfmt_misc); where it cannot, it is
 #      skipped and said so, unless MIDGARD_IMAGES_START_ALL=1 (a release), which
-#      refuses instead.
+#      refuses instead. Each start has MIDGARD_IMAGES_START_TIMEOUT seconds (default
+#      120) to exit (deploy/images/start.sh); one that does not fails the build.
 #
 # It writes <out>/<image>.oci.tar, the image as an OCI archive, and <out>/images.lock:
 # one "<registry>/<image>:<version> <image digest>" line per image, sorted, which the
@@ -174,7 +175,14 @@ for image in $images; do
     for a in $archs; do
         d="$(docker_arch "$a")"
         for bin in $bins; do
-            started="$(docker run --rm --network none --platform "linux/$d" -e MIDGARD_SERVICE="$bin" "$tag" --help 2>&1 || true)"
+            status=0
+            started="$(bash deploy/images/start.sh "linux/$d" "$bin" "$tag" 2>&1)" || status=$?
+            if [ "$status" = 124 ]; then
+                echo "build: $tag did not finish starting $bin on $a within ${MIDGARD_IMAGES_START_TIMEOUT:-120}s:" >&2
+                sed 's/^/  /' <<<"$started" >&2
+                [ "$a" = "$host" ] || echo "build: an emulator that hangs is the usual cause; Ubuntu 24.04's QEMU 8.2 does on an aarch64 runner (docs/ops/PKI.md, \"Signing runner\")" >&2
+                exit 1
+            fi
             if grep -q "verify-before-run: OK — starting $bin" <<<"$started"; then
                 echo "  $bin ($a): verified before run"
                 continue
