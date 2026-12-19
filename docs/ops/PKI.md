@@ -288,6 +288,48 @@ here if any is missing:
 
    Without it, `release-images` refuses, naming this step.
 
+   **On an aarch64 runner, Ubuntu's QEMU is not enough.** Ubuntu 24.04's QEMU 8.2
+   crashes as it starts an x86_64 binary (`QEMU internal SIGSEGV`) and then never
+   exits; rc.5's release job waited six hours on it until the forge cancelled it. Each
+   image start now gives up after `MIDGARD_IMAGES_START_TIMEOUT` seconds (default 120,
+   `deploy/images/start.sh`), so a runner with that QEMU fails in minutes, but it still
+   cannot release. Register QEMU 10 for x86_64 instead, from the `tonistiigi/binfmt`
+   image, pinned by its index digest:
+
+   ```bash
+   B=tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+   sudo docker run --rm --privileged "$B" --uninstall qemu-x86_64
+   sudo docker run --rm --privileged "$B" --install amd64
+   grep -E 'interpreter|flags' /proc/sys/fs/binfmt_misc/qemu-x86_64   # /usr/bin/qemu-x86_64, flags with F
+   ```
+
+   A registration lasts until the machine (on the current runner, WSL's Ubuntu)
+   restarts, when `binfmt-support` puts Ubuntu's handler back. To keep it, run the
+   same two commands at boot, after docker, from a systemd unit:
+
+   ```ini
+   # /etc/systemd/system/midgard-binfmt.service
+   [Unit]
+   Description=QEMU 10 for x86_64 binaries, for the release images
+   After=docker.service binfmt-support.service
+   Requires=docker.service
+
+   [Service]
+   Type=oneshot
+   ExecStart=/usr/bin/docker run --rm --privileged tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --uninstall qemu-x86_64
+   ExecStart=/usr/bin/docker run --rm --privileged tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install amd64
+   RemainAfterExit=yes
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   then `sudo systemctl daemon-reload && sudo systemctl enable --now midgard-binfmt`.
+   The image is pulled once, while connected; at boot it is already present. Check it
+   by starting one x86_64 release image as `release-images` does:
+   `MIDGARD_IMAGES_START_TIMEOUT=30 bash deploy/images/start.sh linux/amd64 bifrost-fleet <image>`
+   prints `verify-before-run: OK — starting bifrost-fleet`.
+
    **The external images, for the air-gap bundle** (VLD-ANB-MIDGARD-0035). Also while
    connected, fetch every image in `deploy/images/externals.lock` (the chart's seed
    image, the Granite llama.cpp server, the HAProxy egress broker and the kind node
