@@ -25,7 +25,8 @@ out="$1"
 cd "$(dirname "$0")/../.."
 
 files=(deploy/air-gap-bundle/install.sh deploy/helm/set-digests.sh
-       deploy/images/externals.sh deploy/images/build.sh deploy/images/service.Dockerfile
+       deploy/images/externals.sh deploy/images/build.sh deploy/images/start.sh
+       deploy/images/service.Dockerfile
        tools/ci/release-artefacts.sh supply-chain/release-artefacts.txt)
 while IFS= read -r f; do files+=("$f"); done < <(find deploy/trust -type f | sort)
 

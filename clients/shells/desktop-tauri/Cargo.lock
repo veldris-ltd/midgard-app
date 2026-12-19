@@ -115,7 +115,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "attest"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "kms",
  "pqc-agility",
@@ -123,7 +123,7 @@ dependencies = [
 
 [[package]]
 name = "audit-writer"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "pqc-agility",
 ]
@@ -829,7 +829,7 @@ dependencies = [
 
 [[package]]
 name = "fabric"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "audit-writer",
  "governance",
@@ -1305,7 +1305,7 @@ dependencies = [
 
 [[package]]
 name = "governance"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "audit-writer",
  "policy",
@@ -1838,7 +1838,7 @@ dependencies = [
 
 [[package]]
 name = "kms"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "audit-writer",
  "pqc-agility",
@@ -1957,7 +1957,7 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-core"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "attest",
  "fabric",
@@ -1973,7 +1973,7 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-enclosure"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "policy",
  "pq-mtls",
@@ -1982,7 +1982,7 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-ffi"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "attest",
  "midgard-client-core",
@@ -1993,7 +1993,7 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-inference"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "audit-writer",
  "midgard-client-enclosure",
@@ -2004,7 +2004,7 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-keystore"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "kms",
  "pqc-agility",
@@ -2012,7 +2012,7 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-store"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "kms",
  "midgard-client-keystore",
@@ -2022,7 +2022,7 @@ dependencies = [
 
 [[package]]
 name = "midgard-client-sync"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 
 [[package]]
 name = "midgard-desktop"
@@ -2048,7 +2048,7 @@ checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
 name = "mimir-prompts"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 
 [[package]]
 name = "miniz_oxide"
@@ -2389,7 +2389,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "ontology-import"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "fabric",
  "policy",
@@ -2626,7 +2626,7 @@ dependencies = [
 
 [[package]]
 name = "policy"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 
 [[package]]
 name = "polyval"
@@ -2658,7 +2658,7 @@ checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
 name = "pq-mtls"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "policy",
  "pqc-agility",
@@ -2666,7 +2666,7 @@ dependencies = [
 
 [[package]]
 name = "pqc-agility"
-version = "0.1.0-rc.5"
+version = "0.1.0-rc.6"
 dependencies = [
  "aes",
  "aes-gcm",
