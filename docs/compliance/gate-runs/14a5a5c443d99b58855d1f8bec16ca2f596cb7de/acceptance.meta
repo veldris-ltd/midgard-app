@@ -1,0 +1,16 @@
+part=acceptance
+commit=14a5a5c443d99b58855d1f8bec16ca2f596cb7de
+tree=clean
+image=midgard-acceptance:1.82.0
+image_id=sha256:5b2d280a31df68ea4154196401e3863dc020906be153bafe7151f66a39ae6726
+base_image=rust:1.82@sha256:d9c3c6f1264a547d84560e06ffd79ed7a799ce0bff0980b26cf10d29af888377
+dockerfile_sha256=e5de8b02204780b34683d5b3661faf4049ca1422ea1301a22017c28b71fd5b77
+rustc=rustc 1.82.0 (f6e511eec 2024-10-15)
+cargo=cargo 1.82.0 (8f40fc59f 2024-08-21)
+network=none
+started=2026-12-17T18:41:14Z
+finished=2026-12-17T18:44:27Z
+seconds=193
+exit=0
+platform=github
+run_url=https://github.com/veldris-ltd/midgard-app/actions/runs/50128847872
