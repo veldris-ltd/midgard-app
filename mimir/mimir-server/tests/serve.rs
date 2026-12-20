@@ -112,6 +112,15 @@ impl Running {
             .find(|line| line.contains(&needle))
             .cloned()
     }
+
+    /// The first log line with `message`, waiting for it: the log is read on another
+    /// thread, so a line can arrive after the state change it reports is visible.
+    fn awaited(&self, message: &str) -> String {
+        within_60s(&format!("{message} is logged"), || {
+            self.logged(message).is_some()
+        });
+        self.logged(message).unwrap()
+    }
 }
 
 impl Drop for Running {
@@ -954,7 +963,7 @@ fn a_revoked_model_stops_serving_within_the_interval() {
     let (sidecar, _) = fake_sidecar("ok");
     let fx = ModelFixture::new("revoked", &sidecar);
     let server = fx.start();
-    let serving = server.logged("serving").unwrap();
+    let serving = server.awaited("serving");
     assert_eq!(field(&serving, "reload_interval").as_deref(), Some("1s"));
     let served = fx.probe(&server);
     assert!(served.status.success(), "{}", text(&served.stderr));
@@ -964,7 +973,7 @@ fn a_revoked_model_stops_serving_within_the_interval() {
     let took = within_10s("readiness drops", || not_ready(&server));
     eprintln!("revocation took effect in {took:?}");
     refused_with(&fx.probe(&server), "MODEL_REVOKED");
-    let stopped = server.logged("serving stopped").unwrap();
+    let stopped = server.awaited("serving stopped");
     assert_eq!(field(&stopped, "reason").as_deref(), Some("MODEL_REVOKED"));
     assert!(
         field(&stopped, "detail").unwrap().contains("revoked"),
@@ -979,7 +988,7 @@ fn a_revoked_model_stops_serving_within_the_interval() {
     // Another model's revocation is not this one's: serving resumes.
     std::fs::write(&list, "some-other-model\n").unwrap();
     within_10s("readiness returns", || ready(&server));
-    assert!(server.logged("serving resumed").is_some());
+    server.awaited("serving resumed");
     let served = fx.probe(&server);
     assert!(served.status.success(), "{}", text(&served.stderr));
     drop(server);
@@ -1010,7 +1019,7 @@ fn removing_the_revocation_list_stops_serving() {
     std::fs::remove_file(&list).unwrap();
     within_60s("readiness drops", || not_ready(&server));
     refused_with(&fx.probe(&server), "MODEL_REVOKED");
-    let stopped = server.logged("serving stopped").unwrap();
+    let stopped = server.awaited("serving stopped");
     assert_eq!(field(&stopped, "reason").as_deref(), Some("MODEL_REVOKED"));
     let detail = field(&stopped, "detail").unwrap();
     assert!(
@@ -1043,7 +1052,7 @@ fn the_stop_file_disengages_and_removing_it_resumes() {
         let took = within_10s("readiness drops", || not_ready(&server));
         eprintln!("the stop file took effect in {took:?}");
         refused_with(&fx.probe(&server), "SERVING_STOPPED");
-        let stopped = server.logged("serving stopped").unwrap();
+        let stopped = server.awaited("serving stopped");
         assert_eq!(
             field(&stopped, "reason").as_deref(),
             Some("SERVING_STOPPED")
@@ -1056,7 +1065,7 @@ fn the_stop_file_disengages_and_removing_it_resumes() {
 
         std::fs::remove_file(&stop).unwrap();
         within_10s("readiness returns", || ready(&server));
-        assert!(server.logged("serving resumed").is_some());
+        server.awaited("serving resumed");
         let served = fx.probe(&server);
         assert!(served.status.success(), "{}", text(&served.stderr));
         drop(server);
@@ -1123,7 +1132,7 @@ fn a_replaced_trust_anchor_stops_serving() {
     std::fs::copy(&other_trust, &fx.trust).unwrap();
     let took = within_10s("readiness drops", || not_ready(&server));
     eprintln!("the replaced anchor took effect in {took:?}");
-    let stopped = server.logged("serving stopped").unwrap();
+    let stopped = server.awaited("serving stopped");
     assert_eq!(field(&stopped, "reason").as_deref(), Some("MODEL_REVOKED"));
     assert!(
         field(&stopped, "detail")
@@ -1169,8 +1178,7 @@ fn in_flight_completion_drains_before_stop_is_logged() {
     let completed = in_flight.join().unwrap();
     assert!(completed.status.success(), "{}", text(&completed.stderr));
     assert!(text(&completed.stdout).contains("Olsen holds case 42."));
-    within_60s("drained is logged", || server.logged("drained").is_some());
-    let drained = server.logged("drained").unwrap();
+    let drained = server.awaited("drained");
     assert_eq!(field(&drained, "completions").as_deref(), Some("1"));
     refused_with(&fx.probe(&server), "SERVING_STOPPED");
     assert_eq!(
