@@ -14,11 +14,11 @@
 # result. Review the diff: a shrinking advisory count means something went wrong.
 [snapshot]
 source = "https://github.com/rustsec/advisory-db"
-revision = "35cac1c5054654c38bccc4e77818412dd03f1f3d"
+revision = "65a1036c9f9dd0462391d097dc7c0933d33e7e65"
 # Upstream commit date, not the date this file was written: what matters is how
 # old the DATA is.
-date = "2026-12-08"
-advisory_count = 1609
+date = "2026-12-14"
+advisory_count = 1625
 # CC0-1.0 (see LICENSE.txt) — public domain, so vendoring carries no obligation.
 license = "CC0-1.0"
 
