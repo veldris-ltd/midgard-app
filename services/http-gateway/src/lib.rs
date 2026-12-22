@@ -1351,6 +1351,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                             "break-glass expiry not recorded",
                             &[("window", &id), ("reason", &e.to_string())],
                         );
+                        self.recover(control, "admin").expiry_unrecorded(id, holder);
                     }
                 }
             }

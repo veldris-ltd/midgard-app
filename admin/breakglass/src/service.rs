@@ -290,6 +290,12 @@ pub trait GrantStore<A: Alerter> {
     /// End a grant early; see [`BreakGlassService::close`].
     fn close(&mut self, id: &str, now: u64) -> Result<&BreakGlassGrant, BreakGlassError>;
 
+    /// Write whatever a failed close or sweep still owes the disk; a store that keeps
+    /// nothing on disk owes nothing. [RF-AD-2]
+    fn flush(&mut self) -> Result<(), BreakGlassError> {
+        Ok(())
+    }
+
     /// The grants, for reads (`state`, `is_active`, `get`, `pending_reviews`).
     fn service(&self) -> &BreakGlassService<A>;
 

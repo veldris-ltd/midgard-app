@@ -8,13 +8,17 @@
 //! [`SealedJournal::open`] every record is decrypted and returned in order (a
 //! tampered record fails closed); the caller decodes and replays them into its
 //! in-memory state. [AC-M-4] [RC-14]
+//!
+//! A failed append (a full disk, say) leaves nothing behind: the file is cut back to
+//! the records before it, then or at the next append, so the append can be retried and
+//! the journal still opens. [VLD-ANB-MIDGARD-0040]
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::error::AuditError;
-use crate::file::Sealer;
+use crate::file::{append_frame, FrameFile, Sealer};
 
 /// A durable, encrypted append-only log of opaque records.
 pub struct SealedJournal {
@@ -23,6 +27,8 @@ pub struct SealedJournal {
     sealer: Box<dyn Sealer>,
     domain: Vec<u8>,
     seq: u64,
+    /// Bytes of whole records: anything past them is a failed append's.
+    end: u64,
 }
 
 impl SealedJournal {
@@ -39,6 +45,7 @@ impl SealedJournal {
         let domain = domain.to_vec();
         let mut records = Vec::new();
         let mut seq = 0u64;
+        let mut end_of_records = 0u64;
 
         if path.exists() {
             let mut buf = Vec::new();
@@ -63,6 +70,7 @@ impl SealedJournal {
                 records.push(plaintext);
                 seq += 1;
             }
+            end_of_records = pos as u64;
         }
 
         let mut opts = OpenOptions::new();
@@ -81,6 +89,7 @@ impl SealedJournal {
                 sealer,
                 domain,
                 seq,
+                end: end_of_records,
             },
             records,
         ))
@@ -92,8 +101,11 @@ impl SealedJournal {
         let mut frame = Vec::with_capacity(4 + sealed.len());
         frame.extend_from_slice(&(sealed.len() as u32).to_le_bytes());
         frame.extend_from_slice(&sealed);
-        self.file.write_all(&frame).map_err(io)?;
-        self.file.sync_all().map_err(io)?;
+        if FrameFile::len(&self.file).map_err(io)? != self.end {
+            FrameFile::set_len(&self.file, self.end).map_err(io)?;
+        }
+        append_frame(&mut self.file, &frame).map_err(io)?;
+        self.end += frame.len() as u64;
         self.seq += 1;
         Ok(())
     }

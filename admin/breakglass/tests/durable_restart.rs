@@ -3,8 +3,10 @@
 //!
 //! So does a window still within its time-box, which elevates again until its original
 //! end, ending a grant early, through the store or the controller, and the one-time
-//! expiry alert. No window opens unless its alert is on disk. [RF-AD-2] [RF-CA-11] A journal record whose time-box is longer than the
-//! four-hour cap is refused on boot rather than restored. A close or review whose
+//! expiry alert. No window opens unless its alert is on disk. [RF-AD-2] [RF-CA-11] A
+//! window whose approval or end could not be written does not come back, and a write
+//! that failed is made by a later sweep. [RF-AD-2] A journal record whose time-box is
+//! longer than the four-hour cap is refused on boot rather than restored. A close or review whose
 //! journal write fails still ends the grant's elevation, and can be retried.
 //! [FR-AD-8] [VLD-ANB-MIDGARD-0055]
 
@@ -20,7 +22,9 @@ use admin_identity::{AdminSession, IdentityDirectory, ROLE_IAM_ADMIN, ROLE_SECUR
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use audit_writer::{AuditError, AuditWriter, InMemoryLedger, LedgerId, SealedJournal, Sealer};
+use audit_writer::{
+    AuditError, AuditWriter, FileLedger, InMemoryLedger, LedgerId, SealedJournal, Sealer,
+};
 use common::{directory, Admins, APPROVAL_MAX_AGE};
 use kms::{Kms, KmsSealer, SoftwareTrustRoot};
 use pqc_agility::backend::fips::{provider as fips_provider, FipsSig};
@@ -294,7 +298,12 @@ fn the_controllers_close_survives_a_restart() {
         let alg = SigId::MlDsa65;
         let (vk, sk) = FipsSig::new(alg).keypair(&mut SeedRng(5)).unwrap();
         let audit = AuditWriter::new(
-            InMemoryLedger::new(),
+            FileLedger::open_or_create(
+                dir.join("ledger"),
+                Box::new(sealer()),
+                LedgerId("admin-breakglass".into()),
+            )
+            .unwrap(),
             Box::new(FipsSig::new(alg)),
             sk,
             vk,
@@ -586,4 +595,209 @@ fn no_window_opens_unrecorded_and_alerts_wait_for_a_person_across_restarts() {
     assert_eq!((seen.by.as_str(), seen.at), ("duty-officer", 6_000));
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+type Desk = BreakGlassController<RecordingAlerter, FileLedger>;
+
+/// An enclosure's break-glass files in `dir`, opened as at a boot. The journal and the
+/// ledger each refuse writes while their flag is set.
+struct Disk {
+    dir: PathBuf,
+    no_journal: Arc<AtomicBool>,
+    no_ledger: Arc<AtomicBool>,
+}
+
+impl Disk {
+    fn new() -> Self {
+        Self {
+            dir: scratch(),
+            no_journal: Arc::new(AtomicBool::new(false)),
+            no_ledger: Arc::new(AtomicBool::new(false)),
+        }
+    }
+    fn fails(&self, journal: bool, ledger: bool) {
+        self.no_journal.store(journal, Ordering::SeqCst);
+        self.no_ledger.store(ledger, Ordering::SeqCst);
+    }
+    fn boot(&self) -> Desk {
+        let failing = |fail: &Arc<AtomicBool>| {
+            Box::new(FailingSealer {
+                inner: sealer(),
+                fail: fail.clone(),
+            })
+        };
+        let store = DurableBreakGlass::open(
+            self.dir.join("windows"),
+            failing(&self.no_journal),
+            RecordingAlerter::new(),
+        )
+        .unwrap();
+        let id = LedgerId("admin-breakglass".into());
+        let ledger = FileLedger::open_or_create(
+            self.dir.join("ledger"),
+            failing(&self.no_ledger),
+            id.clone(),
+        )
+        .unwrap();
+        let alg = SigId::MlDsa65;
+        let (vk, sk) = FipsSig::new(alg).keypair(&mut SeedRng(5)).unwrap();
+        BreakGlassController::new(
+            store,
+            AuditWriter::new(ledger, Box::new(FipsSig::new(alg)), sk, vk, id),
+        )
+    }
+}
+
+impl Drop for Disk {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn try_grant(c: &mut Desk, id: &str) -> Result<(), BreakGlassError> {
+    let (responder, officer, roles) = people();
+    c.grant(
+        &roles,
+        req(id, 3600),
+        &responder,
+        &officer,
+        APPROVAL_MAX_AGE,
+        1_000,
+        "t0",
+    )
+    .map(|_| ())
+}
+
+fn elevated(c: &Desk, now: u64) -> bool {
+    c.elevates("responder", "kms", "kms.key.rotate", now)
+}
+
+fn sealed(c: &Desk, action: &str) -> usize {
+    let of = |e: &&audit_writer::SealedEntry| e.record.action.0 == action;
+    c.audit_entries().iter().filter(of).count()
+}
+
+/// The disk fills between the journal's record and the ledger's: the approval is
+/// refused, the clean-up close fails too, and a restart does not open the window.
+/// [RF-AD-2]
+#[test]
+fn an_approval_refused_by_a_full_disk_stays_refused_after_a_restart() {
+    struct FillsAfterOne(KmsSealer<SoftwareTrustRoot>, Arc<AtomicBool>);
+    impl Sealer for FillsAfterOne {
+        fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, AuditError> {
+            if self.1.swap(true, Ordering::SeqCst) {
+                return Err(AuditError::Store("no space left on device".into()));
+            }
+            self.0.seal(aad, plaintext)
+        }
+        fn unseal(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, AuditError> {
+            self.0.unseal(aad, sealed)
+        }
+    }
+    let disk = Disk::new();
+    {
+        let full = Arc::new(AtomicBool::new(false));
+        let store = DurableBreakGlass::open(
+            disk.dir.join("windows"),
+            Box::new(FillsAfterOne(sealer(), full.clone())),
+            RecordingAlerter::new(),
+        )
+        .unwrap();
+        let id = LedgerId("admin-breakglass".into());
+        let ledger = FileLedger::open_or_create(
+            disk.dir.join("ledger"),
+            Box::new(FailingSealer {
+                inner: sealer(),
+                fail: full,
+            }),
+            id.clone(),
+        )
+        .unwrap();
+        let alg = SigId::MlDsa65;
+        let (vk, sk) = FipsSig::new(alg).keypair(&mut SeedRng(5)).unwrap();
+        let mut c = BreakGlassController::new(
+            store,
+            AuditWriter::new(ledger, Box::new(FipsSig::new(alg)), sk, vk, id),
+        );
+        assert!(matches!(
+            try_grant(&mut c, "bg-1"),
+            Err(BreakGlassError::Audit(_))
+        ));
+        assert!(!elevated(&c, 1_100));
+    }
+
+    let mut c = disk.boot();
+    assert!(c.service().get("bg-1").is_some(), "the journal has it");
+    assert!(!elevated(&c, 1_100), "and it opens nothing");
+    // The first sweep closes it for good, and says it ended.
+    assert_eq!(c.sweep(1_200, "t1").unwrap(), ["bg-1"]);
+    drop(c);
+    let c = disk.boot();
+    assert_eq!(c.service().get("bg-1").unwrap().expires_at, 1_200);
+    assert!(!elevated(&c, 1_100));
+}
+
+/// A close or a review that reached only one of the two files still holds after a
+/// restart; one that reached neither is written by the next sweep the disk allows.
+/// [RF-AD-2]
+#[test]
+fn an_end_that_could_not_be_written_is_not_undone_by_a_restart() {
+    type End = fn(&mut Desk) -> Result<(), BreakGlassError>;
+    let close: End = |c| c.close("bg-1", "duty-officer", 1_200, "t1");
+    let review: End = |c| c.review("bg-1", "auditor", "justified", 1_200, "t1");
+    for end in [close, review] {
+        for (journal, ledger) in [(true, false), (false, true), (true, true)] {
+            let disk = Disk::new();
+            let mut c = disk.boot();
+            try_grant(&mut c, "bg-1").unwrap();
+            disk.fails(journal, ledger);
+            assert!(end(&mut c).is_err(), "it says it was not recorded");
+            assert!(!elevated(&c, 1_300));
+            if journal && ledger {
+                // Still full: nothing is lost by trying.
+                assert!(c.sweep(1_300, "t2").is_err());
+                disk.fails(false, false);
+                c.sweep(1_400, "t3").unwrap();
+            }
+            drop(c);
+            disk.fails(false, false);
+
+            let mut c = disk.boot();
+            let case = format!("journal {journal}, ledger {ledger}");
+            assert!(!elevated(&c, 1_500), "{case}");
+            c.sweep(1_500, "t4").unwrap();
+            assert!(!c.service().is_active("bg-1", 1_500), "{case}");
+        }
+    }
+}
+
+/// An expiry whose record fails, in either file, is sealed and returned once by a
+/// later sweep, with every other window that ended in the same one, and a restart in
+/// between does not lose it. [RF-AD-2]
+#[test]
+fn an_expiry_that_could_not_be_recorded_is_recorded_later() {
+    for (journal, ledger) in [(true, false), (false, true), (true, true)] {
+        for restart in [false, true] {
+            let disk = Disk::new();
+            let mut c = disk.boot();
+            for id in ["bg-1", "bg-2"] {
+                try_grant(&mut c, id).unwrap();
+            }
+            disk.fails(journal, ledger);
+            for _ in 0..2 {
+                assert!(c.sweep(5_000, "t1").is_err());
+            }
+            let alerts = c.service().alerter().count(AlertKind::ExpiredUnreviewed);
+            assert_eq!(alerts, 2, "announced once each");
+            disk.fails(false, false);
+            if restart {
+                drop(c);
+                c = disk.boot();
+            }
+            let case = format!("journal {journal}, ledger {ledger}, restart {restart}");
+            assert_eq!(c.sweep(5_100, "t2").unwrap(), ["bg-1", "bg-2"], "{case}");
+            assert_eq!(sealed(&c, "breakglass-expired"), 2, "{case}");
+            assert!(c.sweep(5_200, "t3").unwrap().is_empty(), "{case}");
+        }
+    }
 }

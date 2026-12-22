@@ -23,6 +23,16 @@
 //! window still within its time-box: its capability is registered again from the
 //! journal, ending when it was always due to end, never later. A grant that had been
 //! closed, reviewed or had run out comes back conferring nothing. [RC-14] [RF-AD-2]
+//!
+//! ## When a write fails
+//! The journal alone does not bring a window back: the audit ledger must hold its
+//! `breakglass-grant` entry and no entry that ends it. So an approval that was refused
+//! because it could not be sealed stays refused after a restart, and an end that
+//! reached either file holds. Journal writes and audit entries that failed are owed,
+//! and every [`sweep`](BreakGlassController::sweep) tries them again. Until one of the
+//! two is written, only this process knows the window ended. [RF-AD-2]
+
+use std::collections::BTreeSet;
 
 use admin_identity::{AdminSession, IdentityDirectory};
 use audit_writer::{
@@ -38,6 +48,24 @@ use crate::grant::GrantRequest;
 use crate::service::{BreakGlassService, GrantStore};
 use crate::token::{BreakGlassAuthority, CapabilityToken};
 
+const GRANTED: &str = "breakglass-grant";
+const CLOSED: &str = "breakglass-closed";
+const EXPIRED: &str = "breakglass-expired";
+const REVIEWED: &str = "breakglass-review";
+
+/// An audit entry that could not be sealed when it happened.
+struct Owed {
+    actor: String,
+    action: &'static str,
+    id: String,
+    ts: String,
+}
+
+/// The id of the one audit entry a grant has per action.
+fn record_id(grant_id: &str, action: &str) -> String {
+    format!("{grant_id}:{action}")
+}
+
 /// Composes break-glass grant + real-time alert + capability elevation + audit.
 /// The grant store `G` is the durable journal unless a test names the in-memory
 /// [`BreakGlassService`].
@@ -46,22 +74,56 @@ pub struct BreakGlassController<A: Alerter, S: LedgerStore, G: GrantStore<A> = D
     service: G,
     authority: BreakGlassAuthority,
     audit: AuditWriter<S>,
+    /// Audit entries still to seal.
+    owed: Vec<Owed>,
+    /// Grants whose end has not been returned by a sweep that fully succeeded.
+    ended: Vec<String>,
+    /// Grants the journal brought back that the ledger does not show open: ended at
+    /// the first sweep.
+    unproven: Vec<String>,
+    /// Grants whose expiry the journal holds and the ledger does not: sealed at the
+    /// first sweep.
+    unsealed: Vec<String>,
     _alerter: std::marker::PhantomData<A>,
 }
 
 impl<A: Alerter, S: LedgerStore, G: GrantStore<A>> BreakGlassController<A, S, G> {
     /// Build the controller over an alerting grant store and an audit writer. Grants
     /// a reopened store brings back unreviewed are registered again for what is left
-    /// of their time-box, which the clock checks at every use. [RF-AD-2]
+    /// of their time-box, which the clock checks at every use, if the audit ledger
+    /// shows them opened and not ended. The first [`sweep`](Self::sweep) closes the
+    /// others. [RF-AD-2]
     pub fn new(service: G, audit: AuditWriter<S>) -> Self {
         let mut authority = BreakGlassAuthority::new();
-        for grant in service.service().grants().filter(|g| g.review.is_none()) {
-            authority.register(CapabilityToken::of(grant));
+        let mut unproven = Vec::new();
+        let sealed: BTreeSet<&str> = audit
+            .entries()
+            .iter()
+            .map(|e| e.record.id.0.as_str())
+            .collect();
+        let mut unsealed = Vec::new();
+        for grant in service.service().grants() {
+            let has = |action| sealed.contains(record_id(&grant.id, action).as_str());
+            if grant.expiry_alerted && !has(EXPIRED) {
+                unsealed.push(grant.id.clone());
+            }
+            if grant.review.is_some() {
+                continue;
+            }
+            if has(GRANTED) && ![CLOSED, EXPIRED, REVIEWED].into_iter().any(has) {
+                authority.register(CapabilityToken::of(grant));
+            } else {
+                unproven.push(grant.id.clone());
+            }
         }
         Self {
             service,
             authority,
             audit,
+            owed: Vec::new(),
+            ended: Vec::new(),
+            unproven,
+            unsealed,
             _alerter: std::marker::PhantomData,
         }
     }
@@ -72,7 +134,7 @@ impl<A: Alerter, S: LedgerStore, G: GrantStore<A>> BreakGlassController<A, S, G>
     /// (actor: the approver) and a `breakglass-grant` entry (actor: the requester);
     /// then issue a scoped time-boxed [`CapabilityToken`] and register it so the
     /// subsystem honours it. A grant that cannot be sealed is closed again and
-    /// elevates no one. Returns the issued token. [RC-32] [MG-SEC-07] [RF-AD-2]
+    /// elevates no one, now or after a restart. Returns the issued token. [RC-32] [MG-SEC-07] [RF-AD-2]
     #[allow(clippy::too_many_arguments)]
     pub fn grant(
         &mut self,
@@ -92,11 +154,11 @@ impl<A: Alerter, S: LedgerStore, G: GrantStore<A>> BreakGlassController<A, S, G>
         let token = CapabilityToken::of(grant);
         let sealed = self
             .audit(&approver, "breakglass-approve", &token.grant_id, ts)
-            .and_then(|_| self.audit(&token.principal, "breakglass-grant", &token.grant_id, ts));
+            .and_then(|_| self.audit(&token.principal, GRANTED, &token.grant_id, ts));
         if let Err(e) = sealed {
-            // The error to report is the audit's; a close that also fails to be
-            // written still holds in memory.
-            let _ = self.service.close(&token.grant_id, now);
+            // The error to report is the audit's; whatever of the close also fails
+            // to be written is owed, and the next sweep writes it.
+            let _ = self.close(&token.grant_id, &approver, now, ts);
             return Err(e);
         }
         self.authority.register(token.clone());
@@ -111,27 +173,43 @@ impl<A: Alerter, S: LedgerStore, G: GrantStore<A>> BreakGlassController<A, S, G>
 
     /// Sweep expired grants: raise the one-time `ExpiredUnreviewed` alert (via the
     /// service), revoke each expired token, and seal a `breakglass-expired` audit
-    /// entry per grant. Returns the ids that newly expired. [RC-32]
+    /// entry per grant. Also retries every write that failed before.
+    ///
+    /// Returns the ids that newly expired once everything is on disk. On an error the
+    /// rest has still been done, and those ids are returned by the first sweep that
+    /// succeeds. [RC-32] [RF-AD-2]
     pub fn sweep(&mut self, now: u64, ts: &str) -> Result<Vec<String>, BreakGlassError> {
-        let expired = self.service.sweep(now)?;
-        for id in &expired {
-            let principal = self
-                .service
-                .service()
-                .get(id)
-                .map(|g| g.principal.clone())
-                .unwrap_or_default();
-            self.authority.revoke(id);
-            self.audit(&principal, "breakglass-expired", id, ts)?;
+        for id in std::mem::take(&mut self.unproven) {
+            if self.service.service().is_active(&id, now) {
+                // A failed write is owed to the store, and reported by its flush.
+                let _ = self.service.close(&id, now);
+            }
         }
-        Ok(expired)
+        let mut expired = std::mem::take(&mut self.unsealed);
+        let swept = self.service.sweep(now).map(|newly| expired.extend(newly));
+        for id in expired {
+            self.authority.revoke(&id);
+            let holder = self.service.service().get(&id);
+            self.owed.push(Owed {
+                actor: holder.map(|g| g.principal.clone()).unwrap_or_default(),
+                action: EXPIRED,
+                id: id.clone(),
+                ts: ts.to_string(),
+            });
+            self.ended.push(id);
+        }
+        let written = self.service.flush();
+        let sealed = self.seal_owed();
+        swept.and(written).and(sealed)?;
+        Ok(std::mem::take(&mut self.ended))
     }
 
     /// Revoke the grant's capability, record the mandatory post-hoc review, and seal
     /// a `breakglass-review` entry. A grant reviewed before its time-box runs out
     /// stops elevating at once, even if the review cannot be recorded: the
-    /// revocation comes first and cannot fail, and a review whose write failed can
-    /// be retried. [VLD-ANB-MIDGARD-0055]
+    /// revocation comes first and cannot fail, and a review whose write failed ends
+    /// the grant as [`close`](Self::close) does and can be retried.
+    /// [VLD-ANB-MIDGARD-0055] [RF-AD-2]
     pub fn review(
         &mut self,
         id: &str,
@@ -141,9 +219,12 @@ impl<A: Alerter, S: LedgerStore, G: GrantStore<A>> BreakGlassController<A, S, G>
         ts: &str,
     ) -> Result<(), BreakGlassError> {
         self.authority.revoke(id);
-        self.service.review(id, reviewer, note, now)?;
-        self.audit(reviewer, "breakglass-review", id, ts)?;
-        Ok(())
+        if let Err(e) = self.service.review(id, reviewer, note, now) {
+            // Refuses an unknown or already reviewed grant, as the review did.
+            let _ = self.close(id, reviewer, now, ts);
+            return Err(e);
+        }
+        self.seal(reviewer, REVIEWED, id, ts)
     }
 
     /// End a grant early: revoke its capability, cut its time-box to `now` (via the
@@ -153,8 +234,10 @@ impl<A: Alerter, S: LedgerStore, G: GrantStore<A>> BreakGlassController<A, S, G>
     ///
     /// The revocation comes first and cannot fail, so a journal or audit failure
     /// leaves the grant unable to elevate, and the error says the close was not
-    /// recorded. Closing again is safe: a grant already closed at or before `now`
-    /// keeps its time-box, and the record is written again. [VLD-ANB-MIDGARD-0055]
+    /// recorded. The journal write and the audit entry are each tried whether or not
+    /// the other failed, and retried by every [`sweep`](Self::sweep). Closing again is
+    /// safe: a grant already closed at or before `now` keeps its time-box.
+    /// [VLD-ANB-MIDGARD-0055] [RF-AD-2]
     pub fn close(
         &mut self,
         id: &str,
@@ -163,10 +246,49 @@ impl<A: Alerter, S: LedgerStore, G: GrantStore<A>> BreakGlassController<A, S, G>
         ts: &str,
     ) -> Result<(), BreakGlassError> {
         self.authority.revoke(id);
-        self.service.close(id, now)?;
-        self.audit(closer, "breakglass-closed", id, ts)?;
+        let written = match self.service.close(id, now) {
+            Err(e @ (BreakGlassError::UnknownGrant(_) | BreakGlassError::AlreadyReviewed(_))) => {
+                return Err(e)
+            }
+            written => written.map(|_| ()),
+        };
+        let sealed = self.seal(closer, CLOSED, id, ts);
+        written.and(sealed)
+    }
+
+    /// Seal an entry, owing it to the next sweep if that fails.
+    fn seal(
+        &mut self,
+        actor: &str,
+        action: &'static str,
+        id: &str,
+        ts: &str,
+    ) -> Result<(), BreakGlassError> {
+        self.audit(actor, action, id, ts).inspect_err(|_| {
+            self.owed.push(Owed {
+                actor: actor.to_string(),
+                action,
+                id: id.to_string(),
+                ts: ts.to_string(),
+            });
+        })
+    }
+
+    /// Seal the owed entries in order, keeping the first that fails and those after it.
+    fn seal_owed(&mut self) -> Result<(), BreakGlassError> {
+        let mut owed = std::mem::take(&mut self.owed).into_iter();
+        while let Some(o) = owed.next() {
+            if let Err(e) = self.audit(&o.actor, o.action, &o.id, &o.ts) {
+                self.owed.push(o);
+                self.owed.extend(owed);
+                return Err(e);
+            }
+        }
         Ok(())
     }
+
+    /// Seal one entry. An entry already in the ledger is not added twice: a retry
+    /// after its checkpoint failed seals the checkpoint.
 
     fn audit(
         &mut self,
@@ -174,18 +296,21 @@ impl<A: Alerter, S: LedgerStore, G: GrantStore<A>> BreakGlassController<A, S, G>
         action: &str,
         grant_id: &str,
         ts: &str,
-    ) -> Result<u64, BreakGlassError> {
+    ) -> Result<(), BreakGlassError> {
+        let failed = |e| BreakGlassError::Audit(format!("{e:?}"));
+        let id = record_id(grant_id, action);
+        if self.audit.entries().iter().any(|e| e.record.id.0 == id) {
+            return self.audit.seal_checkpoint().map(|_| ()).map_err(failed);
+        }
         let record = AuditRecord {
-            id: RecordId(format!("{grant_id}:{action}")),
+            id: RecordId(id),
             actor: Actor(actor.to_string()),
             action: Action(action.to_string()),
             resource: Resource(grant_id.to_string()),
             ts: Timestamp(ts.to_string()),
             context: Default::default(),
         };
-        self.audit
-            .append(record)
-            .map_err(|e| BreakGlassError::Audit(format!("{e:?}")))
+        self.audit.append(record).map(|_| ()).map_err(failed)
     }
 
     /// The underlying grant service (state, pending reviews, alerter).

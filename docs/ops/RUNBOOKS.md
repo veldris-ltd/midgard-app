@@ -75,10 +75,14 @@ gateway refuses the request and says so. Every command also takes `--gateway`,
    `mg-admin break-glass approve --admin sam --id <window> --holder alice`.
    The alert is recorded first; if it cannot be, no window opens.
 3. The administrator requests the enrolment as usual (`mg-admin enrol request`) and the
-   officer approves it (`mg-admin enrol approve`). The window unlocks nothing else: no
-   role grants, and no enrolment someone else requested.
+   officer approves it (`mg-admin enrol approve`). The window unlocks no role grants.
+   It lends its holder the whole enrolment power, so they can also approve or reject
+   enrolments other people requested; the officer can decide only the holder's.
 4. Close it when done: `mg-admin break-glass close --id <window>`. Otherwise it ends at
-   its time, which a restart does not change.
+   its time, which a restart does not change. If a close or a review answers with a
+   server error, the access is already off but not yet recorded. Free the disk and leave
+   the gateway running: it retries every 15 seconds and logs `break-glass sweep failed`
+   until it succeeds. A restart before that can reopen the window until its original end.
 5. Someone other than the holder, an officer or auditor, reviews it:
    `mg-admin break-glass review --id <window> --note "..."`. Until then the holder can
    open no other window. Then acknowledge its alerts:

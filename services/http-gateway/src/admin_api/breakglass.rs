@@ -68,6 +68,8 @@ pub(super) struct BreakGlassDesk {
     pending: BTreeMap<String, Pending>,
     /// How many alerts the gateway has already logged and counted.
     announced: usize,
+    /// Windows that ended, with their holders, not yet on the gateway's own ledger.
+    unrecorded: Vec<(String, String)>,
 }
 
 fn iam() -> ResourceScope {
@@ -117,6 +119,7 @@ impl AdminControl {
             controller: BreakGlassController::new(store, audit),
             pending: BTreeMap::new(),
             announced,
+            unrecorded: Vec::new(),
         });
         Ok(())
     }
@@ -185,7 +188,8 @@ impl AdminControl {
     }
 
     /// End the windows past their time-box: alert, seal, and return each id with its
-    /// holder. [RF-AD-2]
+    /// holder, with those [`Self::expiry_unrecorded`] gave back. Writes that failed
+    /// before are tried again. [RF-AD-2]
     pub fn sweep_breakglass(&mut self, now: u64) -> Result<Vec<(String, String)>, String> {
         let Some(desk) = self.breakglass.as_mut() else {
             return Ok(Vec::new());
@@ -196,13 +200,20 @@ impl AdminControl {
             .controller
             .sweep(now, &now.to_string())
             .map_err(|e| e.to_string())?;
-        Ok(ended
-            .into_iter()
-            .filter_map(|id| {
-                let holder = desk.controller.service().get(&id)?.principal.clone();
-                Some((id, holder))
-            })
-            .collect())
+        let mut unrecorded = std::mem::take(&mut desk.unrecorded);
+        unrecorded.extend(ended.into_iter().filter_map(|id| {
+            let holder = desk.controller.service().get(&id)?.principal.clone();
+            Some((id, holder))
+        }));
+        Ok(unrecorded)
+    }
+
+    /// Keep an ended window whose entry the gateway's ledger did not take, for the
+    /// next sweep to return again. [RF-AD-2]
+    pub fn expiry_unrecorded(&mut self, id: String, holder: String) {
+        if let Some(desk) = self.breakglass.as_mut() {
+            desk.unrecorded.push((id, holder));
+        }
     }
 
     /// The alerts raised since this was last called, for the gateway to log and count.
