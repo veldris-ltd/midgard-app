@@ -16,7 +16,10 @@ import type { AdminBreakGlass, AdminBreakGlassState, AdminGateway } from '@midga
 import { ConsolePage } from '../app/ConsolePage';
 import { ConsoleToolbar } from '../app/ConsoleToolbar';
 
-/* Admin · Break-Glass — emergency elevation: time-boxed, justified, alerted,
+/* The DEMONSTRATION break-glass screen: every value here is made up. Signed in to an
+ * enclosure, the console shows ../live/BreakGlassLive.tsx instead. [RF-CA-11]
+ *
+ * Admin · Break-Glass — emergency elevation: time-boxed, justified, alerted,
  * reviewed (FR-AD-8, AC-AD-8). Request → time-boxed active → post-hoc review.
  * Reproduces docs/design/ui_kits/admin/breakglass.html; uses the `BreakGlass`
  * DS component and `getBreakGlass()` / `requestBreakGlass()`. */
@@ -145,7 +148,7 @@ export function BreakGlassScreen() {
             ))}
           </Card>
           <Card size="sm" style={{ flex: 1, minWidth: 260 }}>
-            <div className="mg-label" style={{ color: 'var(--text-faint)' }}>ALERTS FIRED · REAL-TIME</div>
+            <div className="mg-label" style={{ color: 'var(--text-faint)' }}>ALERTS FIRED · DEMONSTRATION DATA</div>
             <Table<typeof ALERTS[number]>
               compact
               style={{ marginTop: 8, border: 'none' }}
