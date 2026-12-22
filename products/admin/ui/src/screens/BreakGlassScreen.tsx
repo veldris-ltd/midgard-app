@@ -17,7 +17,7 @@ import { ConsolePage } from '../app/ConsolePage';
 import { ConsoleToolbar } from '../app/ConsoleToolbar';
 
 /* The DEMONSTRATION break-glass screen: every value here is made up. Signed in to an
- * enclosure, the console shows ../live/BreakGlassLive.tsx instead. [RF-CA-11]
+ * enclosure, the console shows ../live/BreakGlassLive.tsx instead. [RF-CA-11] [FR-AD-8]
  *
  * Admin · Break-Glass — emergency elevation: time-boxed, justified, alerted,
  * reviewed (FR-AD-8, AC-AD-8). Request → time-boxed active → post-hoc review.
