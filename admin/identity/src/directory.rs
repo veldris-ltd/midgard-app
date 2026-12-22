@@ -14,11 +14,38 @@ use crate::role::{AdminRole, RoleCatalog};
 /// in: delegated administration. [RF-IAM-5]
 pub const GRANT_CAPABILITY: &str = "iam.binding.write";
 
+/// One capability an administrator holds for a while without a role that grants it: a
+/// break-glass window. It is never bound or stored here, only laid over a copy of the
+/// directory by [`IdentityDirectory::elevated`]. [RF-AD-2]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Elevation {
+    /// The administrator elevated.
+    pub admin: AdminId,
+    /// The one capability conferred.
+    pub capability: String,
+    /// Where it is conferred.
+    pub scope: ResourceScope,
+    /// The highest risk of an action it lets them request.
+    pub risk_ceiling: u8,
+    /// When it ends (Unix seconds, exclusive).
+    pub not_after: u64,
+}
+
+impl Elevation {
+    fn covers(&self, admin: &AdminId, scope: &ResourceScope, now: u64) -> bool {
+        &self.admin == admin
+            && now < self.not_after
+            && self.scope.subsystem == scope.subsystem
+            && (self.scope.selector == "*" || self.scope.selector == scope.selector)
+    }
+}
+
 /// The roles-and-bindings directory the panel authorises admins against.
 #[derive(Debug, Clone)]
 pub struct IdentityDirectory {
     catalog: RoleCatalog,
     bindings: Vec<RoleBinding>,
+    elevations: Vec<Elevation>,
 }
 
 impl IdentityDirectory {
@@ -27,7 +54,18 @@ impl IdentityDirectory {
         Self {
             catalog,
             bindings: Vec::new(),
+            elevations: Vec::new(),
         }
+    }
+
+    /// A copy of this directory with `elevation` laid over it, for one decision. It
+    /// counts for [`Self::has_capability`] and [`Self::risk_ceiling`] only: it is not a
+    /// role, and confers no authority to grant one. [RF-AD-2]
+    #[must_use]
+    pub fn elevated(&self, elevation: Elevation) -> Self {
+        let mut dir = self.clone();
+        dir.elevations.push(elevation);
+        dir
     }
 
     /// The role catalog backing this directory.
@@ -198,7 +236,7 @@ impl IdentityDirectory {
     }
 
     /// Whether the admin holds `capability` in `scope` at `now`, via some active
-    /// binding's role.
+    /// binding's role, or an elevation laid over this copy.
     pub fn has_capability(
         &self,
         admin: &AdminId,
@@ -210,6 +248,10 @@ impl IdentityDirectory {
         self.active_roles(admin, scope, now)
             .iter()
             .any(|r| r.grants(&cap))
+            || self
+                .elevations
+                .iter()
+                .any(|e| e.capability == capability && e.covers(admin, scope, now))
     }
 
     /// Whether the admin holds the named role, active and covering `scope`, at
@@ -232,6 +274,12 @@ impl IdentityDirectory {
         self.active_roles(admin, scope, now)
             .iter()
             .map(|r| r.risk_ceiling)
+            .chain(
+                self.elevations
+                    .iter()
+                    .filter(|e| e.covers(admin, scope, now))
+                    .map(|e| e.risk_ceiling),
+            )
             .max()
             .unwrap_or(0)
     }

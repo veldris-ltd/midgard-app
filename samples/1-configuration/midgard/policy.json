@@ -51,6 +51,20 @@
    "effect": "permit"
   },
   {
+   "id": "security-officer-alerts",
+   "role": "security-officer",
+   "action": "ReadAlerts",
+   "resource": "breakglass-alerts",
+   "effect": "permit"
+  },
+  {
+   "id": "auditor-alerts",
+   "role": "auditor",
+   "action": "ReadAlerts",
+   "resource": "breakglass-alerts",
+   "effect": "permit"
+  },
+  {
    "id": "operator-toggle-airport",
    "role": "operator",
    "action": "toggleAirportStatus",

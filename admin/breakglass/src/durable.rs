@@ -18,7 +18,7 @@ use crate::error::BreakGlassError;
 use crate::grant::{BreakGlassGrant, GrantRequest, Review};
 use crate::service::{BreakGlassService, GrantStore};
 
-const DOMAIN: &[u8] = b"midgard-admin-breakglass-v1";
+const DOMAIN: &[u8] = b"midgard-admin-breakglass-v2";
 
 /// A break-glass service whose grants + reviews are durable and recovered on boot.
 pub struct DurableBreakGlass<A: Alerter> {
@@ -59,10 +59,11 @@ impl<A: Alerter> DurableBreakGlass<A> {
         let id = req.id.clone();
         self.inner
             .grant(dir, req, requester, approver, now, approval_max_age)?;
-        let g = self.inner.get(&id).expect("just granted").clone();
-        self.journal
-            .append(&encode_grant(&g))
-            .map_err(|e| BreakGlassError::Io(e.to_string()))?;
+        if let Err(e) = self.persist(&id) {
+            // Not recorded, so not opened. [RF-AD-2]
+            self.inner.forget(&id);
+            return Err(e);
+        }
         Ok(self.inner.get(&id).expect("granted"))
     }
 
@@ -105,7 +106,7 @@ impl<A: Alerter> DurableBreakGlass<A> {
     /// Sweep for newly expired grants (alerting once each), then durably persist
     /// each, so the one-time expiry alert is not raised again after a restart.
     pub fn sweep(&mut self, now: u64) -> Result<Vec<String>, BreakGlassError> {
-        let expired = self.inner.sweep(now);
+        let expired = self.inner.sweep(now)?;
         for id in &expired {
             self.persist(id)?;
         }
@@ -117,7 +118,7 @@ impl<A: Alerter> DurableBreakGlass<A> {
         &self.inner
     }
 
-    /// Mutable access to the alert sink (e.g. to flush a durable alerter).
+    /// Mutable access to the alert sink (e.g. to acknowledge an alert).
     pub fn alerter_mut(&mut self) -> &mut A {
         self.inner.alerter_mut()
     }
@@ -170,7 +171,7 @@ impl<A: Alerter> GrantStore<A> for DurableBreakGlass<A> {
     }
 }
 
-fn put_str(o: &mut Vec<u8>, s: &str) {
+pub(crate) fn put_str(o: &mut Vec<u8>, s: &str) {
     o.extend_from_slice(&(s.len() as u32).to_le_bytes());
     o.extend_from_slice(s.as_bytes());
 }
@@ -181,6 +182,7 @@ fn encode_grant(g: &BreakGlassGrant) -> Vec<u8> {
     put_str(&mut o, &g.principal);
     put_str(&mut o, &g.approver);
     put_str(&mut o, &g.scope);
+    put_str(&mut o, &g.capability);
     put_str(&mut o, &g.justification);
     o.extend_from_slice(&g.granted_at.to_le_bytes());
     o.extend_from_slice(&g.expires_at.to_le_bytes());
@@ -197,9 +199,9 @@ fn encode_grant(g: &BreakGlassGrant) -> Vec<u8> {
     o
 }
 
-struct R<'a> {
-    b: &'a [u8],
-    p: usize,
+pub(crate) struct R<'a> {
+    pub(crate) b: &'a [u8],
+    pub(crate) p: usize,
 }
 impl<'a> R<'a> {
     fn take(&mut self, n: usize) -> Result<&'a [u8], BreakGlassError> {
@@ -207,27 +209,27 @@ impl<'a> R<'a> {
             .p
             .checked_add(n)
             .filter(|&e| e <= self.b.len())
-            .ok_or_else(|| BreakGlassError::Io("truncated grant record".into()))?;
+            .ok_or_else(|| BreakGlassError::Io("truncated break-glass record".into()))?;
         let s = &self.b[self.p..e];
         self.p = e;
         Ok(s)
     }
-    fn u8(&mut self) -> Result<u8, BreakGlassError> {
+    pub(crate) fn u8(&mut self) -> Result<u8, BreakGlassError> {
         Ok(self.take(1)?[0])
     }
     fn u32(&mut self) -> Result<usize, BreakGlassError> {
         let b = self.take(4)?;
         Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
     }
-    fn u64(&mut self) -> Result<u64, BreakGlassError> {
+    pub(crate) fn u64(&mut self) -> Result<u64, BreakGlassError> {
         let mut a = [0u8; 8];
         a.copy_from_slice(self.take(8)?);
         Ok(u64::from_le_bytes(a))
     }
-    fn s(&mut self) -> Result<String, BreakGlassError> {
+    pub(crate) fn s(&mut self) -> Result<String, BreakGlassError> {
         let n = self.u32()?;
         String::from_utf8(self.take(n)?.to_vec())
-            .map_err(|_| BreakGlassError::Io("grant record invalid utf8".into()))
+            .map_err(|_| BreakGlassError::Io("break-glass record invalid utf8".into()))
     }
 }
 
@@ -237,6 +239,7 @@ fn decode_grant(b: &[u8]) -> Result<BreakGlassGrant, BreakGlassError> {
     let principal = r.s()?;
     let approver = r.s()?;
     let scope = r.s()?;
+    let capability = r.s()?;
     let justification = r.s()?;
     let granted_at = r.u64()?;
     let expires_at = r.u64()?;
@@ -258,6 +261,7 @@ fn decode_grant(b: &[u8]) -> Result<BreakGlassGrant, BreakGlassError> {
         principal,
         approver,
         scope,
+        capability,
         justification,
         granted_at,
         expires_at,

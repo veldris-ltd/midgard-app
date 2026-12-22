@@ -49,6 +49,9 @@ impl<A: Alerter> BreakGlassService<A> {
     /// covering the request's [`GrantRequest::resource_scope`]: the requester holds
     /// [`CAP_REQUEST`], the approver [`CAP_APPROVE`]. Any refusal leaves no grant
     /// and raises no alert. `[MG-SEC-07]`
+    ///
+    /// The alert is raised before the grant exists: a sink that cannot record it
+    /// refuses the grant. `[RF-CA-11]`
     pub fn grant(
         &mut self,
         dir: &IdentityDirectory,
@@ -98,6 +101,7 @@ impl<A: Alerter> BreakGlassService<A> {
             principal: req.principal.clone(),
             approver: approver.admin().0.clone(),
             scope: req.scope,
+            capability: req.capability,
             justification: req.justification,
             granted_at: now,
             expires_at,
@@ -105,11 +109,12 @@ impl<A: Alerter> BreakGlassService<A> {
             expiry_alerted: false,
         };
         self.alerter.alert(BreakGlassAlert {
+            at: now,
             kind: AlertKind::Granted,
             grant_id: req.id.clone(),
             principal: req.principal,
             detail: format!("break-glass granted until {expires_at}"),
-        });
+        })?;
         self.grants.insert(req.id.clone(), grant);
         Ok(self.grants.get(&req.id).expect("just inserted"))
     }
@@ -126,6 +131,16 @@ impl<A: Alerter> BreakGlassService<A> {
         }
         self.grants.insert(grant.id.clone(), grant);
         Ok(())
+    }
+
+    /// Forget a grant whose record could not be written, so it confers nothing.
+    pub(crate) fn forget(&mut self, id: &str) {
+        self.grants.remove(id);
+    }
+
+    /// Every grant ever opened, in id order.
+    pub fn grants(&self) -> impl Iterator<Item = &BreakGlassGrant> {
+        self.grants.values()
     }
 
     /// The state of a grant at `now`.
@@ -146,21 +161,29 @@ impl<A: Alerter> BreakGlassService<A> {
     /// Sweep for grants that have passed their time-box without review, raising a
     /// one-time `ExpiredUnreviewed` alert for each. Returns the ids that now need a
     /// review. Idempotent: an already-alerted grant is not re-alerted. `[FR-AD-8]`
-    pub fn sweep(&mut self, now: u64) -> Vec<String> {
+    ///
+    /// A grant whose alert cannot be recorded is left for the next sweep, and the
+    /// error is returned if none could be: access has lapsed by time either way.
+    pub fn sweep(&mut self, now: u64) -> Result<Vec<String>, BreakGlassError> {
         let mut newly = Vec::new();
         for g in self.grants.values_mut() {
             if g.state(now) == BreakGlassState::Expired && !g.expiry_alerted {
-                g.expiry_alerted = true;
-                self.alerter.alert(BreakGlassAlert {
+                let raised = self.alerter.alert(BreakGlassAlert {
+                    at: now,
                     kind: AlertKind::ExpiredUnreviewed,
                     grant_id: g.id.clone(),
                     principal: g.principal.clone(),
                     detail: "break-glass expired; post-hoc review required".to_string(),
                 });
+                match raised {
+                    Ok(()) => g.expiry_alerted = true,
+                    Err(e) if newly.is_empty() => return Err(e),
+                    Err(_) => break,
+                }
                 newly.push(g.id.clone());
             }
         }
-        newly
+        Ok(newly)
     }
 
     /// Every grant that has expired and not yet been reviewed — the outstanding
@@ -193,6 +216,13 @@ impl<A: Alerter> BreakGlassService<A> {
         if g.review.is_some() {
             return Err(BreakGlassError::AlreadyReviewed(id.to_string()));
         }
+        self.alerter.alert(BreakGlassAlert {
+            at: now,
+            kind: AlertKind::Reviewed,
+            grant_id: g.id.clone(),
+            principal: g.principal.clone(),
+            detail: format!("reviewed by {reviewer}: {note}"),
+        })?;
         g.review = Some(Review {
             reviewer: reviewer.to_string(),
             at: now,
@@ -222,8 +252,7 @@ impl<A: Alerter> BreakGlassService<A> {
         &self.alerter
     }
 
-    /// Mutable access to the alert sink (e.g. to flush a durable alerter's retry
-    /// queue). [RC-32]
+    /// Mutable access to the alert sink (e.g. to acknowledge an alert). [RC-32]
     pub fn alerter_mut(&mut self) -> &mut A {
         &mut self.alerter
     }
@@ -264,7 +293,7 @@ pub trait GrantStore<A: Alerter> {
     /// The grants, for reads (`state`, `is_active`, `get`, `pending_reviews`).
     fn service(&self) -> &BreakGlassService<A>;
 
-    /// Mutable access to the alert sink (e.g. to flush a durable alerter).
+    /// Mutable access to the alert sink (e.g. to acknowledge an alert).
     fn alerter_mut(&mut self) -> &mut A;
 }
 
@@ -282,7 +311,7 @@ impl<A: Alerter> GrantStore<A> for BreakGlassService<A> {
     }
 
     fn sweep(&mut self, now: u64) -> Result<Vec<String>, BreakGlassError> {
-        Ok(BreakGlassService::sweep(self, now))
+        BreakGlassService::sweep(self, now)
     }
 
     fn review(

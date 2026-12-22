@@ -975,3 +975,108 @@ fn two_administrators_grant_a_role_within_their_scope_through_a_running_gateway(
         let _ = std::fs::remove_file(keystore(admin));
     }
 }
+
+#[test]
+fn the_break_glass_drill_runs_from_an_unreachable_administrator_to_the_review() {
+    // [RF-AD-2] [AC-AD-8] The drill in docs/ops/INCIDENT_RESPONSE.md, command by
+    // command: bob is out of reach, so alice and the officer enrol olivia between them.
+    let (dir, keystore, codes) = initialised("break-glass");
+    let dir_arg = dir.display().to_string();
+    let add = |admin: &str, more: &[&str]| {
+        let path = keystore(admin).display().to_string();
+        let mut args = vec!["admin", "add", "--state-dir", &dir_arg, "--admin", admin];
+        args.extend(["--role", "IAM-Admin", "--keystore", &path]);
+        args.extend(more);
+        mg_admin(&args, "")
+    };
+    let sam = keystore("sam").display().to_string();
+    let officer = ["--officer", "sam", "--officer-keystore", &sam];
+
+    // The officer comes with the second administrator, never with the first, whom it
+    // would leave without a second; and is somebody else.
+    let early = add("alice", &officer);
+    assert_eq!(early.status.code(), Some(1), "{}", stdout(&early));
+    assert!(!keystore("alice").exists() && !keystore("sam").exists());
+    let alice = add("alice", &[]);
+    assert!(alice.status.success(), "{}", stderr(&alice));
+    codes.learn("alice", &stdout(&alice));
+    let same = add("bob", &["--officer", "bob", "--officer-keystore", &sam]);
+    assert_eq!(same.status.code(), Some(2), "{}", stdout(&same));
+    let both = add("bob", &officer);
+    assert!(both.status.success(), "{}", stderr(&both));
+    let text = stdout(&both);
+    let at = text.find("'sam' is an administrator").expect("both added");
+    assert!(text[at..].contains("Security-Officer in scope iam"));
+    codes.learn("sam", &text[at..]);
+    // The enclosure is sealed as before.
+    assert_eq!(add("carol", &[]).status.code(), Some(1));
+
+    let gateway = serve(&dir);
+    let run = |command: &[&str], admin: &str, extra: &[&str]| {
+        let path = keystore(admin).display().to_string();
+        let code = codes.code(admin);
+        let mut args = command.to_vec();
+        args.extend(["--gateway", &gateway, "--admin", admin, "--keystore", &path]);
+        args.extend(["--totp", &code]);
+        args.extend(extra);
+        mg_admin(&args, "")
+    };
+    let ok = |command: &[&str], admin: &str, extra: &[&str]| {
+        let out = run(command, admin, extra);
+        assert!(out.status.success(), "{command:?}: {}", stderr(&out));
+        stdout(&out)
+    };
+    let word = |text: &str, start: &str| {
+        text.split_whitespace()
+            .find(|w| w.starts_with(start))
+            .unwrap_or_else(|| panic!("{start} in: {text}"))
+            .to_string()
+    };
+
+    let why = ["--minutes", "30", "--justification", "drill: bob is away"];
+    let id = word(&ok(&["break-glass", "request"], "alice", &why), "bg-alice-");
+    let open = ["--id", id.as_str(), "--holder", "alice"];
+    let own = run(&["break-glass", "approve"], "alice", &open);
+    assert_eq!(own.status.code(), Some(1), "{}", stdout(&own));
+    ok(&["break-glass", "approve"], "sam", &open);
+
+    let who = ["--subject", "olivia", "--roles", "operator"];
+    let what = ["--clearance", "internal", "--purposes", "operations"];
+    let principal = [&who[..], &what[..], &["--justification", "on call"]].concat();
+    let enrolment = word(&ok(&["enrol", "request"], "alice", &principal), "enrol-");
+    let approved = ok(
+        &["enrol", "approve"],
+        "sam",
+        &["--id", &enrolment, "--subject", "olivia"],
+    );
+    assert!(approved.contains("activation code"), "{approved}");
+
+    ok(&["break-glass", "close"], "alice", &["--id", &id]);
+    let listed = ok(&["break-glass", "list"], "sam", &[]);
+    assert!(
+        listed.starts_with("0 request(s) waiting, 0 window(s) open, 1 to review, 2 alert(s)"),
+        "{listed}"
+    );
+    let note = [
+        "--id",
+        id.as_str(),
+        "--note",
+        "drill; one principal enrolled",
+    ];
+    assert_eq!(
+        run(&["break-glass", "review"], "alice", &note)
+            .status
+            .code(),
+        Some(1)
+    );
+    ok(&["break-glass", "review"], "sam", &note);
+    ok(&["break-glass", "acknowledge"], "sam", &["--id", "alert-1"]);
+    let listed = ok(&["break-glass", "list"], "sam", &[]);
+    assert!(listed.contains("0 to review, 2 alert(s)"), "{listed}");
+    assert!(listed.contains("reviewed-by=sam"), "{listed}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+    for admin in ["alice", "bob", "sam"] {
+        let _ = std::fs::remove_file(keystore(admin));
+    }
+}

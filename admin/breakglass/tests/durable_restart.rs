@@ -1,8 +1,9 @@
 //! RC-14 (break-glass): grants + reviews survive a restart, recovered intact —
 //! including the authenticated approver. [MG-SEC-07]
 //!
-//! So does ending a grant early, through the store or the controller, and the
-//! one-time expiry alert. A journal record whose time-box is longer than the
+//! So does a window still within its time-box, which elevates again until its original
+//! end, ending a grant early, through the store or the controller, and the one-time
+//! expiry alert. No window opens unless its alert is on disk. [RF-AD-2] [RF-CA-11] A journal record whose time-box is longer than the
 //! four-hour cap is refused on boot rather than restored. A close or review whose
 //! journal write fails still ends the grant's elevation, and can be retried.
 //! [FR-AD-8] [VLD-ANB-MIDGARD-0055]
@@ -12,8 +13,8 @@ mod common;
 use std::path::PathBuf;
 
 use admin_breakglass::{
-    AlertKind, BreakGlassController, BreakGlassError, BreakGlassState, DurableBreakGlass,
-    GrantRequest, RecordingAlerter, MAX_TTL_SECS,
+    AlertKind, AlertStore, BreakGlassController, BreakGlassError, BreakGlassState,
+    DurableBreakGlass, GrantRequest, RecordingAlerter, MAX_TTL_SECS,
 };
 use admin_identity::{AdminSession, IdentityDirectory, ROLE_IAM_ADMIN, ROLE_SECURITY_OFFICER};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,6 +66,7 @@ fn req(id: &str, ttl: u64) -> GrantRequest {
         id: id.into(),
         principal: "responder".into(),
         scope: "kms".into(),
+        capability: "kms.key.rotate".into(),
         justification: "sev-1 incident".into(),
         ttl_secs: ttl,
     }
@@ -239,7 +241,14 @@ fn write_record(path: &PathBuf, ttl: u64) {
         o.extend_from_slice(s.as_bytes());
     }
     let mut o = Vec::new();
-    for s in ["bg-1", "responder", "duty-officer", "kms", "sev-1 incident"] {
+    for s in [
+        "bg-1",
+        "responder",
+        "duty-officer",
+        "kms",
+        "kms.key.rotate",
+        "sev-1 incident",
+    ] {
         put(&mut o, s);
     }
     o.extend_from_slice(&1_000u64.to_le_bytes());
@@ -247,7 +256,7 @@ fn write_record(path: &PathBuf, ttl: u64) {
     o.push(0); // not reviewed
     o.push(0); // no expiry alert yet
     let (mut journal, _) =
-        SealedJournal::open(path, Box::new(sealer()), b"midgard-admin-breakglass-v1").unwrap();
+        SealedJournal::open(path, Box::new(sealer()), b"midgard-admin-breakglass-v2").unwrap();
     journal.append(&o).unwrap();
 }
 
@@ -302,7 +311,6 @@ fn the_controllers_close_survives_a_restart() {
                 &responder,
                 &officer,
                 APPROVAL_MAX_AGE,
-                "kms.key.rotate",
                 1_000,
                 "t0",
             )
@@ -313,7 +321,7 @@ fn the_controllers_close_survives_a_restart() {
     }
 
     // Restart: the controller's close was journalled, so bg-1 stays closed.
-    let c = controller(open(&path));
+    let mut c = controller(open(&path));
     assert!(
         !c.service().is_active("bg-1", 1_500),
         "the close is recovered"
@@ -322,10 +330,15 @@ fn the_controllers_close_survives_a_restart() {
         c.service().state("bg-1", 1_500),
         Some(BreakGlassState::Expired)
     );
-    // bg-2 is still within its time-box, but elevation tokens live in memory, so
-    // after a restart no one is elevated until a grant is issued again.
-    assert!(c.service().is_active("bg-2", 1_500));
-    assert!(!c.elevates("responder", "kms", "kms.key.rotate", 1_500));
+    // bg-2 is still within its time-box, so it elevates again, ending when it was
+    // always due to end: a restart neither drops the window nor extends it.
+    // [RF-AD-2]
+    assert!(c.elevates("responder", "kms", "kms.key.rotate", 1_500));
+    assert!(c.elevates("responder", "kms", "kms.key.rotate", 4_599));
+    assert!(!c.elevates("responder", "kms", "kms.key.rotate", 4_600));
+    assert!(!c.elevates("responder", "kms", "kms.key.delete", 1_500));
+    c.close("bg-2", "duty-officer", 1_600, "t2").unwrap();
+    assert!(!c.elevates("responder", "kms", "kms.key.rotate", 1_700));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -379,7 +392,6 @@ fn grant_one(c: &mut FailingController, id: &str) {
         &responder,
         &officer,
         APPROVAL_MAX_AGE,
-        "kms.key.rotate",
         1_000,
         "t0",
     )
@@ -460,6 +472,118 @@ fn a_review_whose_journal_write_fails_still_ends_elevation_and_can_be_retried() 
         reopened.service().state("bg-1", 5_000),
         Some(BreakGlassState::Reviewed)
     );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A controller whose grants are at `grants` and whose alerts are in the sealed store
+/// at `alerts`, each refusing writes while its flag is set.
+fn alerting_controller(
+    grants: &PathBuf,
+    alerts: &PathBuf,
+    fail_grants: &Arc<AtomicBool>,
+    fail_alerts: &Arc<AtomicBool>,
+) -> BreakGlassController<AlertStore, InMemoryLedger> {
+    let failing = |fail: &Arc<AtomicBool>| {
+        Box::new(FailingSealer {
+            inner: sealer(),
+            fail: fail.clone(),
+        })
+    };
+    let store = AlertStore::open(alerts, failing(fail_alerts)).unwrap();
+    let store = DurableBreakGlass::open(grants, failing(fail_grants), store).unwrap();
+    let alg = SigId::MlDsa65;
+    let (vk, sk) = FipsSig::new(alg).keypair(&mut SeedRng(5)).unwrap();
+    let audit = AuditWriter::new(
+        InMemoryLedger::new(),
+        Box::new(FipsSig::new(alg)),
+        sk,
+        vk,
+        LedgerId("admin-breakglass".into()),
+    );
+    BreakGlassController::new(store, audit)
+}
+
+/// No window opens unless its alert, and then the grant itself, are on disk; an alert
+/// survives a restart unacknowledged, and acknowledging it records who and when and
+/// removes nothing. [RF-CA-11] [RF-AD-2]
+#[test]
+fn no_window_opens_unrecorded_and_alerts_wait_for_a_person_across_restarts() {
+    let dir = scratch();
+    let (grants, alerts) = (dir.join("breakglass.journal"), dir.join("alerts.journal"));
+    let (no_grants, no_alerts) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (responder, officer, roles) = people();
+    let open_window = |c: &mut BreakGlassController<AlertStore, InMemoryLedger>, id: &str| {
+        c.grant(
+            &roles,
+            req(id, 3600),
+            &responder,
+            &officer,
+            APPROVAL_MAX_AGE,
+            1_000,
+            "t0",
+        )
+    };
+    {
+        let mut c = alerting_controller(&grants, &alerts, &no_grants, &no_alerts);
+        for (fail, id) in [(&no_alerts, "bg-1"), (&no_grants, "bg-2")] {
+            fail.store(true, Ordering::SeqCst);
+            assert!(open_window(&mut c, id).is_err());
+            fail.store(false, Ordering::SeqCst);
+            assert!(c.service().get(id).is_none(), "{id} did not open");
+            assert!(!c.elevates("responder", "kms", "kms.key.rotate", 1_100));
+            assert!(c.audit_entries().is_empty(), "nothing sealed");
+        }
+        // Only the refused grant was announced: the alert comes first.
+        assert_eq!(c.service().alerter().alerts().len(), 1);
+        open_window(&mut c, "bg-3").unwrap();
+        // An expiry whose alert cannot be recorded is announced by a later sweep.
+        no_alerts.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            c.sweep(5_000, "t1"),
+            Err(BreakGlassError::AlertNotRecorded(_))
+        ));
+        no_alerts.store(false, Ordering::SeqCst);
+        assert_eq!(c.sweep(5_000, "t1").unwrap(), vec!["bg-3".to_string()]);
+    }
+
+    let mut c = alerting_controller(&grants, &alerts, &no_grants, &no_alerts);
+    let kept = c.service().alerter().alerts().to_vec();
+    let kinds: Vec<_> = kept
+        .iter()
+        .map(|a| (a.id.as_str(), a.alert.grant_id.as_str(), a.alert.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("alert-1", "bg-2", AlertKind::Granted),
+            ("alert-2", "bg-3", AlertKind::Granted),
+            ("alert-3", "bg-3", AlertKind::ExpiredUnreviewed),
+        ]
+    );
+    assert!(kept.iter().all(|a| a.acknowledged.is_none()));
+    assert_eq!(kept[2].alert.at, 5_000);
+
+    c.alerter_mut()
+        .acknowledge("alert-2", "duty-officer", 6_000)
+        .unwrap();
+    assert_eq!(
+        c.alerter_mut().acknowledge("alert-2", "someone", 6_100),
+        Err(BreakGlassError::AlreadyAcknowledged("alert-2".into()))
+    );
+    assert_eq!(
+        c.alerter_mut().acknowledge("alert-9", "someone", 6_100),
+        Err(BreakGlassError::UnknownAlert("alert-9".into()))
+    );
+    drop(c);
+    let c = alerting_controller(&grants, &alerts, &no_grants, &no_alerts);
+    let kept = c.service().alerter().alerts();
+    assert_eq!(kept.len(), 3, "acknowledging deletes nothing");
+    let seen = kept[1].acknowledged.as_ref().unwrap();
+    assert_eq!((seen.by.as_str(), seen.at), ("duty-officer", 6_000));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

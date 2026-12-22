@@ -19,11 +19,10 @@
 //! not on. Both can be retried. [VLD-ANB-MIDGARD-0055]
 //!
 //! In a deployment the store is the [`DurableBreakGlass`](crate::DurableBreakGlass)
-//! journal, so grants, closes, expiries and reviews survive a restart. The
-//! capability tokens that elevate do not: they are held in memory, so a restart
-//! drops every elevation, even for a grant still within its time-box. That fails
-//! closed. Emergency access needed after a restart is granted again, with a fresh
-//! justification and approval. [RC-14] [VLD-ANB-MIDGARD-0055]
+//! journal, so grants, closes, expiries and reviews survive a restart. So does a
+//! window still within its time-box: its capability is registered again from the
+//! journal, ending when it was always due to end, never later. A grant that had been
+//! closed, reviewed or had run out comes back conferring nothing. [RC-14] [RF-AD-2]
 
 use admin_identity::{AdminSession, IdentityDirectory};
 use audit_writer::{
@@ -51,24 +50,29 @@ pub struct BreakGlassController<A: Alerter, S: LedgerStore, G: GrantStore<A> = D
 }
 
 impl<A: Alerter, S: LedgerStore, G: GrantStore<A>> BreakGlassController<A, S, G> {
-    /// Build the controller over an alerting grant store and an audit writer. A
-    /// store reopened after a restart brings its grants back, but no elevation: see
-    /// the module documentation.
+    /// Build the controller over an alerting grant store and an audit writer. Grants
+    /// a reopened store brings back unreviewed are registered again for what is left
+    /// of their time-box, which the clock checks at every use. [RF-AD-2]
     pub fn new(service: G, audit: AuditWriter<S>) -> Self {
+        let mut authority = BreakGlassAuthority::new();
+        for grant in service.service().grants().filter(|g| g.review.is_none()) {
+            authority.register(CapabilityToken::of(grant));
+        }
         Self {
             service,
-            authority: BreakGlassAuthority::new(),
+            authority,
             audit,
             _alerter: std::marker::PhantomData,
         }
     }
 
-    /// Open a break-glass grant elevating `capability` within the request's scope:
-    /// validate both sessions, their role bindings in `dir`, and the request + raise a real-time alert (via the
-    /// service), issue a scoped time-boxed [`CapabilityToken`] and register it so the
-    /// PDP honours it, and seal a `breakglass-approve` entry (actor: the approver)
-    /// and a `breakglass-grant` entry (actor: the requester). Returns the issued
-    /// token. [RC-32] [MG-SEC-07]
+    /// Open a break-glass grant elevating the request's capability within its scope:
+    /// validate both sessions, their role bindings in `dir`, and the request, and
+    /// raise a real-time alert (via the service); seal a `breakglass-approve` entry
+    /// (actor: the approver) and a `breakglass-grant` entry (actor: the requester);
+    /// then issue a scoped time-boxed [`CapabilityToken`] and register it so the
+    /// subsystem honours it. A grant that cannot be sealed is closed again and
+    /// elevates no one. Returns the issued token. [RC-32] [MG-SEC-07] [RF-AD-2]
     #[allow(clippy::too_many_arguments)]
     pub fn grant(
         &mut self,
@@ -77,7 +81,6 @@ impl<A: Alerter, S: LedgerStore, G: GrantStore<A>> BreakGlassController<A, S, G>
         requester: &AdminSession,
         approver: &AdminSession,
         approval_max_age: u64,
-        capability: &str,
         now: u64,
         ts: &str,
     ) -> Result<CapabilityToken, BreakGlassError> {
@@ -86,18 +89,17 @@ impl<A: Alerter, S: LedgerStore, G: GrantStore<A>> BreakGlassController<A, S, G>
             .service
             .grant(dir, req, requester, approver, now, approval_max_age)?;
         let approver = grant.approver.clone();
-        let token = CapabilityToken {
-            grant_id: grant.id.clone(),
-            principal: grant.principal.clone(),
-            scope: grant.scope.clone(),
-            capability: capability.to_string(),
-            granted_at: grant.granted_at,
-            expires_at: grant.expires_at,
-        };
-        let (grant_id, principal) = (token.grant_id.clone(), token.principal.clone());
+        let token = CapabilityToken::of(grant);
+        let sealed = self
+            .audit(&approver, "breakglass-approve", &token.grant_id, ts)
+            .and_then(|_| self.audit(&token.principal, "breakglass-grant", &token.grant_id, ts));
+        if let Err(e) = sealed {
+            // The error to report is the audit's; a close that also fails to be
+            // written still holds in memory.
+            let _ = self.service.close(&token.grant_id, now);
+            return Err(e);
+        }
         self.authority.register(token.clone());
-        self.audit(&approver, "breakglass-approve", &grant_id, ts)?;
-        self.audit(&principal, "breakglass-grant", &grant_id, ts)?;
         Ok(token)
     }
 
@@ -191,7 +193,7 @@ impl<A: Alerter, S: LedgerStore, G: GrantStore<A>> BreakGlassController<A, S, G>
         self.service.service()
     }
 
-    /// Mutable access to the alert sink (e.g. to flush the durable alerter). The
+    /// Mutable access to the alert sink (e.g. to acknowledge an alert). The
     /// grants themselves change only through the controller, so each change is
     /// journalled and audited.
     pub fn alerter_mut(&mut self) -> &mut A {

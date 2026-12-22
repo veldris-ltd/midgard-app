@@ -56,6 +56,7 @@ fn request(principal: &str) -> GrantRequest {
         id: "bg-1".into(),
         principal: principal.into(),
         scope: "kms".into(),
+        capability: "kms.key.rotate".into(),
         justification: "sev-1: root key custody unreachable".into(),
         ttl_secs: 600,
     }
@@ -88,17 +89,8 @@ fn grant_in(
     requester: &admin_identity::AdminSession,
     approver: &admin_identity::AdminSession,
 ) -> Result<(), BreakGlassError> {
-    c.grant(
-        dir,
-        req,
-        requester,
-        approver,
-        APPROVAL_MAX_AGE,
-        "kms.key.rotate",
-        NOW,
-        "t0",
-    )
-    .map(|_| ())
+    c.grant(dir, req, requester, approver, APPROVAL_MAX_AGE, NOW, "t0")
+        .map(|_| ())
 }
 
 fn nothing_happened(c: &Controller) {

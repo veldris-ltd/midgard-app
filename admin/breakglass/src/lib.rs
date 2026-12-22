@@ -17,16 +17,18 @@
 //!   `breakglass.request` and the approver `breakglass.approve` (the security
 //!   officer's) through role bindings active now and covering the grant's scope.
 //!   `[MG-SEC-07]`
-//! - **real-time alerted** — granting raises an alert immediately, and an expiry
-//!   that has not yet been reviewed raises another;
+//! - **real-time alerted** — granting raises an alert before the grant opens, and an
+//!   expiry that has not yet been reviewed raises another. In a deployment they go to
+//!   the sealed [`AlertStore`]: a grant whose alert cannot be written is refused, and
+//!   an alert waits, across restarts, until a person acknowledges it; `[RF-CA-11]`
 //! - **forced post-hoc review** — an expired grant remains outstanding until a
 //!   reviewer signs it off; [`BreakGlassService::pending_reviews`] surfaces the
 //!   backlog so review cannot be quietly skipped. Reviewing a grant, or closing it
 //!   early, revokes its capability at once through the [`BreakGlassController`], so a
 //!   reviewed or closed grant cannot still elevate. `[VLD-ANB-MIDGARD-0055]`
 //!
-//! It is a pure state machine over an injected clock and an [`Alerter`] sink, with
-//! no network or storage of its own, so it functions fully in-enclosure /
+//! The service is a pure state machine over an injected clock and an [`Alerter`] sink,
+//! with no network; [`DurableBreakGlass`] journals it. It functions fully in-enclosure /
 //! air-gapped. `[AC-AD-12]` The orchestrator records each transition to the admin
 //! audit ledger. `[AC-AD-6]`
 
@@ -39,8 +41,7 @@ pub mod service;
 pub mod token;
 
 pub use alert::{
-    AlertBus, AlertBusError, AlertKind, Alerter, BreakGlassAlert, DurableAlerter, RecordingAlerter,
-    SecurityOfficerBus,
+    Acknowledgement, AlertKind, AlertStore, Alerter, BreakGlassAlert, RecordingAlerter, StoredAlert,
 };
 pub use controller::BreakGlassController;
 pub use durable::DurableBreakGlass;

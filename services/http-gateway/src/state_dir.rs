@@ -51,6 +51,9 @@ pub const STORE_ID: &str = "midgard-objects";
 /// Id of the dual-control service's audit ledger.
 pub const PRIVILEGE_LEDGER_ID: &str = "midgard-admin-privilege";
 
+/// Id of the break-glass ledger. [RF-AD-2]
+pub const BREAKGLASS_LEDGER_ID: &str = "midgard-admin-breakglass";
+
 /// Paths inside one enclosure's state directory.
 #[derive(Debug, Clone)]
 pub struct StateDir {
@@ -170,6 +173,21 @@ impl StateDir {
     /// Delegated role grants waiting for a second administrator. [RF-IAM-5]
     pub fn admin_pending_grants(&self) -> PathBuf {
         self.admin().join("grants.journal")
+    }
+
+    /// Break-glass windows, open and past. [RF-AD-2]
+    pub fn admin_breakglass(&self) -> PathBuf {
+        self.admin().join("breakglass.journal")
+    }
+
+    /// Break-glass alerts and their acknowledgements. [RF-CA-11]
+    pub fn admin_alerts(&self) -> PathBuf {
+        self.admin().join("alerts.journal")
+    }
+
+    /// The break-glass ledger: every window's transitions. [RF-AD-2]
+    pub fn admin_breakglass_ledger(&self) -> PathBuf {
+        self.admin().join("breakglass.ledger")
     }
 
     /// Administrators' TOTP secrets and last accepted steps: their second factor.
