@@ -84,7 +84,8 @@ gateway refuses the request and says so. Every command also takes `--gateway`,
    the gateway running: it retries every 15 seconds and logs `break-glass sweep failed`
    until it succeeds. A restart before that can reopen the window until its original end.
 5. Someone other than the holder, an officer or auditor, reviews it:
-   `mg-admin break-glass review --id <window> --note "..."`. Until then the holder can
+   `mg-admin break-glass review --id <window> --note "..."`. The officer who opened it is
+   allowed to, so have an auditor or a second officer do it where the site has one. Until then the holder can
    open no other window. Then acknowledge its alerts:
    `mg-admin break-glass acknowledge --id <alert>`.
 6. **Verify:** `mg-admin break-glass list` shows nothing to review, and the audit ledger

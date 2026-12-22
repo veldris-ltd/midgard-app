@@ -541,7 +541,7 @@ An administrator grants roles online only within their own scope, under dual con
 
 Break-glass access, served by the gateway: when the second administrator is out of reach, an administrator asks for a window of at most four hours and a security officer opens it, each signed in with their own passkey and one-time code. The window unlocks the enrolment of principals and nothing else, and while it is open the officer may approve what its holder requests, so two people are still needed for each. It ends by itself at its original time, a restart included, or when closed, and must be reviewed by someone other than its holder before that holder opens another. Its alert is sealed before it opens, and waits across restarts until an officer or auditor acknowledges it. Both identities, every step, and every action taken inside the window with the window's id are sealed into the audit ledger.
 
-**Limit.** The gateway pages nobody: an alert is a log line, a metric and a list the policy lets officers and auditors read, and delivering it is the site's monitoring to arrange. An enclosure sealed without a security officer cannot open a window. Windows are asked for, opened, closed and reviewed with mg-admin; the admin console only shows them.
+**Limit.** The gateway pages nobody: an alert is a log line, a metric and a list the policy lets officers and auditors read, and delivering it is the site's monitoring to arrange. An enclosure sealed without a security officer cannot open a window. The officer who opened a window may also review it, an accepted risk, so the review is independent of the holder only. Windows are asked for, opened, closed and reviewed with mg-admin; the admin console only shows them.
 
 - Criteria: AC-AD-8
 - Source:

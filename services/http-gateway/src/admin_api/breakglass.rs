@@ -20,7 +20,9 @@
 //! At its time-box, early if its holder or an officer closes it, or when it is
 //! reviewed. A restart keeps an open window, ending when it was always due to end.
 //! Every window must be reviewed afterwards by an officer or auditor who is not its
-//! holder; until then its holder can open no other.
+//! holder; until then its holder can open no other. The officer who opened it may be
+//! the reviewer: a site may have only the one, and the risk is accepted in
+//! `docs/compliance/RESIDUAL_RISK_REGISTER.md`.
 //!
 //! ## Who is told
 //! Opening, expiring unreviewed and reviewing each raise an alert in the sealed
