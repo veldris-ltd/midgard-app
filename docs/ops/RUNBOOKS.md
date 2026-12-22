@@ -61,15 +61,41 @@ verified restore within RTO/RPO and rejects a tampered backup.
    rotation.
 
 ## RB-5: Break-glass
-**Trigger:** an operator needs emergency elevation an incident requires.
-1. Open a grant through the break-glass controller (RT-32): justification + a distinct
-   approver + a non-zero time-box. This **issues a scoped, time-boxed capability** and
-   raises a **real-time security-officer alert**.
-2. Use the elevation; it **auto-expires** at the time-box — do not rely on manual
-   revoke.
-3. After expiry, complete the **mandatory post-hoc review** (the grant stays outstanding
-   until reviewed).
-4. **Verify:** the grant, expiry, and review are all in the audit chain (RB-7).
+**Trigger:** a user must be enrolled now and the second IAM administrator is out of reach.
+**Needs:** a Security-Officer, created with the second administrator
+(`mg-admin admin add --officer`, or the installer's security officer). Without one the
+gateway refuses the request and says so. Every command also takes `--gateway`,
+`--keystore` and `--totp`.
+
+1. The administrator asks, saying why and for how long (240 minutes at most):
+   `mg-admin break-glass request --admin alice --minutes 30 --justification "..."`.
+   The request lapses after 15 minutes, or if the gateway restarts.
+2. The officer checks with the administrator, by a channel they trust, that the request
+   is theirs, then opens the window, naming them:
+   `mg-admin break-glass approve --admin sam --id <window> --holder alice`.
+   The alert is recorded first; if it cannot be, no window opens.
+3. The administrator requests the enrolment as usual (`mg-admin enrol request`) and the
+   officer approves it (`mg-admin enrol approve`). The window unlocks nothing else: no
+   role grants, and no enrolment someone else requested.
+4. Close it when done: `mg-admin break-glass close --id <window>`. Otherwise it ends at
+   its time, which a restart does not change.
+5. Someone other than the holder, an officer or auditor, reviews it:
+   `mg-admin break-glass review --id <window> --note "..."`. Until then the holder can
+   open no other window. Then acknowledge its alerts:
+   `mg-admin break-glass acknowledge --id <alert>`.
+6. **Verify:** `mg-admin break-glass list` shows nothing to review, and the audit ledger
+   shows each step as `BREAKGLASS` and each enrolment made in the window marked
+   `breakglass=<window>` (RB-7).
+
+**Watching for one.** The gateway logs each alert as `break-glass alert` at level warn
+and counts it in `breakglass_alerts_total{kind}`. It sends no page itself: point the
+site's monitoring at one of those. A user with the login role `security-officer` or
+`auditor` also reads them at `GET /api/v1/admin/alerts`.
+
+**Drill.** Run all six steps every quarter with a test principal, and after any change of
+administrators, and record who took part, the window's id and the outcome in the review
+note. `the_break_glass_drill_runs_from_an_unreachable_administrator_to_the_review`
+(`tools/mg-admin/tests/enrol.rs`) runs the same commands in CI.
 
 ## RB-6: High-risk config change
 **Trigger:** a config change classified risk ≥ 4.

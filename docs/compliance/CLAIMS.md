@@ -27,8 +27,8 @@ talks to it over its own listener.
 | Status | Rows |
 |---|---|
 | `production` | 0 |
-| `operable` | 32 |
-| `reference` | 16 |
+| `operable` | 33 |
+| `reference` | 15 |
 | `spec` | 5 |
 | `external` | 1 |
 | **Total** | **54** |
@@ -96,15 +96,15 @@ Services talk to each other over PQ-mTLS: a mutually authenticated handshake wit
   - [`deploy/kind/smoke.sh:115`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:140`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:502`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:539`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:17`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:33`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:33`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:33`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:44`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:470`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:506`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:593`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:543`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:630`](../../CHANGELOG.md)
 
 ### `mesh-certificate-lifecycle` (reference)
 
@@ -141,10 +141,10 @@ The five running services keep their state in sealed, append-only journals: AES-
   - [`deploy/kind/smoke.sh:80`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:105`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:550`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:587`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:471`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:554`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:641`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:591`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:678`](../../CHANGELOG.md)
 
 ### `hardware-key-custody` (reference)
 
@@ -162,15 +162,15 @@ A hardware trust root (HSM or TPM) in which the root secret never enters process
   - [`services/kms/tests/rc_28.rs::root_attestation_verifies_and_fails_closed_on_tamper`](../../services/kms/tests/rc_28.rs)
   - [`crypto/attest/tests/keystore_v2.rs::external_root_wrap_round_trips`](../../crypto/attest/tests/keystore_v2.rs)
 - Stated at:
-  - [`CHANGELOG.md:537`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:574`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:112`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:128`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:128`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:128`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:210`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:483`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:541`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:628`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:578`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:665`](../../CHANGELOG.md)
 
 ## Core: fabric, identity and governance
 
@@ -185,8 +185,8 @@ Edge admission and every object-fabric call are written to one append-only ledge
   - [`crypto/audit-writer/src/checkpoint.rs:1`](../../crypto/audit-writer/src/checkpoint.rs)
   - [`services/http-gateway/src/enclosure.rs:979`](../../services/http-gateway/src/enclosure.rs)
   - [`crypto/audit-writer/src/record.rs:114`](../../crypto/audit-writer/src/record.rs)
-  - [`services/http-gateway/src/lib.rs:576`](../../services/http-gateway/src/lib.rs)
-  - [`services/http-gateway/src/lib.rs:1754`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:586`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1873`](../../services/http-gateway/src/lib.rs)
   - [`crypto/audit-writer/src/file.rs:23`](../../crypto/audit-writer/src/file.rs)
   - [`mimir/model-server/src/handler.rs:91`](../../mimir/model-server/src/handler.rs)
 - Tests:
@@ -218,10 +218,10 @@ Edge admission and every object-fabric call are written to one append-only ledge
   - [`services/http-gateway/tests/http.rs::real_socket_round_trip`](../../services/http-gateway/tests/http.rs)
   - [`deploy/compose/smoke.sh:24`](../../deploy/compose/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:493`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:530`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:334`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:497`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:584`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:534`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:621`](../../CHANGELOG.md)
   - [`README.md:24`](../../README.md)
 
 ### `object-fabric` (operable)
@@ -262,11 +262,11 @@ An enclosure's object types, link types and actions come from an ontology file w
 mg-admin import adds objects and links from a JSON Lines file with a published record schema. Every record is checked against the ontology and the store before anything is written, and one bad line refuses the whole file. A mesh sync may raise but never lower an object's marking, never widen its purposes, and never touch an object under a human gate.
 
 - Source:
-  - [`tools/mg-admin/src/main.rs:392`](../../tools/mg-admin/src/main.rs)
+  - [`tools/mg-admin/src/main.rs:455`](../../tools/mg-admin/src/main.rs)
   - [`services/ontology-import/src/import_file.rs:91`](../../services/ontology-import/src/import_file.rs)
   - [`contracts/schema/import-record.v1.schema.json`](../../contracts/schema/import-record.v1.schema.json)
   - [`services/http-gateway/src/mesh_sync.rs:258`](../../services/http-gateway/src/mesh_sync.rs)
-  - [`tools/mg-admin/src/main.rs:440`](../../tools/mg-admin/src/main.rs)
+  - [`tools/mg-admin/src/main.rs:503`](../../tools/mg-admin/src/main.rs)
 - Tests:
   - [`services/http-gateway/tests/import_file.rs::a_bad_line_refuses_the_whole_file_and_names_it`](../../services/http-gateway/tests/import_file.rs)
   - [`services/http-gateway/tests/contract_schemas.rs::import_fixtures_get_the_same_verdict_from_the_schema_and_the_importer`](../../services/http-gateway/tests/contract_schemas.rs)
@@ -442,8 +442,8 @@ Enrolling a principal online needs two different administrators, each proving po
 
 - Criteria: AC-AD-3, AC-AD-4
 - Source:
-  - [`services/http-gateway/src/admin_api.rs:380`](../../services/http-gateway/src/admin_api.rs)
-  - [`services/http-gateway/src/admin_api.rs:484`](../../services/http-gateway/src/admin_api.rs)
+  - [`services/http-gateway/src/admin_api.rs:407`](../../services/http-gateway/src/admin_api.rs)
+  - [`services/http-gateway/src/admin_api.rs:513`](../../services/http-gateway/src/admin_api.rs)
   - [`services/http-gateway/src/admin_totp.rs:1`](../../services/http-gateway/src/admin_totp.rs)
   - [`admin/identity/src/session.rs:1`](../../admin/identity/src/session.rs)
   - [`services/http-gateway/src/activation.rs:43`](../../services/http-gateway/src/activation.rs)
@@ -470,19 +470,19 @@ Enrolling a principal online needs two different administrators, each proving po
   - [`tools/mg-admin/tests/enrol.rs::administration_needs_the_passphrase_and_a_one_time_code`](../../tools/mg-admin/tests/enrol.rs)
   - [`tools/mg-admin/tests/enrol.rs::a_wrong_passkey_passphrase_stops_before_the_gateway`](../../tools/mg-admin/tests/enrol.rs)
 - Stated at:
-  - [`CHANGELOG.md:500`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:485`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:567`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:504`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:591`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:537`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:522`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:604`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:541`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:628`](../../CHANGELOG.md)
 
 ## Admin
 
 ### `admin-guarded-actions` (operable)
 
-A guarded-action orchestrator that makes a mutating admin action one transaction: authenticate, simulate, require a second approver for high-risk changes, commit with a single-use token, and audit. Every administration change the gateway serves runs through it: principal enrolment is requested and simulated against the served policy, approved by a second administrator, and written to the identity directory only under the commit token, sealed in the same chain as the request and approval. Once an enclosure holds its two administrators, mg-admin refuses offline every change to who may do what (users, administrators, second factors, imports, new mesh identities). One administrator may not hold two roles that defeat separation of duties: the auditor with any role that changes something, and the break-glass approver with any role that requests it.
+A guarded-action orchestrator that makes a mutating admin action one transaction: authenticate, simulate, require a second approver for high-risk changes, commit with a single-use token, and audit. Every change to who may do what that the gateway serves runs through it, inside a break-glass window too: principal enrolment is requested and simulated against the served policy, approved by a second administrator, and written to the identity directory only under the commit token, sealed in the same chain as the request and approval. Once an enclosure holds its two administrators, mg-admin refuses offline every change to who may do what (users, administrators, second factors, imports, new mesh identities). One administrator may not hold two roles that defeat separation of duties: the auditor with any role that changes something, and the break-glass approver with any role that requests it.
 
-**Limit.** Principal enrolment and delegated role grants are the only administration changes served online: configuration and policy changes and break-glass are not, and the admin console runs on fixture data. A sealed enclosure has no online way to issue a new mesh identity, reset a lost second factor or add an administrator, so it relies on its administrators keeping their passkeys and authenticators. With one administrator an enclosure is still bootstrapping, and mg-admin changes it offline.
+**Limit.** Principal enrolment, delegated role grants and break-glass windows are the only administration changes served online: configuration and policy changes are not, and the admin console changes nothing. A sealed enclosure has no online way to issue a new mesh identity, reset a lost second factor or add an administrator, so it relies on its administrators keeping their passkeys and authenticators. With one administrator an enclosure is still bootstrapping, and mg-admin changes it offline.
 
 - Criteria: AC-AD-9
 - Source:
@@ -490,11 +490,11 @@ A guarded-action orchestrator that makes a mutating admin action one transaction
   - [`admin/orchestrator/src/lib.rs:52`](../../admin/orchestrator/src/lib.rs)
   - [`admin/orchestrator/src/lib.rs:336`](../../admin/orchestrator/src/lib.rs)
   - [`admin/orchestrator/src/lib.rs:363`](../../admin/orchestrator/src/lib.rs)
-  - [`services/http-gateway/src/admin_api.rs:256`](../../services/http-gateway/src/admin_api.rs)
-  - [`services/http-gateway/src/admin_api.rs:721`](../../services/http-gateway/src/admin_api.rs)
-  - [`tools/mg-admin/src/admin.rs:98`](../../tools/mg-admin/src/admin.rs)
+  - [`services/http-gateway/src/admin_api.rs:281`](../../services/http-gateway/src/admin_api.rs)
+  - [`services/http-gateway/src/admin_api.rs:757`](../../services/http-gateway/src/admin_api.rs)
+  - [`tools/mg-admin/src/admin.rs:106`](../../tools/mg-admin/src/admin.rs)
   - [`admin/identity/src/role.rs:78`](../../admin/identity/src/role.rs)
-  - [`admin/identity/src/directory.rs:45`](../../admin/identity/src/directory.rs)
+  - [`admin/identity/src/directory.rs:83`](../../admin/identity/src/directory.rs)
 - Tests:
   - [`admin/orchestrator/tests/rc_31.rs::single_author_high_risk_commit_is_denied`](../../admin/orchestrator/tests/rc_31.rs)
   - [`admin/orchestrator/tests/rc_31.rs::dual_approved_commit_is_audited_as_one_linked_transaction`](../../admin/orchestrator/tests/rc_31.rs)
@@ -535,25 +535,25 @@ An administrator grants roles online only within their own scope, under dual con
 - Service tests:
   - [`tools/mg-admin/tests/enrol.rs::two_administrators_grant_a_role_within_their_scope_through_a_running_gateway`](../../tools/mg-admin/tests/enrol.rs)
 - Stated at:
-  - [`CHANGELOG.md:148`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:185`](../../CHANGELOG.md)
 
-### `break-glass` (reference)
+### `break-glass` (operable)
 
-Break-glass access: a scoped, time-boxed elevation that alerts a security officer, expires by itself and is audited throughout. Grants are time-boxed to at most four hours, the approver must differ from the principal, and review or close revokes the capability at once. It takes two people: the requester and a different approver, each signed in with their own passkey and each holding the role that entitles them (the approver a security officer), and both identities are sealed into the audit ledger.
+Break-glass access, served by the gateway: when the second administrator is out of reach, an administrator asks for a window of at most four hours and a security officer opens it, each signed in with their own passkey and one-time code. The window unlocks the enrolment of principals and nothing else, and while it is open the officer may approve what its holder requests, so two people are still needed for each. It ends by itself at its original time, a restart included, or when closed, and must be reviewed by someone other than its holder before that holder opens another. Its alert is sealed before it opens, and waits across restarts until an officer or auditor acknowledges it. Both identities, every step, and every action taken inside the window with the window's id are sealed into the audit ledger.
 
-**Until it is operable, say:** "Break-glass alerting with durable, at-least-once delivery, and two-person approval between passkey-authenticated administrators, are implemented and tested as a library (AC-AD-8). The admin console is a design-complete interface running on fixture data; it is not connected to a backend."
-
-**Milestone.** RF-CA-11: the alert path runs in a service and the console reads it.
+**Limit.** The gateway pages nobody: an alert is a log line, a metric and a list the policy lets officers and auditors read, and delivering it is the site's monitoring to arrange. An enclosure sealed without a security officer cannot open a window. Windows are asked for, opened, closed and reviewed with mg-admin; the admin console only shows them.
 
 - Criteria: AC-AD-8
 - Source:
-  - [`admin/breakglass/src/alert.rs:84`](../../admin/breakglass/src/alert.rs)
+  - [`services/http-gateway/src/admin_api/breakglass.rs:1`](../../services/http-gateway/src/admin_api/breakglass.rs)
+  - [`admin/breakglass/src/alert.rs:1`](../../admin/breakglass/src/alert.rs)
   - [`admin/breakglass/src/service.rs:1`](../../admin/breakglass/src/service.rs)
-  - [`admin/breakglass/src/service.rs:20`](../../admin/breakglass/src/service.rs)
-  - [`admin/breakglass/src/controller.rs:156`](../../admin/breakglass/src/controller.rs)
+  - [`admin/breakglass/src/controller.rs:1`](../../admin/breakglass/src/controller.rs)
+  - [`admin/identity/src/directory.rs:1`](../../admin/identity/src/directory.rs)
+  - [`tools/mg-admin/src/admin.rs:1`](../../tools/mg-admin/src/admin.rs)
 - Tests:
   - [`admin/breakglass/tests/rc_32.rs::grant_delivers_a_real_alert_and_elevates_access_which_auto_expires`](../../admin/breakglass/tests/rc_32.rs)
-  - [`admin/breakglass/tests/rc_32.rs::alert_delivery_is_durable_across_a_transient_bus_outage`](../../admin/breakglass/tests/rc_32.rs)
+  - [`admin/breakglass/tests/durable_restart.rs::no_window_opens_unrecorded_and_alerts_wait_for_a_person_across_restarts`](../../admin/breakglass/tests/durable_restart.rs)
   - [`admin/breakglass/tests/ac_ad_8.rs::a_ttl_above_the_ceiling_is_refused`](../../admin/breakglass/tests/ac_ad_8.rs)
   - [`admin/breakglass/tests/rc_32.rs::review_revokes_the_capability_immediately`](../../admin/breakglass/tests/rc_32.rs)
   - [`admin/breakglass/tests/rc_32.rs::close_revokes_and_audits`](../../admin/breakglass/tests/rc_32.rs)
@@ -564,6 +564,13 @@ Break-glass access: a scoped, time-boxed elevation that alerts a security office
   - [`admin/breakglass/tests/mg_sec_07.rs::a_valid_two_person_grant_records_both_identities_in_the_ledger`](../../admin/breakglass/tests/mg_sec_07.rs)
   - [`admin/breakglass/tests/mg_sec_07.rs::an_approver_without_breakglass_approve_is_refused`](../../admin/breakglass/tests/mg_sec_07.rs)
   - [`admin/breakglass/tests/mg_sec_07.rs::a_requester_without_breakglass_request_is_refused`](../../admin/breakglass/tests/mg_sec_07.rs)
+  - [`services/http-gateway/tests/admin_breakglass.rs::the_officer_stands_in_for_the_holder_only_while_the_window_is_open`](../../services/http-gateway/tests/admin_breakglass.rs)
+  - [`services/http-gateway/tests/admin_breakglass.rs::a_window_is_scoped_survives_a_restart_to_its_original_end_and_owes_a_review`](../../services/http-gateway/tests/admin_breakglass.rs)
+  - [`services/http-gateway/tests/admin_breakglass.rs::alerts_are_read_by_policy_and_wait_for_a_person`](../../services/http-gateway/tests/admin_breakglass.rs)
+  - [`services/http-gateway/tests/admin_breakglass.rs::a_request_is_refused_without_an_officer_and_does_not_wait_for_ever`](../../services/http-gateway/tests/admin_breakglass.rs)
+- Service tests:
+  - [`deploy/compose/breakglass-drill.sh:77`](../../deploy/compose/breakglass-drill.sh)
+  - [`tools/mg-admin/tests/enrol.rs::the_break_glass_drill_runs_from_an_unreachable_administrator_to_the_review`](../../tools/mg-admin/tests/enrol.rs)
 
 ### `config-reconciliation` (reference)
 
@@ -583,28 +590,28 @@ Signed, versioned configuration with diff and rollback, and a reconciler that de
 
 Seven console interfaces: Midgard core, Forge, Mimir, Bifrost, Heimdall, Admin and Clients.
 
-**Until it is operable, say:** "The Midgard core console can be pointed at the HTTP edge and then shows live enclosure data; no automated test drives it. The other six consoles run on built-in sample data under a demonstration banner, because their services expose no console routes."
+**Until it is operable, say:** "The Midgard core console can be pointed at the HTTP edge and then shows live enclosure data; no automated test drives it. The Admin console built the same way shows live break-glass windows and alerts and nothing else. The other consoles run on built-in sample data under a demonstration banner where their services expose no console routes."
 
 **Milestone.** Each console has a backend route and a test that drives it (RF-UID-1, RF-TST-2).
 
 - Source:
-  - [`products/admin/ui/src/main.tsx:46:new AdminMock`](../../products/admin/ui/src/main.tsx)
-  - [`products/admin/ui/src/main.tsx:17`](../../products/admin/ui/src/main.tsx)
+  - [`products/admin/ui/src/main.tsx:59:new AdminMock`](../../products/admin/ui/src/main.tsx)
+  - [`products/admin/ui/src/main.tsx:26`](../../products/admin/ui/src/main.tsx)
   - [`products/admin/ui/src/app/routes.tsx:1`](../../products/admin/ui/src/app/routes.tsx)
   - [`tools/ci/tests/js-toolchain.test.sh`](../../tools/ci/tests/js-toolchain.test.sh)
 - Tests:
   - [`services/http-gateway/tests/rc_37.rs::login_issues_a_pq_token_that_authorises_data_requests`](../../services/http-gateway/tests/rc_37.rs)
 - Stated at:
-  - [`CHANGELOG.md:526`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:563`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:118`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:134`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:134`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:134`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:216`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:544`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:541`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:545`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:632`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:578`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:582`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:669`](../../CHANGELOG.md)
   - [`README.md:144`](../../README.md)
   - [`docs/guides/RUNNING.md:141`](../../docs/guides/RUNNING.md)
   - [`docs/guides/RUNNING.md:118`](../../docs/guides/RUNNING.md)
@@ -642,16 +649,16 @@ mimir-server answers inference requests from a real model inside the enclosure: 
   - [`deploy/kind/smoke.sh:73`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:98`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:501`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:538`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:22`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:38`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:38`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:38`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:49`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:381`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:516`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:520`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:607`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:553`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:557`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:644`](../../CHANGELOG.md)
 
 ### `mimir-inference-gpu` (reference)
 
@@ -667,15 +674,15 @@ GPU serving through vLLM, with a first token in under 800 ms.
 - Tests:
   - [`mimir/mimir-server/tests/serve.rs::a_signed_model_is_served_through_its_sidecar_and_a_tampered_one_never_starts`](../../mimir/mimir-server/tests/serve.rs)
 - Stated at:
-  - [`CHANGELOG.md:538`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:575`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:114`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:130`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:130`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:130`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:212`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:541`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:542`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:629`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:579`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:666`](../../CHANGELOG.md)
 
 ### `signed-model-manifest` (operable)
 
@@ -706,10 +713,10 @@ A model loads only from a manifest signed with ML-DSA, and its weights are check
   - [`mimir/mimir-server/tests/serve.rs::a_trust_anchor_inside_the_model_dir_is_refused_at_start`](../../mimir/mimir-server/tests/serve.rs)
   - [`deploy/compose/granite-smoke.sh:40`](../../deploy/compose/granite-smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:518`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:555`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:380`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:522`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:609`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:559`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:646`](../../CHANGELOG.md)
 
 ### `model-family-routing` (reference)
 
@@ -766,8 +773,8 @@ A governed agent loop: plan, ground, assemble (untrusted grounding, memory, hist
   - [`mimir/agent-runtime/src/mimir_model.rs:81`](../../mimir/agent-runtime/src/mimir_model.rs)
   - [`services/fabric/src/fabric.rs:283`](../../services/fabric/src/fabric.rs)
   - [`services/fabric/src/fabric.rs:306`](../../services/fabric/src/fabric.rs)
-  - [`services/http-gateway/src/lib.rs:1449`](../../services/http-gateway/src/lib.rs)
-  - [`services/http-gateway/src/lib.rs:1575`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1568`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1694`](../../services/http-gateway/src/lib.rs)
   - [`services/http-gateway/src/agent.rs:211`](../../services/http-gateway/src/agent.rs)
   - [`services/http-gateway/src/enclosure.rs:700`](../../services/http-gateway/src/enclosure.rs)
   - [`services/http-gateway/src/enclosure.rs:749`](../../services/http-gateway/src/enclosure.rs)
@@ -862,16 +869,16 @@ forge-worker syncs delimited files, PostgreSQL and S3-compatible stores into sea
   - [`deploy/kind/smoke.sh:105`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:130`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:496`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:533`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:20`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:36`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:36`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:36`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:47`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:367`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:511`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:515`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:602`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:548`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:552`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:639`](../../CHANGELOG.md)
 
 ### `forge-compute-engine` (reference)
 
@@ -887,10 +894,10 @@ A partitioned compute engine in Rust: filter, derive, join, aggregate, sort and 
   - [`forge/engine/tests/partitioned.rs::partitioned_matches_reference_with_shuffle_and_spill`](../../forge/engine/tests/partitioned.rs)
   - [`forge/engine/tests/relational.rs::inner_join_then_aggregate`](../../forge/engine/tests/relational.rs)
 - Stated at:
-  - [`CHANGELOG.md:557`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:594`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:371`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:561`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:648`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:598`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:685`](../../CHANGELOG.md)
 
 ### `forge-data-expectations` (reference)
 
@@ -1020,14 +1027,14 @@ mg-bundle packs gate-verified artefacts into one signed bundle and imports it of
   - [`tools/mg-bundle/tests/cli.rs::a_bundle_from_a_sealed_keystore_imports_offline_and_refuses_everything_else`](../../tools/mg-bundle/tests/cli.rs)
   - [`tools/mg-bundle/tests/cli.rs::image_archives_and_deploy_files_pack_and_import_byte_for_byte`](../../tools/mg-bundle/tests/cli.rs)
 - Stated at:
-  - [`CHANGELOG.md:259`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:296`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:25`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:41`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:41`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:41`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:52`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/compliance/GA_READINESS.md:77`](../../docs/compliance/GA_READINESS.md)
-  - [`CHANGELOG.md:87`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:124`](../../CHANGELOG.md)
 
 ## Heimdall
 
@@ -1143,8 +1150,8 @@ heimdall-feed serves decision support and the human-gated workflow. RequestOptio
   - [`heimdall/workflow/src/engine.rs:420`](../../heimdall/workflow/src/engine.rs)
   - [`heimdall/workflow/src/catalog.rs:122`](../../heimdall/workflow/src/catalog.rs)
   - [`services/http-gateway/src/heimdall_relay.rs:115`](../../services/http-gateway/src/heimdall_relay.rs)
-  - [`services/http-gateway/src/lib.rs:1668`](../../services/http-gateway/src/lib.rs)
-  - [`services/http-gateway/src/lib.rs:1367`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1787`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1486`](../../services/http-gateway/src/lib.rs)
   - [`crypto/policy/src/lattice.rs:27`](../../crypto/policy/src/lattice.rs)
   - [`mimir/bridge/src/lib.rs:153`](../../mimir/bridge/src/lib.rs)
   - [`heimdall/feed-server/src/main.rs:503`](../../heimdall/feed-server/src/main.rs)
@@ -1217,7 +1224,7 @@ An authorised Heimdall action is carried out only through the connector its depl
   - [`heimdall/connector/tests/orders.rs::the_binary_drives_a_command_once_and_reports_what_came_of_it`](../../heimdall/connector/tests/orders.rs)
   - [`heimdall/connector/tests/orders.rs::stopping_a_command_stops_all_it_started_before_the_next_order`](../../heimdall/connector/tests/orders.rs)
 - Stated at:
-  - [`CHANGELOG.md:129`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:166`](../../CHANGELOG.md)
 
 ## Clients
 
@@ -1377,10 +1384,10 @@ Each service image re-verifies the ML-DSA signature, SBOM and provenance of its 
   - [`docs/releases/v0.1.0-rc.4.md:40`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:51`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/compliance/GA_READINESS.md:114`](../../docs/compliance/GA_READINESS.md)
-  - [`CHANGELOG.md:512`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:527`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:531`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:618`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:549`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:564`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:568`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:655`](../../CHANGELOG.md)
   - [`docs/guides/VERIFYING.md:80`](../../docs/guides/VERIFYING.md)
   - [`docs/guides/VERIFYING.md:72`](../../docs/guides/VERIFYING.md)
   - [`README.md:208`](../../README.md)
@@ -1423,16 +1430,16 @@ Five services (http-gateway, mimir-server, bifrost-fleet, heimdall-feed, forge-w
   - [`deploy/kind/smoke.sh:73`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:98`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:492`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:529`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:18`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:34`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:34`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:34`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:45`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:323`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:507`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:511`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:598`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:544`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:548`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:635`](../../CHANGELOG.md)
 
 ### `kubernetes-custody` (operable)
 
@@ -1505,9 +1512,9 @@ Each service exposes liveness, readiness and Prometheus metrics, and writes stru
 - Service tests:
   - [`deploy/compose/smoke.sh:15`](../../deploy/compose/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:569`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:573`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:660`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:606`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:610`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:697`](../../CHANGELOG.md)
 
 ### `compliance-mapping` (spec)
 
