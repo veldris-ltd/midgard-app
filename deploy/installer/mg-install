@@ -54,6 +54,23 @@ COMPONENTS_ALL=(forge mimir bifrost heimdall)
 # change it here. [VLD-ANB-MIDGARD-0048]
 DOCKER_APT_KEY_FPR=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 
+# ---- Midgard's own Linux on a Mac or a Windows PC ---------------------------------------
+# The Midgard clients can run this installer in a Linux of its own on the user's computer
+# (docs/plans/2026-12-23-desktop-server-design.md). That Linux's image carries one word in
+# HOST_FILE, `wsl` or `mac`; nothing guesses it, so a server, or a WSL distribution of the
+# user's own, is never taken for one. The steps and choices are the same: only advice that
+# assumes an SSH sign-in changes, and the hardening that cannot apply there says why.
+# [RC-33] [RF-CL-5]
+HOST_FILE="${MG_HOST_FILE:-/etc/midgard/hosted}"
+
+# hosted: prints wsl or mac and succeeds in Midgard's own Linux; fails anywhere else.
+hosted() {
+    local word
+    [ -f "$HOST_FILE" ] && [ ! -L "$HOST_FILE" ] || return 1
+    word="$(head -c 16 "$HOST_FILE" 2>/dev/null)" || return 1
+    case "$word" in wsl | mac) printf '%s' "$word" ;; *) return 1 ;; esac
+}
+
 # ---- theme -----------------------------------------------------------------------------
 # The suite's palette (ui/design-system/src/tokens/colors.css): one accent per product,
 # status colours for state only. Truecolor where the terminal says it has it, the
@@ -252,8 +269,16 @@ choose() {
 }
 
 # secret "Prompt" -> REPLY, read twice without echo, at least 12 characters
+# secret "Prompt" with an answers file: the first line of the private file NEW_USER_PASSWORD_FILE.
 secret() {
-    local first second
+    local first second reason
+    if [ "$UNATTENDED" = 1 ]; then
+        reason="$(require_private_file "${ANSWER[NEW_USER_PASSWORD_FILE]:-}" 2>&1)" ||
+            die "NEW_USER_PASSWORD_FILE must be a regular file owned by root with mode 0600: $reason"
+        REPLY="$(head -n 1 "${ANSWER[NEW_USER_PASSWORD_FILE]}")"
+        [ "${#REPLY}" -ge 12 ] || die "the password must have at least 12 characters"
+        return 0
+    fi
     while :; do
         printf '  %s%s%s ' "$C_BODY" "$1" "$R"; read -rs first; echo
         if [ "${#first}" -lt 12 ]; then warn "Use at least 12 characters."; continue; fi
@@ -271,8 +296,13 @@ ANSWER_KEYS="INSTALL_PYTHON FRESH SAMPLES_ZIP FEEDS INSTALL_DIR PROFILE COMPONEN
   OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 INSTALL_DOCKER HOST_CHECKS_REVIEWED HARDEN HARDEN_REBOOT_TIME
   BACKUP_DIR RESTORE_ON_FAILURE TWO_PERSON_APPROVALS PUBLISH_DOMAIN PUBLISH_CERTIFICATE PUBLISH_CERT_FILE PUBLISH_KEY_FILE PUBLISH_EMAIL
   PUBLISH_ACME_TOS CONFIRM"
+# What the management commands ask (mg-install --with FILE COMMAND): kept apart from the
+# install's keys, so an install's answers file cannot carry them. [RC-33]
+MANAGE_KEYS="NEW_USER NEW_USER_PASSWORD_FILE ROLE CLEARANCE PURPOSES TOTP PURGE CONFIRM"
+
+# read_answers FILE [KEYS]: FILE's answers, each one of KEYS (default: the install's).
 read_answers() {
-    local line key value
+    local line key value keys="${2:-$ANSWER_KEYS}"
     [ -r "$1" ] || die "cannot read the answers file $1"
     while IFS= read -r line || [ -n "$line" ]; do
         line="${line%%#*}"
@@ -281,7 +311,7 @@ read_answers() {
         [[ "$line" == *=* ]] || die "answers: not KEY=VALUE: $line"
         key="${line%%=*}"; value="${line#*=}"
         value="${value#\"}"; value="${value%\"}"
-        [[ " ${ANSWER_KEYS//$'\n'/ } " == *" $key "* ]] || die "answers: unknown key $key"
+        [[ " ${keys//$'\n'/ } " == *" $key "* ]] || die "answers: unknown key $key"
         ANSWER[$key]="$value"
     done <"$1"
     UNATTENDED=1
@@ -548,6 +578,8 @@ cmd_describe() {
         python3 -I "$HERE/hostcheck.py" --quiet --json "$scratch/host-report.json" >/dev/null 2>&1 || true
     fi
     printf '{"installer":%s' "$(js "$MG_INSTALL_VERSION")"
+    local host_kind=""
+    host_kind="$(hosted)" && printf ',"hosted":%s' "$(js "$host_kind")" || printf ',"hosted":null'
     if release_mode; then
         printf ',"release":{"version":%s,"dir":%s}' "$(js "$RELEASE_VERSION")" "$(js "$RELEASE_DIR")"
     else
@@ -2342,7 +2374,11 @@ print(" ".join(p["modules"]) + "|" + p["until"] if p else "")' 2>/dev/null || tr
         event harden-pending "modules=${pending%%|*}" "until=${pending#*|}"
         echo
         warn "The ${pending%%|*} change reverts by itself at ${pending#*|} unless you confirm it."
-        say "Open a NEW SSH session to this server now, and run there:  sudo mg-install harden --confirm"
+        if hosted >/dev/null; then
+            say "Nothing here is reached over the network it guards. Keep it with:  sudo mg-install harden --confirm"
+        else
+            say "Open a NEW SSH session to this server now, and run there:  sudo mg-install harden --confirm"
+        fi
     fi
 }
 
@@ -2357,7 +2393,7 @@ cmd_harden() {
                          exec "${h[@]}" apply "${@:2}" --install-dir "$dir" ;;
         --undo | undo) exec "${h[@]}" undo "${@:2}" ;;
         --confirm | confirm) exec "${h[@]}" confirm ;;
-        --status | status) exec "${h[@]}" status ;;
+        --status | status) exec "${h[@]}" status "${@:2}" ;;
         *) die "mg-install harden [--plan | --apply MODULE... | --undo [MODULE...] | --confirm | --status]" ;;
     esac
 }
@@ -2545,9 +2581,13 @@ write_report() {
         echo
         echo "## Reach it from your computer"
         echo
-        echo '```bash'
-        echo "$(tunnel_command) <you>@$(host_address)"
-        echo '```'
+        if hosted >/dev/null; then
+            echo "This server runs on your own computer, which reaches it directly: open the Midgard app."
+        else
+            echo '```bash'
+            echo "$(tunnel_command) <you>@$(host_address)"
+            echo '```'
+        fi
         echo
         if [ "$CONSOLE" = yes ]; then
             echo "Then open http://localhost:5173 and sign in as \`$OPERATOR\`."
@@ -2610,8 +2650,12 @@ finish() {
     printf '  %s┌%s┐%s\n' "$C_FAINT" "$(printf '%*s' "$w" '' | sed 's/ /─/g')" "$R"
     card_line "OPEN IT FROM YOUR OWN COMPUTER"
     card_line ""
-    card_line "1. In a terminal on your computer, open the tunnel and leave it running:"
-    card_line "   $(tunnel_command) you@$host"
+    if hosted >/dev/null; then
+        card_line "1. This server runs on this computer. Open the Midgard app."
+    else
+        card_line "1. In a terminal on your computer, open the tunnel and leave it running:"
+        card_line "   $(tunnel_command) you@$host"
+    fi
     if [ "$CONSOLE" = yes ]; then
         card_line "2. In your browser, open  http://localhost:5173"
     else
@@ -2716,8 +2760,30 @@ wizard() {
 
 # ---- management ------------------------------------------------------------------------
 
+# json_stdout: for a command's --json. What it says for a person goes to stderr from here
+# on, and the one JSON object it answers with goes to the real stdout, through fd 3.
+json_stdout() { exec 3>&1 1>&2; }
+
+# status_json: `status --json`. Healthy means every service runs and the gateway answers.
+status_json() {
+    local s state health first=1 healthy=true gateway=false services=""
+    for s in $(services_of); do
+        state="$(docker inspect -f '{{.State.Status}}' "midgard-$s-1" 2>/dev/null || echo absent)"
+        health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "midgard-$s-1" 2>/dev/null || true)"
+        [ "$state" = running ] && { [ -z "$health" ] || [ "$health" = healthy ]; } || healthy=false
+        [ "$first" = 1 ] || services+=","
+        first=0
+        services+="{\"name\":$(js "$s"),\"state\":$(js "$state"),\"health\":$(js "$health")}"
+    done
+    if curl -fsS --max-time 3 http://127.0.0.1:7710/api/v1/health >/dev/null 2>&1; then gateway=true; else healthy=false; fi
+    printf '{"dir":%s,"profile":%s,"status":%s,"source":%s,"installed_at":%s,"operator":%s' \
+        "$(js "$INSTALL_DIR")" "$(js "$PROFILE")" "$(js "$STATUS")" "$(js "$SOURCE_COMMIT")" "$(js "$INSTALLED_AT")" "$(js "$OPERATOR")"
+    printf ',"healthy":%s,"gateway":%s,"services":[%s]}\n' "$healthy" "$gateway" "$services"
+}
+
 cmd_status() {
     find_install
+    if [ "${1:-}" = --json ]; then status_json; return; fi
     banner
     label "Install folder"; echo "$INSTALL_DIR"
     label "Use"; echo "$PROFILE"
@@ -2742,6 +2808,8 @@ cmd_status() {
 }
 
 cmd_add_user() {
+    local json=0
+    if [ "${1:-}" = --json ]; then json=1; json_stdout; fi
     need_root
     find_install
     # shellcheck disable=SC1090
@@ -2750,6 +2818,7 @@ cmd_add_user() {
     # Two administrators seal the enclosure: from then on a user is enrolled online, by
     # one administrator's request and a second's approval, never offline. [RF-AD-1]
     if [ -n "$ADMIN_1" ] && [ -n "$ADMIN_2" ]; then
+        [ "$json" = 0 ] || printf '{"enrolled":false,"reason":"sealed","admins":%s}\n' "$(js_list "$ADMIN_1" "$ADMIN_2")" >&3
         say "This enclosure has two administrators, so users are enrolled online, under dual control:"
         note "  1. $ADMIN_1 (or $ADMIN_2) requests it, with their passkey and authenticator code:"
         note "       mg-admin enrol request --gateway https://<this server>/api/v1 --admin $ADMIN_1 \\"
@@ -2764,7 +2833,10 @@ cmd_add_user() {
     say "Add someone who can sign in. The gateway stops for a few seconds while they are enrolled."
     echo
     local subject role clearance purposes totp=()
-    while :; do ask NEW_USER "Username:" ""; valid_name "$REPLY" && break; warn "2-32 characters: a-z, 0-9, dot, underscore, hyphen."; done
+    while :; do ask NEW_USER "Username:" ""; valid_name "$REPLY" && break
+        [ "$UNATTENDED" = 0 ] || die "NEW_USER must be 2-32 characters: a-z, 0-9, dot, underscore, hyphen, starting with a letter."
+        warn "2-32 characters: a-z, 0-9, dot, underscore, hyphen."
+    done
     subject="$REPLY"
     say "  1  operator and approver: runs actions, and approves the ones a person must approve"
     say "  2  operator: runs actions; someone else approves them"
@@ -2785,16 +2857,21 @@ cmd_add_user() {
         totp=(--totp)
     fi
     secret "Password for $subject:"
-    local password="$REPLY" out
+    local password="$REPLY" out enrolled=0
     dc stop gateway >/dev/null 2>&1
     if out="$(printf '%s\n' "$password" | dc run --rm --no-deps -T --entrypoint mg-admin init user add \
         --state-dir /vol/core-state --subject "$subject" --roles "$role" --clearance "$clearance" \
         --purposes "$purposes" "${totp[@]}" 2>&1)"; then
         unset password
+        enrolled=1
         ok "Enrolled $subject."
         local uri
         uri="$(grep -o 'otpauth://[^[:space:]]*' <<<"$out" | head -1 || true)"
-        if [ -n "$uri" ]; then
+        # The authenticator key goes to one place only: the JSON answer, or the screen.
+        if [ "$json" = 1 ]; then
+            printf '{"enrolled":true,"subject":%s,"roles":%s,"authenticator_uri":%s}\n' \
+                "$(js "$subject")" "$(js "$role")" "$([ -n "$uri" ] && js "$uri" || echo null)" >&3
+        elif [ -n "$uri" ]; then
             command -v qrencode >/dev/null 2>&1 && qrencode -t ANSIUTF8 -m 2 "$uri" | sed 's/^/    /'
             label "Authenticator key"; sed -n 's/.*[?&]secret=\([A-Z2-7]*\).*/\1/p' <<<"$uri" | sed 's/.\{4\}/& /g'
             note "  Shown once. Give it to $subject in person or over a secure channel."
@@ -2802,11 +2879,16 @@ cmd_add_user() {
     else
         unset password
         bad "Enrolling $subject failed:"; grep -v 'otpauth://' <<<"$out" | sed 's/^/      /'
+        [ "$json" = 0 ] || printf '{"enrolled":false,"reason":"failed"}\n' >&3
     fi
-    dc up -d --wait gateway >/dev/null 2>&1 && ok "The gateway is running again."
+    if dc up -d --wait gateway >/dev/null 2>&1; then ok "The gateway is running again."
+    else bad "The gateway did not start again: sudo mg-install logs gateway"; return 1; fi
+    [ "$enrolled" = 1 ]
 }
 
 cmd_backup() {
+    local json=0 made=0
+    if [ "${1:-}" = --json ]; then json=1; json_stdout; shift; fi
     need_root
     find_install
     local dest out
@@ -2817,10 +2899,13 @@ cmd_backup() {
     note "  The stores are encrypted at rest, but the archive of core-state holds the enclosure's"
     note "  sealed keys. Protect the backup as you would the server itself."
     echo
-    if out="$(backup_to "$dest" 2>&1)"; then ok "$out"; else bad "$out"; fi
+    if out="$(backup_to "$dest" 2>&1)"; then made=1; ok "$out"; else bad "$out"; fi
     # shellcheck disable=SC2046
-    dc up -d --wait $(services_of) >/dev/null 2>&1 && ok "Services restarted."
+    if dc up -d --wait $(services_of) >/dev/null 2>&1; then ok "Services restarted."
+    else bad "The services did not all start again: sudo mg-install status"; fi
     echo
+    [ "$json" = 0 ] || printf '{"ok":%s,"dir":%s}\n' "$([ "$made" = 1 ] && echo true || echo false)" "$(js "$dest")" >&3
+    [ "$made" = 1 ] || return 1
     note "  To put it back: sudo mg-install restore $dest"
 }
 
@@ -2881,6 +2966,7 @@ mg-install $MG_INSTALL_VERSION: install and manage the Midgard Suite on one serv
   sudo mg-install                     guided install (or resume, repair, change): asks
                                       which of the three ways below to use
   sudo mg-install wizard [--port N]   in your browser, through an SSH tunnel
+                         [--embedded] for the Midgard apps: prints the link as JSON, alone
   sudo mg-install tui                 full screen in this terminal
   sudo mg-install lines               line by line in this terminal
   sudo mg-install --answers FILE      unattended install; see deploy/installer/answers.example
@@ -2889,11 +2975,12 @@ mg-install $MG_INSTALL_VERSION: install and manage the Midgard Suite on one serv
   mg-install check                    check this server and its host; changes nothing
   mg-install describe                 what the screens show, as JSON; changes nothing
   mg-install check --report [DIR]     every host check, the slow ones too, and a written report
-  sudo mg-install status              what is running, and is it healthy
+  sudo mg-install status [--json]     what is running, and is it healthy
   sudo mg-install start | stop | restart
   sudo mg-install logs [SERVICE]      e.g. gateway, mimir-server, forge-worker
-  sudo mg-install add-user            enrol someone who can sign in
-  sudo mg-install backup [DIR]        archive every volume and check it (default /var/backups/midgard)
+  sudo mg-install add-user [--json]   enrol someone who can sign in
+  sudo mg-install backup [--json] [DIR]
+                                      archive every volume and check it (default /var/backups/midgard)
   sudo mg-install restore DIR         put a backup back; one taken before an upgrade brings
                                       back the release it was taken from
   sudo mg-install history [--json]    every installer run, and whether the record holds
@@ -2909,6 +2996,10 @@ mg-install $MG_INSTALL_VERSION: install and manage the Midgard Suite on one serv
                                       serve Midgard on https://D (Let's Encrypt, or your own
                                       certificate); --plan shows what changes, alone: status
   sudo mg-install unpublish           back to the SSH tunnel only, the server as it was
+
+  sudo mg-install --with FILE COMMAND
+                                      add-user, restore or uninstall, answered from FILE and
+                                      not the terminal; see deploy/installer/README.md
 
 The install folder is $DEFAULT_DIR; set MG_INSTALL_DIR to use another.
 EOF
@@ -2962,12 +3053,20 @@ main() {
             RELEASE_DIR="$(readlink -f "$2")"
             check_release
             case "${3:-}" in
-                "" | install | lines | wizard | tui | describe | --answers) main "${@:3}" ;;
+                # logs and check: the wizard, run from a release, reads both this way.
+                "" | install | lines | wizard | tui | describe | logs | check | --answers) main "${@:3}" ;;
                 *) usage; exit 2 ;;
             esac
             ;;
+        --with)
+            [ -n "${2:-}" ] || die "--with needs a file"
+            case "${3:-}" in
+                add-user | restore | uninstall) read_answers "$2" "$MANAGE_KEYS"; main "${@:3}" ;;
+                *) die "--with answers add-user, restore or uninstall" ;;
+            esac
+            ;;
         check) cmd_check "${2:-}" "${3:-}" ;;
-        status) cmd_status ;;
+        status) cmd_status "${2:-}" ;;
         start) need_root; find_install; start_services ;;
         stop) need_root; find_install; dc stop ;;
         restart) need_root; find_install; dc restart ;;
@@ -2978,8 +3077,8 @@ main() {
             ;;
         history) cmd_history "${2:-}" ;;
         restore) cmd_restore "${2:-}" ;;
-        add-user) cmd_add_user ;;
-        backup) cmd_backup "${2:-}" ;;
+        add-user) cmd_add_user "${2:-}" ;;
+        backup) cmd_backup "${@:2}" ;;
         handed-over) cmd_handed_over ;;
         uninstall) cmd_uninstall "${2:-}" ;;
         *) usage; exit 2 ;;

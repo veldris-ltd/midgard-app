@@ -93,6 +93,10 @@
     };
   }
 
+  // In Midgard's own Linux on a Mac or PC (describe's `hosted`), started by a Midgard app:
+  // the same screens, with no SSH tunnel to speak of.
+  const hosted = () => Boolean(S.cat && S.cat.hosted);
+
   // ---- the frame ------------------------------------------------------------------------------
   function frame() {
     const order = SCREENS.map(([id]) => id);
@@ -383,7 +387,7 @@
       body.push(h("p", { class: "muted" }, "Mimir is not chosen, so no AI model is installed."));
     }
     body.push(h("div", { class: "panel" }, h("h2", {}, "The web console"),
-      toggle("CONSOLE", "Serve the web console on 127.0.0.1:5173", "Reached through the same SSH tunnel as this wizard. Its own headers allow nothing but this server's gateway.")));
+      toggle("CONSOLE", "Serve the web console on 127.0.0.1:5173", (hosted() ? "Reached from this computer." : "Reached through the same SSH tunnel as this wizard.") + " Its own headers allow nothing but this server's gateway.")));
     body.push(access());
     return screen("Step 5", "AI and access", null, ...body, actions("products", "data"));
   }
@@ -393,7 +397,9 @@
     const on = A("PUBLISH_ON") === "yes";
     const pub = S.cat.publish;
     const parts = [h("h2", {}, "Access"),
-      h("p", { class: "small muted" }, "Midgard is reached through an SSH tunnel to this server, as this wizard is: nothing is opened to the internet. It can also be published on a domain name over HTTPS, for people who cannot use a tunnel."),
+      h("p", { class: "small muted" }, hosted()
+        ? "Midgard is reached from this computer: nothing is opened to the internet. It can also be published on a domain name over HTTPS. The domain must then reach this computer, which usually needs a change on your router."
+        : "Midgard is reached through an SSH tunnel to this server, as this wizard is: nothing is opened to the internet. It can also be published on a domain name over HTTPS, for people who cannot use a tunnel."),
       toggle("PUBLISH_ON", "Also publish Midgard on a domain over HTTPS", "nginx on this server serves the console and the gateway on one https:// address, TLS 1.2 and 1.3 only. The firewall opens 443, and port 80 only while a certificate is issued. sudo mg-install unpublish puts it all back.")];
     if (pub && pub.published) parts.push(h("p", { class: "small" }, `Published now on ${pub.url}` + (pub.certificate_dates && pub.certificate_dates.expires ? `, its certificate valid until ${pub.certificate_dates.expires.slice(0, 10)}.` : ".")));
     if (on) {
@@ -506,7 +512,9 @@
           h("span", { class: "tag " + cls }, label)),
         h("p", { class: "small" }, m.summary),
         m.why ? h("p", { class: "small muted" }, m.why) : null,
-        m.risky && can ? h("div", { class: "alert warn small" }, "Reverts by itself five minutes after it is applied, unless you confirm it from a new SSH session: the install shows how.") : null,
+        m.risky && can ? h("div", { class: "alert warn small" }, hosted()
+          ? "Reverts by itself five minutes after it is applied, unless you keep it: the install asks."
+          : "Reverts by itself five minutes after it is applied, unless you confirm it from a new SSH session: the install shows how.") : null,
         m.changes.length ? h("details", {}, h("summary", {}, `${m.changes.length} change(s), before and after`),
           ...m.changes.map((c) => h("div", { class: "change" },
             h("div", { class: "mono small" }, c.what),
@@ -533,7 +541,7 @@
       ["First user", `${A("OPERATOR") || "—"}${A("OPERATOR_TOTP") === "yes" ? ", with an authenticator code" : ""}`],
       (p.admins || 0) >= 2 ? ["Administrators", `${A("ADMIN_1") || "—"} and ${A("ADMIN_2") || "—"}`] : null,
       !S.cat.server.docker ? ["Docker", A("INSTALL_DOCKER") === "yes" ? "Installed from Docker's repository" : "Not installed"] : null,
-      ["Access", A("PUBLISH_ON") === "yes" && A("PUBLISH_DOMAIN") ? `SSH tunnel, and https://${A("PUBLISH_DOMAIN")}/ with ${A("PUBLISH_CERTIFICATE") === "own" ? "your own certificate" : "a Let's Encrypt certificate"}` : "SSH tunnel only"],
+      ["Access", A("PUBLISH_ON") === "yes" && A("PUBLISH_DOMAIN") ? `${hosted() ? "This computer" : "SSH tunnel"}, and https://${A("PUBLISH_DOMAIN")}/ with ${A("PUBLISH_CERTIFICATE") === "own" ? "your own certificate" : "a Let's Encrypt certificate"}` : hosted() ? "This computer only" : "SSH tunnel only"],
       ["Approvals", A("TWO_PERSON_APPROVALS") === "yes" ? "Two people, each with an authenticator code" : "The person who asked may approve their own, with an authenticator code"],
       ["Hardening", (S.cat.hardening || []).filter((m) => words("HARDEN").includes(m.id)).map((m) => m.title).join(", ") || "None"],
       ["Source", S.cat.release ? `Signed release ${S.cat.release.version}` : "This checkout, built on the server"],
@@ -595,14 +603,20 @@
     }
     if (S.published) {
       body.unshift(h("div", { class: "alert ok", role: "status" }, "Published: Midgard is on ",
-        h("a", { href: S.published, rel: "noreferrer noopener", target: "_blank" }, S.published), ". The SSH tunnel keeps working too."));
+        h("a", { href: S.published, rel: "noreferrer noopener", target: "_blank" }, S.published), hosted() ? ". This computer still reaches it directly." : ". The SSH tunnel keeps working too."));
     }
     if (S.pending) {
       body.unshift(h("div", { class: "alert warn", role: "alert" },
         h("strong", {}, `The ${S.pending.modules} change reverts by itself at ${S.pending.until} unless you confirm it.`),
-        h("p", {}, "Open a NEW SSH session to this server now (keep this one open), and run there:"),
-        h("pre", { class: "log" }, "sudo mg-install harden --confirm"),
-        h("p", { class: "small" }, "If the new session cannot get in, do nothing: the change undoes itself.")));
+        ...(hosted() ? [
+          h("p", {}, "Keep it if Midgard still works as it should."),
+          S.keepError ? h("p", { class: "small" }, S.keepError) : null,
+          h("button", { class: "btn", type: "button", onclick: keepHardening }, "Keep this change"),
+        ] : [
+          h("p", {}, "Open a NEW SSH session to this server now (keep this one open), and run there:"),
+          h("pre", { class: "log" }, "sudo mg-install harden --confirm"),
+          h("p", { class: "small" }, "If the new session cannot get in, do nothing: the change undoes itself."),
+        ])));
     }
     body.push(h("details", { open: done || failed }, h("summary", {}, "The installer's output"),
       h("pre", { class: "log" }, (r.transcript || []).join("\n"))));
@@ -635,6 +649,11 @@
     }
   }
 
+  async function keepHardening() {
+    try { await api("POST", "/api/harden-confirm", {}); S.pending = null; S.keepError = ""; } catch (e) { S.keepError = e.message; }
+    render();
+  }
+
   async function showSecret() {
     const m = $("modal");
     m.hidden = false;
@@ -655,7 +674,7 @@
   async function closeWizard() {
     try { await api("POST", "/api/close", {}); } catch (e) { /* already closed */ }
     try { sessionStorage.removeItem("mg-wizard"); } catch (e) { /* nothing kept */ }
-    $("main").replaceChildren(screen("Midgard installer", "The wizard has closed", "You can close this tab and the SSH tunnel. Manage the install with mg-install status, add-user, backup and logs."));
+    $("main").replaceChildren(screen("Midgard installer", "The wizard has closed", hosted() ? "Your server is managed from the Midgard app." : "You can close this tab and the SSH tunnel. Manage the install with mg-install status, add-user, backup and logs."));
     $("steps").replaceChildren();
   }
 

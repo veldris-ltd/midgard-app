@@ -9,6 +9,19 @@ CONTRIBUTING.md for the version policy.
 
 ## [Unreleased]
 
+### Added
+- **The installer can be started by a Midgard app**, the first step towards setting up a
+  server from the Mac and Windows clients (`docs/plans/2026-12-23-desktop-server-design.md`):
+  `wizard --embedded`, a hosted mode for Midgard's own Linux on a user's computer,
+  `--json` answers from `status`, `backup` and `add-user`, and `--with FILE` for
+  `add-user`, `restore` and `uninstall`. Nothing changes on a Linux server. [RC-33] [RF-CL-5]
+
+### Fixed
+- **The wizard's service logs and full host report work from a signed release.** Run
+  through `get.sh`, it asked `mg-install --release` for both, which refused them. [RC-33]
+- **`mg-install backup` and `add-user` fail when they fail.** Both said what went wrong
+  and then exited with success. [RC-33]
+
 ## [0.1.0-rc.6] — release candidate
 
 The sixth release candidate. `v0.1.0-rc.5` was tagged on 2026-12-18 and never

@@ -94,6 +94,10 @@ class App:
             except curses.error:
                 pass
 
+    def hosted(self) -> bool:
+        """In Midgard's own Linux on a user's computer: no SSH tunnel to speak of."""
+        return bool(self.cat.get("hosted"))
+
     def wrap(self, text: str, width: int) -> List[str]:
         out, line = [], ""
         for word in text.split():
@@ -357,9 +361,10 @@ class App:
                 out.append(Item("field", "A Granite GGUF already on this server (optional)", "MODEL_FILE"))
             out.append(Item("gap"))
         out += [Item("text", "THE WEB CONSOLE", "accent"),
-                Item("toggle", "Serve the web console on 127.0.0.1:5173, reached through an SSH tunnel", "CONSOLE")]
+                Item("toggle", "Serve the web console on 127.0.0.1:5173, reached "
+                     + ("from this computer" if self.hosted() else "through an SSH tunnel"), "CONSOLE")]
         out += [Item("gap"), Item("text", "ACCESS", "accent"),
-                Item("text", "Through an SSH tunnel, as now: nothing is opened. Optionally also on a domain over "
+                Item("text", ("From this computer" if self.hosted() else "Through an SSH tunnel, as now") + ": nothing is opened. Optionally also on a domain over "
                              "HTTPS: nginx serves the console and gateway on one https:// address; the firewall "
                              "opens 443, and 80 only while a certificate is issued. mg-install unpublish undoes it.", "muted"),
                 Item("toggle", "Also publish Midgard on a domain over HTTPS", "PUBLISH_ON")]
@@ -444,7 +449,8 @@ class App:
                 first = (str(c.get("after") or "").splitlines() or [""])[0]
                 out.append(Item("text", f"      {c['what']}: {first[:70]}", "muted"))
             if m.get("risky") and can:
-                out.append(Item("text", "    Reverts in 5 minutes unless confirmed from a NEW SSH session.", "warn"))
+                out.append(Item("text", "    Reverts in 5 minutes unless "
+                                + ("you keep it." if self.hosted() else "confirmed from a NEW SSH session."), "warn"))
         if "auto-updates" in self.words("HARDEN"):
             out += [Item("gap"), Item("field", "Reboot window for updates, HH:MM (optional)", "HARDEN_REBOOT_TIME")]
         return out + self.nav("people", "review")
@@ -464,8 +470,9 @@ class App:
         if int(p.get("admins") or 0) >= 2:
             rows.append(("Administrators", f"{self.A('ADMIN_1')} and {self.A('ADMIN_2')}"))
         titles = {m["id"]: m["title"] for m in (self.cat.get("hardening") or [])}
-        rows.append(("Access", f"SSH tunnel, and https://{self.A('PUBLISH_DOMAIN')}/" if self.A("PUBLISH_ON") == "yes"
-                     and self.A("PUBLISH_DOMAIN") else "SSH tunnel only"))
+        way = "This computer" if self.hosted() else "SSH tunnel"
+        rows.append(("Access", f"{way}, and https://{self.A('PUBLISH_DOMAIN')}/" if self.A("PUBLISH_ON") == "yes"
+                     and self.A("PUBLISH_DOMAIN") else f"{way} only"))
         rows.append(("Approvals", "two people" if self.A("TWO_PERSON_APPROVALS") == "yes"
                      else "one person, with an authenticator code"))
         rows.append(("Hardening", ", ".join(titles.get(m, m) for m in self.words("HARDEN")) or "none"))
@@ -525,11 +532,13 @@ class App:
                 "failed": "The install stopped. Fix the cause, then run mg-install again: it resumes."}[r.state]
         out = [Item("title", head), Item("gap")]
         if getattr(self, "published", None):
-            out += [Item("text", f"Published: Midgard is on {self.published}. The SSH tunnel keeps working too.", "ok"),
+            out += [Item("text", f"Published: Midgard is on {self.published}. "
+                                 + ("This computer still reaches it directly." if self.hosted() else "The SSH tunnel keeps working too."), "ok"),
                     Item("gap")]
         if getattr(self, "pending", None):
             out += [Item("text", f"The {self.pending.get('modules')} change reverts by itself at {self.pending.get('until')} "
-                                 "unless you confirm it. Open a NEW SSH session now and run there:", "warn"),
+                                 + ("unless you keep it. In another terminal here:" if self.hosted() else
+                                    "unless you confirm it. Open a NEW SSH session now and run there:"), "warn"),
                     Item("text", "    sudo mg-install harden --confirm", "accent"), Item("gap")]
         spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[int(time.time() * 8) % 10]
         for s in self.steps:

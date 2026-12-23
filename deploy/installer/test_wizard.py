@@ -12,6 +12,7 @@ import http.client
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -78,6 +79,7 @@ case "$1" in
         [ "${FAKE_FAIL:-0}" = 1 ] && { ev step-start sync "Waiting for sync"; ev step-failed sync "Waiting for sync" ',"status":1'; exit 1; }
         echo "  Midgard is installed."
         exit 0 ;;
+    harden) [ "$2" = --confirm ] && { echo "Kept: Firewall."; exit "${FAKE_CONFIRM:-0}"; } ;;
     logs) [ "$2" = --no-follow ] && echo "log of $3: started, ledger verified"; exit 0 ;;
     check) echo "  ✓ The report: $FAKE_DIR/host-report-x.md (and .json)."; echo '{"checks":[]}' > "$FAKE_DIR/host-report-x.json"; exit 0 ;;
 esac
@@ -335,6 +337,33 @@ class Server(Fixture):
         self.assertIn("ledger verified", json.loads(body)["log"])
         self.assertEqual(self.call("GET", "/api/logs?service=gateway;id")[0], 404)
         self.assertEqual(self.call("GET", "/api/logs?service=gateway", token=False)[0], 401)
+
+    def test_a_firewall_change_is_kept_here_only_on_a_users_own_computer(self):
+        self.assertEqual(self.call("POST", "/api/harden-confirm", {})[0], 409, "a server needs a new SSH session")
+        self.w.catalogue = dict(CATALOGUE, hosted="wsl")
+        self.assertEqual(self.call("POST", "/api/harden-confirm", {}, token=False)[0], 401)
+        status, _, body = self.call("POST", "/api/harden-confirm", {})
+        self.assertEqual((status, json.loads(body)), (200, {"kept": True}))
+        os.environ["FAKE_CONFIRM"] = "1"
+        self.addCleanup(os.environ.pop, "FAKE_CONFIRM", None)
+        self.assertEqual(self.call("POST", "/api/harden-confirm", {})[0], 409)
+
+    def test_embedded_prints_one_json_line_that_opens_the_wizard(self):
+        design = os.path.join(os.path.dirname(os.path.dirname(HERE)), "ui", "design-system", "src")
+        proc = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "wizard.py"), "--installer", self.installer,
+                                 "--design", design, "--embedded"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.kill)
+        said = json.loads(proc.stdout.readline())
+        self.assertEqual(said["event"], "wizard")
+        base, _, token = said["url"].partition("/#")
+        self.assertEqual(base, f"http://127.0.0.1:{said['port']}")
+        c = http.client.HTTPConnection("127.0.0.1", said["port"], timeout=10)
+        c.request("POST", "/api/close", body="{}", headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+        self.assertEqual(c.getresponse().status, 200)
+        c.close()
+        self.assertEqual(proc.wait(timeout=10), 0)
+        self.assertEqual(proc.stdout.read(), b"", "nothing but that line")
 
     def test_the_full_report(self):
         status, _, body = self.call("POST", "/api/report", {})
