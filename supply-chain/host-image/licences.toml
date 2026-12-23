@@ -1,0 +1,47 @@
+# The licence allow-list for Midgard's own Linux (deploy/host-image), and for nothing
+# else. [FR-MS-6]
+#
+# supply-chain/licences.toml refuses copyleft because everything it covers is compiled
+# into Midgard and shipped under Apache-2.0. This image is a Linux system: the GPL's
+# programs are the shell, systemd and the C library's neighbours, shipped unmodified as
+# Ubuntu built them, on the same disk as Midgard and not part of it. So it has its own
+# list, and the suite's list stays as strict as it was.
+#
+# Shipping them brings duties the suite does not otherwise have, above all to offer the
+# source (deploy/host-image/README.md, "Source code"). A release that carries the image
+# therefore needs the owner's sign-off on this list.
+
+[allowed]
+"AFL-2.1" = "Permissive."
+"Apache-2.0" = "Permissive."
+"Artistic-1.0-Perl" = "Perl's own terms, for the unmodified interpreter Ubuntu's base needs."
+"BSD-2-Clause" = "Permissive."
+"BSD-3-Clause" = "Permissive."
+"BSD-3-Clause-Attribution" = "Permissive."
+"CC0-1.0" = "Public-domain dedication; argon2 is also under Apache-2.0."
+"GPL-1.0-or-later" = "Copyleft, for a separate, unmodified program or library of the operating system. Midgard is not linked with it. Its source must be offered: deploy/host-image/README.md, 'Source code'."
+"GPL-2.0-only" = "Copyleft, for a separate, unmodified program or library of the operating system. Midgard is not linked with it. Its source must be offered: deploy/host-image/README.md, 'Source code'."
+"GPL-2.0-or-later" = "Copyleft, for a separate, unmodified program or library of the operating system. Midgard is not linked with it. Its source must be offered: deploy/host-image/README.md, 'Source code'."
+"GPL-3.0-or-later" = "Copyleft, for a separate, unmodified program or library of the operating system. Midgard is not linked with it. Its source must be offered: deploy/host-image/README.md, 'Source code'."
+"ISC" = "Permissive."
+"LGPL-2.0-only" = "Copyleft, for a separate, unmodified program or library of the operating system. Midgard is not linked with it. Its source must be offered: deploy/host-image/README.md, 'Source code'."
+"LGPL-2.1-only" = "Copyleft, for a separate, unmodified program or library of the operating system. Midgard is not linked with it. Its source must be offered: deploy/host-image/README.md, 'Source code'."
+"LGPL-2.1-or-later" = "Copyleft, for a separate, unmodified program or library of the operating system. Midgard is not linked with it. Its source must be offered: deploy/host-image/README.md, 'Source code'."
+"LGPL-3.0-or-later" = "Copyleft, for a separate, unmodified program or library of the operating system. Midgard is not linked with it. Its source must be offered: deploy/host-image/README.md, 'Source code'."
+"LicenseRef-public-domain" = "Data and code its authors placed in the public domain, as Ubuntu records it."
+"MIT" = "Permissive."
+"MPL-2.0" = "File-level copyleft: Mozilla's certificate list, unmodified, in ca-certificates."
+"OLDAP-2.8" = "Permissive."
+"PSF-2.0" = "Permissive."
+"Sleepycat" = "Copyleft, for Berkeley DB, unmodified, used by the operating system only (PAM). Its source must be offered, as for the GPL."
+"X11-distribute-modifications-variant" = "Permissive."
+"Zlib" = "Permissive."
+"blessing" = "SQLite's public-domain dedication."
+"bzip2-1.0.6" = "Permissive."
+"curl" = "Permissive."
+"libselinux-1.0" = "Permissive."
+
+[modifiers]
+"GCC-exception-3.1" = "Lets programs of any licence use GCC's runtime libraries."
+
+[exceptions]

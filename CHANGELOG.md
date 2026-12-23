@@ -15,6 +15,12 @@ CONTRIBUTING.md for the version policy.
   `wizard --embedded`, a hosted mode for Midgard's own Linux on a user's computer,
   `--json` answers from `status`, `backup` and `add-user`, and `--with FILE` for
   `add-user`, `restore` and `uninstall`. Nothing changes on a Linux server. [RC-33] [RF-CL-5]
+- **Midgard's own Linux for a Windows PC is a release artefact**
+  (`midgard-host-wsl-x86_64`, `midgard-host-wsl-aarch64`): Ubuntu 24.04 with Docker, for
+  the client to import into WSL. It is built twice and compared, carries a bill of
+  materials of every operating-system package, is scanned against Ubuntu's and Docker's
+  advisories, and is signed and admitted like every other artefact. No client uses it yet
+  (`deploy/host-image/README.md`). [RC-33] [FR-MS-6] [AC-RF-SC-5b]
 
 ### Fixed
 - **The wizard's service logs and full host report work from a signed release.** Run

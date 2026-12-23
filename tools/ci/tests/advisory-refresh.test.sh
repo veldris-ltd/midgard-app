@@ -38,6 +38,7 @@ case "$1" in
         [ "${STUB_REFRESH:-none}" = none ] || { f=vendor/advisory-db/snapshot.toml; sed 's/^date = .*/date = "2026-11-02"/' $f > $f.new && mv $f.new $f; } ;;
     advisory-db-npm-refresh)
         [ "${STUB_REFRESH:-none}" = both ] && { f=vendor/advisory-db-npm/snapshot.toml; sed 's/^advisory_count = .*/advisory_count = 93/' $f > $f.new && mv $f.new $f; } ;;
+    advisory-db-host-refresh) ;;
     sbom) ;;
     scan-advisory)
         if grep -q 2026-11-02 vendor/advisory-db/snapshot.toml; then
@@ -103,12 +104,13 @@ chmod +x "$bin"/*
 setup() {
     local root="$tmp/repo"
     rm -rf "$root" "$tmp/origin.git"
-    mkdir -p "$root/tools/ci" "$root/vendor/advisory-db" "$root/vendor/advisory-db-npm"
+    mkdir -p "$root/tools/ci" "$root/vendor/advisory-db" "$root/vendor/advisory-db-npm" "$root/vendor/advisory-db-host"
     cp "$src/tools/ci/run.sh" "$src/tools/ci/lib.sh" "$src/tools/ci/in-toolchain.sh" "$root/tools/ci/"
     printf '#!/usr/bin/env bash\necho "ui-bundle midgard-console-test products/test/ui test.ui.tar @midgard/test"\n' \
         > "$root/tools/ci/js-artefacts.sh"
     printf '[snapshot]\ndate = "2026-10-30"\nadvisory_count = 1375\n' > "$root/vendor/advisory-db/snapshot.toml"
     printf '[snapshot]\ndate = "2026-11-01"\nadvisory_count = 92\n' > "$root/vendor/advisory-db-npm/snapshot.toml"
+    printf '[snapshot]\ndate = "2026-11-01"\nadvisory_count = 900\n' > "$root/vendor/advisory-db-host/snapshot.toml"
     "$real_git" init -q -b dev "$root"
     "$real_git" -C "$root" -c core.autocrlf=false -c user.name=t -c user.email=t@example.invalid add -A
     "$real_git" -C "$root" -c core.autocrlf=false -c user.name=t -c user.email=t@example.invalid commit -q -m init
@@ -157,6 +159,7 @@ grep -q "already current" <<<"$out" && pass "nothing changed: the job says so" \
     || fail "nothing changed, and the job did not say so: $out"
 grep -q '^just advisory-db-refresh target/advisory-refresh/rustsec$' "$tmp/log" \
     && grep -q '^just advisory-db-npm-refresh target/advisory-refresh/osv$' "$tmp/log" \
+    && grep -q '^just advisory-db-host-refresh target/advisory-refresh/host$' "$tmp/log" \
     && pass "both refresh recipes ran, from what the runner fetched" \
     || fail "the refresh recipes did not run as expected: $(grep '^just' "$tmp/log" | tr '\n' ';')"
 

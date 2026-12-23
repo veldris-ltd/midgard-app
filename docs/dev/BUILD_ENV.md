@@ -38,16 +38,18 @@ releases need edition 2024 (`cargo update -p base64ct --precise 1.6.0`).
 ### The weekly advisory refresh [AC-25.6] [AC-P4.5]
 
 The advisory data the scan judges dependencies against is vendored too:
-`vendor/advisory-db` (RustSec) and `vendor/advisory-db-npm` (OSV, filtered to what
-`pnpm-lock.yaml` pins). The snapshots are refreshed on a schedule, and dependencies
+`vendor/advisory-db` (RustSec), `vendor/advisory-db-npm` (OSV, filtered to what
+`pnpm-lock.yaml` pins) and `vendor/advisory-db-host` (Ubuntu's and Go's, filtered to what
+`deploy/host-image/host-image.lock` pins). The snapshots are refreshed on a schedule, and dependencies
 by Renovate, both as pull or merge requests a person reviews
 ([CI.md](CI.md), "Dependency updates"):
 
 - **Weekly**, Mondays at 03:17 UTC, `.github/workflows/advisory-refresh.yml` (and a
   GitLab pipeline schedule calling the `advisory-refresh` job) runs
-  `bash tools/ci/run.sh advisory-refresh`. It downloads both sources on the runner,
-  rewrites the two snapshots offline in the toolchain with `just advisory-db-refresh`
-  and `just advisory-db-npm-refresh`, re-scans, and, when either snapshot moved,
+  `bash tools/ci/run.sh advisory-refresh`. It downloads the sources on the runner,
+  rewrites the snapshots offline in the toolchain with `just advisory-db-refresh`,
+  `just advisory-db-npm-refresh` and `just advisory-db-host-refresh`, re-scans, and, when
+  a snapshot moved,
   opens a pull or merge request whose body is the scan diff.
 - **The review is a person's.** A maintainer reviews that request within the week:
   the snapshot diff (a shrinking advisory count means something went wrong), any new
