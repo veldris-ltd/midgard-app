@@ -216,6 +216,11 @@ fn main() {
         served.actions,
         served.audit_entries
     );
+    service_runtime::watch_volume(
+        "http-gateway",
+        std::path::Path::new(&state_dir),
+        served.gateway.metrics_registry(),
+    );
     if served.administrators_with_totp < served.administrators {
         eprintln!(
             "http-gateway: {} administrator(s) have no one-time-code secret and cannot \

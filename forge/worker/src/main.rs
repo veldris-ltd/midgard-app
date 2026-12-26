@@ -21,7 +21,9 @@
 //! Every job runs at start and then every `every` seconds, in the order the file
 //! declares them; a run that fails is retried after at most ten seconds. A run resumes
 //! from the job's checkpoint, and the new checkpoint is recorded once the gateway has
-//! accepted the records. Each run is audited and logged as one JSON line. With `--once`,
+//! accepted the records. Each run is logged as one JSON line and audited: every sync, and
+//! the first of any other result, as an entry of its own; the same result again in a
+//! count written once a day and when the worker is told to stop (`run_audit`). With `--once`,
 //! every job runs once and the worker exits, 1 if any failed. `/healthz`, `/readyz` and
 //! `/metrics` are served on `--health-bind` when given. A failed run is logged with its
 //! class and a redacted reason; `--diagnostics` adds a debug line with the full
@@ -35,11 +37,15 @@ use std::time::Duration;
 use fabric::LedgerStore;
 use forge_connector_sdk::{CredentialResolver, NoCredentials};
 use forge_dataset_store::DurableDatasetStore;
-use forge_worker::{parse_jobs, record_failed_run, run_job, Checkpoints, Job, SecretsDir};
+use forge_worker::run_audit::{RunAudit, RunEnd};
+use forge_worker::{parse_jobs, run_job, Checkpoints, Job, SecretsDir};
 use governance::Governance;
 use kms::TrustRoot;
 use policy::{DefaultPdp, PolicySet};
-use service_runtime::{client, spawn_health_port, unix_seconds, Args, DirLock, ServiceIdentity};
+use service_runtime::{
+    client, on_terminate, spawn_health_port, unix_seconds, watch_volume, Args, DirLock,
+    ServiceIdentity,
+};
 use telemetry::{HealthRegistry, Level, Logger, MetricsRegistry, StdoutJsonSink, Toggle};
 
 const USAGE: &str = "usage: forge-worker --identity-dir DIR [--keystore-passphrase-file PATH] --state-dir DIR --jobs FILE \
@@ -51,6 +57,8 @@ const USAGE: &str = "usage: forge-worker --identity-dir DIR [--keystore-passphra
 const LEDGER_ID: &str = "forge-worker-audit";
 /// The gateway method records are synced with (`http_gateway::mesh_sync::SYNC_RECORDS`).
 const SYNC_RECORDS: &str = "SyncRecords";
+/// How a run whose records the gateway accepted is logged and counted.
+const SYNCED: &str = "synced";
 /// The gateway's outcome byte for an applied sync.
 const ACCEPTED: u8 = 0;
 /// Seconds before a failed job runs again (or its interval, if that is shorter).
@@ -163,12 +171,20 @@ fn run(args: &Args) -> Result<(), String> {
         credentials: credentials.as_ref(),
         diagnostics: args.flag("diagnostics"),
     };
+    let mut runs = RunAudit::new(service);
     let mut synced: Vec<Option<String>> = vec![None; jobs.len()];
 
     if args.flag("once") {
         let mut failed = 0;
         for (job, last) in jobs.iter().zip(synced.iter_mut()) {
-            if !worker.run(job, &mut store, &mut audit, last, &mut checkpoints) {
+            if !worker.run(
+                job,
+                &mut store,
+                &mut audit,
+                &mut runs,
+                last,
+                &mut checkpoints,
+            ) {
                 failed += 1;
             }
         }
@@ -179,9 +195,14 @@ fn run(args: &Args) -> Result<(), String> {
         };
     }
 
+    watch_volume(service, state_dir, metrics.clone());
+    let terminate = on_terminate().map_err(|e| format!("cannot handle a stop request: {e}"))?;
     let mut due = vec![0u64; jobs.len()];
-    loop {
+    while !terminate.requested() {
         for (i, job) in jobs.iter().enumerate() {
+            if terminate.requested() {
+                break;
+            }
             if unix_seconds() >= due[i] {
                 // A panic in one job's connector is a failed run, retried like any other,
                 // not the end of the scheduler and every other job with it.
@@ -191,6 +212,7 @@ fn run(args: &Args) -> Result<(), String> {
                         job,
                         &mut store,
                         &mut audit,
+                        &mut runs,
                         &mut synced[i],
                         &mut checkpoints,
                     )
@@ -213,6 +235,16 @@ fn run(args: &Args) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_secs(1));
     }
+    // What was counted since the last summary goes on the ledger before stopping.
+    let logger = Logger::new(service, &StdoutJsonSink);
+    if let Err(e) = runs.finish(&mut audit, unix_seconds()) {
+        logger.error(
+            "the counted runs are not audited",
+            &[("reason", &format!("{e:?}"))],
+        );
+    }
+    logger.info("stopped", &[]);
+    Ok(())
 }
 
 struct Worker<'a> {
@@ -237,6 +269,7 @@ impl Worker<'_> {
         job: &Job,
         store: &mut DurableDatasetStore<R>,
         audit: &mut Governance<L>,
+        runs: &mut RunAudit,
         synced: &mut Option<String>,
         checkpoints: &mut Checkpoints,
     ) -> bool {
@@ -266,7 +299,7 @@ impl Worker<'_> {
                 return Err(format!("the gateway refused the sync: {message}").into());
             }
             *synced = Some(run.version.clone());
-            Ok((run, "synced", message))
+            Ok((run, SYNCED, message))
         });
         let result = result.and_then(|(run, outcome, message)| {
             if let Some(checkpoint) = &run.checkpoint {
@@ -277,13 +310,12 @@ impl Worker<'_> {
 
         match result {
             Ok((run, outcome, message)) => {
-                let short = run.version.get(..16).unwrap_or(&run.version);
-                let recorded = audit.record_event(
-                    self.service,
-                    "RUN forge job",
-                    &format!("job:{}:{short}:{outcome}", job.id),
-                    now,
-                );
+                let version = run.version.as_str();
+                let end = match outcome {
+                    SYNCED => RunEnd::Synced { version },
+                    outcome => RunEnd::Quiet { outcome, version },
+                };
+                let recorded = runs.record(audit, &job.id, end, now);
                 self.metrics.inc(
                     "forge_job_runs_total",
                     &[("job", &job.id), ("outcome", outcome)],
@@ -311,7 +343,10 @@ impl Worker<'_> {
                 true
             }
             Err(reason) => {
-                let recorded = record_failed_run(audit, self.service, &job.id, reason.class(), now);
+                let end = RunEnd::Failed {
+                    class: reason.class(),
+                };
+                let recorded = runs.record(audit, &job.id, end, now);
                 self.metrics.inc(
                     "forge_job_runs_total",
                     &[("job", &job.id), ("outcome", "failed")],

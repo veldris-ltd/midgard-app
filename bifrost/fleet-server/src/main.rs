@@ -63,7 +63,7 @@ use service_runtime::marking::{open_marking, parse_marking};
 use service_runtime::policy_file::parse_policy;
 use service_runtime::{
     apply_mesh_limits, mesh_limits_from_args_over, serve_mesh_with, spawn_health_port,
-    unix_seconds, Args, DirLock, MeshLimits, ServiceIdentity,
+    unix_seconds, watch_volume, Args, DirLock, MeshLimits, ServiceIdentity,
 };
 use telemetry::{HealthRegistry, Logger, MetricsRegistry, StdoutJsonSink, Toggle};
 
@@ -187,6 +187,7 @@ fn run(args: &Args, limits: &MeshLimits) -> Result<(), String> {
         .map_err(|e| format!("cannot bind the health port: {e}"))?;
 
     let _lock = DirLock::acquire(state_dir, "fleet.lock", service)?;
+    watch_volume(service, state_dir, metrics.clone());
     let identity = ServiceIdentity::load(
         identity_dir,
         service,

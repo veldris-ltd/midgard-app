@@ -199,3 +199,61 @@ fn tampered_blob_fails_closed_on_checkout() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A crash or a full disk leaves the write in progress behind as `<name>.tmp`. It was
+/// never committed, so the store opens without it and clears it away; before, one such
+/// file kept the store, and the worker over it, from ever opening again. [RC-11]
+#[test]
+fn an_unfinished_write_does_not_stop_the_store_opening() {
+    let dir = scratch("unfinished");
+    let lineage = || Lineage::ingest("connector:file:sales.csv");
+    let id = open(&dir)
+        .commit(&raw(), "main", lineage(), &mut SeedRng(1))
+        .unwrap()
+        .content_id;
+    let head = std::fs::read_dir(dir.join("refs"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let left = [
+        head.with_extension("tmp"),
+        dir.join("objects").join(id.to_hex()).with_extension("tmp"),
+    ];
+    std::fs::write(&left[0], b"").unwrap();
+    std::fs::write(&left[1], b"half a version").unwrap();
+
+    let mut store = open(&dir);
+    assert_eq!(store.checkout_branch("main").unwrap(), raw());
+    assert!(left.iter().all(|p| !p.exists()), "the leftovers are gone");
+    store
+        .commit(&curated(), "main", lineage(), &mut SeedRng(2))
+        .unwrap();
+    drop(store);
+    assert_eq!(open(&dir).checkout_branch("main").unwrap(), curated());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A write that fails leaves nothing behind to fill the disk or trip the next open.
+/// [RC-11]
+#[test]
+fn a_failed_write_removes_its_unfinished_file() {
+    let dir = scratch("failed");
+    let mut store = open(&dir);
+    // A directory where the branch's ref goes: the rename over it fails.
+    let head = dir.join("refs").join("6d61696e"); // "main"
+    std::fs::create_dir_all(head.join("in-the-way")).unwrap();
+    store
+        .commit(
+            &raw(),
+            "main",
+            Lineage::ingest("connector:file:sales.csv"),
+            &mut SeedRng(1),
+        )
+        .unwrap_err();
+    assert!(!head.with_extension("tmp").exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

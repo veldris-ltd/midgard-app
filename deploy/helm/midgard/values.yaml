@@ -146,7 +146,8 @@ scraper:
 #                   /keystore-passphrase (copied owner-only into memory), both
 #                   from secrets.provider
 #   seed            on first start, unpack "<name>-seed" (seed.tar) into /state
-#   storage         the state volume's size
+#   storage         the state volume's size at install; to enlarge one later, see RB-12 in
+#                   docs/ops/RUNBOOKS.md
 #   jobsConfigMap   mount this ConfigMap at /jobs
 #   talksTo         the service ports this one may reach (egress)
 #   sourcesSecret   mount this Secret at /secrets (forge-worker's --secrets-dir)
