@@ -14,8 +14,11 @@
 #
 # Like the compose image, this is built from the checkout and is not a signed release.
 
+# The official nginx image, by its exact version, so that an outdated one shows: compare it
+# with https://nginx.org/en/security_advisories.html. It starts as root, so the runtime
+# stage sets the user (nginx, 101) and a main configuration that writes under /tmp only.
 ARG BUILD=node:22-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d
-ARG RUNTIME=nginxinc/nginx-unprivileged:stable-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+ARG RUNTIME=nginx:1.30.9-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682
 
 FROM ${BUILD} AS build
 WORKDIR /src
@@ -37,6 +40,7 @@ RUN pnpm install --frozen-lockfile --filter "@midgard/console-midgard..." \
 # lets the page connect to the origin of the gateway URL it was built against. The
 # policy lives in the security headers file every location includes.
 # [VLD-ANB-MIDGARD-0085]
+COPY deploy/installer/console.main.nginx.conf /src/console.main.nginx.conf
 COPY deploy/installer/console.nginx.conf /src/console.nginx.conf
 COPY deploy/installer/console.security-headers.conf /src/console.security-headers.conf
 RUN node -e ' \
@@ -54,7 +58,9 @@ RUN node -e ' \
       console.log("inline scripts admitted:", hashes.length);'
 
 FROM ${RUNTIME}
+COPY --from=build /src/console.main.nginx.conf /etc/nginx/nginx.conf
 COPY --from=build /src/console.nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /src/console.security-headers.conf /etc/nginx/console.security-headers.conf
 COPY --from=build /src/products/midgard/ui/dist/ /usr/share/nginx/html/
+USER 101:101
 EXPOSE 8080
