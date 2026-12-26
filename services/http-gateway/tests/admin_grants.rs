@@ -105,6 +105,7 @@ fn post_at(gw: &DurableGateway, path: &str, body: &str, token: Option<&str>, now
             authorization: token.map(|t| format!("Bearer {t}")),
             origin: None,
             forwarded_for: None,
+            cookie: None,
         },
         now,
     )

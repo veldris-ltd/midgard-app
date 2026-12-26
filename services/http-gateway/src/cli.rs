@@ -53,6 +53,7 @@ usage:
                [--rate-burst N] [--rate-per-sec N] [--requests-per-conn N]
                [--login-burst N] [--login-per-sec N] [--trusted-proxy IP]...
                [--network-file FILE] [--two-person-approvals]
+               [--microsoft-via HOST:PORT --microsoft-origin URL]
       --mesh-sync-clearance: the highest marking a mesh sync may write (default: the
       highest band, no compartments)
       --heimdall-addr: relay the Heimdall routes to heimdall-feed there, as the mesh
@@ -72,6 +73,10 @@ usage:
       X-Forwarded-For names that address, ignored from any other peer;
       --network-file: the check of the server's own routes its host keeps, by which a
       console shows an air gap; without it none is ever shown;
+      --microsoft-via, --microsoft-origin: offer Sign in with Microsoft 365 to the
+      organisations administrators add: the outbound broker that reaches
+      login.microsoftonline.com, and the address people open Midgard at, such as
+      https://midgard.example.org. Without them no one signs in through Microsoft
       --two-person-approvals: no one decides their own human-gate approval, even with
       the one-time code every decision needs (by default a requester may, with it)
   http-gateway --dev [ADDR]
@@ -141,6 +146,9 @@ pub struct ServeArgs {
     /// Where the host keeps its check of the server's own routes. `None` never answers
     /// that the server is isolated. [NFR-PRV-1]
     pub network_file: Option<String>,
+    /// The outbound broker to Microsoft and the origin people open Midgard at, if
+    /// Microsoft sign-in is served. [RF-IAM-4]
+    pub microsoft: Option<(String, String)>,
     /// The highest marking a mesh sync may write. `None` keeps the gateway's default:
     /// the highest band, no compartments. [VLD-ANB-MIDGARD-0001]
     pub mesh_sync_clearance: Option<Clearance>,
@@ -231,6 +239,7 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
         login_per_sec: LOGIN_SOURCE_PER_SEC,
         trusted_proxies: Vec::new(),
         network_file: None,
+        microsoft: None,
         mesh_sync_clearance: None,
         two_person_approvals: false,
         heimdall_addr: None,
@@ -241,6 +250,7 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
         agent_purpose: "investigation".to_string(),
         agent_max_tokens: 1024,
     };
+    let (mut microsoft_via, mut microsoft_origin) = (None, None);
     let mut limit_flags = Vec::new();
     let mut args = argv.iter();
     while let Some(flag) = args.next() {
@@ -288,6 +298,11 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
                 })?
             }
             "--network-file" => serve.network_file = Some(value.clone()),
+            "--microsoft-via" => microsoft_via = Some(value.clone()),
+            "--microsoft-origin" => {
+                crate::microsoft::check_origin(value)?;
+                microsoft_origin = Some(value.clone());
+            }
             "--login-burst" => serve.login_burst = non_negative(flag, value)?,
             "--login-per-sec" => serve.login_per_sec = non_negative(flag, value)?,
             "--trusted-proxy" => serve.trusted_proxies.push(
@@ -316,6 +331,10 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
     if serve.heimdall_addr.is_some() && serve.mesh_identity_dir.is_none() {
         return Err("--heimdall-addr needs the mesh identity (--mesh-identity-dir)".into());
     }
+    if microsoft_via.is_some() != microsoft_origin.is_some() {
+        return Err("--microsoft-via and --microsoft-origin go together".into());
+    }
+    serve.microsoft = microsoft_via.zip(microsoft_origin);
     // Refused here, before the state directory is opened or locked, as a usage error.
     check_bind(&serve.bind, serve.bind_policy)?;
     serve.state_dir = state_dir;

@@ -11,7 +11,8 @@
 #   seedImage           deploy/helm/midgard/values.yaml (seedImage.repository and .digest)
 #   modelServing.image  deploy/helm/midgard/values.yaml, deploy/compose/compose.granite.yaml
 #                       and deploy/kind/model.sh
-#   egressBroker.image  deploy/helm/midgard/values.yaml
+#   egressBroker.image  deploy/helm/midgard/values.yaml, there again as microsoft.image, and
+#                       deploy/installer/mg-install
 #   kind                deploy/kind/cluster.yaml: the kind node image, for rehearsals only
 #
 # reference                                      index digest                                                             member                            use

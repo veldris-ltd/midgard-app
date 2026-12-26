@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { DataProvider } from './DataProvider';
 import { FrontDoor, type Credentials, type FrontDoorProps } from './frontdoor/FrontDoor';
+import type { MicrosoftAnswer, MicrosoftOrganisation, MicrosoftSignIn } from './frontdoor/microsoft';
 import { NETWORK_EVERY_MS, type NetworkState } from './seals';
 import { signOutAtServer, type Logout } from './signOut';
 
@@ -64,6 +65,16 @@ export interface AuthGateProps<C, S extends SessionIdentity = SessionIdentity> {
     baseUrl: string,
     details: { username: string; activationCode: string; password: string },
   ) => Promise<{ otpauth?: string }>;
+  /** Sign in with Microsoft (the SDK's three calls). Without it the page never offers
+   *  it. [RF-IAM-4] */
+  microsoft?: {
+    organisations: (baseUrl: string, origin: string) => Promise<MicrosoftOrganisation[]>;
+    start: (baseUrl: string, organisation: string) => string;
+    finish: (
+      baseUrl: string,
+      code?: string,
+    ) => Promise<Exclude<MicrosoftAnswer, { state: 'signed-in' }> | { state: 'signed-in'; token: string }>;
+  };
   /** Whether the edge answers (the SDK `health`). Without it the page does not say. */
   health?: (baseUrl: string) => Promise<boolean>;
   /** What the edge knows of its server's connection (the SDK `networkState`), for the
@@ -92,7 +103,7 @@ export function useSession(): SessionState {
 export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
   props: AuthGateProps<C, S>,
 ): React.ReactElement {
-  const { mode, baseUrl, mockClient, makeClient, login, whoami, logout, activate, health, network, children } = props;
+  const { mode, baseUrl, mockClient, makeClient, login, whoami, logout, activate, microsoft, health, network, children } = props;
   if (mode === 'mock' && mockClient === undefined) {
     throw new Error(
       "AuthGate: mode 'mock' needs a mockClient; load one with await import('@midgard/sdk/mock')",
@@ -156,15 +167,35 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
     [mode, session, signOut, net],
   );
 
+  const begin = React.useCallback(
+    async (fresh: string) => {
+      const s = await whoami(baseUrl, fresh);
+      setNotice(null);
+      setSession(s);
+      setToken(fresh);
+    },
+    [whoami, baseUrl],
+  );
   const signIn = React.useCallback(
     async (creds: Credentials) => {
       const res = await login(baseUrl, creds);
-      const s = await whoami(baseUrl, res.token);
-      setNotice(null);
-      setSession(s);
-      setToken(res.token);
+      await begin(res.token);
     },
-    [login, whoami, baseUrl],
+    [login, begin, baseUrl],
+  );
+  const viaMicrosoft = React.useMemo<MicrosoftSignIn | undefined>(
+    () =>
+      microsoft && {
+        organisations: () => microsoft.organisations(baseUrl, window.location.origin),
+        leave: (organisation) => window.location.assign(microsoft.start(baseUrl, organisation)),
+        finish: async (code) => {
+          const answer = await microsoft.finish(baseUrl, code);
+          if (answer.state !== 'signed-in') return answer;
+          await begin(answer.token);
+          return { state: 'signed-in' };
+        },
+      },
+    [microsoft, begin, baseUrl],
   );
   const activateHere = React.useMemo<FrontDoorProps['activate']>(
     () => activate && ((details) => activate(baseUrl, details)),
@@ -186,6 +217,7 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
           key="front-door"
           signIn={signIn}
           activate={activateHere}
+          microsoft={viaMicrosoft}
           checkHealth={checkHealth}
           notice={notice}
           open={inside}

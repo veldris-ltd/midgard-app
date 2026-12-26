@@ -270,7 +270,7 @@ valid_name() { [[ "$1" =~ ^[a-z][a-z0-9._-]{1,31}$ ]]; }
 ANSWER_KEYS="INSTALL_PYTHON FRESH SAMPLES_ZIP FEEDS INSTALL_DIR PROFILE COMPONENTS MODEL MODEL_FILE CONSOLE OPERATOR
   OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 SECURITY_OFFICER INSTALL_DOCKER HOST_CHECKS_REVIEWED HARDEN HARDEN_REBOOT_TIME
   BACKUP_DIR RESTORE_ON_FAILURE TWO_PERSON_APPROVALS PUBLISH_DOMAIN PUBLISH_CERTIFICATE PUBLISH_CERT_FILE PUBLISH_KEY_FILE PUBLISH_EMAIL
-  PUBLISH_ACME_TOS CONFIRM"
+  PUBLISH_ACME_TOS PUBLISH_MICROSOFT CONFIRM"
 read_answers() {
     local line key value
     [ -r "$1" ] || die "cannot read the answers file $1"
@@ -596,6 +596,7 @@ cmd_describe() {
         printf ',"operator_totp":%s,"admin_1":%s,"admin_2":%s,"security_officer":%s,"samples_zip":%s' \
             "$(js "$OPERATOR_TOTP")" "$(js "$ADMIN_1")" "$(js "$ADMIN_2")" "$(js "$SECURITY_OFFICER")" "$(js "$SAMPLES_ZIP")"
         printf ',"two_person":%s' "$(js "${TWO_PERSON:-no}")"
+        printf ',"microsoft":%s' "$(js "${MICROSOFT:-no}")"
         # An upgrade: this run brings another release or commit.
         INSTALLED_SOURCE="$SOURCE_COMMIT"
         if upgrading; then printf ',"upgrade_to":%s' "$(js "$(new_source)")"; else printf ',"upgrade_to":null'; fi
@@ -655,8 +656,8 @@ cmd_describe() {
 
 INSTALL_DIR="" SRC="" SITE="" LOG="" STATE_FILE=""
 PROFILE="" COMPONENTS="" MODEL=reference CONSOLE=yes SAMPLES_ZIP="" FEEDS="" OPERATOR="" OPERATOR_TOTP=yes
-ADMIN_1="" ADMIN_2="" SECURITY_OFFICER="" STATUS="" SOURCE_COMMIT="" INSTALLED_AT="" TWO_PERSON=""
-STATE_KEYS="INSTALL_DIR PROFILE COMPONENTS MODEL CONSOLE SAMPLES_ZIP FEEDS OPERATOR OPERATOR_TOTP ADMIN_1 ADMIN_2 SECURITY_OFFICER TWO_PERSON STATUS SOURCE_COMMIT INSTALLED_AT"
+ADMIN_1="" ADMIN_2="" SECURITY_OFFICER="" STATUS="" SOURCE_COMMIT="" INSTALLED_AT="" TWO_PERSON="" MICROSOFT=no
+STATE_KEYS="INSTALL_DIR PROFILE COMPONENTS MODEL CONSOLE SAMPLES_ZIP FEEDS OPERATOR OPERATOR_TOTP ADMIN_1 ADMIN_2 SECURITY_OFFICER TWO_PERSON MICROSOFT STATUS SOURCE_COMMIT INSTALLED_AT"
 
 # validate_install_dir DIR: whether DIR may be the install folder, which the installer
 # fills as root and `uninstall --purge` deletes. Returns 0, or prints one reason to
@@ -769,6 +770,7 @@ services_of() {
     has bifrost && s+=" bifrost-fleet"
     has heimdall && s+=" heimdall-feed"
     [ "$CONSOLE" = yes ] && s+=" console"
+    microsoft_on && s+=" microsoft-egress"
     echo "$s"
 }
 
@@ -1777,6 +1779,9 @@ write_site() {
         echo "                 --allow-origin, \"http://localhost:5173\", --allow-origin, \"http://127.0.0.1:5173\"$(gateway_extra_args)]"
         echo "    volumes:"
         echo "      - $NETWORK_DIR:/etc/midgard/network:ro"
+        if microsoft_on; then
+            echo "    networks: [microsoft]"
+        fi
         service_limits gateway
         if has forge; then
             echo "  forge-worker:"
@@ -1814,6 +1819,35 @@ write_site() {
       retries: 6
 EOF
             service_limits console
+        fi
+        # The way out for signing in with Microsoft: the gateway reaches the broker on a
+        # network with no way out, and the broker alone is on one that has. [RF-IAM-4]
+        if microsoft_on; then
+            cat <<EOF
+  microsoft-egress:
+    image: $MICROSOFT_IMAGE
+    entrypoint: [sh, /etc/microsoft-egress.sh, /etc/microsoft-egress.cfg]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits:
+      nofile: { soft: 4096, hard: 4096 }
+    volumes:
+      - $SRC/deploy/compose/microsoft-egress.cfg:/etc/microsoft-egress.cfg:ro
+      - $SRC/deploy/compose/microsoft-egress.sh:/etc/microsoft-egress.sh:ro
+    networks: [microsoft, microsoft-out]
+    restart: unless-stopped
+EOF
+            service_limits microsoft-egress
+            cat <<EOF
+networks:
+  microsoft:
+    internal: true
+  microsoft-out:
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
+EOF
         fi
     } >"$SITE/compose.site.yaml"
     dc config --quiet
@@ -2522,6 +2556,7 @@ gateway_extra_args() {
         printf ', --trusted-proxy, "%s"' "$proxy"
     fi
     [ "${TWO_PERSON:-no}" = yes ] && printf ', --two-person-approvals'
+    microsoft_on && printf ', --microsoft-via, "microsoft-egress:7750", --microsoft-origin, "https://%s"' "$(published_domain)"
     return 0
 }
 
@@ -2565,11 +2600,82 @@ publish_args_from_answers() {
 
 publish_apply() { python3 -I "$SRC/deploy/installer/publish.py" apply "${PUBLISH_ARGS[@]}"; }
 
-# The gateway's configuration again, with or without the proxy, and the gateway
-# recreated with it.
+# The gateway's configuration again, with or without the proxy and Microsoft sign-in,
+# and the gateway recreated with it.
 gateway_reconfigure() {
     write_site
-    dc up -d --wait gateway
+    if microsoft_on; then
+        dc up -d --wait gateway microsoft-egress
+    else
+        dc up -d --wait gateway
+        docker rm -f midgard-microsoft-egress-1 >/dev/null 2>&1 || true
+    fi
+}
+
+# ---- signing in with Microsoft 365 -----------------------------------------------------
+# Optional, and only on a published domain: Microsoft sends people back to one https://
+# address. It is the only thing in Midgard that leaves the server, so it is off unless
+# asked for, and then through a broker that reaches login.microsoftonline.com alone.
+# Which organisations may sign in is for two administrators to say, with mg-admin
+# microsoft: switching this on lets nobody in. [RF-IAM-4] [NFR-PRV-1]
+MICROSOFT_IMAGE=haproxy@sha256:34cc7d1f6142464d7d2b73e2a1eef7392556dbf304160aef543e513cfd9e5162
+
+microsoft_on() { [ "${MICROSOFT:-no}" = yes ] && [ -n "$(published_domain)" ]; }
+
+# check_microsoft: Microsoft's sign-in answers through the broker, asked from inside it.
+# The tenant asked for is Microsoft's own, and what comes back is public.
+check_microsoft() {
+    local n
+    for n in 1 2 3 4 5 6; do
+        if dc exec -T microsoft-egress wget -q -T 10 -O /dev/null \
+            http://127.0.0.1:7750/9188040d-6c67-4c5b-b112-36a304b66dad/discovery/v2.0/keys; then
+            echo "login.microsoftonline.com answers through the broker"
+            return 0
+        fi
+        sleep 2
+    done
+    echo "login.microsoftonline.com does not answer: this server must be able to reach it on port 443"
+    return 1
+}
+
+cmd_microsoft() {
+    need_root
+    find_install
+    local domain
+    case "${1:-status}" in
+        on)
+            domain="$(published_domain)" ||
+                die "Signing in with Microsoft needs Midgard on a domain: sudo mg-install publish --domain D first."
+            [ -n "$ADMIN_1" ] && [ -n "$ADMIN_2" ] ||
+                warn "This enclosure has no two administrators, and it takes two to let an organisation in."
+            history_begin microsoft-on "$SOURCE_COMMIT"
+            MICROSOFT=yes
+            save_state
+            run "Opening the way to Microsoft's sign-in, and nothing else" gateway_reconfigure
+            run "Checking Microsoft's sign-in answers" check_microsoft
+            ok "Signing in with Microsoft is switched on. Nobody can use it yet."
+            note "  In Microsoft Entra, the redirect address (Web) is:"
+            note "    https://$domain/api/v1/auth/microsoft/callback"
+            note "  Then two administrators add your organisation: mg-admin microsoft organisation"
+            note "  The steps: docs/ops/MICROSOFT_SIGN_IN.md"
+            ;;
+        off)
+            history_begin microsoft-off "$SOURCE_COMMIT"
+            MICROSOFT=no
+            save_state
+            run "Closing the way to Microsoft's sign-in" gateway_reconfigure
+            ok "Signing in with Microsoft is switched off. Sessions already open last until they expire."
+            ;;
+        status)
+            if microsoft_on; then
+                ok "Signing in with Microsoft is on, at https://$(published_domain)/"
+                check_microsoft
+            else
+                note "  Signing in with Microsoft is off: nothing in Midgard leaves this server for it."
+            fi
+            ;;
+        *) die "microsoft takes on, off or status" ;;
+    esac
 }
 
 # check_published: the gateway answers through nginx on https://DOMAIN, asked on this
@@ -2590,6 +2696,7 @@ check_published() {
 
 publish_host() {
     [ -n "${ANSWER[PUBLISH_DOMAIN]:-}" ] || return 0
+    [[ "${ANSWER[PUBLISH_MICROSOFT]:-no}" =~ ^(yes|no)$ ]] || die "PUBLISH_MICROSOFT must be yes or no"
     if ! python_ok; then
         warn "Publishing needs Python 3.8 or later: skipped. Run sudo mg-install publish once it is installed."
         return 0
@@ -2604,8 +2711,13 @@ publish_host() {
     if publish_apply >>"$LOG" 2>&1; then
         event step-done "id=publish" "title=Publishing Midgard on https://$domain/"
         ok "Published on https://$domain/"
+        [ -n "${ANSWER[PUBLISH_MICROSOFT]:-}" ] && MICROSOFT="${ANSWER[PUBLISH_MICROSOFT]}"
         run "Telling the gateway the proxy's address" gateway_reconfigure
         run "Checking https://$domain/ answers" check_published
+        # Reported, not fatal: everyone else can still sign in.
+        if microsoft_on && ! check_microsoft >>"$LOG" 2>&1; then
+            warn "login.microsoftonline.com does not answer from this server: signing in with Microsoft will fail until it does."
+        fi
         event published "url=https://$domain/"
     else
         event step-failed "id=publish" "title=Publishing Midgard on https://$domain/" "log=$LOG"
@@ -3061,6 +3173,8 @@ mg-install $MG_INSTALL_VERSION: install and manage the Midgard Suite on one serv
                                       serve Midgard on https://D (Let's Encrypt, or your own
                                       certificate); --plan shows what changes, alone: status
   sudo mg-install unpublish           back to the SSH tunnel only, the server as it was
+  sudo mg-install microsoft on|off    let organisations two administrators have added sign in
+                                      with Microsoft 365 (needs publish); alone: status
 
 The install folder is $DEFAULT_DIR; set MG_INSTALL_DIR to use another.
 EOF
@@ -3108,6 +3222,7 @@ main() {
         harden) cmd_harden "${@:2}" ;;
         publish) cmd_publish "${@:2}" ;;
         unpublish) cmd_unpublish ;;
+        microsoft) cmd_microsoft "${2:-}" ;;
         --answers) [ -n "${2:-}" ] || die "--answers needs a file"; read_answers "$2"; wizard ;;
         --release)
             [ -n "${2:-}" ] || die "--release needs the folder get.sh verified the release into"

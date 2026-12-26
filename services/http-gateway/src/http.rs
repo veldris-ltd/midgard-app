@@ -25,6 +25,9 @@ pub struct Request {
     /// [`MAX_FORWARDED_FOR_BYTES`]. Believed only from a trusted proxy (see
     /// [`forwarded_client`]). [VLD-ANB-MIDGARD-0005]
     pub forwarded_for: Option<String>,
+    /// The `Cookie` header. Only Microsoft sign-in sets one, to know its own browser
+    /// again; no session is ever carried in it. [RF-IAM-4]
+    pub cookie: Option<String>,
 }
 
 impl Request {
@@ -34,6 +37,16 @@ impl Request {
             .as_deref()
             .and_then(|a| a.strip_prefix("Bearer "))
             .map(str::trim)
+    }
+
+    /// The value of cookie `name`, if the browser sent it.
+    pub fn cookie(&self, name: &str) -> Option<&str> {
+        self.cookie
+            .as_deref()?
+            .split(';')
+            .filter_map(|pair| pair.trim().split_once('='))
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value)
     }
 }
 
@@ -157,6 +170,7 @@ fn read_request_by(reader: DeadlineReader<'_>) -> std::io::Result<Option<Incomin
     let mut authorization = None;
     let mut origin = None;
     let mut forwarded_for: Option<String> = None;
+    let mut cookie = None;
     // A framing fault is answered once the whole head is read, so the refusal can
     // carry the request's origin.
     let mut fault: Option<(u16, String)> = None;
@@ -190,6 +204,8 @@ fn read_request_by(reader: DeadlineReader<'_>) -> std::io::Result<Option<Incomin
                 authorization = Some(value);
             } else if name.eq_ignore_ascii_case("origin") {
                 origin = Some(value);
+            } else if name.eq_ignore_ascii_case("cookie") {
+                cookie = Some(value);
             } else if name.eq_ignore_ascii_case("x-forwarded-for") {
                 // Repeated lines are one list, in order (RFC 9110 §5.3).
                 let joined = match forwarded_for.take() {
@@ -229,6 +245,7 @@ fn read_request_by(reader: DeadlineReader<'_>) -> std::io::Result<Option<Incomin
         authorization,
         origin,
         forwarded_for,
+        cookie,
     })))
 }
 
@@ -376,6 +393,11 @@ impl Response {
         }
     }
 
+    /// Send the browser to `location`, an address the edge built itself.
+    pub fn redirect(location: &str) -> Response {
+        Response::text(302, "").with_header("Location", location)
+    }
+
     /// Set the allowed origin to echo (only call with an allowlisted origin).
     pub fn with_allow_origin(mut self, origin: Option<String>) -> Self {
         self.allow_origin = origin;
@@ -412,6 +434,7 @@ impl Response {
         match self.status {
             200 => "OK",
             204 => "No Content",
+            302 => "Found",
             400 => "Bad Request",
             401 => "Unauthorized",
             403 => "Forbidden",

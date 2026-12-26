@@ -151,6 +151,7 @@ fn main() {
         login_per_sec,
         trusted_proxies,
         network_file,
+        microsoft,
         mesh_sync_clearance,
         two_person_approvals,
         heimdall_addr,
@@ -286,6 +287,10 @@ fn main() {
             }
         }
     }
+    let gateway = match microsoft {
+        Some((via, origin)) => gateway.with_microsoft_way(via, origin),
+        None => gateway,
+    };
     let gateway = Arc::new(
         gateway
             .with_login_source_limit(login_burst, login_per_sec)

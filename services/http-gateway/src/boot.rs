@@ -118,6 +118,7 @@ pub fn open_state_dir_mirrored(
     let idp_keystore = read_keystore(&state.idp_keystore(), "issuer", wrap)?;
     let directory_sealer = sealer(&idp_keystore);
     let revocations_sealer = sealer(&idp_keystore);
+    let microsoft_sealer = sealer(&idp_keystore);
     let passkeys_sealer = sealer(&idp_keystore);
     let totp_sealer = sealer(&idp_keystore);
     let roles_sealer = sealer(&idp_keystore);
@@ -208,6 +209,8 @@ pub fn open_state_dir_mirrored(
     let directory = DurableDirectory::open(state.directory(), directory_sealer)
         .map_err(|e| format!("the identity directory does not open: {e}"))?;
     let principals = directory.len();
+    // Who may sign in with Microsoft, kept with who may sign in at all. [RF-IAM-4]
+    let microsoft = crate::microsoft::store::Store::open(state.microsoft(), microsoft_sealer)?;
 
     // Administration: passkeys, administrators' TOTP secrets and role bindings sealed
     // under the issuer's root, the dual-control ledger and parked enrolments under the
@@ -311,6 +314,7 @@ pub fn open_state_dir_mirrored(
             .with_idp(idp, Pbkdf2Hasher::production())
             .with_directory(directory)
             .with_admin(admin)
+            .with_microsoft(microsoft)
             .with_revocation_journal(state.revocations(), revocations_sealer)?
             .with_actor_hash_key(actor_hash_key(state)?);
     // Records synced over the mesh are checked against the same ontology.

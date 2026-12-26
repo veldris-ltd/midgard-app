@@ -11,6 +11,9 @@ import {
   health,
   login,
   logout,
+  microsoftFinish,
+  microsoftOrganisations,
+  microsoftStart,
   networkState,
   sessionPolicy,
   whoami,
@@ -57,6 +60,8 @@ if (mode === 'http') {
   }
 }
 
+const MICROSOFT = { organisations: microsoftOrganisations, start: microsoftStart, finish: microsoftFinish };
+
 async function bootstrap() {
   let mockClient: GatewayClient | undefined;
   let appBar: React.ReactNode = null;
@@ -99,6 +104,7 @@ async function bootstrap() {
         whoami={whoami}
           logout={logout}
           activate={activate}
+          microsoft={MICROSOFT}
           health={health}
           network={networkState}
         >

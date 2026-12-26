@@ -412,6 +412,7 @@ fn login_request(username: &str, password: &str) -> Request {
         authorization: None,
         origin: None,
         forwarded_for: None,
+        cookie: None,
     }
 }
 
@@ -444,6 +445,7 @@ fn ledger_actions(gw: &SecuredGateway, limit: usize) -> Vec<String> {
             authorization: Some(format!("Bearer {token}")),
             origin: None,
             forwarded_for: None,
+            cookie: None,
         },
         NOW,
     );
@@ -705,6 +707,7 @@ fn source_throttling_applies_to_admin_routes() {
         authorization: None,
         origin: None,
         forwarded_for: None,
+        cookie: None,
     };
     for i in 0..25 {
         let reply = gw.handle_from(&challenge, Some(peer), NOW);
@@ -728,6 +731,7 @@ fn activate_request(username: &str, code: &str) -> Request {
         authorization: None,
         origin: None,
         forwarded_for: None,
+        cookie: None,
     }
 }
 
@@ -1272,6 +1276,7 @@ fn approval_ids_are_collapsed() {
         authorization: None,
         origin: None,
         forwarded_for: None,
+        cookie: None,
     };
     let decide = gw.handle(&request("POST", "/api/v1/approvals/abc-123/approve"), 0);
     assert_eq!(decide.status, 401, "{}", decide.body);

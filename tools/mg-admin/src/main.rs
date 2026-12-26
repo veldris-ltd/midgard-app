@@ -22,6 +22,8 @@
 //!   mg-admin enrol request|approve|reject|list --gateway <url> --admin <name> --keystore <path>
 //!                [--totp <code>] ..
 //!   mg-admin grant request|approve|reject|list --gateway <url> --admin <name> --keystore <path>
+//!   mg-admin microsoft organisation|person|link|approve|reject|remove|list
+//!                      --gateway <url> --admin <name> --keystore <path>
 //!                [--totp <code>] ..
 //!   mg-admin mesh issue --state-dir <dir> --service <name> --roles <r,..> --out <dir>
 //!                       [--days <n>] [--clearance <band>] [--compartments <c,..>]
@@ -135,6 +137,22 @@ USAGE:
   mg-admin grant reject  --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
                          --id <grant> --reason <text>
   mg-admin grant list    --gateway <url> --admin <name> --keystore <path> [--totp <code>]
+  mg-admin microsoft organisation --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                         --id <name> --name <shown name> --tenant <id> --client <id> \\
+                         --ceiling <band> [--secret-file <file>] [--secret-expires <date>] \\
+                         [--no-mfa] [--midgard-code] [--no-requests] --justification <text>
+  mg-admin microsoft person  --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                         --asking <id> --subject <name> --roles <r,..> --clearance <band> \\
+                         --purposes <p,..> --justification <text> [--compartments <c,..>]
+  mg-admin microsoft link    --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                         --asking <id> --subject <name> --justification <text>
+  mg-admin microsoft approve --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                         --id <change> --subject <name>
+  mg-admin microsoft reject  --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                         --id <change> --reason <text>
+  mg-admin microsoft remove  --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                         (--organisation <id> | --person <subject> | --asking <id>) --reason <text>
+  mg-admin microsoft list    --gateway <url> --admin <name> --keystore <path> [--totp <code>]
   mg-admin break-glass request --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
                                --minutes <n> --justification <text>
   mg-admin break-glass approve --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
@@ -210,6 +228,17 @@ COMMANDS:
              administrator alone, with the administrator's passkey and sends a
              one-time code from their authenticator app, from --totp or typed when
              asked; each code is accepted once.
+  microsoft  who may sign in with Microsoft 365. `organisation` asks to add one, or change
+             its settings: --tenant and --client are the identifiers Microsoft Entra
+             shows, --ceiling the highest band anyone from it may hold, and --secret-file
+             a file holding the application's secret (left out, the present one stays).
+             Microsoft must say multi-factor authentication was passed unless --no-mfa;
+             --midgard-code asks for Midgard's one-time code as well; --no-requests stops
+             people nobody has approved asking for access. `list` shows who is asking:
+             `person` asks to enrol one as a new principal, `link` to let them sign in as
+             one already enrolled. Each of these waits until a different administrator
+             runs `approve`, naming the --subject. `remove` takes access away at once,
+             ends its sessions, and needs one administrator.
   mesh issue give a service its mesh identity in --out: its own identity and audit-signing
              keystores (secrets, for that service alone), a certificate for --roles signed
              by the enclosure's issuer, mesh.anchor, the trust anchor every service
@@ -404,6 +433,83 @@ fn run(argv: &[String]) -> Result<String, Failure> {
             &[],
         )?),
         ["grant", "list", rest @ ..] => admin::grant_list(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp"],
+            &[],
+        )?),
+        ["microsoft", "organisation", rest @ ..] => admin::microsoft_organisation(&options(
+            rest,
+            &[
+                "gateway",
+                "admin",
+                "keystore",
+                "totp",
+                "id",
+                "name",
+                "tenant",
+                "client",
+                "ceiling",
+                "secret-file",
+                "secret-expires",
+                "justification",
+            ],
+            &["no-mfa", "midgard-code", "no-requests"],
+        )?),
+        ["microsoft", "person", rest @ ..] => admin::microsoft_person(&options(
+            rest,
+            &[
+                "gateway",
+                "admin",
+                "keystore",
+                "totp",
+                "asking",
+                "subject",
+                "roles",
+                "clearance",
+                "compartments",
+                "purposes",
+                "justification",
+            ],
+            &[],
+        )?),
+        ["microsoft", "link", rest @ ..] => admin::microsoft_link(&options(
+            rest,
+            &[
+                "gateway",
+                "admin",
+                "keystore",
+                "totp",
+                "asking",
+                "subject",
+                "justification",
+            ],
+            &[],
+        )?),
+        ["microsoft", "approve", rest @ ..] => admin::microsoft_approve(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp", "id", "subject"],
+            &[],
+        )?),
+        ["microsoft", "reject", rest @ ..] => admin::microsoft_reject(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp", "id", "reason"],
+            &[],
+        )?),
+        ["microsoft", "remove", rest @ ..] => admin::microsoft_remove(&options(
+            rest,
+            &[
+                "gateway",
+                "admin",
+                "keystore",
+                "totp",
+                "organisation",
+                "person",
+                "asking",
+                "reason",
+            ],
+            &[],
+        )?),
+        ["microsoft", "list", rest @ ..] => admin::microsoft_list(&options(
             rest,
             &["gateway", "admin", "keystore", "totp"],
             &[],

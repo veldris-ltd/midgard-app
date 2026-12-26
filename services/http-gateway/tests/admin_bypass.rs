@@ -1,6 +1,7 @@
 //! [RF-AD-1] [FR-AD-5] No administration path bypasses the guarded transaction. The gateway
 //! serves exactly these administration routes, and the only ones that change who may
-//! do what, the request, approval and rejection of enrolments and role grants, reach the dual-control service
+//! do what, the request, approval and rejection of enrolments, role grants and sign-in
+//! with Microsoft, reach the dual-control service
 //! only through the orchestrator, whose commit token alone writes the directory. A new
 //! administration route, or a call that reaches the privilege service around the
 //! orchestrator, fails this test until it is routed and listed here. The offline side
@@ -34,6 +35,7 @@ fn the_gateway_serves_exactly_the_listed_administration_routes() {
         "/api/v1/admin/grants/list",
         "/api/v1/admin/alerts",
         "/api/v1/admin/breakglass/list",
+        "/api/v1/admin/microsoft/list",
         // Break-glass windows: two people and a ledger of their own, and no write to who
         // may do what (the test below). [RF-AD-2]
         "/api/v1/admin/breakglass",
@@ -48,6 +50,11 @@ fn the_gateway_serves_exactly_the_listed_administration_routes() {
         "/api/v1/admin/grants",
         "/api/v1/admin/grants/approve",
         "/api/v1/admin/grants/reject",
+        "/api/v1/admin/microsoft",
+        "/api/v1/admin/microsoft/approve",
+        "/api/v1/admin/microsoft/reject",
+        // Only takes access away, which one administrator may do (the last test here). [RF-IAM-4]
+        "/api/v1/admin/microsoft/remove",
     ]
     .into_iter()
     .collect();
@@ -78,9 +85,11 @@ fn break_glass_changes_nothing_itself() {
 
 #[test]
 fn administration_reaches_dual_control_only_through_the_orchestrator() {
-    // Enrolments, and delegated grants of administrator roles. [RF-IAM-5]
+    // Enrolments, delegated grants of administrator roles, and who may sign in with
+    // Microsoft. [RF-IAM-5] [RF-IAM-4]
     let grants = squeezed(&source("admin_api/grants.rs"));
-    let admin = squeezed(&source("admin_api.rs")) + &grants;
+    let microsoft = squeezed(&source("admin_api/microsoft.rs"));
+    let admin = squeezed(&source("admin_api.rs")) + &grants + &microsoft;
     // The privilege service is held only inside the orchestrator.
     assert!(
         admin.contains("orchestrator:GuardedActionOrchestrator<DurablePrivilege>"),
@@ -91,9 +100,9 @@ fn administration_reaches_dual_control_only_through_the_orchestrator() {
         "no field reaches it directly"
     );
     for (call, times) in [
-        ("self.orchestrator.submit(", 2),
-        ("self.orchestrator.approve(", 2),
-        ("self.orchestrator.commit_with(", 2),
+        ("self.orchestrator.submit(", 3),
+        ("self.orchestrator.approve(", 3),
+        ("self.orchestrator.commit_with(", 3),
     ] {
         assert_eq!(admin.matches(call).count(), times, "{call}");
     }
@@ -130,4 +139,29 @@ fn administration_reaches_dual_control_only_through_the_orchestrator() {
         "the grant runs inside commit_with"
     );
     assert_eq!(grants.matches("roles.grant(").count(), 1, "one write");
+}
+
+/// Letting anyone in with Microsoft is written only by the commit of an approved change;
+/// what one administrator may do alone only takes access away. [RF-IAM-4]
+#[test]
+fn microsoft_access_is_given_only_by_an_approved_commit() {
+    let code = squeezed(&source("admin_api/microsoft.rs"));
+    let commit = code.find("self.orchestrator.commit_with(").unwrap();
+    let call = code.find("||commit(&change,store,").expect("the write");
+    assert!(
+        call > commit && call - commit < 200,
+        "the write runs inside commit_with"
+    );
+    // Its definition and that one call; every write that gives access is inside it.
+    assert_eq!(code.matches("commit(&change,").count(), 1, "one call");
+    let start = code.find("fncommit(").expect("the definition");
+    let end = start + code[start..].find("fnclass_of(").expect("what follows it");
+    for (write, times) in [
+        (".set_organisation(", 1),
+        (".enroll(", 1),
+        ("store.link(", 2),
+    ] {
+        assert_eq!(code[start..end].matches(write).count(), times, "{write}");
+        assert_eq!(code.matches(write).count(), times, "{write} outside commit");
+    }
 }

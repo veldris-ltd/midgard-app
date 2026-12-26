@@ -84,6 +84,69 @@ export async function activate(baseUrl: string, details: ActivationDetails): Pro
   return j.otpauth === undefined ? {} : { otpauth: j.otpauth };
 }
 
+/** An organisation people may sign in from with their Microsoft 365 account. */
+export interface MicrosoftOrganisation {
+  id: string;
+  /** Its name, as its button shows it. */
+  name: string;
+}
+
+/**
+ * The organisations whose people can sign in with Microsoft on a page opened at
+ * `origin` (`GET /auth/options`). Microsoft sends the browser back to one address only,
+ * and the attempt is kept in a cookie of that address, so a page opened anywhere else —
+ * through the tunnel, say — is offered none; nor is one on an edge too old to say.
+ * [RF-IAM-4]
+ */
+export async function microsoftOrganisations(baseUrl: string, origin: string): Promise<MicrosoftOrganisation[]> {
+  try {
+    const base = assertSafeBaseUrl(baseUrl).replace(/\/$/, '');
+    if (new URL(base).origin !== origin) return [];
+    const res = await fetch(`${base}/auth/options`, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const j = (await res.json()) as { microsoft?: MicrosoftOrganisation[]; origin?: string };
+    return j.origin === origin ? (j.microsoft ?? []) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Where the browser goes to sign in with Microsoft: the edge, which sends it on. */
+export function microsoftStart(baseUrl: string, organisation: string): string {
+  const base = assertSafeBaseUrl(baseUrl).replace(/\/$/, '');
+  return `${base}/auth/microsoft/start?organisation=${encodeURIComponent(organisation)}`;
+}
+
+/** What came of signing in with Microsoft. */
+export type MicrosoftAnswer =
+  | ({ state: 'signed-in' } & LoginResult)
+  /** Midgard's own one-time code is wanted as well. */
+  | { state: 'code'; wrong: boolean }
+  /** The same, the first time: the authenticator link to set it up with. */
+  | { state: 'set-code'; wrong: boolean; subject: string; totpUri: string }
+  /** Nobody here knows them: they are on the administrators' list. */
+  | { state: 'asking' }
+  | { state: 'refused'; reason: string };
+
+/**
+ * Collect the sign-in this browser has just come back from Microsoft with
+ * (`POST /auth/microsoft/finish`), giving Midgard's one-time `code` when asked for it.
+ * The edge knows the browser by a cookie no script can read. [RF-IAM-4]
+ */
+export async function microsoftFinish(baseUrl: string, code?: string): Promise<MicrosoftAnswer> {
+  const base = assertSafeBaseUrl(baseUrl).replace(/\/$/, '');
+  const res = await fetch(`${base}/auth/microsoft/finish`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(code === undefined ? {} : { code }),
+  });
+  if (!res.ok) {
+    const j = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new GatewayError(res.status, j.error ?? `sign-in failed: ${res.status}`);
+  }
+  return (await res.json()) as MicrosoftAnswer;
+}
+
 /** Whether the edge answers its liveness check (`GET /health`). */
 export async function health(baseUrl: string): Promise<boolean> {
   try {

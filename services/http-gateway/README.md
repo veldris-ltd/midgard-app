@@ -80,6 +80,7 @@ Options of the state-directory mode:
 | `--bind ADDR` | the HTTP bind address (default `127.0.0.1:7710`); loopback only unless `--allow-non-loopback` is given |
 | `--allow-non-loopback` | let `--bind` name an address that is not loopback, for a container behind PQ-mTLS or TLS 1.3 termination. The edge speaks plaintext HTTP; without the flag such an address is a usage error. Development mode has no such override [RC-24] [VLD-ANB-MIDGARD-0032] |
 | `--allow-origin URL` | a browser origin for the CORS allowlist, repeatable |
+| `--microsoft-via HOST:PORT`, `--microsoft-origin URL` | serve sign-in with Microsoft 365 (together): the broker that reaches `login.microsoftonline.com` for the gateway, and the one address people open Midgard at, `https://` or `http://localhost`. Default: off. See `docs/ops/MICROSOFT_SIGN_IN.md` [RF-IAM-4] |
 | `--mesh-bind ADDR`, `--mesh-identity-dir DIR` | serve the PQ-mTLS mesh door (together) |
 | `--mesh-service NAME`, `--mesh-purpose P` | the mesh identity's service name and the purpose of mesh calls |
 
@@ -107,6 +108,9 @@ VITE_GATEWAY=http pnpm --filter @midgard/console-midgard dev
 | POST | `/actions` | `applyAction` — on one object (`params.target` = `<type>/<id>`; a wildcard is **400**). A gated action needs `humanGateToken` = the id of an approval granted for this caller, action and object, else **403** |
 | GET | `/whoami` | `whoami` — the caller's subject, roles, clearance, compartments, purpose and `expiresAt`, read from their verified token |
 | GET | `/network` | whether the server is cut off from outside networks: `state` (`isolated`, `open` or `unknown`) and `reason`. `isolated` only while a check its host keeps (`--network-file`) found no route out and no client has come from a public address in the last day |
+| GET | `/auth/options` | `microsoftOrganisations` — how people can sign in here: `password`, and with Microsoft sign-in on, `microsoft` (`{id, name}` each) and the `origin` it works at |
+| GET | `/auth/microsoft/start?organisation=ID` · `/auth/microsoft/callback` | the browser's way to Microsoft and back. The callback leads to `/?microsoft`; no token or code is ever in an address of ours |
+| POST | `/auth/microsoft/finish` | `microsoftFinish` — collects the sign-in, once, from the browser that began it: `signed-in`, `code`, `set-code`, `asking` or `refused` with a `reason` |
 | POST | `/logout` | `logout` — revokes the bearer token until its expiry: **204**, and from then on that token is **401** `token revoked`. Recorded in the ledger as `LOGOUT` |
 | GET | `/approvals` | `listApprovals` — approvals whose object the caller can read |
 | POST | `/approvals` | `requestApproval` — `{actionType, target}` → a pending approval |
@@ -117,7 +121,8 @@ VITE_GATEWAY=http pnpm --filter @midgard/console-midgard dev
 | POST | `/policy/simulate` | `simulatePolicy` (deny-by-default PDP) |
 | GET | `/identities` `/keys` `/compute` `/observability` `/resilience` `/sdk-surface` | the platform reads |
 
-Every route except `/health`, `/ready`, `/metrics` and `/login` needs a bearer
+Every route except `/health`, `/ready`, `/metrics`, `/login`, `/activate`, `/auth/…` and
+`/admin/…` (an administrator's passkey) needs a bearer
 token from `POST /login`. A missing, wrong, forged or signed-out token returns `401`,
 and so does one whose subject is no longer enrolled. A gateway serving a state
 directory keeps revocations in `revocations.journal`, so they survive a restart.

@@ -60,6 +60,8 @@ agree() {
     ref="$(lock_field egressBroker.image 1)" digest="$(lock_field egressBroker.image 2)"
     got="$(yaml "$values" | sed -n '/^egressBroker:/,/^[^ ]/{s/^  image: *//p}')"
     [ "$got" = "$ref@$digest" ] || { echo "  egressBroker.image is $got, the lock $ref@$digest"; bad=1; }
+    got="$(yaml "$values" | sed -n '/^microsoft:/,/^[^ ]/{s/^  image: *//p}')"
+    [ "$got" = "$ref@$digest" ] || { echo "  microsoft.image is $got, the lock $ref@$digest"; bad=1; }
 
     ref="$(lock_field kind 1)" digest="$(lock_field kind 2)"
     nodes="$(yaml "$cluster" | grep -c '^  - role:')"

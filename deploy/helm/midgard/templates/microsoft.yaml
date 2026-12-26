@@ -1,0 +1,148 @@
+{{- /*
+Sign in with Microsoft: the broker the gateway reaches login.microsoftonline.com
+through, and nothing else. Rendered only when microsoft.enabled. [RF-IAM-4] [NFR-SEC-1]
+*/ -}}
+{{- with .Values.microsoft }}
+{{- if .enabled }}
+{{- if not (regexMatch "^https://[a-z0-9.-]+(:[0-9]+)?$" (.origin | default "")) }}
+{{- fail "microsoft.origin must be the https:// address people open Midgard at, with no path" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: microsoft-egress
+  namespace: {{ $.Values.namespace }}
+data:
+  haproxy.cfg: |
+{{ $.Files.Get "files/microsoft-egress.cfg" | replace "\r\n" "\n" | indent 4 }}
+  broker.sh: |
+{{ $.Files.Get "files/microsoft-egress.sh" | replace "\r\n" "\n" | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: microsoft-egress
+  namespace: {{ $.Values.namespace }}
+  labels:
+    app.kubernetes.io/name: microsoft-egress
+    app.kubernetes.io/part-of: midgard
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: microsoft-egress
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: microsoft-egress
+        app.kubernetes.io/part-of: midgard
+      annotations:
+        midgard.veldris.io/image-pinned: {{ contains "@sha256:" .image | toString | quote }}
+        midgard.veldris.io/config: {{ print ($.Files.Get "files/microsoft-egress.cfg") ($.Files.Get "files/microsoft-egress.sh") | replace "\r\n" "\n" | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: microsoft-egress
+          image: {{ .image }}
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "/etc/microsoft-egress/broker.sh", "/etc/microsoft-egress/haproxy.cfg"]
+          ports:
+            - { name: http, containerPort: 7750 }
+          securityContext:
+{{ include "midgard.hardened" $ | indent 12 }}
+          resources:
+{{ toYaml $.Values.defaultResources | indent 12 }}
+          readinessProbe:
+            httpGet: { path: /healthz, port: 7750 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 7750 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          volumeMounts:
+            - { name: config, mountPath: /etc/microsoft-egress, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: microsoft-egress }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: microsoft-egress
+  namespace: {{ $.Values.namespace }}
+  labels:
+    app.kubernetes.io/name: microsoft-egress
+spec:
+  selector:
+    app.kubernetes.io/name: microsoft-egress
+  ports:
+    - { name: http, port: 7750, targetPort: 7750 }
+---
+# Only the gateway asks it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-microsoft-egress-ingress
+  namespace: {{ $.Values.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: microsoft-egress
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - { protocol: TCP, port: 7750 }
+      from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: http-gateway
+        {{- range $.Values.scraper.nodeCidrs }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+---
+# It alone may leave the cluster, on 443, and never to a private address: which host it
+# reaches there is fixed in its configuration, and that host's certificate is checked.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-microsoft-egress-egress
+  namespace: {{ $.Values.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: microsoft-egress
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+# The gateway may ask it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-http-gateway-microsoft
+  namespace: {{ $.Values.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: http-gateway
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: microsoft-egress
+      ports:
+        - { protocol: TCP, port: 7750 }
+{{- end }}
+{{- end }}

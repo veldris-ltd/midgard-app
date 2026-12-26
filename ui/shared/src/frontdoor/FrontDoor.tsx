@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { useMedia } from '../responsive';
 import { ModeToggle } from '../ModeToggle';
+import { returned, why, type MicrosoftOrganisation, type MicrosoftSignIn } from './microsoft';
 import { belongs, readLink, type OtpLink } from './otp';
 import { MIN_PASSWORD, passwordLength, problem } from './problems';
 import { qrMatrix, qrPath } from './qr';
@@ -13,6 +14,11 @@ import { FRONT_DOOR_CSS } from './styles';
  *
  * The code step always appears, so the page never shows which accounts have a second
  * factor, and one request carries everything, so neither does the gateway.
+ *
+ * Where the gateway offers it, people sign in with their organisation's Microsoft 365
+ * account instead: the browser leaves for Microsoft and comes back here, and Midgard
+ * asks for its own code only when their organisation is set to. [RF-IAM-4]
+ *
  * [RC-37] [RC-29] [NFR-SEC-1] [AC-C-11] */
 
 export interface Credentials {
@@ -30,6 +36,8 @@ export interface FrontDoorProps {
     activationCode: string;
     password: string;
   }) => Promise<{ otpauth?: string }>;
+  /** Sign in with Microsoft; without it the page never offers it. */
+  microsoft?: MicrosoftSignIn;
   /** Whether the gateway answers; without it the page says nothing about it. */
   checkHealth?: () => Promise<boolean>;
   /** Why the person is here again: signed out, or the session ended. */
@@ -39,28 +47,46 @@ export interface FrontDoorProps {
   onOpened: () => void;
 }
 
-type View = 'password' | 'code' | 'checking' | 'activate' | 'authenticator';
+type View = 'password' | 'code' | 'checking' | 'activate' | 'authenticator' | 'microsoft-code' | 'asking';
 
 /** How long the wall takes to open, after which the page is taken away. */
 const OPENING_MS = 950;
 const HEALTH_EVERY_MS = 30_000;
+const WRONG_CODE =
+  'Midgard did not take that code. Wait for the next one and try again. If it keeps happening, check that the time on your phone is right.';
 
 export function FrontDoor(props: FrontDoorProps): React.ReactElement {
-  const { signIn, activate, checkHealth, notice, open, onOpened } = props;
+  const { signIn, activate, microsoft, checkHealth, notice, open, onOpened } = props;
   const still = useMedia('(prefers-reduced-motion: reduce)');
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const stand = React.useRef<HTMLElement>(null);
   const card = React.useRef<HTMLDivElement>(null);
   const scene = React.useRef<Scene | null>(null);
 
-  const [view, setView] = React.useState<View>('password');
+  const [view, setView] = React.useState<View>(() =>
+    microsoft && returned(window.location.search) === '' ? 'checking' : 'password',
+  );
   const [username, setUsername] = React.useState('');
   const [password, setPassword] = React.useState('');
   const [activationCode, setActivationCode] = React.useState('');
   const [code, setCode] = React.useState('');
   const [link, setLink] = React.useState<OtpLink | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  // The link on show belongs to someone Microsoft vouched for.
+  const [viaMicrosoft, setViaMicrosoft] = React.useState(false);
+  const [organisations, setOrganisations] = React.useState<MicrosoftOrganisation[]>([]);
   const up = useHealth(checkHealth);
+
+  React.useEffect(() => {
+    if (!microsoft) return undefined;
+    let gone = false;
+    void microsoft.organisations().then((found) => {
+      if (!gone) setOrganisations(found);
+    });
+    return () => {
+      gone = true;
+    };
+  }, [microsoft]);
 
   React.useEffect(() => {
     if (!canvas.current || !stand.current) return undefined;
@@ -128,6 +154,43 @@ export function FrontDoor(props: FrontDoorProps): React.ReactElement {
     }
   };
 
+  // An answer is collected once: a second render must not spend it.
+  const collected = React.useRef(false);
+  const collect = async (totp?: string) => {
+    if (!microsoft) return;
+    setError(null);
+    if (totp !== undefined) setView('checking');
+    try {
+      const answer = await microsoft.finish(totp);
+      if (answer.state === 'code') {
+        if (answer.wrong) refuse(WRONG_CODE, 'microsoft-code');
+        else go('microsoft-code');
+      } else if (answer.state === 'set-code') {
+        setLink(readLink(answer.totpUri, answer.subject));
+        setViaMicrosoft(true);
+        if (answer.wrong) refuse(WRONG_CODE, 'authenticator');
+        else go('authenticator');
+      } else if (answer.state === 'asking') {
+        go('asking');
+      } else if (answer.state === 'refused') {
+        refuse(why(answer.reason), 'password');
+      }
+    } catch (e) {
+      refuse(problem(e, 'sign-in'), 'password');
+    }
+  };
+  React.useEffect(() => {
+    const back = microsoft ? returned(window.location.search) : null;
+    if (back === null || collected.current) return;
+    collected.current = true;
+    // Taken off the address, so that a reload does not ask for it again.
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
+    if (back === '') void collect();
+    else setError(why(back));
+    // Once, when the page opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const start = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activate) return;
@@ -165,13 +228,17 @@ export function FrontDoor(props: FrontDoorProps): React.ReactElement {
       );
       return;
     }
+    if (viaMicrosoft) {
+      await collect(totp);
+      return;
+    }
     try {
       await signIn({ username, password, totp });
     } catch (e) {
       const status = (e as { status?: number } | null)?.status;
       refuse(
         status === 401
-          ? 'Midgard did not take that code. Wait for the next one and try again. If it keeps happening, check that the time on your phone is right.'
+          ? WRONG_CODE
           : problem(e, 'sign-in'),
         'authenticator',
       );
@@ -234,6 +301,25 @@ export function FrontDoor(props: FrontDoorProps): React.ReactElement {
                       {notice}
                     </p>
                   )}
+                  {microsoft && organisations.length > 0 && (
+                    <>
+                      {organisations.map((o) => (
+                        <button
+                          key={o.id}
+                          className="fd-microsoft"
+                          type="button"
+                          onClick={() => {
+                            setView('checking');
+                            microsoft.leave(o.id);
+                          }}
+                        >
+                          <MicrosoftMark />
+                          {organisations.length === 1 ? 'Sign in with Microsoft' : `${o.name} with Microsoft`}
+                        </button>
+                      ))}
+                      <p className="fd-or">or with a Midgard account</p>
+                    </>
+                  )}
                   <Field label="Username" value={username} onChange={type(setUsername)} autoComplete="username" />
                   <Secret label="Password" value={password} onChange={type(setPassword)} autoComplete="current-password" />
                   <button className="fd-go" type="submit" disabled={!username || !password}>
@@ -269,6 +355,37 @@ export function FrontDoor(props: FrontDoorProps): React.ReactElement {
                     </button>
                   </div>
                 </form>
+              )}
+
+              {view === 'microsoft-code' && (
+                <form className="fd-view" onSubmit={(e) => e.preventDefault()}>
+                  <h2>Enter your Midgard code</h2>
+                  <p className="fd-sub">
+                    Microsoft has confirmed it is you. Now the six digits for Midgard from your authenticator app.
+                  </p>
+                  {alert}
+                  <Code value={code} onType={() => scene.current?.touch()} onChange={setCode} onFull={(c) => void collect(c)} />
+                  <div className="fd-links">
+                    <button type="button" onClick={() => go('password')}>
+                      Back
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {view === 'asking' && (
+                <div className="fd-view" role="status">
+                  <h2>Your request is in</h2>
+                  <p className="fd-sub">
+                    Microsoft has confirmed it is you, but you do not have access to Midgard yet. Your administrators can
+                    now see that you are asking. Once two of them approve it, sign in with Microsoft again.
+                  </p>
+                  <div className="fd-links">
+                    <button type="button" onClick={() => go('password')}>
+                      Back to sign in
+                    </button>
+                  </div>
+                </div>
               )}
 
               {view === 'checking' && (
@@ -323,8 +440,8 @@ export function FrontDoor(props: FrontDoorProps): React.ReactElement {
                 <form className="fd-view" onSubmit={(e) => e.preventDefault()}>
                   <h2>Add your authenticator</h2>
                   <p className="fd-sub">
-                    Step 2 of 2. Scan this with your authenticator app, then type the code it shows. Keep this page open
-                    until you are in: the square is shown only once.
+                    {viaMicrosoft ? 'Midgard asks for a code of its own as well. ' : 'Step 2 of 2. '}Scan this with your authenticator app, then type the code it shows. Keep this page open
+                    until you are in{viaMicrosoft ? '.' : ': the square is shown only once.'}
                   </p>
                   {alert}
                   <Square link={link} />
@@ -337,6 +454,18 @@ export function FrontDoor(props: FrontDoorProps): React.ReactElement {
         <footer className="fd-foot">For authorised users. Every sign-in is recorded.</footer>
       </div>
     </div>
+  );
+}
+
+/** Microsoft's four squares, as its sign-in buttons carry them. */
+function MicrosoftMark() {
+  return (
+    <svg width="21" height="21" viewBox="0 0 21 21" aria-hidden="true">
+      <path fill="#f25022" d="M0 0h10v10H0z" />
+      <path fill="#7fba00" d="M11 0h10v10H11z" />
+      <path fill="#00a4ef" d="M0 11h10v10H0z" />
+      <path fill="#ffb900" d="M11 11h10v10H11z" />
+    </svg>
   );
 }
 

@@ -10,6 +10,19 @@ CONTRIBUTING.md for the version policy.
 ## [Unreleased]
 
 ### Added
+- **Sign in with Microsoft 365.** Off by default. Two administrators add an organisation,
+  then its people press one button on the sign-in page and use the account they already
+  have. Microsoft says who they are and nothing more: roles, clearance and purposes are
+  given here, by two administrators, and capped by the organisation's ceiling. Someone
+  new is listed as asking for access. Midgard insists that Microsoft confirms multi-factor
+  authentication, unless told not to, and can ask for its own one-time code too. One
+  administrator can take access away, at once, sessions included. `mg-admin microsoft`
+  manages it, and `docs/ops/MICROSOFT_SIGN_IN.md` has the steps. [RF-IAM-4]
+- **One narrow way out, only for that.** `sudo mg-install microsoft on` (or
+  `PUBLISH_MICROSOFT=yes`, the installer's screens, or `microsoft.enabled` in the chart)
+  starts a broker that reaches `login.microsoftonline.com` and nothing else, for two calls.
+  The gateway still has no route out, and the console says `NOT AIR-GAPPED` while it is
+  on. [NFR-PRV-1] [NFR-SEC-1]
 - **A new sign-in page, on every console that signs in.** An animated front door that is
   built from the console's own files, holds still when the person asks for less motion,
   and works on a phone and by keyboard. The code has its own step, which always appears,

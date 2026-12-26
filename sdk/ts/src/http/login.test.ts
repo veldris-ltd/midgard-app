@@ -5,7 +5,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { activate, health, login, logout, networkState } from './login.ts';
+import {
+  activate,
+  health,
+  login,
+  logout,
+  microsoftFinish,
+  microsoftOrganisations,
+  microsoftStart,
+  networkState,
+} from './login.ts';
 
 interface Call {
   url: string;
@@ -86,6 +95,33 @@ test('health is true only for the gateway saying so', async () => {
   assert.equal(await health('http://127.0.0.1:7710/api/v1'), false);
   globalThis.fetch = (async () => new Response('<html>')) as typeof fetch;
   assert.equal(await health('http://127.0.0.1:7710/api/v1'), false);
+});
+
+test('Microsoft is offered only on the page Microsoft sends people back to', async () => {
+  const at = 'https://midgard.example.org/api/v1';
+  const acme = { id: 'acme', name: 'Acme' };
+  const calls = fakeFetch(200, { password: true, microsoft: [acme], origin: 'https://midgard.example.org' });
+  assert.deepEqual(await microsoftOrganisations(at, 'https://midgard.example.org'), [acme]);
+  assert.equal(calls[0].url, `${at}/auth/options`);
+  // Another address: through the tunnel, or a console served apart from its gateway.
+  assert.deepEqual(await microsoftOrganisations('http://127.0.0.1:7710/api/v1', 'http://127.0.0.1:5173'), []);
+  assert.deepEqual(await microsoftOrganisations('http://localhost:7710/api/v1', 'http://localhost:7710'), []);
+  // Switched off, or an edge from before it.
+  fakeFetch(200, { password: true });
+  assert.deepEqual(await microsoftOrganisations(at, 'https://midgard.example.org'), []);
+  fakeFetch(404, { error: 'not found' });
+  assert.deepEqual(await microsoftOrganisations(at, 'https://midgard.example.org'), []);
+  assert.equal(microsoftStart(`${at}/`, 'a&b'), `${at}/auth/microsoft/start?organisation=a%26b`);
+});
+
+test('finishing with Microsoft gives the answer, and a refusal its status', async () => {
+  const at = 'https://midgard.example.org/api/v1';
+  const calls = fakeFetch(200, { state: 'code', wrong: false });
+  assert.deepEqual(await microsoftFinish(at), { state: 'code', wrong: false });
+  assert.equal(calls[0].url, `${at}/auth/microsoft/finish`);
+  fakeFetch(403, { error: 'this page may not sign in here' });
+  await assert.rejects(microsoftFinish(at, '123456'), { status: 403 });
+  await assert.rejects(microsoftFinish('http://midgard.example.org/api/v1'));
 });
 
 test('an air gap is only what the edge plainly says', async () => {

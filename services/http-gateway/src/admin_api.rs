@@ -60,6 +60,7 @@
 
 pub mod breakglass;
 pub mod grants;
+mod microsoft;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -161,11 +162,21 @@ pub enum AdminPurpose {
     BreakGlassAcknowledge,
     /// `POST /api/v1/admin/breakglass/list`.
     BreakGlassList,
+    /// `POST /api/v1/admin/microsoft`. [RF-IAM-4]
+    Microsoft,
+    /// `POST /api/v1/admin/microsoft/approve`.
+    MicrosoftApprove,
+    /// `POST /api/v1/admin/microsoft/reject`.
+    MicrosoftReject,
+    /// `POST /api/v1/admin/microsoft/remove`.
+    MicrosoftRemove,
+    /// `POST /api/v1/admin/microsoft/list`.
+    MicrosoftList,
 }
 
 impl AdminPurpose {
     /// Every purpose, in the order the refusal names them.
-    pub const ALL: [AdminPurpose; 14] = [
+    pub const ALL: [AdminPurpose; 19] = [
         Self::Request,
         Self::Approve,
         Self::Reject,
@@ -180,6 +191,11 @@ impl AdminPurpose {
         Self::BreakGlassReview,
         Self::BreakGlassAcknowledge,
         Self::BreakGlassList,
+        Self::Microsoft,
+        Self::MicrosoftApprove,
+        Self::MicrosoftReject,
+        Self::MicrosoftRemove,
+        Self::MicrosoftList,
     ];
 
     /// The name a challenge request gives, and the passkey signs.
@@ -199,6 +215,11 @@ impl AdminPurpose {
             Self::BreakGlassReview => "break-glass-review",
             Self::BreakGlassAcknowledge => "break-glass-acknowledge",
             Self::BreakGlassList => "break-glass-list",
+            Self::Microsoft => "microsoft",
+            Self::MicrosoftApprove => "microsoft-approve",
+            Self::MicrosoftReject => "microsoft-reject",
+            Self::MicrosoftRemove => "microsoft-remove",
+            Self::MicrosoftList => "microsoft-list",
         }
     }
 
@@ -289,12 +310,12 @@ impl RoleCatalogue {
 /// A principal as an administrator asked for them to be enrolled: who they are and
 /// what they may do, never how they authenticate.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ParkedEnrolment {
-    subject: String,
-    roles: Vec<String>,
-    level: u8,
-    compartments: Vec<String>,
-    purposes: Vec<String>,
+pub(crate) struct ParkedEnrolment {
+    pub(crate) subject: String,
+    pub(crate) roles: Vec<String>,
+    pub(crate) level: u8,
+    pub(crate) compartments: Vec<String>,
+    pub(crate) purposes: Vec<String>,
 }
 
 impl ParkedEnrolment {
@@ -501,7 +522,8 @@ impl AdminControl {
     /// names: `request`, `approve`, `reject` or `list` for enrolments, `grant`,
     /// `grant-approve`, `grant-reject` or `grant-list` for delegated grants
     /// ([`grants`]), and `break-glass` and its fellows for break-glass windows
-    /// ([`breakglass`]). The purpose is signed with the
+    /// ([`breakglass`]), and `microsoft` and its fellows for
+    /// Microsoft sign-in. The purpose is signed with the
     /// nonce, and the challenge answers that operation only. [VLD-ANB-MIDGARD-0020]
     pub fn challenge(&mut self, body: &Json, now: u64) -> Result<Json, AdminError> {
         let at = "the challenge request";

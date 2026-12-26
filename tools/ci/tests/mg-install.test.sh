@@ -243,6 +243,40 @@ PY
         env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; TWO_PERSON=no; gateway_extra_args' t "$installer"
     expect "two people adds --two-person-approvals" ", --two-person-approvals" \
         env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; TWO_PERSON=yes; gateway_extra_args' t "$installer"
+    # Microsoft sign-in: off unless chosen and published, and then through the broker, on
+    # networks only the gateway and it share. [RF-IAM-4] [NFR-PRV-1]
+    mspub="$(mktemp)"
+    printf '{"domain": "midgard.example.org"}\n' >"$mspub"
+    expect "Microsoft sign-in adds nothing until Midgard is on a domain" "" \
+        env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; MICROSOFT=yes; gateway_extra_args' t "$installer"
+    expect "Microsoft sign-in is off on a domain unless asked for" "gateway" \
+        env MG_PUBLISH_STATE="$mspub" bash -c '. "$1"; CONSOLE=no; services_of' t "$installer"
+    expect "switched on, the gateway asks the broker and gives the domain" \
+        ', --microsoft-via, "microsoft-egress:7750", --microsoft-origin, "https://midgard.example.org"' \
+        env MG_PUBLISH_STATE="$mspub" bash -c '. "$1"; edge_proxy_address() { return 1; }; MICROSOFT=yes; gateway_extra_args' t "$installer"
+    expect "switched on, the broker is one of the services" "gateway microsoft-egress" \
+        env MG_PUBLISH_STATE="$mspub" bash -c '. "$1"; CONSOLE=no; MICROSOFT=yes; services_of' t "$installer"
+    mssite="$(mktemp -d)"
+    for on in no yes; do
+        env MG_PUBLISH_STATE="$mspub" bash -c '. "$1"; dc() { :; }; edge_proxy_address() { return 1; }
+            SRC="$2" SITE="$3/$4" HERE="$2/deploy/installer" LOG="$3/log" PROFILE=legal COMPONENTS="" CONSOLE=no
+            CPUS=4 RAM_MB=8192 MICROSOFT="$4"; write_site' t "$installer" "$repo" "$mssite" "$on" 2>>"$mssite/log"
+    done
+    if ! grep -qi microsoft "$mssite/no/compose.site.yaml" &&
+        grep -q "networks: \[microsoft, microsoft-out\]" "$mssite/yes/compose.site.yaml" &&
+        grep -A1 "^  microsoft:" "$mssite/yes/compose.site.yaml" | grep -q "internal: true" &&
+        [ "$(grep -c "microsoft-out" "$mssite/yes/compose.site.yaml")" = 2 ] &&
+        grep -q "image: $(awk '$4 == "egressBroker.image" { print $1 "@" $2 }' "$repo/deploy/images/externals.lock")" "$mssite/yes/compose.site.yaml"; then
+        pass "only the broker is on a network with a way out, and only when switched on"
+    else
+        fail "the broker's configuration: $(cat "$mssite/log" "$mssite/yes/compose.site.yaml" 2>&1 | tail -n 40)"
+    fi
+    if cmp -s "$repo/deploy/compose/microsoft-egress.cfg" "$repo/deploy/helm/midgard/files/microsoft-egress.cfg" &&
+        cmp -s "$repo/deploy/compose/microsoft-egress.sh" "$repo/deploy/helm/midgard/files/microsoft-egress.sh"; then
+        pass "the installer's broker is the chart's"
+    else
+        fail "deploy/compose/ and deploy/helm/midgard/files/ hold different microsoft-egress files"
+    fi
     for p in legal medical military utilities; do
         v="$(bash -c '. "$1"; echo "$PROFILE_TWO_PERSON"' t "$repo/deploy/installer/profiles/$p/profile.env")"
         case "$v" in yes | no) pass "profile $p recommends two-person approvals: $v" ;;

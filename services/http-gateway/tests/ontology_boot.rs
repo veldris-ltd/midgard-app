@@ -158,6 +158,7 @@ fn call(gw: &DurableGateway, method: &str, path: &str, body: &str, token: &str) 
             authorization: (!token.is_empty()).then(|| format!("Bearer {token}")),
             origin: None,
             forwarded_for: None,
+            cookie: None,
         },
         NOW,
     )
