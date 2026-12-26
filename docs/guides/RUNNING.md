@@ -332,7 +332,7 @@ An `IAM-Admin` may grant roles within the subsystems their own binding covers, o
 | **Imports only add** | An import never replaces or deletes an object. Declared actions change properties of objects that exist. |
 | **Schema and policy changes need a restart** | The gateway reads `ontology.json` and `policy.json` at startup. |
 | **Most administration is offline** | Enrolment works while the gateway runs, but `init`, `user add`, `import` and `admin add` need `midgard.lock`, which the gateway holds, so stop it first. A gateway killed outright leaves the lock behind. On Linux the next start detects that its holder is gone and takes it over; elsewhere you remove it after confirming nothing is running. |
-| **No administration console** | Online enrolment is command-line only. A browser cannot produce the post-quantum passkey assertions administrators sign with. |
+| **No administration console to act from** | Online enrolment, role grants and break-glass are command-line only (`mg-admin`). An admin console built with `VITE_GATEWAY=http` shows break-glass windows and alerts, read-only. A browser cannot produce the post-quantum passkey assertions administrators sign with. |
 | **Software key custody** | The keystores are files, their custody roots wrapped under an operator passphrase (PBKDF2-HMAC-SHA256, 600,000 iterations, AES-256-GCM). The keystore format also takes a root sealed to an external trust root (`RootWrap::External` over `kms::TrustRoot`), tested against the SoftHSM stand-in, but no HSM or TPM driver is wired in: hardware custody remains the GA target. |
 | **Platform views are still fixed data** | Identities, keys, compute, observability and resilience views come from `data.rs`. |
 

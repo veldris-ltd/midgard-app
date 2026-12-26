@@ -35,7 +35,7 @@ NAME = re.compile(r"^(\d{4})-[0-9TZ]+-[a-z]+\.json$")
 # Keys of install.env a record keeps. install.env holds no secret, and this list is
 # what a record may say about the choices.
 CHOICES = ("INSTALL_DIR", "PROFILE", "COMPONENTS", "MODEL", "CONSOLE", "SAMPLES_ZIP", "FEEDS",
-           "OPERATOR", "OPERATOR_TOTP", "ADMIN_1", "ADMIN_2", "STATUS", "SOURCE_COMMIT", "INSTALLED_AT")
+           "OPERATOR", "OPERATOR_TOTP", "ADMIN_1", "ADMIN_2", "SECURITY_OFFICER", "STATUS", "SOURCE_COMMIT", "INSTALLED_AT")
 
 
 def sha256(data: bytes) -> str:

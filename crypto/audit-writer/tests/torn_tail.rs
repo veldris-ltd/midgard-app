@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use audit_writer::{
     checkpoint_path, verify_ledger, AuditError, AuditWriter, FileLedger, LedgerId, LedgerStore,
-    PinnedKey, Recovered, Sealer, LEDGER_REPAIRED_TORN_TAIL,
+    PinnedKey, Recovered, SealedJournal, Sealer, LEDGER_REPAIRED_TORN_TAIL,
 };
 use common::provider;
 use pqc_agility::SigId;
@@ -244,4 +244,29 @@ fn without_a_checkpoint_a_torn_frame_still_fails_closed() {
     assert!(FileLedger::open_uncheckpointed(&path, Box::new(AadSealer), id()).is_err());
     assert!(FileLedger::open_or_create(&path, Box::new(AadSealer), id()).is_err());
     assert_eq!(file_len(&path), torn, "nothing was cut off");
+}
+
+/// What a failed append left in a journal is cut off by the next one, so the retry is
+/// readable and the journal still opens. [RF-AD-2]
+#[test]
+fn a_journal_append_can_be_retried_after_a_partial_write() {
+    use std::io::Write;
+    let dir = scratch("journal");
+    let path = dir.join("journal");
+    let open = || SealedJournal::open(&path, Box::new(AadSealer), b"d").unwrap();
+    {
+        let (mut journal, _) = open();
+        journal.append(b"one").unwrap();
+    }
+    let (mut journal, _) = open();
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(&[9, 0, 0, 0, 1, 2])
+        .unwrap();
+    journal.append(b"two").unwrap();
+    drop(journal);
+    assert_eq!(open().1, [b"one".to_vec(), b"two".to_vec()]);
+    let _ = std::fs::remove_dir_all(&dir);
 }

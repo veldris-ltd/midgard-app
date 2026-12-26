@@ -3896,6 +3896,17 @@ Make break-glass a complete, exercised operational capability.
 
 **Done when:** real alerting is wired; the complete UI flow works; the drill is scheduled and its first run recorded.
 
+> **As built.** The gateway serves break-glass to `mg-admin`
+> (`services/http-gateway/src/admin_api/breakglass.rs`; RB-5 in `docs/ops/RUNBOOKS.md`).
+> The owner decided (22 Dec 2026) that a window unlocks principal enrolment only, that
+> the officer who opened it may approve what its holder requests while it is open, that
+> it keeps its original end across a restart, and that the officer is an optional third
+> person created with the second administrator. Criteria b to e hold, tested in
+> `services/http-gateway/tests/admin_breakglass.rs`. Still open: a, because no window
+> opens without its sealed alert but nothing pages anyone (RF-OBS-4), and f, because the
+> drill runs as a test and in the compose smoke but no scheduled run is recorded. The
+> browser shows windows and does not act: it cannot sign with a passkey.
+
 ---
 
 ### RF-AD-3 · GitOps configuration: real repository integration and drift reconciliation
@@ -7635,7 +7646,7 @@ Ensure the public-facing material is accurate and consistent.
 | Four model families hot-swapping | `reference` | Router, four family adapters and a hot-swap test on the deterministic engine. `mimir-server` serves one backend and does not use the router. One real model (Granite, CPU) has run. | RF-CA-8 |
 | Zero-downtime upgrades | `reference` | Rolling and blue-green upgrade logic tested in-process. The chart deploys one replica per service; nothing drives the rollout orchestrator. | RF-CA-9 |
 | Heimdall option generation | `reference` | Ranked, cited option generation with a Mimir bridge and `AC-H-3`. The running feed server does not depend on it. | RF-CA-10 |
-| Admin console alerts | `reference` | Durable break-glass alerter as a library. The admin console renders a hard-coded list and runs on mock data. | RF-CA-11 |
+| Admin console alerts | `operable` | Break-glass alerts are sealed in the gateway, read by policy at `GET /api/v1/admin/alerts`, and shown by the admin console built against an enclosure. | RF-CA-11 |
 | Multimodal ingest (georeferencing, captions, transcripts) | absent | No code and no requirement id. Forge reads CSV files, PostgreSQL, S3 and Kafka. | RF-CA-12 |
 | Likan | external | A separate, proprietary tool for data-structure ontologies. Not in this repository, by design. The README and the claims ledger say so. | RF-CA-13 |
 | OAG retriever | `reference` | `mimir/oag-retriever` (`plan.rs:67`, `ground.rs:82`), tests in `tests/grounding.rs`. Nothing routes requests to it. | cite as-is |
@@ -8419,6 +8430,13 @@ Show real alerts in the admin console, and nothing else under that name.
 
 **Done when:** the compose step is green and recorded, the fixture is gone from the HTTP build, and the ledger row is `operable` and scoped to break-glass alerts.
 
+> **As built.** The alert store lives in the gateway, not a separate admin service: it is
+> the process that already holds the administrators, the directory and the policy. All
+> five criteria hold: `deploy/compose/breakglass-drill.sh` opens a window with `mg-admin`,
+> reads its alert through the edge, restarts the gateway and reads it again (a, c, d),
+> `admin/breakglass/tests/durable_restart.rs` refuses a window whose alert cannot be
+> written (b), and `tools/ci/tests/js-mock-bundle.test.sh` searches the bundle (e).
+
 ---
 
 ### RF-CA-12 · Multimodal ingest — georeferencing, captions, transcripts
@@ -8642,7 +8660,7 @@ Severity: **C**ritical · **H**igh · **M**edium · **L**ow.
 | RF-H-6 | Alerting, watch conditions, attention management | M | H-2, OBS-4 | Open | 0/5 |
 | **L — Admin Control Panel depth** |
 | RF-AD-1 | Wire the Admin console to the real admin backend | H | API-3, IAM-3 | Partial | 0/5 |
-| RF-AD-2 | Break-glass: end-to-end operational flow | H | AD-1, IAM-1, OBS-4 | Partial | 1/6 |
+| RF-AD-2 | Break-glass: end-to-end operational flow | H | AD-1, IAM-1, OBS-4 | Partial | 4/6 |
 | RF-AD-3 | GitOps configuration and drift reconciliation | M | AD-1, B-6 | Partial | 0/5 |
 | RF-AD-4 | Approvals, delegation and the operator work queue | H | AD-1, IAM-5 | Open | 0/5 |
 | RF-AD-5 | Governance surfaces: policy, markings, purposes, retention | H | AD-1, PER-6 | Open | 0/5 |
@@ -8760,7 +8778,7 @@ Severity: **C**ritical · **H**igh · **M**edium · **L**ow.
 | RF-CA-8 | Multi-family routing and hot-swap in the running inference plane | H | MI-2, MS-1 | Open | 0/5 |
 | RF-CA-9 | Zero-downtime upgrade of a deployed service | H | DEP-2, PER-7 | Open | 0/5 |
 | RF-CA-10 | Heimdall option generation in the running service | H | MI-1, H-1 | Open | 0/5 |
-| RF-CA-11 | Admin console alerts on a real backend | H | RT-1, PER-4 | Open | 0/5 |
+| RF-CA-11 | Admin console alerts on a real backend | H | RT-1, PER-4 | Done | 5/5 |
 | RF-CA-12 | Multimodal ingest: georeferencing, captions, transcripts | H | F-2, MI-1, MS-1 | Open | 0/6 |
 | RF-CA-13 | Likan: state the boundary with the proprietary tool, prove the interchange | H | — | Partial | 3/4 |
 
@@ -8896,7 +8914,7 @@ Source files, tests, operations documents and the compliance records cite task i
 | RT-29 | Real IAM: credentials, MFA, OIDC, directory, federation | Carried | RF-IAM-1, RF-IAM-2, RF-IAM-4 | Second-factor decision; the federation bridge copies roles from the upstream assertion |
 | RT-30 | Admin WebAuthn verification | Carried | RF-IAM-1, RF-AD-1, RF-UI-1 | Administrator passkeys are ML-DSA keystore files no browser can produce |
 | RT-31 | Guarded-action orchestrator | Carried | RF-AD-4, RF-IAM-5 | Approvals queue, delegation |
-| RT-32 | Break-glass alerts and enforced grants | Carried | RF-AD-2, RF-CA-11 | Operational flow; alerts on a real backend |
+| RT-32 | Break-glass alerts and enforced grants | Carried | RF-AD-2 | Paging on an alert (RF-OBS-4); a scheduled, recorded drill |
 | RT-33 | Logging, metrics, tracing, health | Carried | RF-OBS-1, RF-OBS-2, RF-OBS-5, RF-RT-3 | `/metrics` is on the public port with the raw path as a label; the observability view returns literal SLO figures |
 | RT-34 | Backup, restore, DR, runbooks, on-call | Carried | RF-RES-1, RF-RES-2, RF-DOC-2, RF-OBS-4 | The DR plan states a 60-second RPO that is not implemented |
 | RT-35 | CA / PKI / certificate lifecycle | Carried | RF-IAM-6, RF-SC-8 | Mesh certificates issued by `mg-admin` never expire; no key ceremony has been held |

@@ -15,6 +15,7 @@ fn req(id: &str, justification: &str, ttl: u64) -> GrantRequest {
         id: id.into(),
         principal: "mallory".into(),
         scope: "kms".into(),
+        capability: "kms.key.rotate".into(),
         justification: justification.into(),
         ttl_secs: ttl,
     }
@@ -111,14 +112,14 @@ fn ac_ad_8_expiry_forces_a_reviewed_post_hoc() {
 
     // After expiry, a sweep raises a one-time alert and the grant enters the review
     // backlog — review cannot be skipped.
-    let need = svc.sweep(1100);
+    let need = svc.sweep(1100).unwrap();
     assert_eq!(need, vec!["g1".to_string()]);
     assert_eq!(svc.alerter().count(AlertKind::ExpiredUnreviewed), 1);
     assert_eq!(svc.pending_reviews(1100).len(), 1);
     assert!(!svc.all_reviewed(1100));
 
     // Sweeping again does not re-alert (idempotent).
-    assert!(svc.sweep(1200).is_empty());
+    assert!(svc.sweep(1200).unwrap().is_empty());
     assert_eq!(svc.alerter().count(AlertKind::ExpiredUnreviewed), 1);
 
     // The mandatory review clears the backlog.

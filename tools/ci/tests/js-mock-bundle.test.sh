@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The mock gateway and its fixtures stay out of the midgard console's http build.
-# [AC-25.2] (VLD-ANB-MIDGARD-0086)
+# The mock gateway and its fixtures stay out of the midgard and admin consoles' http
+# builds. [AC-25.2] [RF-CA-11] (VLD-ANB-MIDGARD-0086)
 #
 #   bash tools/ci/tests/js-mock-bundle.test.sh
 #
@@ -8,7 +8,8 @@
 # with VITE_GATEWAY=http must hold no trace of it, and one with VITE_GATEWAY=mock must.
 # The witness is AUD-1042, the id of the first seeded audit record in
 # sdk/ts/src/mock/fixtures.ts: a string that exists in the mock fixtures and nowhere
-# else in the workspace's sources.
+# else in the workspace's sources. The admin console's is security-duty, in the
+# demonstration break-glass screen's made-up alert list.
 #
 # Needs pnpm and an installed workspace (`pnpm install --frozen-lockfile`); without
 # them it skips, so the selftest job, which has no node, still passes. The js-build
@@ -16,8 +17,6 @@
 set -uo pipefail
 
 cd "$(dirname "$0")/../../.."
-LITERAL=AUD-1042
-DIST=products/midgard/ui/dist
 failures=0
 
 pass() { echo "ok    $1"; }
@@ -30,50 +29,53 @@ if ! command -v pnpm >/dev/null 2>&1; then
     echo "skip  js-mock-bundle: pnpm is not on PATH"
     exit 0
 fi
-if [ ! -d products/midgard/ui/node_modules/vite ]; then
+if [ ! -d products/midgard/ui/node_modules/vite ] || [ ! -d products/admin/ui/node_modules/vite ]; then
     echo "skip  js-mock-bundle: the workspace is not installed (pnpm install --frozen-lockfile)"
     exit 0
 fi
 
-# The witness must be fixture-only, or its absence proves nothing.
-others="$(grep -rl --include='*.ts' --include='*.tsx' -- "$LITERAL" sdk ui products 2>/dev/null \
-    | grep -v -e '/node_modules/' -e '/dist/' -e '^sdk/ts/src/mock/fixtures\.ts$' || true)"
-if [ -z "$others" ] && grep -q -- "$LITERAL" sdk/ts/src/mock/fixtures.ts; then
-    pass "$LITERAL appears in the mock fixtures and in no other source"
-else
-    fail "$LITERAL is not a fixture-only literal (also in: ${others:-nothing, and not in fixtures.ts})"
-fi
-
-# build MODE: build the console with VITE_GATEWAY=MODE; 0 when it built.
+# build CONSOLE MODE: build it with VITE_GATEWAY=MODE into $dist; 0 when it built.
 build() {
-    rm -rf "$DIST"
-    VITE_GATEWAY="$1" pnpm --filter @midgard/console-midgard build >/dev/null 2>&1
+    rm -rf "$dist"
+    VITE_GATEWAY="$2" pnpm --filter "@midgard/console-$1" build >/dev/null 2>&1
 }
 
-# bundled: 0 when the literal is in any emitted script.
-bundled() { grep -l -- "$LITERAL" "$DIST"/assets/*.js >/dev/null 2>&1; }
+# bundled LITERAL: 0 when it is in any emitted script.
+bundled() { grep -l -- "$1" "$dist"/assets/*.js >/dev/null 2>&1; }
 
-if build http; then
-    if bundled; then
-        fail "the http build holds the mock fixtures ($LITERAL in $(grep -l -- "$LITERAL" "$DIST"/assets/*.js | tr '\n' ' '))"
+# check CONSOLE LITERAL SOURCE: LITERAL is in SOURCE alone, in the mock build, and not
+# in the http one.
+check() {
+    local console="$1" literal="$2" source="$3" others
+    dist="products/$console/ui/dist"
+    # The witness must be fixture-only, or its absence proves nothing.
+    others="$(grep -rl --include='*.ts' --include='*.tsx' -- "$literal" sdk ui products 2>/dev/null \
+        | grep -v -e '/node_modules/' -e '/dist/' | grep -vxF -- "$source" || true)"
+    if [ -z "$others" ] && grep -q -- "$literal" "$source"; then
+        pass "$literal appears in $source and in no other source"
     else
-        pass "the http build holds no mock fixture"
+        fail "$literal is not a fixture-only literal (also in: ${others:-nothing, and not in $source})"
     fi
-else
-    fail "the http build failed (VITE_GATEWAY=http pnpm --filter @midgard/console-midgard build)"
-fi
+    if ! build "$console" http; then
+        fail "the $console http build failed (VITE_GATEWAY=http pnpm --filter @midgard/console-$console build)"
+    elif bundled "$literal"; then
+        fail "the $console http build holds the fixtures ($literal in $(grep -l -- "$literal" "$dist"/assets/*.js | tr '\n' ' '))"
+    else
+        pass "the $console http build holds no fixture"
+    fi
+    if ! build "$console" mock; then
+        fail "the $console mock build failed (VITE_GATEWAY=mock pnpm --filter @midgard/console-$console build)"
+    elif bundled "$literal"; then
+        pass "the $console mock build holds the fixtures"
+    else
+        fail "the $console mock build does not hold $literal: the witness no longer tells the builds apart"
+    fi
+    # Later steps see nothing of this test.
+    rm -rf "$dist"
+}
 
-if build mock; then
-    if bundled; then
-        pass "the mock build holds the mock fixtures"
-    else
-        fail "the mock build does not hold $LITERAL: the witness no longer tells the builds apart"
-    fi
-else
-    fail "the mock build failed (VITE_GATEWAY=mock pnpm --filter @midgard/console-midgard build)"
-fi
-# Leave dist/ as a default (http) build would, so later steps see nothing of this test.
-rm -rf "$DIST"
+check midgard AUD-1042 sdk/ts/src/mock/fixtures.ts
+check admin security-duty products/admin/ui/src/screens/BreakGlassScreen.tsx
 
 if [ "$failures" -ne 0 ]; then
     echo "js-mock-bundle: $failures failure(s)"
