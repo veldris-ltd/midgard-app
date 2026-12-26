@@ -4,7 +4,8 @@
  * - first use: "Set up this device", saying what protects its keys;
  * - then "Sign in": to the organisation's server (address, username, password and an
  *   authenticator code if the account has one), or "Explore the sample workspace",
- *   which lists the sample personas.
+ *   which lists the sample personas; or, where this build offers it, "Set up a server
+ *   on this computer" (ServerSetup.tsx).
  *
  * A server sign-in connects the gateway (the host makes the request; the password is
  * used for it and dropped, the token stays in the host), then unlocks this device as a
@@ -14,6 +15,7 @@
 
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
+import { ServerSetup } from './ServerSetup';
 import { YourData } from './YourData';
 import { Button, Card, ProductMark, initMode } from '@midgard/design-system';
 import { tauriInvoke, type CoreInvoke, type CorePersona } from '@midgard/sdk/core';
@@ -189,7 +191,7 @@ function ResetDevice({ invoke, done }: { invoke: CoreInvoke; done: () => void })
 }
 
 function SignIn({ invoke, reset }: { invoke: CoreInvoke; reset: () => void }): React.ReactElement {
-  const [mode, setMode] = React.useState<'server' | 'sample'>('server');
+  const [mode, setMode] = React.useState<'server' | 'sample' | 'set-up-server'>('server');
   const [address, setAddress] = React.useState('');
   const [username, setUsername] = React.useState('');
   const [password, setPassword] = React.useState('');
@@ -198,6 +200,7 @@ function SignIn({ invoke, reset }: { invoke: CoreInvoke; reset: () => void }): R
   const [busy, setBusy] = React.useState<string | null>(null);
   const [problem, setProblem] = React.useState<string | null>(null);
   const [note, setNote] = React.useState<string | null>(null);
+  const [offersServer, setOffersServer] = React.useState(false);
 
   React.useEffect(() => {
     invoke<GatewayStatus>('gateway_status').then((g) => {
@@ -205,6 +208,8 @@ function SignIn({ invoke, reset }: { invoke: CoreInvoke; reset: () => void }): R
       setUsername((u) => u || g.username);
     }, () => undefined);
     invoke<CorePersona[]>('personas').then(setPersonas, (e) => setProblem(message(e)));
+    // Nothing, where this build does not offer to set a server up.
+    invoke('server_check').then((c) => setOffersServer(c !== null), () => undefined);
   }, [invoke]);
 
   /** Unlock as `persona`; then into the first console, unless there is a note to read. */
@@ -252,6 +257,8 @@ function SignIn({ invoke, reset }: { invoke: CoreInvoke; reset: () => void }): R
       </section>
     );
   }
+
+  if (mode === 'set-up-server') return <ServerSetup invoke={invoke} onBack={() => setMode('server')} />;
 
   if (mode === 'sample') {
     return (
@@ -325,6 +332,11 @@ function SignIn({ invoke, reset }: { invoke: CoreInvoke; reset: () => void }): R
         Explore the sample workspace
       </Button>
       <p style={{ ...faint, fontSize: 12, textAlign: 'center' }}>No account needed: try every console with built-in sample data.</p>
+      {offersServer && (
+        <Button variant="secondary" onClick={() => setMode('set-up-server')}>
+          Set up a server on this computer
+        </Button>
+      )}
       <ResetDevice invoke={invoke} done={reset} />
     </section>
   );

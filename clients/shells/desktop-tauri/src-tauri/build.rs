@@ -33,6 +33,7 @@ const COMMANDS: &[&str] = &[
     "dismiss_invite",
     "touch",
     "reset_device",
+    "server_check",
 ];
 
 fn main() {
