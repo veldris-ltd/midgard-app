@@ -370,6 +370,16 @@ fi
 expect "the release console serves from the image console.Dockerfile pins" \
     "$(grep '^ARG RUNTIME=' "$repo/deploy/installer/console.Dockerfile")" \
     grep '^ARG RUNTIME=' "$repo/deploy/installer/console.release.Dockerfile"
+# A floating tag hid that the pinned digest was an old nginx. The official image starts as
+# root and writes outside /tmp unless the Dockerfile says otherwise.
+for dockerfile in console.Dockerfile console.release.Dockerfile; do
+    runtime_stage="$(tr -d '\r' < "$repo/deploy/installer/$dockerfile" | sed -n '/^FROM \${RUNTIME}/,$p')"
+    accepts "$dockerfile pins nginx by its exact version and digest" \
+        bash -c 'tr -d "\r" < "$0" | grep -Eq "^ARG RUNTIME=nginx:[0-9]+\.[0-9]+\.[0-9]+-alpine-slim@sha256:[0-9a-f]{64}$"' "$repo/deploy/installer/$dockerfile"
+    accepts "$dockerfile runs nginx as its own user" grep -qx 'USER 101:101' <<<"$runtime_stage"
+    accepts "$dockerfile installs the main configuration" \
+        grep -Eq '^COPY .*console\.main\.nginx\.conf /etc/nginx/nginx\.conf$' <<<"$runtime_stage"
+done
 
 # get.sh: every placeholder in the template is one release.sh fills.
 expect "release.sh fills every placeholder get.sh.in holds" \

@@ -1600,7 +1600,7 @@ build_release_console() {
     install -d -m 0755 "$ctx"
     tar -xf "$RELEASE_DIR/$RELEASE_CONSOLE" -C "$ctx" --no-same-owner --no-same-permissions
     chmod -R a+rX "$ctx"
-    cp "$SRC/deploy/installer/console.nginx.conf" "$ctx/"
+    cp "$SRC/deploy/installer/console.main.nginx.conf" "$SRC/deploy/installer/console.nginx.conf" "$ctx/"
     python3 -I "$SRC/deploy/installer/console-csp.py" "$ctx/dist/index.html" \
         "$SRC/deploy/installer/console.security-headers.conf" "$RELEASE_CONSOLE_GATEWAY" \
         > "$ctx/console.security-headers.conf" || return 1

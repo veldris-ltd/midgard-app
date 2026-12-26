@@ -46,6 +46,18 @@ CONTRIBUTING.md for the version policy.
   that replaces the retrying in-memory alert bus; windows and the capability they lend
   survive a restart.
 
+### Security
+- **The installer's web console runs nginx 1.30.9, not 1.30.6.** nginx published
+  sixteen advisories for the stable line after the pinned image was built, fixed in 1.30.7,
+  1.30.8 and 1.30.9. The console's configuration reaches none of the affected features: it
+  serves static files over plain HTTP/1.1, with no TLS, HTTP/2, HTTP/3, proxying,
+  resolver, `alias`, mail, stream, mp4 or subrequests. The
+  `nginxinc/nginx-unprivileged` image had no fixed build, so the console now uses the
+  official `nginx:1.30.9-alpine-slim`, run as the same unprivileged user with a main
+  configuration of its own that writes under `/tmp` only. The pin names the exact
+  version, so an old one can be seen. Upgrading an install to a later release rebuilds its
+  console. [RC-37] [NFR-SEC-1]
+
 ## [0.1.0-rc.6] — release candidate
 
 The sixth release candidate. `v0.1.0-rc.5` was tagged on 2026-12-18 and never
