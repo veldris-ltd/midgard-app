@@ -24,7 +24,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 cd "${MIDGARD_VENDOR_ROOT:-$here/../..}"
 
 # Directories under /vendor that are not crates: the advisory databases mg-scan reads.
-NOT_CRATES='advisory-db advisory-db-npm'
+NOT_CRATES='advisory-db advisory-db-npm advisory-db-host'
 
 status=0
 problem() {

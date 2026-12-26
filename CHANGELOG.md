@@ -10,6 +10,17 @@ CONTRIBUTING.md for the version policy.
 ## [Unreleased]
 
 ### Added
+- **The installer can be started by a Midgard app**, the first step towards setting up a
+  server from the Mac and Windows clients (`docs/plans/2026-12-23-desktop-server-design.md`):
+  `wizard --embedded`, a hosted mode for Midgard's own Linux on a user's computer,
+  `--json` answers from `status`, `backup` and `add-user`, and `--with FILE` for
+  `add-user`, `restore` and `uninstall`. Nothing changes on a Linux server. [RC-33] [RF-CL-5]
+- **Midgard's own Linux for a Windows PC is a release artefact**
+  (`midgard-host-wsl-x86_64`, `midgard-host-wsl-aarch64`): Ubuntu 24.04 with Docker, for
+  the client to import into WSL. It is built twice and compared, carries a bill of
+  materials of every operating-system package, is scanned against Ubuntu's and Docker's
+  advisories, and is signed and admitted like every other artefact. No client uses it yet
+  (`deploy/host-image/README.md`). [RC-33] [FR-MS-6] [AC-RF-SC-5b]
 - **Break-glass, served by the gateway.** When the second administrator is out of reach,
   an administrator can ask for a time-limited window and a Security-Officer can open it
   (`mg-admin break-glass request`, then `approve`; `close`, `review`, `acknowledge` and
@@ -43,6 +54,10 @@ CONTRIBUTING.md for the version policy.
   its fixed claims ("ALL SYSTEMS NOMINAL", "restore tested 6d ago", "0 UNGOVERNED
   TYPES", and the PQ-SEALED and AIR-GAP pills), Search-around starts with no object
   chosen, and the SDK page's examples are calls the gateway answers. [AC-M-4]
+- **The wizard's service logs and full host report work from a signed release.** Run
+  through `get.sh`, it asked `mg-install --release` for both, which refused them. [RC-33]
+- **`mg-install backup` and `add-user` fail when they fail.** Both said what went wrong
+  and then exited with success. [RC-33]
 - **The installer no longer writes administrators' authenticator keys to its log.** It
   sent them to `install.log` (root-only) and never showed them, though its README said
   the log holds no secrets. Each administrator's key is now shown once, as the first
