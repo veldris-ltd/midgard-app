@@ -82,7 +82,7 @@
       INSTALL_DIR: S.answers.INSTALL_DIR || S.cat.default_dir || "/opt/midgard",
       PROFILE: pid, COMPONENTS: (p.components || []).join(" "), MODEL: p.model || "granite",
       CONSOLE: "yes", OPERATOR: S.answers.OPERATOR || "", OPERATOR_TOTP: "yes",
-      ADMIN_1: S.answers.ADMIN_1 || "", ADMIN_2: S.answers.ADMIN_2 || "",
+      ADMIN_1: S.answers.ADMIN_1 || "", ADMIN_2: S.answers.ADMIN_2 || "", SECURITY_OFFICER: S.answers.SECURITY_OFFICER || "",
       FEEDS: (p.feeds || []).join(" "),
       INSTALL_DOCKER: S.cat.server.docker ? "no" : "yes", INSTALL_PYTHON: "no",
       HOST_CHECKS_REVIEWED: S.answers.HOST_CHECKS_REVIEWED || "no",
@@ -240,7 +240,7 @@
       INSTALL_DIR: inst.dir, PROFILE: inst.profile, COMPONENTS: (inst.components || []).join(" "),
       MODEL: inst.model || "granite", CONSOLE: inst.console || "yes", FEEDS: (inst.feeds || []).join(" "),
       OPERATOR: inst.operator || "", OPERATOR_TOTP: inst.operator_totp || "yes",
-      ADMIN_1: inst.admin_1 || "", ADMIN_2: inst.admin_2 || "", SAMPLES_ZIP: inst.samples_zip || "",
+      ADMIN_1: inst.admin_1 || "", ADMIN_2: inst.admin_2 || "", SECURITY_OFFICER: inst.security_officer || "", SAMPLES_ZIP: inst.samples_zip || "",
       HARDEN: "",  // a repair hardens nothing unless asked on the Hardening screen
       TWO_PERSON_APPROVALS: inst.two_person || "no",
     });
@@ -332,7 +332,7 @@
     const rank = { S: 1, M: 2, G: 3 };
     const body = [h("div", { class: "cards", role: "radiogroup", "aria-label": "Use" }, c.profiles.map((x) =>
       h("button", { class: "card", type: "button", role: "radio", "aria-checked": String(x.id === A("PROFILE")),
-        onclick: () => { const keep = S.answers; S.answers = Object.assign(defaults(x.id), { INSTALL_DIR: keep.INSTALL_DIR, OPERATOR: keep.OPERATOR || "", ADMIN_1: keep.ADMIN_1 || "", ADMIN_2: keep.ADMIN_2 || "", HOST_CHECKS_REVIEWED: keep.HOST_CHECKS_REVIEWED || "no", INSTALL_DOCKER: keep.INSTALL_DOCKER || defaults(x.id).INSTALL_DOCKER }); render(); } },
+        onclick: () => { const keep = S.answers; S.answers = Object.assign(defaults(x.id), { INSTALL_DIR: keep.INSTALL_DIR, OPERATOR: keep.OPERATOR || "", ADMIN_1: keep.ADMIN_1 || "", ADMIN_2: keep.ADMIN_2 || "", SECURITY_OFFICER: keep.SECURITY_OFFICER || "", HOST_CHECKS_REVIEWED: keep.HOST_CHECKS_REVIEWED || "no", INSTALL_DOCKER: keep.INSTALL_DOCKER || defaults(x.id).INSTALL_DOCKER }); render(); } },
         h("h3", {}, x.title), h("p", {}, x.summary))))];
     if (p) {
       const small = (rank[c.server.tier] || 0) < (rank[p.tier] || 0);
@@ -467,7 +467,8 @@
     if ((p.admins || 0) >= 2) {
       body.push(h("div", { class: "panel" }, h("h2", {}, "Administrators, for dual control"),
         h("p", { class: "small muted" }, "Two people who approve administrative changes together. Each gets a passkey file on this server to hand over, then delete with mg-install handed-over."),
-        h("div", { class: "fields" }, field("ADMIN_1", "First administrator", null), field("ADMIN_2", "Second administrator", null))));
+        h("div", { class: "fields" }, field("ADMIN_1", "First administrator", null), field("ADMIN_2", "Second administrator", null),
+          field("SECURITY_OFFICER", "Security officer (optional)", "Can stand in when an administrator is out of reach, in a time-limited break-glass window. One can't be added after the install."))));
     }
     // Who approves a human-gated action. Every decision needs a fresh authenticator code;
     // the choice is whether the person who asked may approve their own. [NFR-AI-1]
@@ -540,6 +541,7 @@
       has("heimdall") ? ["Feeds", words("FEEDS").join(", ") || "None"] : null,
       ["First user", `${A("OPERATOR") || "—"}${A("OPERATOR_TOTP") === "yes" ? ", with an authenticator code" : ""}`],
       (p.admins || 0) >= 2 ? ["Administrators", `${A("ADMIN_1") || "—"} and ${A("ADMIN_2") || "—"}`] : null,
+      (p.admins || 0) >= 2 ? ["Security officer", A("SECURITY_OFFICER") || "none"] : null,
       !S.cat.server.docker ? ["Docker", A("INSTALL_DOCKER") === "yes" ? "Installed from Docker's repository" : "Not installed"] : null,
       ["Access", A("PUBLISH_ON") === "yes" && A("PUBLISH_DOMAIN") ? `${hosted() ? "This computer" : "SSH tunnel"}, and https://${A("PUBLISH_DOMAIN")}/ with ${A("PUBLISH_CERTIFICATE") === "own" ? "your own certificate" : "a Let's Encrypt certificate"}` : hosted() ? "This computer only" : "SSH tunnel only"],
       ["Approvals", A("TWO_PERSON_APPROVALS") === "yes" ? "Two people, each with an authenticator code" : "The person who asked may approve their own, with an authenticator code"],

@@ -51,7 +51,9 @@ use crate::approval_journal::APPROVALS_DOMAIN;
 use crate::enclosure::Enclosure;
 use crate::ontology_file::parse_ontology;
 use crate::policy_file::parse_policy;
-use crate::state_dir::{StateDir, StateLock, IDP_KEY_ID, LEDGER_ID, PRIVILEGE_LEDGER_ID, STORE_ID};
+use crate::state_dir::{
+    StateDir, StateLock, BREAKGLASS_LEDGER_ID, IDP_KEY_ID, LEDGER_ID, PRIVILEGE_LEDGER_ID, STORE_ID,
+};
 use crate::SecuredGateway;
 
 /// The gateway a state directory serves.
@@ -132,6 +134,9 @@ pub fn open_state_dir_mirrored(
     let privilege_state_sealer = sealer(&audit_keystore);
     let pending_sealer = sealer(&audit_keystore);
     let grants_sealer = sealer(&audit_keystore);
+    let windows_sealer = sealer(&audit_keystore);
+    let alerts_sealer = sealer(&audit_keystore);
+    let breakglass_ledger_sealer = sealer(&audit_keystore);
     let approvals_sealer = sealer(&audit_keystore);
     let audit_alg = audit_keystore.alg;
     let (audit_vk, audit_sk) = unseal(&audit_keystore, "audit")?;
@@ -242,6 +247,32 @@ pub fn open_state_dir_mirrored(
     // Delegated role grants parked for a second administrator, under the audit root
     // like parked enrolments. [RF-IAM-5]
     admin.open_grants(state.admin_pending_grants(), grants_sealer)?;
+    // Break-glass windows, their alerts and their ledger, under the audit root too: a
+    // window still within its time-box is open again until its original end. [RF-AD-2]
+    let breakglass_ledger = FileLedger::open_or_create(
+        state.admin_breakglass_ledger(),
+        breakglass_ledger_sealer,
+        LedgerId(BREAKGLASS_LEDGER_ID.into()),
+    )
+    .map_err(|e| format!("the break-glass ledger does not open: {e}"))?;
+    let (breakglass_vk, breakglass_sk) = unseal(&audit_keystore, "audit")?;
+    let mut breakglass_audit = AuditWriter::new(
+        breakglass_ledger,
+        Box::new(FipsSig::new(audit_alg)),
+        breakglass_sk,
+        breakglass_vk,
+        LedgerId(BREAKGLASS_LEDGER_ID.into()),
+    );
+    breakglass_audit
+        .record_recovery(&crate::now_secs().to_string())
+        .map_err(|e| format!("the break-glass ledger repair cannot be recorded: {e}"))?;
+    admin.open_breakglass(
+        state.admin_breakglass(),
+        windows_sealer,
+        state.admin_alerts(),
+        alerts_sealer,
+        breakglass_audit,
+    )?;
     let administrators = admin.administrators();
     let administrators_with_totp = admin.administrators_with_totp();
 

@@ -52,7 +52,7 @@ Bifrost is the continuous-delivery product, and it is also how Midgard itself sh
 
 ## 13 · No single person can do the dangerous things. And it works where the work happens.
 
-Two cross-cutting layers. The admin control panel is designed to govern itself: role-separated RBAC with no super-admin, and dual control, which is live today for enrolling a principal. The guarded-action orchestrator, break-glass and its alerts are tested libraries, and the console runs on sample data. And the client platforms: one shared core, tested as a library, with offline-first, conflict-free sync. The native, desktop and web shells are specified and not built yet. (≈0.75 min)
+Two cross-cutting layers. The admin control panel is designed to govern itself: role-separated RBAC with no super-admin, and dual control, which is live today for enrolling a principal and granting a role. Break-glass is live for enrolment: a security officer can stand in for an absent administrator, with alerts and a mandatory review. The console shows those windows and alerts; its other screens run on sample data. And the client platforms: one shared core, tested as a library, with offline-first, conflict-free sync. The native, desktop and web shells are specified and not built yet. (≈0.75 min)
 
 ## 14 · The enclosure edge, end to end
 

@@ -104,6 +104,11 @@ online under dual control (enrol request, then enrol approve by the other). An
 administrator who may write role bindings over a scope grants roles within it the same
 way (grant request, then grant approve by another qualified over that scope).
 
+When the second administrator is out of reach, break-glass lets a Security-Officer stand
+in: break-glass request, then break-glass approve by the officer, opens a window in which
+its holder may request enrolments and that officer approve them, and nothing else. The
+officer is added with the second administrator (admin add --officer), or never.
+
 USAGE:
   mg-admin init --state-dir <dir> [--checkpoint-mirror <dir>]
   mg-admin user add --state-dir <dir> --subject <name> --roles <r,..> \\
@@ -111,7 +116,8 @@ USAGE:
   mg-admin user list --state-dir <dir>
   mg-admin import --state-dir <dir> --file <objects.jsonl>
   mg-admin admin add --state-dir <dir> --admin <name> --role <role> --keystore <path> \\
-                     [--scope <subsystem,..>] [--days <n>]
+                     [--scope <subsystem,..>] [--days <n>] \\
+                     [--officer <name> --officer-keystore <path>]
   mg-admin admin totp-reset --state-dir <dir> --admin <name>
   mg-admin enrol request --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
                          --subject <name> --roles <r,..> --clearance <band> \\
@@ -129,6 +135,17 @@ USAGE:
   mg-admin grant reject  --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
                          --id <grant> --reason <text>
   mg-admin grant list    --gateway <url> --admin <name> --keystore <path> [--totp <code>]
+  mg-admin break-glass request --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                               --minutes <n> --justification <text>
+  mg-admin break-glass approve --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                               --id <window> --holder <admin>
+  mg-admin break-glass close --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                               --id <window>
+  mg-admin break-glass review --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                               --id <window> --note <text>
+  mg-admin break-glass acknowledge --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                               --id <alert>
+  mg-admin break-glass list --gateway <url> --admin <name> --keystore <path> [--totp <code>]
   mg-admin mesh issue --state-dir <dir> --service <name> --roles <r,..> --out <dir> \\
                       [--days <n>] [--clearance <band>] [--compartments <c,..>] \\
                       [--purposes <p,..>]
@@ -314,7 +331,16 @@ fn run(argv: &[String]) -> Result<String, Failure> {
         ["import", rest @ ..] => import_data(&options(rest, &["state-dir", "file"], &[])?),
         ["admin", "add", rest @ ..] => admin::admin_add(&options(
             rest,
-            &["state-dir", "admin", "role", "scope", "days", "keystore"],
+            &[
+                "state-dir",
+                "admin",
+                "role",
+                "scope",
+                "days",
+                "keystore",
+                "officer",
+                "officer-keystore",
+            ],
             &[],
         )?),
         ["admin", "totp-reset", rest @ ..] => {
@@ -378,6 +404,43 @@ fn run(argv: &[String]) -> Result<String, Failure> {
             &[],
         )?),
         ["grant", "list", rest @ ..] => admin::grant_list(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp"],
+            &[],
+        )?),
+        ["break-glass", "request", rest @ ..] => admin::breakglass_request(&options(
+            rest,
+            &[
+                "gateway",
+                "admin",
+                "keystore",
+                "totp",
+                "justification",
+                "minutes",
+            ],
+            &[],
+        )?),
+        ["break-glass", "approve", rest @ ..] => admin::breakglass_approve(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp", "id", "holder"],
+            &[],
+        )?),
+        ["break-glass", "close", rest @ ..] => admin::breakglass_close(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp", "id"],
+            &[],
+        )?),
+        ["break-glass", "review", rest @ ..] => admin::breakglass_review(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp", "id", "note"],
+            &[],
+        )?),
+        ["break-glass", "acknowledge", rest @ ..] => admin::breakglass_acknowledge(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp", "id"],
+            &[],
+        )?),
+        ["break-glass", "list", rest @ ..] => admin::breakglass_list(&options(
             rest,
             &["gateway", "admin", "keystore", "totp"],
             &[],
@@ -1086,7 +1149,9 @@ fn import_data(o: &Options) -> Result<String, Failure> {
 /// The starter rules `init` writes: role `operator` may Read and Apply, and role
 /// `approver` may Read and Approve the human gates a gated action needs. Both may read
 /// the audit ledger view (`ReadAudit` on `audit-ledger`), and the operator also sees
-/// other principals' login rows in it (`audit-ledger:sessions`). Mandatory access
+/// other principals' login rows in it (`audit-ledger:sessions`). Roles
+/// `security-officer` and `auditor`, held beside one of those, read the break-glass
+/// alerts (`ReadAlerts` on `breakglass-alerts`) and nothing else. Mandatory access
 /// control and the purpose gate still apply before any of them.
 /// [VLD-ANB-MIDGARD-0031]
 fn starter_policy() -> Result<PolicySet, PolicyError> {
@@ -1102,6 +1167,10 @@ fn starter_policy() -> Result<PolicySet, PolicyError> {
         selector: Selector::Resource(ResourceId(resource.into())),
         ..rule(id, role, "ReadAudit")
     };
+    let alerts = |id: &str, role: &str| Rule {
+        selector: Selector::Resource(ResourceId("breakglass-alerts".into())),
+        ..rule(id, role, "ReadAlerts")
+    };
     PolicySet::new(vec![
         rule("operator-read", "operator", "Read"),
         rule("operator-apply", "operator", "Apply"),
@@ -1114,6 +1183,8 @@ fn starter_policy() -> Result<PolicySet, PolicyError> {
             "audit-ledger:sessions",
         ),
         audit("approver-audit", "approver", "audit-ledger"),
+        alerts("security-officer-alerts", "security-officer"),
+        alerts("auditor-alerts", "auditor"),
     ])
 }
 
@@ -1249,10 +1320,11 @@ fn list(value: &str) -> Vec<String> {
 // ---- argument parsing ----------------------------------------------------------------
 
 /// Passphrase options every command accepts. [VLD-ANB-MIDGARD-0007]
-const PASSPHRASE_OPTIONS: [&str; 3] = [
+const PASSPHRASE_OPTIONS: [&str; 4] = [
     PASSPHRASE_FLAG,
     "identity-passphrase-file",
     "passkey-passphrase-file",
+    "officer-passphrase-file",
 ];
 
 /// Parsed `--key value` options and bare `--flag`s.

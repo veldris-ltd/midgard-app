@@ -46,7 +46,7 @@ CATALOGUE = {
          "status": "blocked", "why": "alice has no key.", "changes": []}],
     "answer_keys": ["INSTALL_PYTHON", "FRESH", "SAMPLES_ZIP", "FEEDS", "INSTALL_DIR", "PROFILE", "COMPONENTS",
                     "MODEL", "MODEL_FILE", "CONSOLE", "OPERATOR", "OPERATOR_PASSWORD_FILE", "OPERATOR_TOTP",
-                    "ADMIN_1", "ADMIN_2", "INSTALL_DOCKER", "HOST_CHECKS_REVIEWED", "HARDEN",
+                    "ADMIN_1", "ADMIN_2", "SECURITY_OFFICER", "INSTALL_DOCKER", "HOST_CHECKS_REVIEWED", "HARDEN",
                     "HARDEN_REBOOT_TIME", "TWO_PERSON_APPROVALS", "PUBLISH_DOMAIN", "PUBLISH_CERTIFICATE", "PUBLISH_CERT_FILE",
                     "PUBLISH_KEY_FILE", "PUBLISH_EMAIL", "PUBLISH_ACME_TOS", "CONFIRM"],
 }
@@ -75,6 +75,7 @@ case "$1" in
         echo "  Key (type it in)       JBSW Y3DP EHPK 3PXP"
         echo "  URI                    otpauth://totp/Midgard:j.smith?secret=JBSWY3DPEHPK3PXP&issuer=Midgard"
         ev step-done enrol "Enrolling j.smith" ',"seconds":2'
+        [ -z "${FAKE_ADMIN:-}" ] || echo "  URI                    otpauth://totp/Midgard:$FAKE_ADMIN?secret=KRSXG5DTNFXGOPJR&issuer=Midgard"
         sleep "${FAKE_SLEEP:-0}"
         [ "${FAKE_FAIL:-0}" = 1 ] && { ev step-start sync "Waiting for sync"; ev step-failed sync "Waiting for sync" ',"status":1'; exit 1; }
         echo "  Midgard is installed."
@@ -131,6 +132,8 @@ class Validate(Fixture):
             "name": good_answers(OPERATOR="J Smith"),
             "authenticator": good_answers(OPERATOR_TOTP="no"),
             "different people": good_answers(ADMIN_2="a.jones"),
+            "The security officer needs a name": good_answers(SECURITY_OFFICER="C Reid"),
+            "The security officer must be someone other": good_answers(SECURITY_OFFICER="b.patel"),
             "absolute": good_answers(SAMPLES_ZIP="samples.zip"),
             "yes or no": good_answers(CONSOLE="maybe"),
             "TWO_PERSON_APPROVALS must be yes or no": good_answers(TWO_PERSON_APPROVALS="sometimes"),
@@ -221,6 +224,16 @@ class RunTests(Fixture):
         self.assertEqual(secret["key"], "JBSW Y3DP EHPK 3PXP")
         self.assertEqual(secret["account"], "Midgard:j.smith")
         self.assertIsNone(run.take_secret())
+
+    def test_each_administrators_authenticator_key_is_offered_in_turn(self):
+        os.environ["FAKE_ADMIN"] = "a.jones"
+        self.addCleanup(os.environ.pop, "FAKE_ADMIN")
+        run = engine.Run(self.eng, good_answers(), "a long password!")
+        run.start()
+        self.wait(run)
+        self.assertNotIn("KRSX", "\n".join(run.transcript(400)))
+        self.assertEqual([run.take_secret()["account"] for _ in range(2)], ["Midgard:j.smith", "Midgard:a.jones"])
+        self.assertFalse(run.secret_waiting())
 
     def test_events_follow_the_steps_and_a_failure(self):
         os.environ["FAKE_FAIL"] = "1"
