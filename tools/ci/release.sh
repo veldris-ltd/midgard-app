@@ -51,6 +51,11 @@
 # takes them from MIDGARD_JS_OUT (default target/js-out), where the `js-build` job left
 # them, and refuses any that were built from a different source revision.
 #
+# Midgard's own Linux for a user's computer (deploy/host-image), one image per
+# architecture, is built here from files the `host-packages` job fetched while connected,
+# into MIDGARD_HOST_PACKAGES (default target/host-packages). Every one is checked against
+# deploy/host-image/host-image.lock again here, where there is no network.
+#
 # A dry run generates throwaway keys and a throwaway registry outside the checkout,
 # runs every stage above against them, and removes them. Nothing it signs is trusted
 # by anything, and nothing is published. It is the release-affecting change's proof
@@ -91,17 +96,22 @@ js_manifest="$(bash tools/ci/js-artefacts.sh --rows)"
 # The single-server installer kit (tools/ci/installer-kit.sh): one archive, gated as a
 # `deploy` artefact.
 kit=1
+# Midgard's own Linux, once per architecture, under these ids.
+host_images="midgard-host-wsl-x86_64 midgard-host-wsl-aarch64"
 if [ -n "$only" ]; then
     wanted=" ${only//,/ } "
     # Collected first: `grep -q` in a pipeline exits at the first match, and under
     # pipefail the writer it cut off would then fail the whole test.
-    shipped="$(awk 'NF {print $2}' <<<"$manifest"; awk 'NF {print $2}' <<<"$js_manifest"; echo midgard-installer-kit)"
+    shipped="$(awk 'NF {print $2}' <<<"$manifest"; awk 'NF {print $2}' <<<"$js_manifest"; echo midgard-installer-kit; printf '%s\n' $host_images)"
     for name in ${only//,/ }; do
         grep -qx "$name" <<<"$shipped" || fail "--only names $name, which the workspace does not ship"
     done
     manifest="$(awk -v wanted="$wanted" 'index(wanted, " " $2 " ")' <<<"$manifest")"
     js_manifest="$(awk -v wanted="$wanted" 'index(wanted, " " $2 " ")' <<<"$js_manifest")"
     [[ "$wanted" == *" midgard-installer-kit "* ]] || kit=0
+    host_wanted=""
+    for name in $host_images; do [[ "$wanted" != *" $name "* ]] || host_wanted="$host_wanted $name"; done
+    host_images="$host_wanted"
 fi
 lines() { awk 'NF' <<<"$1" | wc -l | tr -d ' '; }
 # Every Rust binary is gated once per Linux architecture a release ships, each
@@ -119,7 +129,11 @@ if [ "$dry_run" -ne 1 ] && [ "$targets" != "x86_64-unknown-linux-gnu aarch64-unk
     fail "MIDGARD_RELEASE_TARGETS is for dry runs; a release gates every architecture"
 fi
 ntargets="$(wc -w <<<"$targets" | tr -d ' ')"
-count=$(( $(lines "$manifest") * ntargets + $(lines "$js_manifest") + kit ))
+# A dry run for one architecture builds that one's image.
+for name in $host_images; do
+    [[ " $targets " == *" ${name##*-}-unknown-linux-gnu "* ]] || host_images="${host_images/$name/}"
+done
+count=$(( $(lines "$manifest") * ntargets + $(lines "$js_manifest") + kit + $(wc -w <<<"$host_images") ))
 [ "$count" -gt 0 ] || fail "the release manifest is empty — nothing would be gated"
 clash="$({ awk 'NF {print $2}' <<<"$manifest"; awk 'NF {print $2}' <<<"$js_manifest"; } | sort | uniq -d)"
 [ -z "$clash" ] || fail "one registry id for two artefacts: $(echo $clash)"
@@ -263,6 +277,29 @@ if [ "$kit" = 1 ]; then
     echo "gate passed: midgard-installer-kit ($kitfile)"
     echo "midgard-installer-kit $version deploy midgard-installer-kit.tar.gz" >> "$out/artefacts.txt"
 fi
+
+# 2d. Midgard's own Linux: the same five stages. host-image.sh is its reproducible build;
+#     its bill of materials lists every operating-system package, and is scanned against
+#     Ubuntu's and Docker's advisories under a licence policy of its own.
+for id in $host_images; do
+    ci_group "gate $id (host-image)"
+    arch="${id##*-}"
+    case "$arch" in x86_64) debarch=amd64 ;; *) debarch=arm64 ;; esac
+    bash deploy/host-image/host-image.sh build --arch "$arch" \
+        --from "${MIDGARD_HOST_PACKAGES:-target/host-packages}" --out "$out" </dev/null \
+        || fail "$id did not build reproducibly (its files come from the host-packages job)"
+    image="$out/$id.tar.gz"
+    cargo run -q --release -p mg-sbom -- --deb-lock deploy/host-image/host-image.lock \
+        --deb-licences deploy/host-image/licences.txt --arch "$debarch" \
+        --out "$image.sbom.cdx.json" "$image" </dev/null || fail "$id: no SBOM"
+    cargo run -q --release -p mg-scan -- "$image.sbom.cdx.json" --policy-dir supply-chain/host-image \
+        --out "$out/$id.scan-findings.json" </dev/null || fail "$id did not pass the scan"
+    MIDGARD_REPRO_REPORT="$out/$id.repro.json" just sign "$image" </dev/null || fail "$id could not be signed"
+    just verify "$image" </dev/null || fail "$id did not verify"
+    ci_endgroup
+    echo "gate passed: $id ($image)"
+    echo "$id $version host-image $id.tar.gz" >> "$out/artefacts.txt"
+done
 
 # --- 3. admit each to the Bifrost registry -------------------------------------------
 # The trust bundle first: the registry adopts it (a successor of the one it holds), and

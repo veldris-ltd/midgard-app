@@ -213,7 +213,7 @@ git switch <renovate-branch>
 cargo update --package <crate> --precise <version>
 cargo vendor --versioned-dirs vendor > /dev/null
 # cargo vendor deletes everything in vendor/ that is not a crate: put the snapshots back
-git checkout -- vendor/advisory-db vendor/advisory-db-npm
+git checkout -- vendor/advisory-db vendor/advisory-db-npm vendor/advisory-db-host
 # restore the [source] block
 bash tools/ci/vendor-check.sh
 git add Cargo.lock vendor && git commit -S -m "chore(vendor): vendor <crate> <version>"
@@ -232,10 +232,11 @@ branch and commit `vendor/advisory-db-npm` with it.
 **The advisory snapshots** are refreshed by the `advisory-refresh` job, every Monday at
 03:17 UTC: `.github/workflows/advisory-refresh.yml` on GitHub, and on GitLab a pipeline
 schedule on the default branch, which runs that job and nothing else. The job clones the
-RustSec database and downloads the OSV npm export on the runner, runs
-`just advisory-db-refresh` and `just advisory-db-npm-refresh` from those inside the
-offline toolchain image, scans the Rust workspace and every JavaScript artefact before
-and after. When nothing moved it says so and does nothing more. When either snapshot
+RustSec database and downloads the OSV npm and Go exports and Ubuntu's on the runner,
+runs `just advisory-db-refresh`, `just advisory-db-npm-refresh` and
+`just advisory-db-host-refresh` from those inside the offline toolchain image, scans the
+Rust workspace, every JavaScript artefact and the packages of Midgard's own Linux before
+and after. When nothing moved it says so and does nothing more. When a snapshot
 moved:
 
 - **On GitHub** nothing is committed or pushed. `dev` and `main` take only commits
@@ -249,9 +250,9 @@ moved:
 
   ```bash
   gh run download <run> -n advisory-refresh -D target/advisory-refresh
-  rm -rf vendor/advisory-db vendor/advisory-db-npm
+  rm -rf vendor/advisory-db vendor/advisory-db-npm vendor/advisory-db-host
   tar -xf target/advisory-refresh/advisory-snapshots.tar
-  git add -A vendor/advisory-db vendor/advisory-db-npm
+  git add -A vendor/advisory-db vendor/advisory-db-npm vendor/advisory-db-host
   git commit -S -m "chore(advisories): refresh snapshots <date>"
   ```
 
@@ -356,6 +357,13 @@ A component is matched only against its own ecosystem's advisories, read from it
 purl, so a crate and an npm package that share a name are never confused. An npm
 package the snapshot was not filtered for is a blocking finding; refresh it with
 `just advisory-db-npm-refresh` whenever `pnpm-lock.yaml` gains a package.
+
+Midgard's own Linux for a user's computer (`midgard-host-wsl-<arch>`) goes through the
+same five. `deploy/host-image/host-image.sh build` makes it twice and compares, from
+files the `host-packages` job fetched by SHA-256; its bill of materials lists every
+operating-system package; and `mg-scan` matches those against `vendor/advisory-db-host`,
+under the licence and advisory policy in `supply-chain/host-image`
+([README](../../deploy/host-image/README.md)).
 
 The JavaScript artefacts are built where node is — the Rust toolchain image has none —
 by the `js-build` job, which leaves them in `target/js-out` with the source revision

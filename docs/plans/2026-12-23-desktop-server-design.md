@@ -92,6 +92,22 @@ for the Mac.
 - Windows drives are not mounted in the distribution, and it cannot start Windows
   programs.
 
+*As built (the image's part of D1, Windows only).*
+
+- **The names** are `midgard-host-wsl-x86_64` and `midgard-host-wsl-aarch64`. The Mac's disk
+  image with its kernel is **not made yet**; it goes with D0's Mac half and D4.
+- **The packages are carried, not installed.** The image is Ubuntu's base, unchanged, with
+  every pinned package beside it; `/usr/lib/midgard/host-setup` installs them offline on
+  the first start. The release then needs neither root nor an emulator, and gives the same
+  bytes twice (`deploy/host-image/README.md`).
+- **The client's steps** are therefore: verify, import, run `host-setup`, restart the
+  distribution, run `get.sh`.
+- **Scanned** against Canonical's and Go's advisories, under a licence policy of its own,
+  since Ubuntu's programs are largely GPL. A published fix the image lacks blocks a release.
+- **Not proven:** a real `wsl --import`, and systemd and Docker running in it. That is D0's.
+- **For the owner, before a release carries it:** that licence policy, how the GPL's
+  source offer is met, and Canonical's terms for redistributing Ubuntu.
+
 ## 3. Is the machine powerful enough?
 
 `mg-install` needs 4 cores, about 7.5 GB of memory and 20 GB of free disk **inside** Linux.

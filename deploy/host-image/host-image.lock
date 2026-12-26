@@ -1,0 +1,364 @@
+# Everything in Midgard's own Linux (deploy/host-image), pinned. Written by lock.sh from
+# Ubuntu's archive as of 20261222T000000Z and Docker's repository; do not edit.
+#   base     arch sha256 url                                         Ubuntu's base file system
+#   key      all  sha256 url                                         Docker's package signing key
+#   deb      arch package version source source-version sha256 url   installed on the first start
+#   module   package go-module version                               what Docker built it from
+#   in-base  arch package version source source-version              already in the base
+key all 1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570 https://download.docker.com/linux/ubuntu/gpg
+module docker-ce github.com/moby/moby/v2 2.0.0-beta.30
+module docker-ce-cli github.com/docker/cli 29.10.2
+module containerd.io github.com/containerd/containerd/v2 2.4.3
+module containerd.io github.com/opencontainers/runc 1.5.3
+module docker-buildx-plugin github.com/docker/buildx 0.39.1
+module docker-compose-plugin github.com/docker/compose/v5 5.8.1
+base amd64 e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86 https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz
+deb amd64 adduser 3.137ubuntu1 adduser 3.137ubuntu1 542aff2395eb912a56833e11a78076342779689d8fede7adcf08d1d6b0d0cd8b https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/a/adduser/adduser_3.137ubuntu1_all.deb
+deb amd64 apt 2.8.4ubuntu0.1 apt 2.8.4ubuntu0.1 ad2ea7f107f250ba88b0bfdba31812a341e3247589647aa2b03b9dc4e8abf8ed https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/a/apt/apt_2.8.4ubuntu0.1_amd64.deb
+deb amd64 bsdutils 1:2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 eed5a443b29f2e55bba5ac9a7f8e2f0f54d32133a09d74cb27ea8de0a443c493 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/bsdutils_2.39.3-9ubuntu6.7_amd64.deb
+deb amd64 ca-certificates 20261130ubuntu0.24.04.1 ca-certificates 20261130ubuntu0.24.04.1 6feae1120bdccd6ed2c8895b965f83868e6d9bbe02ea95a37c1546ac86608364 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/c/ca-certificates/ca-certificates_20261130ubuntu0.24.04.1_all.deb
+deb amd64 containerd.io 2.4.3-1~ubuntu.24.04~noble containerd.io 2.4.3-1~ubuntu.24.04~noble ae3acbe649ceb2bb957d4267a6bc685e40f601370d7aff06d82af340b57ab044 https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/containerd.io_2.4.3-1~ubuntu.24.04~noble_amd64.deb
+deb amd64 curl 8.5.0-2ubuntu10.17 curl 8.5.0-2ubuntu10.17 b981dd27b940902363c8d29a508971b0158e910c80600fed8b4067bad7c52faa https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/c/curl/curl_8.5.0-2ubuntu10.17_amd64.deb
+deb amd64 dbus 1.14.10-4ubuntu4.2 dbus 1.14.10-4ubuntu4.2 9355743823371bcc2ab90e5f456bd6fb95f9fb82667ee9eb74ba1d9fab838a2d https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/d/dbus/dbus_1.14.10-4ubuntu4.2_amd64.deb
+deb amd64 dbus-bin 1.14.10-4ubuntu4.2 dbus 1.14.10-4ubuntu4.2 fcbebb290c2c4fce6526f063f962a955d7ac7719d1fa7be64bf8a9e49479cf73 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/d/dbus/dbus-bin_1.14.10-4ubuntu4.2_amd64.deb
+deb amd64 dbus-daemon 1.14.10-4ubuntu4.2 dbus 1.14.10-4ubuntu4.2 586884fbc41a5aaadbb90ceb32ce9acce926d32c4eec25e0481bf83009a97d88 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/d/dbus/dbus-daemon_1.14.10-4ubuntu4.2_amd64.deb
+deb amd64 dbus-session-bus-common 1.14.10-4ubuntu4.2 dbus 1.14.10-4ubuntu4.2 1fbd715084efc91786122ad8f54f89c20c9176aa5d884a4825b83e238bdbe25e https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/d/dbus/dbus-session-bus-common_1.14.10-4ubuntu4.2_all.deb
+deb amd64 dbus-system-bus-common 1.14.10-4ubuntu4.2 dbus 1.14.10-4ubuntu4.2 e4b4ff997176ef6658bfcdf96ce3de7cb8bb1d1565332ec7f3a75397a2a06849 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/d/dbus/dbus-system-bus-common_1.14.10-4ubuntu4.2_all.deb
+deb amd64 dirmngr 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 41e72608e169aef4468abe04daf0d73270a557f82e951fb61caaab48b6804c2f https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/dirmngr_2.4.4-2ubuntu17.7_amd64.deb
+deb amd64 docker-buildx-plugin 0.39.1-1~ubuntu.24.04~noble docker-buildx-plugin 0.39.1-1~ubuntu.24.04~noble a9ecd4ab59dbd52f395d07712a840bc7d145c5f8bec4880d5531e0443aeceba5 https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/docker-buildx-plugin_0.39.1-1~ubuntu.24.04~noble_amd64.deb
+deb amd64 docker-ce 5:29.10.2-1~ubuntu.24.04~noble docker-ce 5:29.10.2-1~ubuntu.24.04~noble bb6a19b365f9ee2dd41f1498ae097c89b81bbaab32c0823567b9bd4e7ea15ace https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/docker-ce_29.10.2-1~ubuntu.24.04~noble_amd64.deb
+deb amd64 docker-ce-cli 5:29.10.2-1~ubuntu.24.04~noble docker-ce-cli 5:29.10.2-1~ubuntu.24.04~noble 343ce3454629bf143d9a5f7adf0ada035e0cedfd77fd27c84fa0365fcfac4ff8 https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/docker-ce-cli_29.10.2-1~ubuntu.24.04~noble_amd64.deb
+deb amd64 docker-compose-plugin 5.8.1-1~ubuntu.24.04~noble docker-compose-plugin 5.8.1-1~ubuntu.24.04~noble 9929835b00e60dadf2e8e7b843c2cd3fc3920cc3ea7148db4d1f15c9287eae10 https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/docker-compose-plugin_5.8.1-1~ubuntu.24.04~noble_amd64.deb
+deb amd64 dpkg 1.22.6ubuntu6.7 dpkg 1.22.6ubuntu6.7 50bac6c36952bc5cef45d6c1feb6d103569d823560e2668dab3d7594eb684c7b https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/d/dpkg/dpkg_1.22.6ubuntu6.7_amd64.deb
+deb amd64 gcc-14-base 14.2.0-4ubuntu2~24.04.2 gcc-14 14.2.0-4ubuntu2~24.04.2 321fb3847214e0995bd59b833993bc6295cf9c9019eaeb09d31b540e12c7c69a https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gcc-14/gcc-14-base_14.2.0-4ubuntu2~24.04.2_amd64.deb
+deb amd64 gnupg 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 568b0e484ea447cc85281b1870252a2c5a73ded5ffdacda2c00a77d5b4b07ed8 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/gnupg_2.4.4-2ubuntu17.7_all.deb
+deb amd64 gnupg-utils 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 d17f199802b28d244b6646f482d57e82e04bfadf3d79ca218e4dbf0835aed8c6 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/gnupg-utils_2.4.4-2ubuntu17.7_amd64.deb
+deb amd64 gpg 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 9ad516ad2f1d0378342763f0583afce00955de3bda22e282eb3e01f8f4592b27 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/gpg_2.4.4-2ubuntu17.7_amd64.deb
+deb amd64 gpg-agent 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 17e16d3898f2da9c666865fe7caae7a954e00bf4e98852314370fe8a9d0e7aef https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/gpg-agent_2.4.4-2ubuntu17.7_amd64.deb
+deb amd64 gpgconf 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 afb7c49c7d722d3f4975457096554825bca66475dc9ebf917f3e7b0b17e9451b https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/gpgconf_2.4.4-2ubuntu17.7_amd64.deb
+deb amd64 gpgsm 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 ae55a94b0b2ad984c78830147adfc8316a2d22fa1e4a53ba8e4121e4fd2bc558 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/gpgsm_2.4.4-2ubuntu17.7_amd64.deb
+deb amd64 gpgv 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 d369de05cf79c8436c35ed9d795049a21a9124e2c5d48a67fcbc241ec296042a https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/gpgv_2.4.4-2ubuntu17.7_amd64.deb
+deb amd64 iproute2 6.1.0-1ubuntu6.4 iproute2 6.1.0-1ubuntu6.4 f6c91ec6dba02f8965c88f901205c7db72bc8bf38ef1fdfaaee51030dfa145ea https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/i/iproute2/iproute2_6.1.0-1ubuntu6.4_amd64.deb
+deb amd64 iptables 1.8.10-3ubuntu2 iptables 1.8.10-3ubuntu2 d341e8ffc42ca035f5aa0fd9a798c8d2b2edb019225dc11f4dac16edf9c57840 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/i/iptables/iptables_1.8.10-3ubuntu2_amd64.deb
+deb amd64 keyboxd 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 e42ac5076f2dd6d17fa6591f525a6c89bd714a0bacfee771685228c0a181d1d9 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/keyboxd_2.4.4-2ubuntu17.7_amd64.deb
+deb amd64 libapparmor1 4.0.1really4.0.1-0ubuntu0.24.04.9 apparmor 4.0.1really4.0.1-0ubuntu0.24.04.9 75b570d7517e24c3693c4503b4691ac1fd82934d93faa91460309f22104c5617 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/a/apparmor/libapparmor1_4.0.1really4.0.1-0ubuntu0.24.04.9_amd64.deb
+deb amd64 libapt-pkg6.0t64 2.8.4ubuntu0.1 apt 2.8.4ubuntu0.1 a50f3e68a793f90b05f44a4b5f2f59f3ec7687e39b5d8bbd1da44c84671fa3d6 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/a/apt/libapt-pkg6.0t64_2.8.4ubuntu0.1_amd64.deb
+deb amd64 libargon2-1 0~20190702+dfsg-4build1 argon2 0~20190702+dfsg-4build1 e2c50cb5c50ca598585397f4d4ce43e6f0b5e3ddc212c23b30bdb34ca4a61f66 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/a/argon2/libargon2-1_0~20190702+dfsg-4build1_amd64.deb
+deb amd64 libaudit-common 1:3.1.2-2.1ubuntu0.1 audit 1:3.1.2-2.1ubuntu0.1 b1b6fca3f7ed86db971c073352a6741f1f60f4a94eeb2c1eb0aca8a7e4b11660 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/a/audit/libaudit-common_3.1.2-2.1ubuntu0.1_all.deb
+deb amd64 libaudit1 1:3.1.2-2.1ubuntu0.1 audit 1:3.1.2-2.1ubuntu0.1 326a55fce45a620f12b98baf581fb037eb0fcea1ab3969c54cf177f51be8abfe https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/a/audit/libaudit1_3.1.2-2.1ubuntu0.1_amd64.deb
+deb amd64 libblkid1 2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 fc5c1719f0ab587554d299f8362523257fb1033aed987168d50697b95cf50562 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/libblkid1_2.39.3-9ubuntu6.7_amd64.deb
+deb amd64 libbpf1 1:1.3.0-2ubuntu0.1 libbpf 1.3.0-2ubuntu0.1 1c0677a80d29c4b7c0a3c6904893bac922f60d1e4cc0d731024b4722a8d9d30b https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libb/libbpf/libbpf1_1.3.0-2ubuntu0.1_amd64.deb
+deb amd64 libbrotli1 1.1.0-2ubuntu0.1 brotli 1.1.0-2ubuntu0.1 70b188a86d81f30d7510aab30e25d638ed5037dded6691af1533952b71ac61de https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/b/brotli/libbrotli1_1.1.0-2ubuntu0.1_amd64.deb
+deb amd64 libbsd0 0.12.1-1build1.1 libbsd 0.12.1-1build1.1 f3857b0863ac5cfd4263e9bf6cfb1d4be88d5321e4070d5bc2b62b0949e6c86f https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libb/libbsd/libbsd0_0.12.1-1build1.1_amd64.deb
+deb amd64 libc-bin 2.39-0ubuntu8.13 glibc 2.39-0ubuntu8.13 12b06e00f91375635149b5f6a20da4bb85da6f916a57128dbb429653764fb18b https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/glibc/libc-bin_2.39-0ubuntu8.13_amd64.deb
+deb amd64 libc6 2.39-0ubuntu8.13 glibc 2.39-0ubuntu8.13 e6fe66bfd5bbb40043020611458689937464965f928832128bb952deb6c4e37f https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/glibc/libc6_2.39-0ubuntu8.13_amd64.deb
+deb amd64 libcap2-bin 1:2.66-5ubuntu2.4 libcap2 1:2.66-5ubuntu2.4 a8c875e1711a7a101e995814e6500c826cb658551660ef967ec15fbda79a3997 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libc/libcap2/libcap2-bin_2.66-5ubuntu2.4_amd64.deb
+deb amd64 libcryptsetup12 2:2.7.0-1ubuntu4.2 cryptsetup 2:2.7.0-1ubuntu4.2 f6f6a7f35104da711997b52c92ab91ce1f47dd039d276d5beb797d713447c9f2 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/c/cryptsetup/libcryptsetup12_2.7.0-1ubuntu4.2_amd64.deb
+deb amd64 libcurl4t64 8.5.0-2ubuntu10.17 curl 8.5.0-2ubuntu10.17 02325919a8fcfda5f0cd5de7516409530adad2ef7e11cf1b7cf78afd33121c2c https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/c/curl/libcurl4t64_8.5.0-2ubuntu10.17_amd64.deb
+deb amd64 libdbus-1-3 1.14.10-4ubuntu4.2 dbus 1.14.10-4ubuntu4.2 5542bd2ade4f6442c1d35f5d8e24ca15874dc656e7b5c48b181d4c736d32e898 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/d/dbus/libdbus-1-3_1.14.10-4ubuntu4.2_amd64.deb
+deb amd64 libdevmapper1.02.1 2:1.02.185-3ubuntu3.2 lvm2 2.03.16-3ubuntu3.2 0d43a02b9030a50edbc49c9580f88f01eef2b043baad1c6200672c39643c0efe https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/l/lvm2/libdevmapper1.02.1_1.02.185-3ubuntu3.2_amd64.deb
+deb amd64 libedit2 3.1-20230828-1build1 libedit 3.1-20230828-1build1 3afbc8ddf835049dd4d88275b9d13680e4c4cdd59e191cbd63424152cc08e00e https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libe/libedit/libedit2_3.1-20230828-1build1_amd64.deb
+deb amd64 libelf1t64 0.190-1.1ubuntu0.2 elfutils 0.190-1.1ubuntu0.2 5c801e4dcaa377b8d122f55551d9a1b846c75f126608ab053636c1472b44a008 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/e/elfutils/libelf1t64_0.190-1.1ubuntu0.2_amd64.deb
+deb amd64 libexpat1 2.6.1-2ubuntu0.9 expat 2.6.1-2ubuntu0.9 a0e034d5f62655f7176c888da29ce30578513d8fdfebccad7d0bc3decae224c2 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/e/expat/libexpat1_2.6.1-2ubuntu0.9_amd64.deb
+deb amd64 libfdisk1 2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 714f0511f9eb0205da91f368fff37466369f2ee4cdded5707befac3466a2a3c6 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/libfdisk1_2.39.3-9ubuntu6.7_amd64.deb
+deb amd64 libgcc-s1 14.2.0-4ubuntu2~24.04.2 gcc-14 14.2.0-4ubuntu2~24.04.2 7f73898296df2842701361260233d9938c7d3b4a8bbdf358db315ad7f156f193 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gcc-14/libgcc-s1_14.2.0-4ubuntu2~24.04.2_amd64.deb
+deb amd64 libgssapi-krb5-2 1.20.1-6ubuntu2.13 krb5 1.20.1-6ubuntu2.13 5bb38941ee96cc3436a763375dfe68110fe82e22c7224c90c022a1e91d3bd70b https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/k/krb5/libgssapi-krb5-2_1.20.1-6ubuntu2.13_amd64.deb
+deb amd64 libip4tc2 1.8.10-3ubuntu2 iptables 1.8.10-3ubuntu2 eb381f8ff0469534df3f1b146c3eb8baa6e36f8cfcdf2e3e039398322930d0a4 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/i/iptables/libip4tc2_1.8.10-3ubuntu2_amd64.deb
+deb amd64 libip6tc2 1.8.10-3ubuntu2 iptables 1.8.10-3ubuntu2 b98b88eb6aa14a902ea1aebc3b12ddd140572545ae1fc6428cb0868c31671d05 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/i/iptables/libip6tc2_1.8.10-3ubuntu2_amd64.deb
+deb amd64 libjansson4 2.14-2build2 jansson 2.14-2build2 0cf79113f5d193ce9af2be2ff4b2c3b30dd4e55a0b6c47f7d28f6c849ff3aa60 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/j/jansson/libjansson4_2.14-2build2_amd64.deb
+deb amd64 libjson-c5 0.17-1build1 json-c 0.17-1build1 3ac608d78e9e981e14ba7ceb141a46e3dd3ae8d6dbb3a7ecafd2698fe9930584 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/j/json-c/libjson-c5_0.17-1build1_amd64.deb
+deb amd64 libk5crypto3 1.20.1-6ubuntu2.13 krb5 1.20.1-6ubuntu2.13 2abb8d4aefdb50dae8a0015ee982622e175532ccb02ea25ac8b966b6aadb0f4e https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/k/krb5/libk5crypto3_1.20.1-6ubuntu2.13_amd64.deb
+deb amd64 libkeyutils1 1.6.3-3build1 keyutils 1.6.3-3build1 0679f198b0128179e46cdf956fb2022c23c758664c00bc8efa0382d509683a8a https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/k/keyutils/libkeyutils1_1.6.3-3build1_amd64.deb
+deb amd64 libkmod2 31+20240202-2ubuntu7.2 kmod 31+20240202-2ubuntu7.2 a9cbdc424bc0a5c8af3d6445488a48de76df5ff4d76b7dab8aaf88f712358bbc https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/k/kmod/libkmod2_31+20240202-2ubuntu7.2_amd64.deb
+deb amd64 libkrb5-3 1.20.1-6ubuntu2.13 krb5 1.20.1-6ubuntu2.13 cea3315c6ad2ccc23082884a023cf6163a37ff6181521754238d6af14d18ff38 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/k/krb5/libkrb5-3_1.20.1-6ubuntu2.13_amd64.deb
+deb amd64 libkrb5support0 1.20.1-6ubuntu2.13 krb5 1.20.1-6ubuntu2.13 1e5bf53c5190b1074fe447d8fa2a8f2fffb2e0b625d55faf8ea76e2fa99f005a https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/k/krb5/libkrb5support0_1.20.1-6ubuntu2.13_amd64.deb
+deb amd64 libksba8 1.6.6-1build1 libksba 1.6.6-1build1 7b0e1f2c2c5ee7b3ed1c1558c6338c6cdd77d27280020abc3e1f3159cf564106 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libk/libksba/libksba8_1.6.6-1build1_amd64.deb
+deb amd64 libldap2 2.6.10+dfsg-0ubuntu0.24.04.1 openldap 2.6.10+dfsg-0ubuntu0.24.04.1 7f3f8e565401256f21d5aa562c9f92dbb63537b73aaea6283e4db5264f1598f4 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/o/openldap/libldap2_2.6.10+dfsg-0ubuntu0.24.04.1_amd64.deb
+deb amd64 liblzma5 5.6.1+really5.4.5-1ubuntu0.4 xz-utils 5.6.1+really5.4.5-1ubuntu0.4 5bcf5da2339331e21d3f42a831e82c61c54c6b2f29804010e8d59abd0ae52167 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/x/xz-utils/liblzma5_5.6.1+really5.4.5-1ubuntu0.4_amd64.deb
+deb amd64 libmnl0 1.0.5-2build1 libmnl 1.0.5-2build1 5170658bf0eaf54a8c7d53061ca6b47a6cf33a83543a75fa521de7046cb7197a https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libm/libmnl/libmnl0_1.0.5-2build1_amd64.deb
+deb amd64 libmount1 2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 ba2d9375c6464167172a07578e89ab7487ce2cfa8159a2fdae664563990bf47b https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/libmount1_2.39.3-9ubuntu6.7_amd64.deb
+deb amd64 libnetfilter-conntrack3 1.0.9-6build1 libnetfilter-conntrack 1.0.9-6build1 6d32a4c4618eb7d6c0d989591d28637a9acdfa86dfe22e42e9ac9cc25d882a97 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libn/libnetfilter-conntrack/libnetfilter-conntrack3_1.0.9-6build1_amd64.deb
+deb amd64 libnfnetlink0 1.0.2-2build1 libnfnetlink 1.0.2-2build1 f557a287af2ca00df5dbf632c6b77d77479139ffb51c83e3de9766eb609b5d63 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libn/libnfnetlink/libnfnetlink0_1.0.2-2build1_amd64.deb
+deb amd64 libnftables1 1.0.9-1ubuntu0.2 nftables 1.0.9-1ubuntu0.2 36a9a86d6d6960f83ac4044168ffc0680ac9a1d268b5824131727263a82fd1e4 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/n/nftables/libnftables1_1.0.9-1ubuntu0.2_amd64.deb
+deb amd64 libnftnl11 1.2.6-2build1 libnftnl 1.2.6-2build1 e5bde5c9cbb95082700011f0b7ef2c0a41900b0a9fd7434f6e90448e2a7b4e50 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libn/libnftnl/libnftnl11_1.2.6-2build1_amd64.deb
+deb amd64 libnghttp2-14 1.59.0-1ubuntu0.5 nghttp2 1.59.0-1ubuntu0.5 6df9ad33bf0962b5a1c290cf463920e5f1ca99a127e0084611faf8ddfa31d3c9 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/n/nghttp2/libnghttp2-14_1.59.0-1ubuntu0.5_amd64.deb
+deb amd64 libpcre2-8-0 10.42-4ubuntu2.2 pcre2 10.42-4ubuntu2.2 f41da7cb7e979d6b037ea92650c72ec8ec532ec3c93aa8d5b997207de56695ea https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/pcre2/libpcre2-8-0_10.42-4ubuntu2.2_amd64.deb
+deb amd64 libpsl5t64 0.21.2-1.1build1 libpsl 0.21.2-1.1build1 a6c85d1303ae90b6a3209d73c4f047f82c27cdc963c48adfd95dd7abca64f039 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libp/libpsl/libpsl5t64_0.21.2-1.1build1_amd64.deb
+deb amd64 libpython3-stdlib 3.12.3-0ubuntu2.1 python3-defaults 3.12.3-0ubuntu2.1 57ebb378c59d2f9ef479bee0abc933c560878cc10e2c3af8e05d6fdb2ed63da4 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/python3-defaults/libpython3-stdlib_3.12.3-0ubuntu2.1_amd64.deb
+deb amd64 libpython3.12-minimal 3.12.3-1ubuntu0.19 python3.12 3.12.3-1ubuntu0.19 f2dbc60ff8cbc3a6b956c0b2f5c43cc5138294e3859ad435dd926bb2064b0a2f https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/python3.12/libpython3.12-minimal_3.12.3-1ubuntu0.19_amd64.deb
+deb amd64 libpython3.12-stdlib 3.12.3-1ubuntu0.19 python3.12 3.12.3-1ubuntu0.19 0c5aba8692e8c0367f0a9fa3ac47715771f078e6c82e4da1e8813fa4968958f4 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/python3.12/libpython3.12-stdlib_3.12.3-1ubuntu0.19_amd64.deb
+deb amd64 libreadline8t64 8.2-4build1 readline 8.2-4build1 563977a16df03b611f5239cc1e9a0426e86479fcc616b5c9e200ea32063119e5 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/r/readline/libreadline8t64_8.2-4build1_amd64.deb
+deb amd64 librtmp1 2.4+20151223.gitfa8646d.1-2build7 rtmpdump 2.4+20151223.gitfa8646d.1-2build7 967a39dbc14236d1580ede01d80fd78444668572e716734e1ac66c175052594e https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/r/rtmpdump/librtmp1_2.4+20151223.gitfa8646d.1-2build7_amd64.deb
+deb amd64 libsasl2-2 2.1.28+dfsg1-5ubuntu3.2 cyrus-sasl2 2.1.28+dfsg1-5ubuntu3.2 6e9e95a9ff7b71109f059d0521663b6057e588409d76953e964276a82e06c8cb https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28+dfsg1-5ubuntu3.2_amd64.deb
+deb amd64 libsasl2-modules-db 2.1.28+dfsg1-5ubuntu3.2 cyrus-sasl2 2.1.28+dfsg1-5ubuntu3.2 1c45409d23646a2526f88ac894e415ea8a111e967a0f4904632b66262b3bb536 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/c/cyrus-sasl2/libsasl2-modules-db_2.1.28+dfsg1-5ubuntu3.2_amd64.deb
+deb amd64 libsmartcols1 2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 d14cc8058ed0a3722294ea14019ac079b7040ab9e160bd67cb5cd04f2fd7d3ad https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/libsmartcols1_2.39.3-9ubuntu6.7_amd64.deb
+deb amd64 libsqlite3-0 3.45.1-1ubuntu2.12 sqlite3 3.45.1-1ubuntu2.12 37f8c86a04ede6f07344b78c1d8f49c5af06ceafd74f92f35e9db9275bef9ea4 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/sqlite3/libsqlite3-0_3.45.1-1ubuntu2.12_amd64.deb
+deb amd64 libssh-4 0.10.6-2ubuntu0.6 libssh 0.10.6-2ubuntu0.6 f9b019abe7ccae2d618108305f2f14eec8e52377623cbee1bcb11494a93156e2 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libs/libssh/libssh-4_0.10.6-2ubuntu0.6_amd64.deb
+deb amd64 libssl3t64 3.0.13-0ubuntu3.18 openssl 3.0.13-0ubuntu3.18 c2c941886904b537c1ce781eb0f6a4ff212c57daa699a1c721863693422049b9 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/o/openssl/libssl3t64_3.0.13-0ubuntu3.18_amd64.deb
+deb amd64 libstdc++6 14.2.0-4ubuntu2~24.04.2 gcc-14 14.2.0-4ubuntu2~24.04.2 6bbdae98df0b6ecaa52f552a6c09669f9b36421fa7f1062b364b08eef4caf82d https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gcc-14/libstdc++6_14.2.0-4ubuntu2~24.04.2_amd64.deb
+deb amd64 libsystemd-shared 255.4-1ubuntu8.19 systemd 255.4-1ubuntu8.19 f1da40ee32321000740cabe5cb4fe339350b8e83f2e98d0568695011fd4ec3eb https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/systemd/libsystemd-shared_255.4-1ubuntu8.19_amd64.deb
+deb amd64 libsystemd0 255.4-1ubuntu8.19 systemd 255.4-1ubuntu8.19 341983d7034366a9c2f34c2288805404802f2011032ffcdbcadb3194edbf161e https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/systemd/libsystemd0_255.4-1ubuntu8.19_amd64.deb
+deb amd64 libudev1 255.4-1ubuntu8.19 systemd 255.4-1ubuntu8.19 bab9dc308d71f6a5d7b91a50503ff3de70d49bcdad5e3aacfcbf951c88bb9260 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/systemd/libudev1_255.4-1ubuntu8.19_amd64.deb
+deb amd64 libuuid1 2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 43c6f2ea80e8042f0635ba60e1d0aae78e83a07388ac6258befc938d492379a0 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/libuuid1_2.39.3-9ubuntu6.7_amd64.deb
+deb amd64 libxtables12 1.8.10-3ubuntu2 iptables 1.8.10-3ubuntu2 c94063499d1b0b336f39607107efb7de95d52a5d4e7e6a9368a5f7308f05b714 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/i/iptables/libxtables12_1.8.10-3ubuntu2_amd64.deb
+deb amd64 libzstd1 1.5.5+dfsg2-2ubuntu0.1 libzstd 1.5.5+dfsg2-2ubuntu0.1 e1fde746dfc7e66f0606c2d4e2c55c8f1f430f37ac3a634680ba77e73c114bdb https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libz/libzstd/libzstd1_1.5.5+dfsg2-2ubuntu0.1_amd64.deb
+deb amd64 login 1:4.13+dfsg1-4ubuntu3.4 shadow 1:4.13+dfsg1-4ubuntu3.4 6b746d6b5a1181d3b966edcaa7c7fa7cdeda5049153ba6f41cfeedae973616b0 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/shadow/login_4.13+dfsg1-4ubuntu3.4_amd64.deb
+deb amd64 media-types 10.1.0 media-types 10.1.0 31bfb7eec55ab6d34a50ba995150e1498d4cb897714085d8025e330d3b529747 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/m/media-types/media-types_10.1.0_all.deb
+deb amd64 mount 2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 240ce50f6385da193e7d0b622e40b3b780bf2ba1755bf88ee6cf4709a1c53cd7 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/mount_2.39.3-9ubuntu6.7_amd64.deb
+deb amd64 netbase 6.4 netbase 6.4 8cdbc9c3dca01e660759bf9d840f72e45ac72faf5d19ca1faecacaf6a60c1a87 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/n/netbase/netbase_6.4_all.deb
+deb amd64 nftables 1.0.9-1ubuntu0.2 nftables 1.0.9-1ubuntu0.2 f96a115276765bc0bce5348e5ed1727b250e1d3c9a6f1274bc9edb114969c6b7 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/n/nftables/nftables_1.0.9-1ubuntu0.2_amd64.deb
+deb amd64 nginx 1.24.0-2ubuntu7.23 nginx 1.24.0-2ubuntu7.23 55446abb0bdac0866b0d0d8df09cdee2ebcd575e89b985531329bf19b89615d3 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/n/nginx/nginx_1.24.0-2ubuntu7.23_amd64.deb
+deb amd64 nginx-common 1.24.0-2ubuntu7.23 nginx 1.24.0-2ubuntu7.23 f42c5732fd61d6e61b4b6ff6c9b5b63809a500a5cf9664f33f038f28c17cb268 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/n/nginx/nginx-common_1.24.0-2ubuntu7.23_all.deb
+deb amd64 openssl 3.0.13-0ubuntu3.18 openssl 3.0.13-0ubuntu3.18 613feb6d98ad1d1b11738063dd075c4d1695295f4fe62e6b28ea020bedb534cd https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/o/openssl/openssl_3.0.13-0ubuntu3.18_amd64.deb
+deb amd64 passwd 1:4.13+dfsg1-4ubuntu3.4 shadow 1:4.13+dfsg1-4ubuntu3.4 58a25490f051a4e0d40407d908d619c60c0dfecf23fa6bc1fb8af3c93227a892 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/shadow/passwd_4.13+dfsg1-4ubuntu3.4_amd64.deb
+deb amd64 perl-base 5.38.2-3.2ubuntu0.9 perl 5.38.2-3.2ubuntu0.9 ce5c683479917ff4b70b0b2f772820a80cbe4ac6860a84091d05a4cf5921eba7 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/perl/perl-base_5.38.2-3.2ubuntu0.9_amd64.deb
+deb amd64 pinentry-curses 1.2.1-3ubuntu5 pinentry 1.2.1-3ubuntu5 d3df9109d1e8e4ca05630f3a6fb7d2231f71d97fc4205d0681e1c421cc77ce41 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/pinentry/pinentry-curses_1.2.1-3ubuntu5_amd64.deb
+deb amd64 python3 3.12.3-0ubuntu2.1 python3-defaults 3.12.3-0ubuntu2.1 e691b9cc40841c41bbdc50bd794c876cb1b1801306ea27b06e9a1458180df1e9 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/python3-defaults/python3_3.12.3-0ubuntu2.1_amd64.deb
+deb amd64 python3-minimal 3.12.3-0ubuntu2.1 python3-defaults 3.12.3-0ubuntu2.1 9ba5dd55cdcf6121c147dc5cb87403169b5933e3a56da0de57774f2ce819cf06 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/python3-defaults/python3-minimal_3.12.3-0ubuntu2.1_amd64.deb
+deb amd64 python3.12 3.12.3-1ubuntu0.19 python3.12 3.12.3-1ubuntu0.19 c24a9c2ad1185acaaec0850920d8c99c15180bda1d61c7f70144c3533060e5a4 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/python3.12/python3.12_3.12.3-1ubuntu0.19_amd64.deb
+deb amd64 python3.12-minimal 3.12.3-1ubuntu0.19 python3.12 3.12.3-1ubuntu0.19 88a2a37ce8d1d0bbf3a55728ece8c93b79542b9cbcac267a5431d766075498cd https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/python3.12/python3.12-minimal_3.12.3-1ubuntu0.19_amd64.deb
+deb amd64 readline-common 8.2-4build1 readline 8.2-4build1 879bfd7f8a9bc4c0f7cdc777cdd8bc6de5f8c4a2ac80c060322a1b22f13504bb https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/r/readline/readline-common_8.2-4build1_all.deb
+deb amd64 systemd 255.4-1ubuntu8.19 systemd 255.4-1ubuntu8.19 40d77b8e62d3d2524ca1c4a9dbcfcd946c11ee730d859207d290b988952bcce7 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/systemd/systemd_255.4-1ubuntu8.19_amd64.deb
+deb amd64 systemd-dev 255.4-1ubuntu8.19 systemd 255.4-1ubuntu8.19 f476e942684b1dc5a17ddfc5f375047bcdfe50f9ef57a43dcd74a18c93906622 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/systemd/systemd-dev_255.4-1ubuntu8.19_all.deb
+deb amd64 systemd-sysv 255.4-1ubuntu8.19 systemd 255.4-1ubuntu8.19 c6da1bf58ab2999ffd3d244204c85bdbc0f996e5a2fa4c2b03147d6641c5aac4 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/systemd/systemd-sysv_255.4-1ubuntu8.19_amd64.deb
+deb amd64 tar 1.35+dfsg-3ubuntu0.5 tar 1.35+dfsg-3ubuntu0.5 179af9f65a1823b510bd298b4007b7948b339c939e5e2bd48c1d441051c4d8ef https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/t/tar/tar_1.35+dfsg-3ubuntu0.5_amd64.deb
+deb amd64 tzdata 2026f-0ubuntu0.24.04.1 tzdata 2026f-0ubuntu0.24.04.1 9e6592d18ebbe2ac04f931089bb1d01836fc9702eb2514e3ad4a65eac5b50ca3 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/t/tzdata/tzdata_2026f-0ubuntu0.24.04.1_all.deb
+deb amd64 util-linux 2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 87935e6e31f3619836c2976dfd3febf4c0f9a4a5b9c63a40adc77934f2ad5086 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/util-linux_2.39.3-9ubuntu6.7_amd64.deb
+deb amd64 zlib1g 1:1.3.dfsg-3.1ubuntu2.3 zlib 1:1.3.dfsg-3.1ubuntu2.3 376249c8de139568221dbb242318cc8cb8f02299e3a62b7432948e1754fbddf9 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/z/zlib/zlib1g_1.3.dfsg-3.1ubuntu2.3_amd64.deb
+in-base amd64 base-files 13ubuntu10.5 base-files 13ubuntu10.5
+in-base amd64 base-passwd 3.6.3build1 base-passwd 3.6.3build1
+in-base amd64 bash 5.2.21-2ubuntu4 bash 5.2.21-2ubuntu4
+in-base amd64 coreutils 9.4-3ubuntu6.3 coreutils 9.4-3ubuntu6.3
+in-base amd64 dash 0.5.12-6ubuntu5 dash 0.5.12-6ubuntu5
+in-base amd64 debconf 1.5.86ubuntu1 debconf 1.5.86ubuntu1
+in-base amd64 debianutils 5.17build1 debianutils 5.17build1
+in-base amd64 diffutils 1:3.10-1ubuntu0.1 diffutils 1:3.10-1ubuntu0.1
+in-base amd64 e2fsprogs 1.47.0-2.4~exp1ubuntu4.1 e2fsprogs 1.47.0-2.4~exp1ubuntu4.1
+in-base amd64 findutils 4.9.0-5build1 findutils 4.9.0-5build1
+in-base amd64 grep 3.11-4build1 grep 3.11-4build1
+in-base amd64 gzip 1.12-1ubuntu3.2 gzip 1.12-1ubuntu3.2
+in-base amd64 hostname 3.23+nmu2ubuntu2 hostname 3.23+nmu2ubuntu2
+in-base amd64 init-system-helpers 1.66ubuntu1 init-system-helpers 1.66ubuntu1
+in-base amd64 libacl1 2.3.2-1build1.1 acl 2.3.2-1build1.1
+in-base amd64 libassuan0 2.5.6-1build1 libassuan 2.5.6-1build1
+in-base amd64 libattr1 1:2.5.2-1ubuntu0.1 attr 1:2.5.2-1ubuntu0.1
+in-base amd64 libbz2-1.0 1.0.8-5.1ubuntu0.1 bzip2 1.0.8-5.1ubuntu0.1
+in-base amd64 libcap-ng0 0.8.4-2build2 libcap-ng 0.8.4-2build2
+in-base amd64 libcap2 1:2.66-5ubuntu2.4 libcap2 1:2.66-5ubuntu2.4
+in-base amd64 libcom-err2 1.47.0-2.4~exp1ubuntu4.1 e2fsprogs 1.47.0-2.4~exp1ubuntu4.1
+in-base amd64 libcrypt1 1:4.4.36-4build1 libxcrypt 1:4.4.36-4build1
+in-base amd64 libdb5.3t64 5.3.28+dfsg2-7 db5.3 5.3.28+dfsg2-7
+in-base amd64 libdebconfclient0 0.271ubuntu3 cdebconf 0.271ubuntu3
+in-base amd64 libext2fs2t64 1.47.0-2.4~exp1ubuntu4.1 e2fsprogs 1.47.0-2.4~exp1ubuntu4.1
+in-base amd64 libffi8 3.4.6-1build1 libffi 3.4.6-1build1
+in-base amd64 libgcrypt20 1.10.3-2ubuntu0.2 libgcrypt20 1.10.3-2ubuntu0.2
+in-base amd64 libgmp10 2:6.3.0+dfsg-2ubuntu6.1 gmp 2:6.3.0+dfsg-2ubuntu6.1
+in-base amd64 libgnutls30t64 3.8.3-1.1ubuntu3.6 gnutls28 3.8.3-1.1ubuntu3.6
+in-base amd64 libgpg-error0 1.47-3build2.1 libgpg-error 1.47-3build2.1
+in-base amd64 libhogweed6t64 3.9.1-2.2build1.1 nettle 3.9.1-2.2build1.1
+in-base amd64 libidn2-0 2.3.7-2build1.1 libidn2 2.3.7-2build1.1
+in-base amd64 liblz4-1 1.9.4-1build1.1 lz4 1.9.4-1build1.1
+in-base amd64 libmd0 1.1.0-2build1.1 libmd 1.1.0-2build1.1
+in-base amd64 libncursesw6 6.4+20240113-1ubuntu2.2 ncurses 6.4+20240113-1ubuntu2.2
+in-base amd64 libnettle8t64 3.9.1-2.2build1.1 nettle 3.9.1-2.2build1.1
+in-base amd64 libnpth0t64 1.6-3.1build1 npth 1.6-3.1build1
+in-base amd64 libp11-kit0 0.25.3-4ubuntu2.2 p11-kit 0.25.3-4ubuntu2.2
+in-base amd64 libpam-modules 1.5.3-5ubuntu5.7 pam 1.5.3-5ubuntu5.7
+in-base amd64 libpam-modules-bin 1.5.3-5ubuntu5.7 pam 1.5.3-5ubuntu5.7
+in-base amd64 libpam-runtime 1.5.3-5ubuntu5.7 pam 1.5.3-5ubuntu5.7
+in-base amd64 libpam0g 1.5.3-5ubuntu5.7 pam 1.5.3-5ubuntu5.7
+in-base amd64 libproc2-0 2:4.0.4-4ubuntu3.3 procps 2:4.0.4-4ubuntu3.3
+in-base amd64 libseccomp2 2.5.5-1ubuntu3.1 libseccomp 2.5.5-1ubuntu3.1
+in-base amd64 libselinux1 3.5-2ubuntu2.1 libselinux 3.5-2ubuntu2.1
+in-base amd64 libsemanage-common 3.5-1build5 libsemanage 3.5-1build5
+in-base amd64 libsemanage2 3.5-1build5 libsemanage 3.5-1build5
+in-base amd64 libsepol2 3.5-2build1 libsepol 3.5-2build1
+in-base amd64 libss2 1.47.0-2.4~exp1ubuntu4.1 e2fsprogs 1.47.0-2.4~exp1ubuntu4.1
+in-base amd64 libtasn1-6 4.19.0-3ubuntu0.24.04.2 libtasn1-6 4.19.0-3ubuntu0.24.04.2
+in-base amd64 libtinfo6 6.4+20240113-1ubuntu2.2 ncurses 6.4+20240113-1ubuntu2.2
+in-base amd64 libunistring5 1.1-2build1.1 libunistring 1.1-2build1.1
+in-base amd64 libxxhash0 0.8.2-2build1 xxhash 0.8.2-2build1
+in-base amd64 logsave 1.47.0-2.4~exp1ubuntu4.1 e2fsprogs 1.47.0-2.4~exp1ubuntu4.1
+in-base amd64 mawk 1.3.4.20240123-1build1 mawk 1.3.4.20240123-1build1
+in-base amd64 ncurses-base 6.4+20240113-1ubuntu2.2 ncurses 6.4+20240113-1ubuntu2.2
+in-base amd64 ncurses-bin 6.4+20240113-1ubuntu2.2 ncurses 6.4+20240113-1ubuntu2.2
+in-base amd64 procps 2:4.0.4-4ubuntu3.3 procps 2:4.0.4-4ubuntu3.3
+in-base amd64 sed 4.9-2ubuntu0.24.04.1 sed 4.9-2ubuntu0.24.04.1
+in-base amd64 sensible-utils 0.0.22 sensible-utils 0.0.22
+in-base amd64 sysvinit-utils 3.08-6ubuntu3 sysvinit 3.08-6ubuntu3
+in-base amd64 ubuntu-keyring 2023.11.28.1 ubuntu-keyring 2023.11.28.1
+base arm64 a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2 https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-arm64.tar.gz
+deb arm64 adduser 3.137ubuntu1 adduser 3.137ubuntu1 542aff2395eb912a56833e11a78076342779689d8fede7adcf08d1d6b0d0cd8b https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/a/adduser/adduser_3.137ubuntu1_all.deb
+deb arm64 apt 2.8.4ubuntu0.1 apt 2.8.4ubuntu0.1 11154a96dacbcab4f2695165e3ff45773df3c93fd3944ad2e1ac3b554fddc867 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/a/apt/apt_2.8.4ubuntu0.1_arm64.deb
+deb arm64 bsdutils 1:2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 1bdfac7e4b49e0f9b4242d3871cb8f338014370c00afe9607b6ddf496807a22c https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/bsdutils_2.39.3-9ubuntu6.7_arm64.deb
+deb arm64 ca-certificates 20261130ubuntu0.24.04.1 ca-certificates 20261130ubuntu0.24.04.1 6feae1120bdccd6ed2c8895b965f83868e6d9bbe02ea95a37c1546ac86608364 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/c/ca-certificates/ca-certificates_20261130ubuntu0.24.04.1_all.deb
+deb arm64 containerd.io 2.4.3-1~ubuntu.24.04~noble containerd.io 2.4.3-1~ubuntu.24.04~noble df45ce5175bd10447e7904750d4184a2e429dbb824f102b860db7b4bba2b50d1 https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/arm64/containerd.io_2.4.3-1~ubuntu.24.04~noble_arm64.deb
+deb arm64 curl 8.5.0-2ubuntu10.17 curl 8.5.0-2ubuntu10.17 61e49e4502a1d392f7feac55d1b49dcfb5c5ef39812522d3ff3f3c808708e6bb https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/c/curl/curl_8.5.0-2ubuntu10.17_arm64.deb
+deb arm64 dbus 1.14.10-4ubuntu4.2 dbus 1.14.10-4ubuntu4.2 00cfc80ca7323b2e75b34877fc97a897f18e27f47fe8ba5ee85f7612dffcb161 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/d/dbus/dbus_1.14.10-4ubuntu4.2_arm64.deb
+deb arm64 dbus-bin 1.14.10-4ubuntu4.2 dbus 1.14.10-4ubuntu4.2 5a3e59f6dbb60071fa4c1ff057ec274d9a181a63a8b1cf9aafd0ba574c189e77 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/d/dbus/dbus-bin_1.14.10-4ubuntu4.2_arm64.deb
+deb arm64 dbus-daemon 1.14.10-4ubuntu4.2 dbus 1.14.10-4ubuntu4.2 c0d652cdd7b367cfdaa857b6a19528d1148f7cc6bb499e192ec4c7bdaf15a0ef https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/d/dbus/dbus-daemon_1.14.10-4ubuntu4.2_arm64.deb
+deb arm64 dbus-session-bus-common 1.14.10-4ubuntu4.2 dbus 1.14.10-4ubuntu4.2 1fbd715084efc91786122ad8f54f89c20c9176aa5d884a4825b83e238bdbe25e https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/d/dbus/dbus-session-bus-common_1.14.10-4ubuntu4.2_all.deb
+deb arm64 dbus-system-bus-common 1.14.10-4ubuntu4.2 dbus 1.14.10-4ubuntu4.2 e4b4ff997176ef6658bfcdf96ce3de7cb8bb1d1565332ec7f3a75397a2a06849 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/d/dbus/dbus-system-bus-common_1.14.10-4ubuntu4.2_all.deb
+deb arm64 dirmngr 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 d5ad51718fb71e50cc2d02a7b4de70c84d71e2f0b6fbee9febe9b81b09bfbc20 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/dirmngr_2.4.4-2ubuntu17.7_arm64.deb
+deb arm64 docker-buildx-plugin 0.39.1-1~ubuntu.24.04~noble docker-buildx-plugin 0.39.1-1~ubuntu.24.04~noble e9d8cb9bf7683a576c6ce4469799af65c78eec195bdc23ca3bc219cb3a83b35a https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/arm64/docker-buildx-plugin_0.39.1-1~ubuntu.24.04~noble_arm64.deb
+deb arm64 docker-ce 5:29.10.2-1~ubuntu.24.04~noble docker-ce 5:29.10.2-1~ubuntu.24.04~noble 9ffdb2d53008fd799245327eb1be220986506b1c3ffb40e2bf94148c2bfe3d04 https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/arm64/docker-ce_29.10.2-1~ubuntu.24.04~noble_arm64.deb
+deb arm64 docker-ce-cli 5:29.10.2-1~ubuntu.24.04~noble docker-ce-cli 5:29.10.2-1~ubuntu.24.04~noble 6c73ce9cf392101d20807ad6540070dfcf63c658e5f268f8338ceec6dee4741c https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/arm64/docker-ce-cli_29.10.2-1~ubuntu.24.04~noble_arm64.deb
+deb arm64 docker-compose-plugin 5.8.1-1~ubuntu.24.04~noble docker-compose-plugin 5.8.1-1~ubuntu.24.04~noble e0c8b0f818e9060241810e3852486393ca906d02386d569956f1fa32ac92e30f https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/arm64/docker-compose-plugin_5.8.1-1~ubuntu.24.04~noble_arm64.deb
+deb arm64 dpkg 1.22.6ubuntu6.7 dpkg 1.22.6ubuntu6.7 70443bf17fd4b5b60aa418a1af78d4f3dd5c84f44d0037f18bffb96b3cb8f762 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/d/dpkg/dpkg_1.22.6ubuntu6.7_arm64.deb
+deb arm64 gcc-14-base 14.2.0-4ubuntu2~24.04.2 gcc-14 14.2.0-4ubuntu2~24.04.2 dc4d9e2f176ecaf3ee801ba3e34a8ebb8b2e0e832c4157cb8fdc970243b588aa https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gcc-14/gcc-14-base_14.2.0-4ubuntu2~24.04.2_arm64.deb
+deb arm64 gnupg 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 568b0e484ea447cc85281b1870252a2c5a73ded5ffdacda2c00a77d5b4b07ed8 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/gnupg_2.4.4-2ubuntu17.7_all.deb
+deb arm64 gnupg-utils 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 8b5ebb48edf7bbbecf26b6603fce1dec1c6fd99e8d6fa24cc67ca8f1d3fc0ff7 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/gnupg-utils_2.4.4-2ubuntu17.7_arm64.deb
+deb arm64 gpg 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 c4640bd1bf2907ab5764a9ee7861e5844fe4f8bdd9dd8e8eb4a4565bc995e432 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/gpg_2.4.4-2ubuntu17.7_arm64.deb
+deb arm64 gpg-agent 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 509a6b46229fab9b5fddb60ad16b0e462f873677e8407cf1ae4ed8af241624b8 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/gpg-agent_2.4.4-2ubuntu17.7_arm64.deb
+deb arm64 gpgconf 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 cacbc12e837bec46e4d21cb7087e11f9782757e3561dda967753ea5d57f5e5f3 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/gpgconf_2.4.4-2ubuntu17.7_arm64.deb
+deb arm64 gpgsm 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 0a847b20bd33da132056f795687091e9f2dc82f6c825c063eae9a26e3a81ec81 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/gpgsm_2.4.4-2ubuntu17.7_arm64.deb
+deb arm64 gpgv 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 2c62171926bb5aa579d3e326807b977dfd8936ea7b28194bcb442b7dbc57e62c https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/gpgv_2.4.4-2ubuntu17.7_arm64.deb
+deb arm64 iproute2 6.1.0-1ubuntu6.4 iproute2 6.1.0-1ubuntu6.4 5cc0bfac0a176309c10c6ef2796c550c6a0ecfc53b9f428b4a632b4f4a2ce8df https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/i/iproute2/iproute2_6.1.0-1ubuntu6.4_arm64.deb
+deb arm64 iptables 1.8.10-3ubuntu2 iptables 1.8.10-3ubuntu2 cbaacdb34f19a9b29f569205cdbf1e5851f63fde60777c5cf539a2b46c0c2fc7 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/i/iptables/iptables_1.8.10-3ubuntu2_arm64.deb
+deb arm64 keyboxd 2.4.4-2ubuntu17.7 gnupg2 2.4.4-2ubuntu17.7 1e2da3e2580f6ebdd4ba1ecc2852da45f9b0a3ef42776c7d63a5ec85e57e1da7 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gnupg2/keyboxd_2.4.4-2ubuntu17.7_arm64.deb
+deb arm64 libapparmor1 4.0.1really4.0.1-0ubuntu0.24.04.9 apparmor 4.0.1really4.0.1-0ubuntu0.24.04.9 4af41833a547112a434bf5f9f83ca9607f8b1cd981197e5b2b14e5bf4c58b820 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/a/apparmor/libapparmor1_4.0.1really4.0.1-0ubuntu0.24.04.9_arm64.deb
+deb arm64 libapt-pkg6.0t64 2.8.4ubuntu0.1 apt 2.8.4ubuntu0.1 e71cd5b4bc481de6ce177c29c1031f52cedf11d491dc0fb9b0ccb1a1467afbc8 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/a/apt/libapt-pkg6.0t64_2.8.4ubuntu0.1_arm64.deb
+deb arm64 libargon2-1 0~20190702+dfsg-4build1 argon2 0~20190702+dfsg-4build1 3914bb94008149aae3874d14185f9a2e0e3a87cdb284702a85818fd6c33b8685 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/a/argon2/libargon2-1_0~20190702+dfsg-4build1_arm64.deb
+deb arm64 libaudit-common 1:3.1.2-2.1ubuntu0.1 audit 1:3.1.2-2.1ubuntu0.1 b1b6fca3f7ed86db971c073352a6741f1f60f4a94eeb2c1eb0aca8a7e4b11660 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/a/audit/libaudit-common_3.1.2-2.1ubuntu0.1_all.deb
+deb arm64 libaudit1 1:3.1.2-2.1ubuntu0.1 audit 1:3.1.2-2.1ubuntu0.1 0230419be4e85736d7bb45f981f08d1eb62cd9c37f386bccec6d6a42a882a56d https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/a/audit/libaudit1_3.1.2-2.1ubuntu0.1_arm64.deb
+deb arm64 libblkid1 2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 9ed2e840b3d76ff446f0cf5a8718752b35af61341894f243fde2a9e30c196824 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/libblkid1_2.39.3-9ubuntu6.7_arm64.deb
+deb arm64 libbpf1 1:1.3.0-2ubuntu0.1 libbpf 1.3.0-2ubuntu0.1 0444357897e4400770b7d569db2d3af3d9c24e79fd70b20587183856c432c975 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libb/libbpf/libbpf1_1.3.0-2ubuntu0.1_arm64.deb
+deb arm64 libbrotli1 1.1.0-2ubuntu0.1 brotli 1.1.0-2ubuntu0.1 911411fb6fdfb4ab91dd4242f5a0a5e1f47b38e003a25c8dc7730238cb323e18 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/b/brotli/libbrotli1_1.1.0-2ubuntu0.1_arm64.deb
+deb arm64 libbsd0 0.12.1-1build1.1 libbsd 0.12.1-1build1.1 cdf9ff601244e64482584d9d9b98aa54a573c081ab5956227c737307196c1ce3 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libb/libbsd/libbsd0_0.12.1-1build1.1_arm64.deb
+deb arm64 libc-bin 2.39-0ubuntu8.13 glibc 2.39-0ubuntu8.13 bdb5bfe4254bb1b901ddc7becd560546172f2077754267920673e1a51cc262a2 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/glibc/libc-bin_2.39-0ubuntu8.13_arm64.deb
+deb arm64 libc6 2.39-0ubuntu8.13 glibc 2.39-0ubuntu8.13 c8440b6380f1a4a541cab5f7b9beac779f8d60a783aa2f93e54e217da6d6f1b8 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/glibc/libc6_2.39-0ubuntu8.13_arm64.deb
+deb arm64 libcap2-bin 1:2.66-5ubuntu2.4 libcap2 1:2.66-5ubuntu2.4 6c9cac86db2d4e0d7eebe8a79ceade3623ab91670a5a348a6efb7abed0abce06 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libc/libcap2/libcap2-bin_2.66-5ubuntu2.4_arm64.deb
+deb arm64 libcryptsetup12 2:2.7.0-1ubuntu4.2 cryptsetup 2:2.7.0-1ubuntu4.2 b54d9a76910dbe14699ec2b351e676437b9632fb801e11eea52ee8089b90fac2 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/c/cryptsetup/libcryptsetup12_2.7.0-1ubuntu4.2_arm64.deb
+deb arm64 libcurl4t64 8.5.0-2ubuntu10.17 curl 8.5.0-2ubuntu10.17 1be1a9ad85a86dd37b77280b870d214345ceac2a09148db433c9687d240cd8d6 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/c/curl/libcurl4t64_8.5.0-2ubuntu10.17_arm64.deb
+deb arm64 libdbus-1-3 1.14.10-4ubuntu4.2 dbus 1.14.10-4ubuntu4.2 a440696467ae23abaeb0454b296070261c619fe2e698509dff6062aeecc4965b https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/d/dbus/libdbus-1-3_1.14.10-4ubuntu4.2_arm64.deb
+deb arm64 libdevmapper1.02.1 2:1.02.185-3ubuntu3.2 lvm2 2.03.16-3ubuntu3.2 fb2c1c7f78fac39eb3191cfd30093d57a8ce2ae6b0942972f117706877f17d92 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/l/lvm2/libdevmapper1.02.1_1.02.185-3ubuntu3.2_arm64.deb
+deb arm64 libedit2 3.1-20230828-1build1 libedit 3.1-20230828-1build1 cf642fec16d86517e0e715520c3a7cdaee650e7ae8a4993f82d0e1e7a5883efb https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libe/libedit/libedit2_3.1-20230828-1build1_arm64.deb
+deb arm64 libelf1t64 0.190-1.1ubuntu0.2 elfutils 0.190-1.1ubuntu0.2 10ea480f1dffd40caf87639a0685d5b6a99dbb1649d4f2326cc1c1b21a320a50 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/e/elfutils/libelf1t64_0.190-1.1ubuntu0.2_arm64.deb
+deb arm64 libexpat1 2.6.1-2ubuntu0.9 expat 2.6.1-2ubuntu0.9 347e373112ef9d55394e8cc260a2a0c10e869d85e213373e86e652e37f3fb39d https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/e/expat/libexpat1_2.6.1-2ubuntu0.9_arm64.deb
+deb arm64 libfdisk1 2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 1a1c6a1e9d63b7c6190e6627ec21b7f23091c68367a958033d001eaf109f32bd https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/libfdisk1_2.39.3-9ubuntu6.7_arm64.deb
+deb arm64 libgcc-s1 14.2.0-4ubuntu2~24.04.2 gcc-14 14.2.0-4ubuntu2~24.04.2 4523d90c86019f5c8c2306694e9406af7e52c77b4ec49712e6a289206bbfd26f https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gcc-14/libgcc-s1_14.2.0-4ubuntu2~24.04.2_arm64.deb
+deb arm64 libgssapi-krb5-2 1.20.1-6ubuntu2.13 krb5 1.20.1-6ubuntu2.13 dee5e85f0ed8341c4aa0b7980016a3af08752cd079e60bffe5d2d6a4a964a307 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/k/krb5/libgssapi-krb5-2_1.20.1-6ubuntu2.13_arm64.deb
+deb arm64 libip4tc2 1.8.10-3ubuntu2 iptables 1.8.10-3ubuntu2 e692da5dffee228ed346474a6e9e21511acbb7329bc304b4ae6dbbc25b2831a2 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/i/iptables/libip4tc2_1.8.10-3ubuntu2_arm64.deb
+deb arm64 libip6tc2 1.8.10-3ubuntu2 iptables 1.8.10-3ubuntu2 4438956b281410ee6d58ce59d1f9588e30f4abf7167e110fdb4f26a99fa5dee7 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/i/iptables/libip6tc2_1.8.10-3ubuntu2_arm64.deb
+deb arm64 libjansson4 2.14-2build2 jansson 2.14-2build2 a9d513eae76f4efb1c7370413bd21634fcfc0955e103d26af95f298af6c90abd https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/j/jansson/libjansson4_2.14-2build2_arm64.deb
+deb arm64 libjson-c5 0.17-1build1 json-c 0.17-1build1 959fbcbc05817cdf9191b73d8d78ac0b8919559c4c3b4e9d0bbf157b39716652 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/j/json-c/libjson-c5_0.17-1build1_arm64.deb
+deb arm64 libk5crypto3 1.20.1-6ubuntu2.13 krb5 1.20.1-6ubuntu2.13 330072885ec9a57393e8c3781aa711644a4ece67b6732d896dca04a316f321ef https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/k/krb5/libk5crypto3_1.20.1-6ubuntu2.13_arm64.deb
+deb arm64 libkeyutils1 1.6.3-3build1 keyutils 1.6.3-3build1 d141e94ed3b32ea6540f2e927a83b3d42cd4378256a1aad60cda583ffdbd78af https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/k/keyutils/libkeyutils1_1.6.3-3build1_arm64.deb
+deb arm64 libkmod2 31+20240202-2ubuntu7.2 kmod 31+20240202-2ubuntu7.2 c7d5bb0969bb3ddbdf7a169657378d13fb6fef91f2f17bc219f36ba63cef1bbd https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/k/kmod/libkmod2_31+20240202-2ubuntu7.2_arm64.deb
+deb arm64 libkrb5-3 1.20.1-6ubuntu2.13 krb5 1.20.1-6ubuntu2.13 936be6eb226f6380ecc7d54de6cfa9a3e756dc2bbcdc43ffb1d6d0af8d3175fc https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/k/krb5/libkrb5-3_1.20.1-6ubuntu2.13_arm64.deb
+deb arm64 libkrb5support0 1.20.1-6ubuntu2.13 krb5 1.20.1-6ubuntu2.13 f05d96b2d66962493b1e8acb21936f7662831c39e829323303eb4670ebb6ce06 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/k/krb5/libkrb5support0_1.20.1-6ubuntu2.13_arm64.deb
+deb arm64 libksba8 1.6.6-1build1 libksba 1.6.6-1build1 ae00b9b797f8cf005468d6e34b2c1d0f0b9bffb9c9532a6074403b2963ba1dc1 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libk/libksba/libksba8_1.6.6-1build1_arm64.deb
+deb arm64 libldap2 2.6.10+dfsg-0ubuntu0.24.04.1 openldap 2.6.10+dfsg-0ubuntu0.24.04.1 60893ca2782c2e52dc3b7b192be0169228beb91f7c87e93abaeca5871c5f16ee https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/o/openldap/libldap2_2.6.10+dfsg-0ubuntu0.24.04.1_arm64.deb
+deb arm64 liblzma5 5.6.1+really5.4.5-1ubuntu0.4 xz-utils 5.6.1+really5.4.5-1ubuntu0.4 a1b42103a0fcf3264c3a124cf20ed89d593b8e27dfb6e05e71a0fe7504da827b https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/x/xz-utils/liblzma5_5.6.1+really5.4.5-1ubuntu0.4_arm64.deb
+deb arm64 libmnl0 1.0.5-2build1 libmnl 1.0.5-2build1 9442f15a4bbc6148e527045adaf85c86ae3ffe159176d6a5f3b471b49150e470 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libm/libmnl/libmnl0_1.0.5-2build1_arm64.deb
+deb arm64 libmount1 2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 f388b5dff9b87278b947c3384106e36d39810b66a2f1c79ec1e07fed8ad83886 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/libmount1_2.39.3-9ubuntu6.7_arm64.deb
+deb arm64 libnetfilter-conntrack3 1.0.9-6build1 libnetfilter-conntrack 1.0.9-6build1 7b152f919dbd3ffd9ca3ac95d96fdac0cdd139656eb284a0abbc46fce6063301 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libn/libnetfilter-conntrack/libnetfilter-conntrack3_1.0.9-6build1_arm64.deb
+deb arm64 libnfnetlink0 1.0.2-2build1 libnfnetlink 1.0.2-2build1 c7c64d90793ce4d7df262aad50d99eb45ca848fa9421f1bccb22665c350bdb2f https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libn/libnfnetlink/libnfnetlink0_1.0.2-2build1_arm64.deb
+deb arm64 libnftables1 1.0.9-1ubuntu0.2 nftables 1.0.9-1ubuntu0.2 225938b1455d7807d5d67f2701717f66f48deb792002890f706218bf911786ee https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/n/nftables/libnftables1_1.0.9-1ubuntu0.2_arm64.deb
+deb arm64 libnftnl11 1.2.6-2build1 libnftnl 1.2.6-2build1 678792e1aa102892b594e0ee13ee93b763011674bddba800a3974a68a83c6ed1 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libn/libnftnl/libnftnl11_1.2.6-2build1_arm64.deb
+deb arm64 libnghttp2-14 1.59.0-1ubuntu0.5 nghttp2 1.59.0-1ubuntu0.5 53358ea3e806c43b858c47b035137755cececb050cf059a6fa60b8ff438aa5fe https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/n/nghttp2/libnghttp2-14_1.59.0-1ubuntu0.5_arm64.deb
+deb arm64 libpcre2-8-0 10.42-4ubuntu2.2 pcre2 10.42-4ubuntu2.2 3209171ab2f528843351af0cb51fced4eab5b5f3456f3f2b025c40bec70bf7a0 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/pcre2/libpcre2-8-0_10.42-4ubuntu2.2_arm64.deb
+deb arm64 libpsl5t64 0.21.2-1.1build1 libpsl 0.21.2-1.1build1 886d485c74567b855bcd19b6f353a769a08b58c111b2d8275a908a469c15d4bf https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libp/libpsl/libpsl5t64_0.21.2-1.1build1_arm64.deb
+deb arm64 libpython3-stdlib 3.12.3-0ubuntu2.1 python3-defaults 3.12.3-0ubuntu2.1 b6bd0a5e6fa11f2bae6da48707abe6b8245412cbf34e376cb3b9af0968b7122a https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/python3-defaults/libpython3-stdlib_3.12.3-0ubuntu2.1_arm64.deb
+deb arm64 libpython3.12-minimal 3.12.3-1ubuntu0.19 python3.12 3.12.3-1ubuntu0.19 948c43973f1d26dbd64e17534fa38bf9e176b237faa12fdf0f70bcb6e9096aa5 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/python3.12/libpython3.12-minimal_3.12.3-1ubuntu0.19_arm64.deb
+deb arm64 libpython3.12-stdlib 3.12.3-1ubuntu0.19 python3.12 3.12.3-1ubuntu0.19 1bae8d3606c893b4966f1f165b12f957e1e54875e3ef4bb6c1b306dafb9413a5 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/python3.12/libpython3.12-stdlib_3.12.3-1ubuntu0.19_arm64.deb
+deb arm64 libreadline8t64 8.2-4build1 readline 8.2-4build1 7f46b2f3ca588cd2f05d2cfb6844017309760b4201105cdfda4b339f9e6c69da https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/r/readline/libreadline8t64_8.2-4build1_arm64.deb
+deb arm64 librtmp1 2.4+20151223.gitfa8646d.1-2build7 rtmpdump 2.4+20151223.gitfa8646d.1-2build7 fb771b2743120d9d44ee9989fd485205680976f7bf89f2f1ac5df50238ea1db7 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/r/rtmpdump/librtmp1_2.4+20151223.gitfa8646d.1-2build7_arm64.deb
+deb arm64 libsasl2-2 2.1.28+dfsg1-5ubuntu3.2 cyrus-sasl2 2.1.28+dfsg1-5ubuntu3.2 47366c8736850a4d661da6eba2d99cb0bcb88d379739cbfd1730190f1d16ccd8 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28+dfsg1-5ubuntu3.2_arm64.deb
+deb arm64 libsasl2-modules-db 2.1.28+dfsg1-5ubuntu3.2 cyrus-sasl2 2.1.28+dfsg1-5ubuntu3.2 12c83b8cb3964c983f2bfe17b204c19595c9c26a8e51f3cfe5f41b1dea999601 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/c/cyrus-sasl2/libsasl2-modules-db_2.1.28+dfsg1-5ubuntu3.2_arm64.deb
+deb arm64 libsmartcols1 2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 51a6ddc8fec6fe6896e2bd7ac1478d11be0143534d28ca7e4e9cb2023bd14b62 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/libsmartcols1_2.39.3-9ubuntu6.7_arm64.deb
+deb arm64 libsqlite3-0 3.45.1-1ubuntu2.12 sqlite3 3.45.1-1ubuntu2.12 65c165d66a50d2d3a8244b1ff041e99febee8ed1d59f0fa5c2f0583866db521d https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/sqlite3/libsqlite3-0_3.45.1-1ubuntu2.12_arm64.deb
+deb arm64 libssh-4 0.10.6-2ubuntu0.6 libssh 0.10.6-2ubuntu0.6 bacd0de7be7b3ae2a623be826b3b1cfd31bff603d2cc9fd09ae11af1b1694205 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libs/libssh/libssh-4_0.10.6-2ubuntu0.6_arm64.deb
+deb arm64 libssl3t64 3.0.13-0ubuntu3.18 openssl 3.0.13-0ubuntu3.18 c32cf1b23fd72bce119ddd73f742cbc988fab9cb72d183b6838f53e022eb0e61 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/o/openssl/libssl3t64_3.0.13-0ubuntu3.18_arm64.deb
+deb arm64 libstdc++6 14.2.0-4ubuntu2~24.04.2 gcc-14 14.2.0-4ubuntu2~24.04.2 6ddb542639adfbdc851585c20e6bf26c3df8ef5d05f250859fff0d2892348d20 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/g/gcc-14/libstdc++6_14.2.0-4ubuntu2~24.04.2_arm64.deb
+deb arm64 libsystemd-shared 255.4-1ubuntu8.19 systemd 255.4-1ubuntu8.19 92cd24909f28d7351b43a6dc82cdb79f4aafa100f9f18a70dc6ec1a1cf242b3f https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/systemd/libsystemd-shared_255.4-1ubuntu8.19_arm64.deb
+deb arm64 libsystemd0 255.4-1ubuntu8.19 systemd 255.4-1ubuntu8.19 e31335e465b7663df4f50c1b639bfff01a704ab2a030a25169be9ba2f05f4780 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/systemd/libsystemd0_255.4-1ubuntu8.19_arm64.deb
+deb arm64 libudev1 255.4-1ubuntu8.19 systemd 255.4-1ubuntu8.19 538a9a233ac8b6355d9c4fa103e4dc5d00da08a96c61a5705f16e8ca4ac02410 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/systemd/libudev1_255.4-1ubuntu8.19_arm64.deb
+deb arm64 libuuid1 2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 f414f9ddfced24c07a4c3a3c1042eea3deb48a932b15787b137d027334fe8989 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/libuuid1_2.39.3-9ubuntu6.7_arm64.deb
+deb arm64 libxtables12 1.8.10-3ubuntu2 iptables 1.8.10-3ubuntu2 72cd6add0f8eaaa45f44dd5c0903df083ab3847091d0633b4e46e8f80443718a https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/i/iptables/libxtables12_1.8.10-3ubuntu2_arm64.deb
+deb arm64 libzstd1 1.5.5+dfsg2-2ubuntu0.1 libzstd 1.5.5+dfsg2-2ubuntu0.1 6d62f40da7c3602f0faf0d375954f4e18bdb99ce635943b5d7c664bec567fb19 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/libz/libzstd/libzstd1_1.5.5+dfsg2-2ubuntu0.1_arm64.deb
+deb arm64 login 1:4.13+dfsg1-4ubuntu3.4 shadow 1:4.13+dfsg1-4ubuntu3.4 ca6acc379fab8b8e91d97b60293e8267a6c625d488cbd3f3cfb22aa3f7ccd258 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/shadow/login_4.13+dfsg1-4ubuntu3.4_arm64.deb
+deb arm64 media-types 10.1.0 media-types 10.1.0 31bfb7eec55ab6d34a50ba995150e1498d4cb897714085d8025e330d3b529747 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/m/media-types/media-types_10.1.0_all.deb
+deb arm64 mount 2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 d6f060b175bac6f2f4d2127417341bfd51313070db0a24f8790747c9dbce1afc https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/mount_2.39.3-9ubuntu6.7_arm64.deb
+deb arm64 netbase 6.4 netbase 6.4 8cdbc9c3dca01e660759bf9d840f72e45ac72faf5d19ca1faecacaf6a60c1a87 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/n/netbase/netbase_6.4_all.deb
+deb arm64 nftables 1.0.9-1ubuntu0.2 nftables 1.0.9-1ubuntu0.2 4ac418d92c740363c948db0cf55ad85a29f450e1f7173c77532cdb4bac2b7a69 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/n/nftables/nftables_1.0.9-1ubuntu0.2_arm64.deb
+deb arm64 nginx 1.24.0-2ubuntu7.23 nginx 1.24.0-2ubuntu7.23 43e7c2e2d6cc4ac46fed1c5e5565c35ee74c7228b3c843befa791ee790174b7c https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/n/nginx/nginx_1.24.0-2ubuntu7.23_arm64.deb
+deb arm64 nginx-common 1.24.0-2ubuntu7.23 nginx 1.24.0-2ubuntu7.23 f42c5732fd61d6e61b4b6ff6c9b5b63809a500a5cf9664f33f038f28c17cb268 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/n/nginx/nginx-common_1.24.0-2ubuntu7.23_all.deb
+deb arm64 openssl 3.0.13-0ubuntu3.18 openssl 3.0.13-0ubuntu3.18 13b2fc0a23be567e53e2012707c7aa8bd8d8ef187ba22470b5e1b546c877b80f https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/o/openssl/openssl_3.0.13-0ubuntu3.18_arm64.deb
+deb arm64 passwd 1:4.13+dfsg1-4ubuntu3.4 shadow 1:4.13+dfsg1-4ubuntu3.4 2f34eeff8390ea6454c6ebcce93553fb6b2a505ae75694abd43f3b29cafc7b47 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/shadow/passwd_4.13+dfsg1-4ubuntu3.4_arm64.deb
+deb arm64 perl-base 5.38.2-3.2ubuntu0.9 perl 5.38.2-3.2ubuntu0.9 1087ae709fb295bd661b372d2406fd517def1c9ded42c94aad4e5f99ffef9c21 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/perl/perl-base_5.38.2-3.2ubuntu0.9_arm64.deb
+deb arm64 pinentry-curses 1.2.1-3ubuntu5 pinentry 1.2.1-3ubuntu5 545f390f1e30ab7fa0d0a13f4b9d5268ba81afc5288760474791a30e05b6ad1d https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/pinentry/pinentry-curses_1.2.1-3ubuntu5_arm64.deb
+deb arm64 python3 3.12.3-0ubuntu2.1 python3-defaults 3.12.3-0ubuntu2.1 ea792b91e0fc9e249b96b960d14e04a8b7107029988546e8dd3511b74a693a6c https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/python3-defaults/python3_3.12.3-0ubuntu2.1_arm64.deb
+deb arm64 python3-minimal 3.12.3-0ubuntu2.1 python3-defaults 3.12.3-0ubuntu2.1 883f362e7ea23d3de5483c0b5c31774f75897cc46d34840371b5fe7a0cc3a83c https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/python3-defaults/python3-minimal_3.12.3-0ubuntu2.1_arm64.deb
+deb arm64 python3.12 3.12.3-1ubuntu0.19 python3.12 3.12.3-1ubuntu0.19 b1e721efded12261ebc1c13cb058ce36cfd6314d8a01ae916f5dd732afe7f7e3 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/python3.12/python3.12_3.12.3-1ubuntu0.19_arm64.deb
+deb arm64 python3.12-minimal 3.12.3-1ubuntu0.19 python3.12 3.12.3-1ubuntu0.19 c53f8f25c915a952d3aa70401bb6d9670feef2b5a224bceac813919504607395 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/p/python3.12/python3.12-minimal_3.12.3-1ubuntu0.19_arm64.deb
+deb arm64 readline-common 8.2-4build1 readline 8.2-4build1 879bfd7f8a9bc4c0f7cdc777cdd8bc6de5f8c4a2ac80c060322a1b22f13504bb https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/r/readline/readline-common_8.2-4build1_all.deb
+deb arm64 systemd 255.4-1ubuntu8.19 systemd 255.4-1ubuntu8.19 b4ef745720b1612e20d9f9a80548605bca248383f33dc5a86a8a9326f4e33fdd https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/systemd/systemd_255.4-1ubuntu8.19_arm64.deb
+deb arm64 systemd-dev 255.4-1ubuntu8.19 systemd 255.4-1ubuntu8.19 f476e942684b1dc5a17ddfc5f375047bcdfe50f9ef57a43dcd74a18c93906622 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/systemd/systemd-dev_255.4-1ubuntu8.19_all.deb
+deb arm64 systemd-sysv 255.4-1ubuntu8.19 systemd 255.4-1ubuntu8.19 7b0d3aa177273c482aa1f3fa7b04c46cd37e825265feb0b62df8eb130b9947b5 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/s/systemd/systemd-sysv_255.4-1ubuntu8.19_arm64.deb
+deb arm64 tar 1.35+dfsg-3ubuntu0.5 tar 1.35+dfsg-3ubuntu0.5 615f7cd4df806ad057c15000fbe676af9067e9adecbb0b02c80185a1440f8f08 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/t/tar/tar_1.35+dfsg-3ubuntu0.5_arm64.deb
+deb arm64 tzdata 2026f-0ubuntu0.24.04.1 tzdata 2026f-0ubuntu0.24.04.1 9e6592d18ebbe2ac04f931089bb1d01836fc9702eb2514e3ad4a65eac5b50ca3 https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/t/tzdata/tzdata_2026f-0ubuntu0.24.04.1_all.deb
+deb arm64 util-linux 2.39.3-9ubuntu6.7 util-linux 2.39.3-9ubuntu6.7 88779eb2d821a5d27f800dcb8123a3c34032ab25ccc9a2719e8013b05b78754d https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/u/util-linux/util-linux_2.39.3-9ubuntu6.7_arm64.deb
+deb arm64 zlib1g 1:1.3.dfsg-3.1ubuntu2.3 zlib 1:1.3.dfsg-3.1ubuntu2.3 84536bcf440cf0f988899b24b6c7df32cb9ff9f0dfa97d5e7efcc2dc088d15dc https://snapshot.ubuntu.com/ubuntu/20261222T000000Z/pool/main/z/zlib/zlib1g_1.3.dfsg-3.1ubuntu2.3_arm64.deb
+in-base arm64 base-files 13ubuntu10.5 base-files 13ubuntu10.5
+in-base arm64 base-passwd 3.6.3build1 base-passwd 3.6.3build1
+in-base arm64 bash 5.2.21-2ubuntu4 bash 5.2.21-2ubuntu4
+in-base arm64 coreutils 9.4-3ubuntu6.3 coreutils 9.4-3ubuntu6.3
+in-base arm64 dash 0.5.12-6ubuntu5 dash 0.5.12-6ubuntu5
+in-base arm64 debconf 1.5.86ubuntu1 debconf 1.5.86ubuntu1
+in-base arm64 debianutils 5.17build1 debianutils 5.17build1
+in-base arm64 diffutils 1:3.10-1ubuntu0.1 diffutils 1:3.10-1ubuntu0.1
+in-base arm64 e2fsprogs 1.47.0-2.4~exp1ubuntu4.1 e2fsprogs 1.47.0-2.4~exp1ubuntu4.1
+in-base arm64 findutils 4.9.0-5build1 findutils 4.9.0-5build1
+in-base arm64 grep 3.11-4build1 grep 3.11-4build1
+in-base arm64 gzip 1.12-1ubuntu3.2 gzip 1.12-1ubuntu3.2
+in-base arm64 hostname 3.23+nmu2ubuntu2 hostname 3.23+nmu2ubuntu2
+in-base arm64 init-system-helpers 1.66ubuntu1 init-system-helpers 1.66ubuntu1
+in-base arm64 libacl1 2.3.2-1build1.1 acl 2.3.2-1build1.1
+in-base arm64 libassuan0 2.5.6-1build1 libassuan 2.5.6-1build1
+in-base arm64 libattr1 1:2.5.2-1ubuntu0.1 attr 1:2.5.2-1ubuntu0.1
+in-base arm64 libbz2-1.0 1.0.8-5.1ubuntu0.1 bzip2 1.0.8-5.1ubuntu0.1
+in-base arm64 libcap-ng0 0.8.4-2build2 libcap-ng 0.8.4-2build2
+in-base arm64 libcap2 1:2.66-5ubuntu2.4 libcap2 1:2.66-5ubuntu2.4
+in-base arm64 libcom-err2 1.47.0-2.4~exp1ubuntu4.1 e2fsprogs 1.47.0-2.4~exp1ubuntu4.1
+in-base arm64 libcrypt1 1:4.4.36-4build1 libxcrypt 1:4.4.36-4build1
+in-base arm64 libdb5.3t64 5.3.28+dfsg2-7 db5.3 5.3.28+dfsg2-7
+in-base arm64 libdebconfclient0 0.271ubuntu3 cdebconf 0.271ubuntu3
+in-base arm64 libext2fs2t64 1.47.0-2.4~exp1ubuntu4.1 e2fsprogs 1.47.0-2.4~exp1ubuntu4.1
+in-base arm64 libffi8 3.4.6-1build1 libffi 3.4.6-1build1
+in-base arm64 libgcrypt20 1.10.3-2ubuntu0.2 libgcrypt20 1.10.3-2ubuntu0.2
+in-base arm64 libgmp10 2:6.3.0+dfsg-2ubuntu6.1 gmp 2:6.3.0+dfsg-2ubuntu6.1
+in-base arm64 libgnutls30t64 3.8.3-1.1ubuntu3.6 gnutls28 3.8.3-1.1ubuntu3.6
+in-base arm64 libgpg-error0 1.47-3build2.1 libgpg-error 1.47-3build2.1
+in-base arm64 libhogweed6t64 3.9.1-2.2build1.1 nettle 3.9.1-2.2build1.1
+in-base arm64 libidn2-0 2.3.7-2build1.1 libidn2 2.3.7-2build1.1
+in-base arm64 liblz4-1 1.9.4-1build1.1 lz4 1.9.4-1build1.1
+in-base arm64 libmd0 1.1.0-2build1.1 libmd 1.1.0-2build1.1
+in-base arm64 libncursesw6 6.4+20240113-1ubuntu2.2 ncurses 6.4+20240113-1ubuntu2.2
+in-base arm64 libnettle8t64 3.9.1-2.2build1.1 nettle 3.9.1-2.2build1.1
+in-base arm64 libnpth0t64 1.6-3.1build1 npth 1.6-3.1build1
+in-base arm64 libp11-kit0 0.25.3-4ubuntu2.2 p11-kit 0.25.3-4ubuntu2.2
+in-base arm64 libpam-modules 1.5.3-5ubuntu5.7 pam 1.5.3-5ubuntu5.7
+in-base arm64 libpam-modules-bin 1.5.3-5ubuntu5.7 pam 1.5.3-5ubuntu5.7
+in-base arm64 libpam-runtime 1.5.3-5ubuntu5.7 pam 1.5.3-5ubuntu5.7
+in-base arm64 libpam0g 1.5.3-5ubuntu5.7 pam 1.5.3-5ubuntu5.7
+in-base arm64 libproc2-0 2:4.0.4-4ubuntu3.3 procps 2:4.0.4-4ubuntu3.3
+in-base arm64 libseccomp2 2.5.5-1ubuntu3.1 libseccomp 2.5.5-1ubuntu3.1
+in-base arm64 libselinux1 3.5-2ubuntu2.1 libselinux 3.5-2ubuntu2.1
+in-base arm64 libsemanage-common 3.5-1build5 libsemanage 3.5-1build5
+in-base arm64 libsemanage2 3.5-1build5 libsemanage 3.5-1build5
+in-base arm64 libsepol2 3.5-2build1 libsepol 3.5-2build1
+in-base arm64 libss2 1.47.0-2.4~exp1ubuntu4.1 e2fsprogs 1.47.0-2.4~exp1ubuntu4.1
+in-base arm64 libtasn1-6 4.19.0-3ubuntu0.24.04.2 libtasn1-6 4.19.0-3ubuntu0.24.04.2
+in-base arm64 libtinfo6 6.4+20240113-1ubuntu2.2 ncurses 6.4+20240113-1ubuntu2.2
+in-base arm64 libunistring5 1.1-2build1.1 libunistring 1.1-2build1.1
+in-base arm64 libxxhash0 0.8.2-2build1 xxhash 0.8.2-2build1
+in-base arm64 logsave 1.47.0-2.4~exp1ubuntu4.1 e2fsprogs 1.47.0-2.4~exp1ubuntu4.1
+in-base arm64 mawk 1.3.4.20240123-1build1 mawk 1.3.4.20240123-1build1
+in-base arm64 ncurses-base 6.4+20240113-1ubuntu2.2 ncurses 6.4+20240113-1ubuntu2.2
+in-base arm64 ncurses-bin 6.4+20240113-1ubuntu2.2 ncurses 6.4+20240113-1ubuntu2.2
+in-base arm64 procps 2:4.0.4-4ubuntu3.3 procps 2:4.0.4-4ubuntu3.3
+in-base arm64 sed 4.9-2ubuntu0.24.04.1 sed 4.9-2ubuntu0.24.04.1
+in-base arm64 sensible-utils 0.0.22 sensible-utils 0.0.22
+in-base arm64 sysvinit-utils 3.08-6ubuntu3 sysvinit 3.08-6ubuntu3
+in-base arm64 ubuntu-keyring 2023.11.28.1 ubuntu-keyring 2023.11.28.1

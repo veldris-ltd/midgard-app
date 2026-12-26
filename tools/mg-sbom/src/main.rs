@@ -5,6 +5,8 @@
 //!         <artefact>                                      a Rust artefact, from Cargo.lock
 //! mg-sbom --pnpm-lock <pnpm-lock.yaml> --importer <dir>
 //!         [--out <path>] <artefact>                       a JS artefact, from pnpm-lock.yaml
+//! mg-sbom --deb-lock <lock> --deb-licences <file> --arch amd64|arm64
+//!         [--out <path>] <artefact>                       a Debian-package image (see [`debs`])
 //! ```
 //!
 //! Renders a CycloneDX 1.5 document listing every resolved component with its
@@ -13,6 +15,7 @@
 //! timestamp-free**, so the SBOM is itself bit-reproducible alongside the artefact
 //! it describes (AC-M-6, AC-B-4). No external crates — the sovereign posture.
 
+mod debs;
 mod pnpm;
 
 use std::collections::BTreeMap;
@@ -32,6 +35,9 @@ fn main() -> ExitCode {
     let mut out_override: Option<String> = None;
     let mut pnpm_lock: Option<String> = None;
     let mut importer: Option<String> = None;
+    let mut deb_lock: Option<String> = None;
+    let mut deb_licences: Option<String> = None;
+    let mut arch: Option<String> = None;
     let mut list_packages = false;
     let mut member_workspaces: Vec<PathBuf> = Vec::new();
     let mut i = 0;
@@ -64,20 +70,25 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             },
-            flag @ ("--pnpm-lock" | "--importer") => match args.get(i + 1) {
-                Some(v) if !v.starts_with("--") => {
-                    if flag == "--pnpm-lock" {
-                        pnpm_lock = Some(v.clone());
-                    } else {
-                        importer = Some(v.clone());
+            flag @ ("--pnpm-lock" | "--importer" | "--deb-lock" | "--deb-licences" | "--arch") => {
+                match args.get(i + 1) {
+                    Some(v) if !v.starts_with("--") => {
+                        let slot = match flag {
+                            "--pnpm-lock" => &mut pnpm_lock,
+                            "--importer" => &mut importer,
+                            "--deb-lock" => &mut deb_lock,
+                            "--deb-licences" => &mut deb_licences,
+                            _ => &mut arch,
+                        };
+                        *slot = Some(v.clone());
+                        i += 2;
                     }
-                    i += 2;
+                    _ => {
+                        eprintln!("mg-sbom: {flag} requires a value");
+                        return ExitCode::from(2);
+                    }
                 }
-                _ => {
-                    eprintln!("mg-sbom: {flag} requires a value");
-                    return ExitCode::from(2);
-                }
-            },
+            }
             other if other.starts_with("--") => {
                 eprintln!("mg-sbom: unknown flag {other}");
                 return ExitCode::from(2);
@@ -91,6 +102,20 @@ fn main() -> ExitCode {
     // `--pnpm-lock <file> --list-packages`: every registry package the lockfile
     // pins, one per line. The npm advisory snapshot is filtered to exactly this
     // set, so it has to come from the same reader the SBOM does.
+    if let (true, Some(lock_path)) = (list_packages, &deb_lock) {
+        return match std::fs::read_to_string(lock_path) {
+            Ok(text) => {
+                for n in debs::advisory_names(&text) {
+                    println!("{n}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("mg-sbom: cannot read {lock_path}: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if list_packages {
         let Some(lock_path) = &pnpm_lock else {
             eprintln!("mg-sbom: --list-packages needs --pnpm-lock <file>");
@@ -122,7 +147,36 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if deb_lock.is_some() != deb_licences.is_some()
+        || deb_lock.is_some() != arch.is_some()
+        || (deb_lock.is_some() && pnpm_lock.is_some())
+    {
+        eprintln!(
+            "mg-sbom: --deb-lock, --deb-licences and --arch go together, without --pnpm-lock"
+        );
+        return ExitCode::from(2);
+    }
     let components = match (pnpm_lock, importer) {
+        (None, None) if deb_lock.is_some() => {
+            let read = |p: &Option<String>| {
+                let p = p.as_deref().unwrap_or_default();
+                std::fs::read_to_string(p).map_err(|e| format!("cannot read {p}: {e}"))
+            };
+            let listed = read(&deb_lock).and_then(|lock| {
+                debs::components(
+                    &lock,
+                    &read(&deb_licences)?,
+                    arch.as_deref().unwrap_or_default(),
+                )
+            });
+            match listed {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("mg-sbom: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         (None, None) => {
             let lock = match std::fs::read_to_string("Cargo.lock") {
                 Ok(s) => s,
@@ -246,6 +300,8 @@ pub struct Component {
     /// type, and through that which advisory database `mg-scan` matches it
     /// against — a crate and an npm package can share a name.
     pub ecosystem: Ecosystem,
+    /// The package URL, where name and version alone do not make it (see [`debs`]).
+    pub purl: Option<String>,
 }
 
 /// The package ecosystem a component comes from.
@@ -255,6 +311,8 @@ pub enum Ecosystem {
     Cargo,
     /// npm packages, from `pnpm-lock.yaml`.
     Npm,
+    /// Debian packages, from an image's lock file.
+    Deb,
 }
 
 impl Ecosystem {
@@ -264,6 +322,7 @@ impl Ecosystem {
         match self {
             Ecosystem::Cargo => format!("pkg:cargo/{name}@{version}"),
             Ecosystem::Npm => format!("pkg:npm/{}@{version}", name.replacen('@', "%40", 1)),
+            Ecosystem::Deb => format!("pkg:deb/{name}@{version}"),
         }
     }
 }
@@ -423,6 +482,7 @@ fn resolve_licences(
                 sha512: None,
                 source: *source,
                 ecosystem: Ecosystem::Cargo,
+                purl: None,
             }
         })
         .collect()
@@ -529,7 +589,10 @@ fn render_cyclonedx(
             Some(l) => format!("[ {{ \"expression\": \"{}\" }} ]", json_escape(l)),
             None => "[]".to_string(),
         };
-        let purl = json_escape(&c.ecosystem.purl(&c.name, &c.version));
+        let purl = match &c.purl {
+            Some(p) => json_escape(p),
+            None => json_escape(&c.ecosystem.purl(&c.name, &c.version)),
+        };
         s.push_str(&format!(
             "    {{ \"type\": \"library\", \"name\": \"{n}\", \"version\": \"{v}\", \"purl\": \"{purl}\", \"licenses\": {licences}"
         ));
@@ -672,6 +735,7 @@ dependencies = [
             sha512: None,
             source: Source::Workspace,
             ecosystem: Ecosystem::Cargo,
+            purl: None,
         }
     }
     fn comp_ck(name: &str, version: &str, licence: Option<&str>, checksum: &str) -> Component {

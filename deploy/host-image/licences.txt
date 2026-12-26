@@ -1,0 +1,120 @@
+# The licence of each source package in Midgard's own Linux, as an SPDX expression, for
+# its bill of materials (mg-sbom --deb-licences). Read from the packages' own
+# /usr/share/doc/<package>/copyright on 2026-12-23. It names the terms of the programs
+# and libraries installed, not of every build script or test in the source; each
+# package's copyright file, with all of them, is in the image.
+#
+# A package missing here fails the scan. supply-chain/host-image/licences.toml says which
+# licences are accepted.
+acl                     GPL-2.0-or-later AND LGPL-2.1-or-later
+adduser                 GPL-2.0-or-later
+apparmor                GPL-2.0-only AND LGPL-2.1-or-later
+apt                     GPL-2.0-or-later
+argon2                  CC0-1.0 OR Apache-2.0
+attr                    GPL-2.0-or-later AND LGPL-2.1-or-later
+audit                   GPL-2.0-only AND LGPL-2.1-only
+base-files              GPL-2.0-or-later
+base-passwd             GPL-2.0-only
+bash                    GPL-3.0-or-later
+brotli                  MIT
+bzip2                   bzip2-1.0.6
+ca-certificates         GPL-2.0-or-later AND MPL-2.0
+cdebconf                BSD-2-Clause
+containerd.io           Apache-2.0
+coreutils               GPL-3.0-or-later
+cryptsetup              GPL-2.0-or-later AND LGPL-2.1-or-later
+curl                    curl
+cyrus-sasl2             BSD-3-Clause-Attribution
+dash                    BSD-3-Clause AND GPL-2.0-or-later
+db5.3                   Sleepycat AND BSD-3-Clause
+dbus                    AFL-2.1 OR GPL-2.0-or-later
+debconf                 BSD-2-Clause
+debianutils             GPL-2.0-or-later
+diffutils               GPL-3.0-or-later
+docker-buildx-plugin    Apache-2.0
+docker-ce               Apache-2.0
+docker-ce-cli           Apache-2.0
+docker-compose-plugin   Apache-2.0
+dpkg                    GPL-2.0-or-later
+e2fsprogs               GPL-2.0-only AND LGPL-2.0-only AND BSD-3-Clause AND MIT
+elfutils                GPL-2.0-or-later OR LGPL-3.0-or-later
+expat                   MIT
+findutils               GPL-3.0-or-later
+gcc-14                  GPL-3.0-or-later WITH GCC-exception-3.1
+glibc                   LGPL-2.1-or-later
+gmp                     LGPL-3.0-or-later OR GPL-2.0-or-later
+gnupg2                  GPL-3.0-or-later
+gnutls28                LGPL-2.1-or-later
+grep                    GPL-3.0-or-later
+gzip                    GPL-3.0-or-later
+hostname                GPL-2.0-only
+init-system-helpers     BSD-3-Clause AND GPL-2.0-or-later
+iproute2                GPL-2.0-only
+iptables                GPL-2.0-or-later
+jansson                 MIT
+json-c                  MIT
+keyutils                GPL-2.0-or-later AND LGPL-2.1-or-later
+kmod                    LGPL-2.1-or-later
+krb5                    MIT
+libassuan               LGPL-2.1-or-later
+libbpf                  LGPL-2.1-only OR BSD-2-Clause
+libbsd                  BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT
+libcap-ng               LGPL-2.1-or-later
+libcap2                 BSD-3-Clause OR GPL-2.0-only
+libedit                 BSD-3-Clause
+libffi                  MIT
+libgcrypt20             LGPL-2.1-or-later
+libgpg-error            LGPL-2.1-or-later
+libidn2                 LGPL-3.0-or-later OR GPL-2.0-or-later
+libksba                 LGPL-3.0-or-later OR GPL-2.0-or-later
+libmd                   BSD-3-Clause AND BSD-2-Clause AND ISC
+libmnl                  LGPL-2.1-or-later
+libnetfilter-conntrack  GPL-2.0-or-later
+libnfnetlink            GPL-2.0-or-later
+libnftnl                GPL-2.0-or-later
+libpsl                  MIT
+libseccomp              LGPL-2.1-only
+libselinux              libselinux-1.0
+libsemanage             LGPL-2.1-or-later
+libsepol                LGPL-2.1-or-later
+libssh                  LGPL-2.1-only
+libtasn1-6              LGPL-2.1-or-later
+libunistring            LGPL-3.0-or-later OR GPL-2.0-or-later
+libxcrypt               LGPL-2.1-or-later
+libzstd                 BSD-3-Clause OR GPL-2.0-only
+lvm2                    GPL-2.0-only AND LGPL-2.1-only
+lz4                     BSD-2-Clause
+mawk                    GPL-2.0-only
+media-types             MIT
+ncurses                 X11-distribute-modifications-variant
+netbase                 GPL-2.0-only
+nettle                  LGPL-3.0-or-later OR GPL-2.0-or-later
+nftables                GPL-2.0-only
+nghttp2                 MIT
+nginx                   BSD-2-Clause
+npth                    LGPL-2.1-or-later
+openldap                OLDAP-2.8
+openssl                 Apache-2.0
+p11-kit                 BSD-3-Clause
+pam                     BSD-3-Clause OR GPL-2.0-or-later
+pcre2                   BSD-3-Clause
+perl                    Artistic-1.0-Perl OR GPL-1.0-or-later
+pinentry                GPL-2.0-or-later
+procps                  GPL-2.0-or-later AND LGPL-2.1-or-later
+python3-defaults        PSF-2.0
+python3.12              PSF-2.0
+readline                GPL-3.0-or-later
+rtmpdump                GPL-2.0-or-later AND LGPL-2.1-or-later
+sed                     GPL-3.0-or-later
+sensible-utils          GPL-2.0-or-later
+shadow                  BSD-3-Clause AND GPL-2.0-or-later
+sqlite3                 blessing
+systemd                 LGPL-2.1-or-later AND GPL-2.0-or-later
+sysvinit                GPL-2.0-or-later
+tar                     GPL-3.0-or-later
+tzdata                  LicenseRef-public-domain
+ubuntu-keyring          GPL-2.0-or-later
+util-linux              GPL-2.0-or-later AND LGPL-2.1-or-later AND BSD-3-Clause
+xxhash                  BSD-2-Clause
+xz-utils                LicenseRef-public-domain AND GPL-2.0-or-later AND LGPL-2.1-or-later
+zlib                    Zlib

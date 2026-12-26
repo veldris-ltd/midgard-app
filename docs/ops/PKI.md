@@ -449,7 +449,9 @@ offline, a release is made on one machine. [VLD-ANB-MIDGARD-0035]
 the toolchain image built locally (`bash tools/ci/run.sh toolchain`), the vendored
 advisory database, pnpm with its store filled (or the `js-build` output carried in),
 the external images fetched into a directory of their own (item 1: the one step that
-needs a network, done once while provisioning),
+needs a network, done once while provisioning), the packages of Midgard's own Linux
+(`bash deploy/host-image/host-image.sh fetch <folder>`, connected, again whenever
+`deploy/host-image/host-image.lock` changes),
 each keystore and passphrase file outside every checkout, and its own copy of
 `allowed_signers` outside the checkout. Set the same variables a pipeline maps from its
 secrets, and name `main` locally, since there is no remote to fetch it from:
@@ -462,6 +464,7 @@ export MIDGARD_BIFROST_KEYSTORE_PASSPHRASE_FILE=/srv/midgard-passphrases/bifrost
 export MIDGARD_BIFROST_REGISTRY=/srv/midgard-registry
 export MIDGARD_ALLOWED_SIGNERS_PATH=/srv/midgard-trust/allowed_signers
 export MIDGARD_EXTERNAL_IMAGES=/srv/midgard-images
+export MIDGARD_HOST_PACKAGES=/srv/midgard-host-packages
 export MIDGARD_MAINLINE_REF=refs/heads/main
 ```
 

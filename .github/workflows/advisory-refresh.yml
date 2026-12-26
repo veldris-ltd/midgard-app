@@ -1,9 +1,10 @@
 # The weekly advisory refresh. [AC-P4.5] [NFR-OSS-1] (VLD-ANB-MIDGARD-0076)
 #
 # This file contains no build logic: `bash tools/ci/run.sh advisory-refresh` fetches the
-# RustSec database and the OSV npm export, rewrites vendor/advisory-db and
-# vendor/advisory-db-npm from them inside the offline toolchain image, and scans every
-# workspace SBOM before and after. When either snapshot moved, the refreshed snapshots
+# RustSec database, the OSV npm and Go exports and Ubuntu's, rewrites vendor/advisory-db,
+# vendor/advisory-db-npm and vendor/advisory-db-host from them inside the offline
+# toolchain image, and scans every
+# workspace SBOM before and after. When a snapshot moved, the refreshed snapshots
 # are this run's artefact `advisory-refresh`, and an issue (opened, or commented on if
 # one is open) carries the scan diff and the commands to commit them. A maintainer
 # commits them, signed: dev and main take only commits signed by a key in
