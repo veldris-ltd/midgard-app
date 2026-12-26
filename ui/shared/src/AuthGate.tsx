@@ -1,5 +1,7 @@
 import * as React from 'react';
 import { DataProvider } from './DataProvider';
+import { FrontDoor, type Credentials, type FrontDoorProps } from './frontdoor/FrontDoor';
+import { NETWORK_EVERY_MS, type NetworkState } from './seals';
 import { signOutAtServer, type Logout } from './signOut';
 
 /* AuthGate — the login boundary for a production console.
@@ -10,6 +12,7 @@ import { signOutAtServer, type Logout } from './signOut';
  * enclosure data. In `mock` mode (explicit offline demos only) it passes straight
  * through with the in-process mock — no auth. A principal enrolled with a TOTP second
  * factor adds the code from their authenticator app; it is sent only when entered.
+ * `FrontDoor` is the page itself; the session is made and kept here.
  *
  * The token is held in React state only, never in web storage, so no script on the
  * origin can read it back from there. A reload therefore returns to sign-in, by
@@ -55,6 +58,17 @@ export interface AuthGateProps<C, S extends SessionIdentity = SessionIdentity> {
   /** End a session at the edge (the SDK `logout`), so the token is revoked there and
    *  not merely forgotten here. Without it, signing out only clears this console. */
   logout?: Logout;
+  /** Activate an approved account (the SDK `activate`). Without it the sign-in page
+   *  offers no activation. */
+  activate?: (
+    baseUrl: string,
+    details: { username: string; activationCode: string; password: string },
+  ) => Promise<{ otpauth?: string }>;
+  /** Whether the edge answers (the SDK `health`). Without it the page does not say. */
+  health?: (baseUrl: string) => Promise<boolean>;
+  /** What the edge knows of its server's connection (the SDK `networkState`), for the
+   *  frame's status light. Without it the light says it was not checked. */
+  network?: (baseUrl: string, token: string) => Promise<NetworkState>;
   children: React.ReactNode;
 }
 
@@ -63,9 +77,11 @@ interface SessionState {
   session: SessionIdentity | null;
   /** End the session at the edge, then return to sign-in; `null` in mock mode. */
   signOut: (() => void) | null;
+  /** Whether the server is cut off from outside networks; `null` in mock mode. */
+  network: NetworkState | null;
 }
 
-const SessionContext = React.createContext<SessionState>({ session: null, signOut: null });
+const SessionContext = React.createContext<SessionState>({ session: null, signOut: null, network: null });
 
 /** The signed-in session and a way to end it, for the console frame (the Account
  *  menu) and any screen that shows who is acting. [RC-37] */
@@ -76,7 +92,7 @@ export function useSession(): SessionState {
 export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
   props: AuthGateProps<C, S>,
 ): React.ReactElement {
-  const { mode, baseUrl, mockClient, makeClient, login, whoami, logout, children } = props;
+  const { mode, baseUrl, mockClient, makeClient, login, whoami, logout, activate, health, network, children } = props;
   if (mode === 'mock' && mockClient === undefined) {
     throw new Error(
       "AuthGate: mode 'mock' needs a mockClient; load one with await import('@midgard/sdk/mock')",
@@ -86,17 +102,16 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
   // Memory only: a reload starts at sign-in.
   const [token, setToken] = React.useState<string | null>(null);
   const [session, setSession] = React.useState<S | null>(null);
-  const [username, setUsername] = React.useState('');
-  const [password, setPassword] = React.useState('');
-  const [totp, setTotp] = React.useState('');
-  const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
+  const [net, setNet] = React.useState<NetworkState>('unknown');
+  // The front door stays over the console while its wall opens, then goes.
+  const [atDoor, setAtDoor] = React.useState(true);
 
   const end = React.useCallback((message: string | null) => {
     setToken(null);
     setSession(null);
     setNotice(message);
+    setAtDoor(true);
   }, []);
   const expire = React.useCallback(() => end(EXPIRED), [end]);
   const signOut = React.useCallback(() => {
@@ -115,141 +130,68 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
     return () => clearTimeout(t);
   }, [session, expire]);
 
+  // Asked at sign-in and now and then: each answer is a request the ledger records.
+  React.useEffect(() => {
+    setNet('unknown');
+    if (!network || !token) return undefined;
+    let gone = false;
+    const ask = async () => {
+      const state = await network(baseUrl, token);
+      if (!gone) setNet(state);
+    };
+    void ask();
+    const timer = setInterval(() => void ask(), NETWORK_EVERY_MS);
+    return () => {
+      gone = true;
+      clearInterval(timer);
+    };
+  }, [network, baseUrl, token]);
+
   const client = React.useMemo<C | undefined>(
     () => (mode === 'mock' || !token || !session ? mockClient : makeClient(token, session, expire)),
     [mode, token, session, mockClient, makeClient, expire],
   );
   const state = React.useMemo<SessionState>(
-    () => (mode === 'mock' ? { session: null, signOut: null } : { session, signOut }),
-    [mode, session, signOut],
+    () => (mode === 'mock' ? { session: null, signOut: null, network: null } : { session, signOut, network: net }),
+    [mode, session, signOut, net],
   );
 
-  if (mode === 'mock' || (token && session)) {
-    return (
-      <SessionContext.Provider value={state}>
-        <DataProvider client={client}>{children}</DataProvider>
-      </SessionContext.Provider>
-    );
-  }
-  const onSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await login(baseUrl, totp ? { username, password, totp } : { username, password });
+  const signIn = React.useCallback(
+    async (creds: Credentials) => {
+      const res = await login(baseUrl, creds);
       const s = await whoami(baseUrl, res.token);
+      setNotice(null);
       setSession(s);
       setToken(res.token);
-      setPassword('');
-      setTotp('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed');
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+    [login, whoami, baseUrl],
+  );
+  const activateHere = React.useMemo<FrontDoorProps['activate']>(
+    () => activate && ((details) => activate(baseUrl, details)),
+    [activate, baseUrl],
+  );
+  const checkHealth = React.useMemo(() => health && (() => health(baseUrl)), [health, baseUrl]);
+  const opened = React.useCallback(() => setAtDoor(false), []);
 
-  // Minimal in-enclosure login card (design-system-agnostic inline styles).
+  const inside = mode === 'mock' || (token !== null && session !== null);
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        display: 'grid',
-        placeItems: 'center',
-        background: 'var(--bg-base, #0a0a0a)',
-        color: 'var(--text-body, #e6e6e6)',
-        fontFamily: 'var(--font-sans, system-ui, sans-serif)',
-      }}
-    >
-      <form
-        onSubmit={onSubmit}
-        style={{
-          width: 340,
-          padding: 28,
-          border: '1px solid var(--border, #262626)',
-          borderRadius: 10,
-          background: 'var(--bg-raised, #121212)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 14,
-        }}
-      >
-        <div style={{ fontSize: 18, fontWeight: 700, letterSpacing: '0.02em' }}>Midgard — sign in</div>
-        <div style={{ fontSize: 12, color: 'var(--text-muted, #9a9a9a)' }}>
-          Authenticate to the enclosure edge. Your session token is PQ-signed (ML-DSA).
-        </div>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          Username
-          <input
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            autoComplete="username"
-            style={inputStyle}
-          />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          Password
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            style={inputStyle}
-          />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          Authenticator code
-          <input
-            value={totp}
-            onChange={(e) => setTotp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            placeholder="Only if you use an authenticator app"
-            aria-describedby="totp-hint"
-            style={inputStyle}
-          />
-          <span id="totp-hint" style={{ color: 'var(--text-muted, #9a9a9a)' }}>
-            The 6-digit code from your authenticator app, if your account has one.
-          </span>
-        </label>
-        {notice && !error && (
-          <div role="status" style={{ fontSize: 12, color: 'var(--text-muted, #9a9a9a)' }}>
-            {notice}
-          </div>
-        )}
-        {error && (
-          <div role="alert" style={{ fontSize: 12, color: 'var(--accent-danger, #e5484d)' }}>
-            {error}
-          </div>
-        )}
-        <button
-          type="submit"
-          disabled={busy || !username || !password}
-          style={{
-            marginTop: 4,
-            padding: '10px 12px',
-            borderRadius: 8,
-            border: 'none',
-            fontWeight: 600,
-            cursor: busy ? 'progress' : 'pointer',
-            background: 'var(--accent, #ca1d25)',
-            color: '#fff',
-            opacity: busy || !username || !password ? 0.6 : 1,
-          }}
-        >
-          {busy ? 'Signing in…' : 'Sign in'}
-        </button>
-      </form>
-    </div>
+    <>
+      {inside && (
+        <SessionContext.Provider value={state}>
+          <DataProvider client={client}>{children}</DataProvider>
+        </SessionContext.Provider>
+      )}
+      {mode === 'http' && (atDoor || !inside) && (
+        <FrontDoor
+          key="front-door"
+          signIn={signIn}
+          activate={activateHere}
+          checkHealth={checkHealth}
+          notice={notice}
+          open={inside}
+          onOpened={opened}
+        />
+      )}
+    </>
   );
 }
-
-const inputStyle: React.CSSProperties = {
-  padding: '9px 10px',
-  borderRadius: 8,
-  border: '1px solid var(--border, #262626)',
-  background: 'var(--bg-sunken, #0d0d0d)',
-  color: 'inherit',
-  fontSize: 14,
-};

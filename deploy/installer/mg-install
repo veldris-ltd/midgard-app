@@ -1019,6 +1019,96 @@ remove_edge_egress() {
     return 0
 }
 
+# ---- whether this server is cut off ----------------------------------------------------
+# The consoles show an air gap only for a server that has none of its own ways out. The
+# gateway's container cannot tell, so the server looks at its own routes each minute and
+# leaves the answer where the gateway reads it. It sends nothing anywhere: a server that
+# is meant to be cut off should not try. A proxy on the local network is not a route, so
+# it cannot see one. [NFR-PRV-1]
+NETWORK_DIR=/var/lib/midgard-network
+NETWORK_HELPER=/usr/local/sbin/midgard-network-check
+NETWORK_UNIT=/etc/systemd/system/midgard-network-check
+
+# way_out: read `ip -o route show table all` for both families and print "open" if any
+# route leads past private networks, "isolated" if none does.
+way_out() {
+    awk '
+        !NF || /linkdown/ || $1 ~ /^(local|broadcast|multicast|anycast|unreachable|blackhole|prohibit|throw)$/ { next }
+        { d = ($1 == "unicast") ? $2 : $1 }
+        d ~ /^(10|127)\./ || d ~ /^192\.168\./ || d ~ /^169\.254\./ { next }
+        d ~ /^172\.(1[6-9]|2[0-9]|3[01])\./ || d ~ /^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./ { next }
+        d ~ /^(22[4-9]|23[0-9])\./ { next }
+        d ~ /^([fF][cCdD]|[fF][eE][89abAB]|[fF][fF])[0-9a-fA-F]*:/ || d ~ /^::1(\/128)?$/ { next }
+        { out = 1 }
+        END { print out ? "open" : "isolated" }'
+}
+
+# check_network: write the answer and when it was found. With no `ip`, or if it fails,
+# nothing is written and the last answer goes stale, so no air gap is shown.
+check_network() {
+    local v4 v6
+    v4="$(ip -o -4 route show table all)" || return 1
+    v6="$(ip -o -6 route show table all 2>/dev/null || true)"
+    mkdir -p "$NETWORK_DIR"
+    chmod 0755 "$NETWORK_DIR"
+    printf '%s %s\n' "$(printf '%s\n%s\n' "$v4" "$v6" | sed '/^$/d' | way_out)" "$(date +%s)" >"$NETWORK_DIR/.state"
+    chmod 0644 "$NETWORK_DIR/.state"
+    mv "$NETWORK_DIR/.state" "$NETWORK_DIR/state"
+}
+
+# install_network_check: look now, and each minute from here on.
+install_network_check() {
+    check_network || echo "The routes of this server cannot be read, so no air gap will be shown." >&2
+    {
+        echo '#!/usr/bin/env bash'
+        echo "# Written by mg-install: tells the gateway whether this server has a route out."
+        echo '# Removed by: sudo mg-install uninstall. [NFR-PRV-1]'
+        echo 'set -euo pipefail'
+        declare -p NETWORK_DIR
+        declare -f way_out check_network
+        echo 'check_network'
+    } >"$NETWORK_HELPER.tmp"
+    chmod 0755 "$NETWORK_HELPER.tmp"
+    mv "$NETWORK_HELPER.tmp" "$NETWORK_HELPER"
+    cat >"$NETWORK_UNIT.service" <<UNIT
+# Written by mg-install. [NFR-PRV-1]
+[Unit]
+Description=Midgard: see whether this server has a route out
+
+[Service]
+Type=oneshot
+ExecStart=$NETWORK_HELPER
+UNIT
+    cat >"$NETWORK_UNIT.timer" <<UNIT
+# Written by mg-install. [NFR-PRV-1]
+[Unit]
+Description=Midgard: see each minute whether this server has a route out
+
+[Timer]
+OnBootSec=15
+OnUnitActiveSec=60
+AccuracySec=10
+
+[Install]
+WantedBy=timers.target
+UNIT
+    systemctl daemon-reload
+    systemctl enable --now "$(basename "$NETWORK_UNIT").timer"
+}
+
+# remove_network_check: undo install_network_check. Never fails: it runs while
+# uninstalling.
+remove_network_check() {
+    if [ -f "$NETWORK_UNIT.timer" ]; then
+        systemctl disable --now "$(basename "$NETWORK_UNIT").timer" || true
+        rm -f "$NETWORK_UNIT.timer" "$NETWORK_UNIT.service"
+        systemctl daemon-reload || true
+    fi
+    rm -f "$NETWORK_HELPER" "$NETWORK_DIR/state" "$NETWORK_DIR/.state"
+    rmdir "$NETWORK_DIR" 2>/dev/null || true
+    return 0
+}
+
 # ---- the wizard ------------------------------------------------------------------------
 
 step_welcome() {
@@ -1679,11 +1769,14 @@ write_site() {
         echo "  gateway:"
         echo "    entrypoint: [http-gateway, --state-dir, /state, --bind, \"0.0.0.0:7710\", --allow-non-loopback,"
         echo "                 --mesh-bind, \"0.0.0.0:7711\", --mesh-identity-dir, /mesh-identity,"
+        echo "                 --network-file, /etc/midgard/network/state,"
         # Published (mg-install publish), nginx on the host reaches the gateway through
         # the loopback publish, so the gateway sees every client arrive from the edge
         # network's own address: it believes that address's X-Forwarded-For, which nginx
         # sets to the client's. [VLD-ANB-MIDGARD-0005]
         echo "                 --allow-origin, \"http://localhost:5173\", --allow-origin, \"http://127.0.0.1:5173\"$(gateway_extra_args)]"
+        echo "    volumes:"
+        echo "      - $NETWORK_DIR:/etc/midgard/network:ro"
         service_limits gateway
         if has forge; then
             echo "  forge-worker:"
@@ -2301,6 +2394,7 @@ install_now() {
     fi
     run "Writing this server's configuration" write_site
     run "Closing the gateway's network off from outside this server" install_edge_egress
+    run "Seeing whether this server has a route out" install_network_check
     if release_mode; then
         run "Building the services' image from the verified binaries" dc build --build-arg BINARIES=release init
     else
@@ -2910,7 +3004,8 @@ cmd_uninstall() {
         note "  Run the installer again to bring it back, or 'uninstall --purge' to delete everything."
     fi
     remove_edge_egress >/dev/null 2>&1
-    ok "The firewall rule for the gateway's network and its system service are removed."
+    remove_network_check >/dev/null 2>&1
+    ok "The firewall rule for the gateway's network, the check of this server's routes and their system services are removed."
 }
 
 cmd_handed_over() {
