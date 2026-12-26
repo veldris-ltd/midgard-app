@@ -18,8 +18,9 @@ Object types, query, human-gated actions, search-around, audit and policy
 dry-runs are served by the real `fabric` + `governance` crates (`enclosure.rs`).
 `Fabric` owns the single governance spine, so edge admission and every fabric
 call land in one PQ-signed ledger. The platform read views in `data.rs`
-(identities, keys, compute, observability, resilience, SDK surface) are still
-fixed data.
+(identities, keys, compute, observability, resilience, SDK surface) are not wired
+to their subsystems yet: each is an empty list, and only the development gateway
+answers them with fixed, invented examples.
 
 There are two startup modes:
 
@@ -114,7 +115,7 @@ VITE_GATEWAY=http pnpm --filter @midgard/console-midgard dev
 | GET | `/audit?limit=` | `getAudit` (polled for `auditStream`) |
 | GET | `/policies` | `listPolicies` |
 | POST | `/policy/simulate` | `simulatePolicy` (deny-by-default PDP) |
-| GET | `/identities` `/keys` `/compute` `/observability` `/resilience` `/sdk-surface` | the platform reads |
+| GET | `/identities` `/keys` `/compute` `/observability` `/resilience` `/sdk-surface` | the platform reads: `[]` until each subsystem is wired, or fixed examples in `--dev` |
 
 Every route except `/health`, `/ready`, `/metrics` and `/login` needs a bearer
 token from `POST /login`. A missing, wrong, forged or signed-out token returns `401`,

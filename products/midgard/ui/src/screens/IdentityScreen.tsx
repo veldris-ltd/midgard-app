@@ -16,19 +16,23 @@ import {
 import { useAsync } from '@midgard/ui-shared';
 import type { Identity } from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
+import { PlatformNotice } from '../app/PlatformNotice';
+import { platformView } from '../app/platformView';
 import { SampleData } from '../app/SampleData';
 import { ConsoleToolbar } from '../app/ConsoleToolbar';
 
 /* Identity & access: users, service identities, and agent identities with their
  * clearance marking, role/group grants, and session state — sourced from
  * `listIdentities()`. Zero standing privilege; every call re-authorised.
- * The gateway serves this view from fixed example data, so the page is labelled
- * SAMPLE DATA, and its controls are disabled and say why. [AC-M-4] */
+ * Not wired to the gateway yet: the page says so, shows a development gateway's examples
+ * only under a SAMPLE DATA label, and its controls are disabled and say why. [AC-M-4] */
 const KIND_ICON: Record<Identity['kind'], string> = { user: 'user', service: 'server', agent: 'bot' };
 
 export function IdentityScreen() {
-  const { data, loading } = useAsync((c) => c.listIdentities(), []);
-  const rows: Identity[] = data ?? [];
+  const read = useAsync((c) => c.listIdentities(), []);
+  const view = platformView(read);
+  const examples = view === 'examples';
+  const rows: Identity[] = examples ? read.data ?? [] : [];
 
   const [sel, setSel] = React.useState(0);
   const u = rows[sel];
@@ -87,39 +91,47 @@ export function IdentityScreen() {
       context="ENCLOSURE / IDENTITY & ACCESS"
       asideWidth={340}
       toolbar={<ConsoleToolbar />}
-      navFooter={<Terminal lines={['> midgard status', '# ALL SYSTEMS NOMINAL']} style={{ fontSize: 10 }} />}
       aside={aside}
     >
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px 24px', flexWrap: 'wrap' }}>
         <div>
           <SectionLabel number={5}>IDENTITY & ACCESS</SectionLabel>
-          <h1 style={{ fontSize: 'var(--fs-h3)', marginTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>Identities <SampleData /></h1>
+          <h1 style={{ fontSize: 'var(--fs-h3)', marginTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>Identities {examples && <SampleData />}</h1>
         </div>
         <div style={{ flex: 1 }} />
-        <StatBlock value={total} label="SUBJECTS" size="sm" />
-        <StatBlock value={active} label="ACTIVE" size="sm" accent />
-        <StatBlock value={agents} label="AGENTS" size="sm" />
+        {examples && (
+          <>
+            <StatBlock value={total} label="SUBJECTS" size="sm" />
+            <StatBlock value={active} label="ACTIVE" size="sm" accent />
+            <StatBlock value={agents} label="AGENTS" size="sm" />
+          </>
+        )}
         <Button variant="primary" iconLeft={<Icon name="plus" size={15} />} disabled title="Not available yet: identities are enrolled with mg-admin user add">New identity</Button>
       </div>
 
-      <div style={{ overflowX: 'auto' }}>
-        <Table<Identity>
-          columns={[
-            { header: 'Identity', cell: (r) => <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}><Icon name={KIND_ICON[r.kind]} size={14} color="var(--accent)" />{r.subject}</span> },
-            { header: 'Kind', key: 'kind', mono: true, width: 90 },
-            { header: 'Clearance', cell: (r) => <MarkingChip level={r.clearance} />, width: 170 },
-            { header: 'Roles', cell: (r) => <span style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>{r.roles.map((x) => <Badge key={x} tone="info">{x}</Badge>)}</span>, width: 190 },
-            { header: 'Groups', cell: (r) => r.groups.join(' · '), mono: true, width: 130 },
-            { header: 'Last seen', key: 'lastSeen', mono: true, width: 100 },
-            { header: 'Status', cell: (r) => <StatusPill status={r.status === 'active' ? 'online' : 'warn'} pulse={false} label={r.status === 'active' ? 'Active' : 'Suspended'} />, width: 130 },
-          ]}
-          rows={rows}
-          selectedIndex={sel}
-          onRowClick={(i) => setSel(i)}
-          style={{ minWidth: 840 }}
-        />
-        {loading && <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>RESOLVING IDENTITIES…</div>}
-      </div>
+      <PlatformNotice view={view} error={read.error}>
+        This page cannot show who may sign in to the enclosure. Administrators enrol and list its users with <code>mg-admin</code>.
+      </PlatformNotice>
+      {examples && (
+        <div style={{ overflowX: 'auto' }}>
+          <Table<Identity>
+            columns={[
+              { header: 'Identity', cell: (r) => <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}><Icon name={KIND_ICON[r.kind]} size={14} color="var(--accent)" />{r.subject}</span> },
+              { header: 'Kind', key: 'kind', mono: true, width: 90 },
+              { header: 'Clearance', cell: (r) => <MarkingChip level={r.clearance} />, width: 170 },
+              { header: 'Roles', cell: (r) => <span style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>{r.roles.map((x) => <Badge key={x} tone="info">{x}</Badge>)}</span>, width: 190 },
+              { header: 'Groups', cell: (r) => r.groups.join(' · '), mono: true, width: 130 },
+              { header: 'Last seen', key: 'lastSeen', mono: true, width: 100 },
+              { header: 'Status', cell: (r) => <StatusPill status={r.status === 'active' ? 'online' : 'warn'} pulse={false} label={r.status === 'active' ? 'Active' : 'Suspended'} />, width: 130 },
+            ]}
+            rows={rows}
+            selectedIndex={sel}
+            onRowClick={(i) => setSel(i)}
+            style={{ minWidth: 840 }}
+          />
+        </div>
+      )}
+      {view === 'loading' && <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>RESOLVING IDENTITIES…</div>}
     </ConsolePage>
   );
 }

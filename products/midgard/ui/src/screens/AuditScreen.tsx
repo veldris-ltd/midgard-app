@@ -90,7 +90,7 @@ export function AuditScreen() {
   // The gateway re-verifies each row's hash and ML-DSA signature as it serves it, and
   // marks it ✓ only when both hold.
   const signed = live.filter((r) => r.pqSignature.includes('✓')).length;
-  const signedPct = total ? Math.round((signed / total) * 100) : 100;
+  const signedPct = total ? `${Math.round((signed / total) * 100)}%` : '—';
 
   const e = rows[Math.min(sel, Math.max(0, rows.length - 1))];
   const selIdx = rows.findIndex((r) => r === e);
@@ -138,7 +138,6 @@ export function AuditScreen() {
       context="ENCLOSURE / AUDIT LINEAGE"
       asideWidth={340}
       toolbar={<ConsoleToolbar />}
-      navFooter={<Terminal lines={['> midgard status', '# ALL SYSTEMS NOMINAL']} style={{ fontSize: 10 }} />}
       aside={aside}
     >
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px 24px', flexWrap: 'wrap' }}>
@@ -148,7 +147,7 @@ export function AuditScreen() {
         </div>
         <div style={{ flex: 1 }} />
         <StatBlock value={String(total)} label="RECORDS · LIVE" size="sm" />
-        <StatBlock value={`${signedPct}%`} label="ML-DSA SIGNED" size="sm" accent />
+        <StatBlock value={signedPct} label="ML-DSA SIGNED" size="sm" accent />
         <StatBlock value={String(total - signed)} label="UNVERIFIED" size="sm" />
         <Button
           variant="secondary"

@@ -45,6 +45,12 @@ policy-scoped `query`, **human-gated** `applyAction` that emits an ML-DSA-signed
 `AuditRecord`, a live audit stream, and a deny-by-default policy dry-run. No screen
 changes between the two. [VLD-ANB-MIDGARD-0086]
 
+Identity, Keys, Compute, Observability, Resilience and SDK are not wired to their
+subsystems yet. A gateway serving an enclosure answers them with empty lists and the page
+says it is not connected; the development gateway and the mock answer with examples, shown
+under a SAMPLE DATA label (`src/app/platformView.ts`, tested by
+`pnpm --filter @midgard/console-midgard test`). [AC-M-4]
+
 ## Structure
 
 - `src/main.tsx` — bootstrap: tokens CSS, mode init, DataProvider, router.
