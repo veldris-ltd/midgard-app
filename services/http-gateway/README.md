@@ -106,6 +106,7 @@ VITE_GATEWAY=http pnpm --filter @midgard/console-midgard dev
 | POST | `/query` | `query` — `filter` (exact), `where` (`eq` `ne` `lt` `lte` `gt` `gte` `contains`; `*` = any text property), `orderBy` + `descending`, `offset` + `limit`/`maxResults` (≤ 500). Returns `total`, the readable matches. A property, value or operator the schema can't answer is **400** |
 | POST | `/actions` | `applyAction` — on one object (`params.target` = `<type>/<id>`; a wildcard is **400**). A gated action needs `humanGateToken` = the id of an approval granted for this caller, action and object, else **403** |
 | GET | `/whoami` | `whoami` — the caller's subject, roles, clearance, compartments, purpose and `expiresAt`, read from their verified token |
+| GET | `/network` | whether the server is cut off from outside networks: `state` (`isolated`, `open` or `unknown`) and `reason`. `isolated` only while a check its host keeps (`--network-file`) found no route out and no client has come from a public address in the last day |
 | POST | `/logout` | `logout` — revokes the bearer token until its expiry: **204**, and from then on that token is **401** `token revoked`. Recorded in the ledger as `LOGOUT` |
 | GET | `/approvals` | `listApprovals` — approvals whose object the caller can read |
 | POST | `/approvals` | `requestApproval` — `{actionType, target}` → a pending approval |

@@ -150,6 +150,7 @@ fn main() {
         login_burst,
         login_per_sec,
         trusted_proxies,
+        network_file,
         mesh_sync_clearance,
         two_person_approvals,
         heimdall_addr,
@@ -289,6 +290,7 @@ fn main() {
         gateway
             .with_login_source_limit(login_burst, login_per_sec)
             .with_trusted_proxies(trusted_proxies)
+            .with_network_check(network_file.map(Into::into))
             .with_two_person_approvals(two_person_approvals),
     );
 

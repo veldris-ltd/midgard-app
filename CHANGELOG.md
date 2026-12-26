@@ -10,6 +10,24 @@ CONTRIBUTING.md for the version policy.
 ## [Unreleased]
 
 ### Added
+- **A new sign-in page, on every console that signs in.** An animated front door that is
+  built from the console's own files, holds still when the person asks for less motion,
+  and works on a phone and by keyboard. The code has its own step, which always appears,
+  so the page does not show which accounts have one. A refusal, a lockout, an ended
+  session and an unreachable gateway each say what to do next. [RC-37] [AC-C-11]
+- **Activating an account in the browser.** A person approved by two administrators types
+  their activation code, chooses a password and scans their authenticator's square code
+  on the page, which until now needed a command. The page checks the first code against
+  the account before sending it, so a wrong scan is caught while the square is still
+  shown. The square is drawn in the page: the key goes to no library or service.
+  [RC-29] [VLD-ANB-MIDGARD-0002]
+- **An air-gap light that is true.** A connected console shows `AIR-GAP` only when the
+  server's own check, made each minute by a service the installer adds, found no route
+  out, and no client has come from a public address in the last day. With a way out it
+  shows `NOT AIR-GAPPED`, and with no recent check `NETWORK NOT CHECKED`. The gateway
+  answers it at `GET /api/v1/network` from `--network-file`; nothing probes the internet.
+  A proxy on the local network is not a route, so the check cannot see one. Kubernetes
+  installs have no such check yet and never show the green light. [NFR-PRV-1]
 - **Break-glass, served by the gateway.** When the second administrator is out of reach,
   an administrator can ask for a time-limited window and a Security-Officer can open it
   (`mg-admin break-glass request`, then `approve`; `close`, `review`, `acknowledge` and

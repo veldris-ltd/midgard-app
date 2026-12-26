@@ -29,7 +29,8 @@ export interface LoginResult {
 /**
  * POST credentials to the gateway's login endpoint and return the issued token.
  * `baseUrl` is the edge's API base (e.g. `http://127.0.0.1:7710/api/v1`). Throws on
- * invalid credentials, an unreachable edge, or a plaintext `baseUrl` off loopback.
+ * invalid credentials, an unreachable edge, or a plaintext `baseUrl` off loopback; a
+ * refusal is a `GatewayError` with its status.
  */
 export async function login(baseUrl: string, creds: LoginCredentials): Promise<LoginResult> {
   const base = assertSafeBaseUrl(baseUrl).replace(/\/$/, '');
@@ -42,15 +43,56 @@ export async function login(baseUrl: string, creds: LoginCredentials): Promise<L
         : { username: creds.username, password: creds.password },
     ),
   });
-  if (res.status === 401) throw new Error('Invalid credentials');
+  if (res.status === 401) throw new GatewayError(401, 'Invalid credentials');
   if (res.status === 429) {
     // Too many failed logins for this name: the edge says how long to wait.
     const j = (await res.json().catch(() => ({}))) as { error?: string };
     const wait = res.headers.get('Retry-After');
-    throw new Error(j.error ?? `Too many failed logins${wait ? `: try again in ${wait} seconds` : ''}`);
+    throw new GatewayError(429, j.error ?? `Too many failed logins${wait ? `: try again in ${wait} seconds` : ''}`);
   }
-  if (!res.ok) throw new Error(`login failed: ${res.status}`);
+  if (!res.ok) throw new GatewayError(res.status, `login failed: ${res.status}`);
   return (await res.json()) as LoginResult;
+}
+
+export interface ActivationDetails {
+  username: string;
+  /** The single-use code an administrator handed over when the account was approved. */
+  activationCode: string;
+  /** The password the person chooses; the edge says what it accepts. */
+  password: string;
+}
+
+/**
+ * Activate an approved account: `POST /activate` sets its password and spends the code.
+ * The answer holds the authenticator link (`otpauth://`) once, for an account with a
+ * second factor; the edge never gives it again. A refusal is a `GatewayError`.
+ * [RC-29] [VLD-ANB-MIDGARD-0002]
+ */
+export async function activate(baseUrl: string, details: ActivationDetails): Promise<{ otpauth?: string }> {
+  const base = assertSafeBaseUrl(baseUrl).replace(/\/$/, '');
+  const res = await fetch(`${base}/activate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username: details.username,
+      activationCode: details.activationCode,
+      password: details.password,
+    }),
+  });
+  const j = (await res.json().catch(() => ({}))) as { error?: string; otpauth?: string };
+  if (!res.ok) throw new GatewayError(res.status, j.error ?? `activation failed: ${res.status}`);
+  return j.otpauth === undefined ? {} : { otpauth: j.otpauth };
+}
+
+/** Whether the edge answers its liveness check (`GET /health`). */
+export async function health(baseUrl: string): Promise<boolean> {
+  try {
+    const base = assertSafeBaseUrl(baseUrl).replace(/\/$/, '');
+    const res = await fetch(`${base}/health`, { cache: 'no-store' });
+    return res.ok && ((await res.json()) as { status?: string }).status === 'ok';
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -97,6 +139,25 @@ export async function whoami(baseUrl: string, token: string): Promise<Session> {
     throw new GatewayError(res.status, j.error ?? `whoami failed: ${res.status}`);
   }
   return (await res.json()) as Session;
+}
+
+/** Whether the server is cut off from outside networks, as far as it knows. */
+export type NetworkState = 'isolated' | 'open' | 'unknown';
+
+/**
+ * Ask the edge whether its server is cut off from outside networks (`GET /network`).
+ * Anything but its plain answer is 'unknown', an edge too old to say included, so an
+ * air gap is never shown on a guess. [NFR-PRV-1]
+ */
+export async function networkState(baseUrl: string, token: string): Promise<NetworkState> {
+  try {
+    const base = assertSafeBaseUrl(baseUrl).replace(/\/$/, '');
+    const res = await fetch(`${base}/network`, { headers: { Authorization: `Bearer ${token}` } });
+    const state = res.ok ? ((await res.json()) as { state?: string }).state : undefined;
+    return state === 'isolated' || state === 'open' ? state : 'unknown';
+  } catch {
+    return 'unknown';
+  }
 }
 
 /** The policy context a session acts under. */
