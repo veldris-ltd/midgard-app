@@ -44,8 +44,9 @@ responder can unilaterally mutate high-risk config even during an incident.
 
 - **Dual-control still applies.** High-risk config changes go through the guarded
   orchestrator (RT-31) even under pressure — a distinct approver + single-use token +
-  audit. Emergency access uses **break-glass** (RT-32): time-boxed, alerted, and
-  reviewed; it is not a way around the controls.
+  audit. When an administrator is out of reach, **break-glass** lets the security
+  officer stand in to enrol users ([RB-5](RUNBOOKS.md#rb-5-break-glass)): time-boxed,
+  alerted, and reviewed; it is not a way around the controls.
 - **No egress.** Do not exfiltrate logs/metrics/traces for "external analysis" — that
   violates NFR-PRV-1. All investigation is in-enclosure.
 - **Audit everything.** Break-glass grants, config commits, and DR actions are sealed

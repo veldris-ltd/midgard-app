@@ -11,6 +11,11 @@
 //! single-use activation code, which the approver hands to the principal out of band.
 //! [VLD-ANB-MIDGARD-0002] [VLD-ANB-MIDGARD-0066]
 //!
+//! `admin add --officer` creates a Security-Officer in the same step as the second
+//! administrator, because the enclosure is sealed once it has two. The officer opens the
+//! break-glass windows that the `break-glass` commands ask for, close, review and list;
+//! without one, a window is never opened. [RF-AD-2]
+//!
 //! An administrator proves two factors on every request: the passkey, and a one-time
 //! code from the TOTP secret `admin add` enrols in the state directory and prints once
 //! (`admin totp-reset` replaces a lost one). The gateway checks the code and accepts
@@ -29,6 +34,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use admin_identity::{
     AdminChallenge, AdminId, DurableAdminPasskeys, DurableIdentityDirectory, RegisteredPasskey,
     ResourceScope, RoleBinding, RoleCatalog, SoftwareAdminAuthenticator, PASSKEY_SIG_ALG,
+    ROLE_SECURITY_OFFICER,
 };
 use attest::{Keystore, RootWrap};
 use http_gateway::admin_totp::DurableAdminTotp;
@@ -47,6 +53,8 @@ use crate::{
 
 /// The option naming the passphrase for an administrator's passkey keystore.
 const PASSKEY_PASSPHRASE: &str = "passkey-passphrase-file";
+/// The option naming the passphrase for the officer's passkey keystore.
+const OFFICER_PASSPHRASE: &str = "officer-passphrase-file";
 
 /// The longest an administrator's role binding may run, in days.
 const MAX_BINDING_DAYS: u64 = 3_650;
@@ -125,11 +133,7 @@ pub(crate) fn refuse_when_sealed(
 pub(crate) fn admin_add(o: &Options) -> Result<String, Failure> {
     let state = StateDir::new(o.require("state-dir")?);
     let admin = o.require("admin")?;
-    if admin.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(Failure::Usage(format!(
-            "--admin must not contain whitespace, not '{admin}'"
-        )));
-    }
+    one_word("admin", admin)?;
     let catalog = RoleCatalog::standard();
     let role = o.require("role")?;
     if catalog.get(role).is_none() {
@@ -163,17 +167,52 @@ pub(crate) fn admin_add(o: &Options) -> Result<String, Failure> {
                 Failure::Usage(format!("--days must be 1 to {MAX_BINDING_DAYS}, not '{d}'"))
             })?,
     };
-    let keystore_path = Path::new(o.require("keystore")?);
-    if keystore_path.exists() {
-        return Err(Failure::Run(format!(
-            "{} exists; admin add never overwrites a passkey",
-            keystore_path.display()
-        )));
+    let mut adding = vec![NewAdmin {
+        name: admin,
+        role,
+        scopes,
+        days,
+        keystore: Path::new(o.require("keystore")?),
+        passphrase: passphrase_or_default(o, PASSKEY_PASSPHRASE)?,
+    }];
+    // The Security-Officer who opens break-glass windows. [RF-AD-2]
+    match (o.get("officer"), o.get("officer-keystore")) {
+        (None, None) => {}
+        (Some(officer), Some(keystore)) => {
+            one_word("officer", officer)?;
+            if officer == admin || Path::new(keystore) == adding[0].keystore {
+                return Err(Failure::Usage(
+                    "--officer must be a different person from --admin, with a passkey file \
+                     of their own"
+                        .into(),
+                ));
+            }
+            adding.push(NewAdmin {
+                name: officer,
+                role: ROLE_SECURITY_OFFICER,
+                scopes: vec!["iam"],
+                days,
+                keystore: Path::new(keystore),
+                passphrase: passphrase_or_default(o, OFFICER_PASSPHRASE)?,
+            });
+        }
+        _ => {
+            return Err(Failure::Usage(
+                "--officer and --officer-keystore go together".into(),
+            ))
+        }
+    }
+    for new in &adding {
+        if new.keystore.exists() {
+            return Err(Failure::Run(format!(
+                "{} exists; admin add never overwrites a passkey",
+                new.keystore.display()
+            )));
+        }
     }
 
     let passphrase = passphrase(o)?;
     let wrap = RootWrap::Passphrase(&passphrase);
-    let passkey_passphrase = passphrase_or_default(o, PASSKEY_PASSPHRASE)?;
 
     let _lock = StateLock::acquire(&state, "mg-admin admin add").map_err(Failure::Run)?;
     refuse_when_sealed(
@@ -193,16 +232,80 @@ pub(crate) fn admin_add(o: &Options) -> Result<String, Failure> {
     let mut passkeys =
         DurableAdminPasskeys::open(state.admin_passkeys(), sealer(), fips_provider())
             .map_err(|e| Failure::Run(format!("administrator passkeys do not open: {e}")))?;
-    let id = AdminId(admin.to_string());
-    if passkeys.is_registered(&id) {
-        return Err(Failure::Run(format!(
-            "'{admin}' is already an administrator; a passkey is never replaced here"
-        )));
+    for new in &adding {
+        if passkeys.is_registered(&AdminId(new.name.to_string())) {
+            return Err(Failure::Run(format!(
+                "'{}' is already an administrator; a passkey is never replaced here",
+                new.name
+            )));
+        }
+    }
+    // With an officer beside only the first administrator the enclosure would be sealed
+    // with nobody to approve an enrolment.
+    if adding.len() > 1 && passkeys.admins().len() + 1 < SEAL_ADMINS {
+        return Err(Failure::Run(
+            "--officer goes with the second administrator: add the first one without it".into(),
+        ));
     }
     let mut roles = DurableIdentityDirectory::open(state.admin_roles(), sealer(), catalog)
         .map_err(|e| Failure::Run(format!("administrator roles do not open: {e}")))?;
     let mut totp = open_totp(&state, sealer())?;
 
+    // The administrator before the officer: stopped between them, the enclosure still
+    // has the pair it needs.
+    let mut added = Vec::new();
+    for new in &adding {
+        added.push(enrol_admin(
+            new,
+            &state,
+            &wrap,
+            &mut passkeys,
+            &mut roles,
+            &mut totp,
+        )?);
+    }
+    Ok(added.join("\n"))
+}
+
+/// An administrator `admin add` is about to create.
+struct NewAdmin<'a> {
+    name: &'a str,
+    role: &'a str,
+    scopes: Vec<&'a str>,
+    days: u64,
+    keystore: &'a Path,
+    /// What their passkey keystore is wrapped under.
+    passphrase: SecretBytes,
+}
+
+/// Refuse a name with whitespace in it.
+fn one_word(option: &str, name: &str) -> Result<(), Failure> {
+    if name.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(Failure::Usage(format!(
+            "--{option} must not contain whitespace, not '{name}'"
+        )));
+    }
+    Ok(())
+}
+
+/// Create one administrator: the audit record, their passkey, their role and their
+/// one-time-code secret, in that order. Returns what to tell the operator.
+fn enrol_admin(
+    new: &NewAdmin,
+    state: &StateDir,
+    wrap: &RootWrap,
+    passkeys: &mut DurableAdminPasskeys,
+    roles: &mut DurableIdentityDirectory,
+    totp: &mut DurableAdminTotp,
+) -> Result<String, Failure> {
+    let NewAdmin {
+        name: admin,
+        role,
+        days,
+        ..
+    } = new;
+    let id = AdminId(admin.to_string());
+    let scope = new.scopes.join(",");
     let passkey = Keystore::generate(admin, PASSKEY_SIG_ALG, &mut OsRng)
         .map_err(|e| Failure::Run(format!("cannot generate the passkey: {e}")))?;
     let secret = fresh_totp_secret();
@@ -211,18 +314,18 @@ pub(crate) fn admin_add(o: &Options) -> Result<String, Failure> {
 
     // Audit first: a grant the ledger cannot record does not happen.
     record_admin_event(
-        &state,
-        &wrap,
+        state,
+        wrap,
         "GRANT administrator",
         &format!("admin:{admin}:{role}:{scope}"),
     )?;
     passkey
         .write(
-            keystore_path,
-            &RootWrap::Passphrase(&passkey_passphrase),
+            new.keystore,
+            &RootWrap::Passphrase(&new.passphrase),
             &mut OsRng,
         )
-        .map_err(|e| Failure::Run(format!("cannot write {}: {e}", keystore_path.display())))?;
+        .map_err(|e| Failure::Run(format!("cannot write {}: {e}", new.keystore.display())))?;
     passkeys
         .register(
             id.clone(),
@@ -232,7 +335,7 @@ pub(crate) fn admin_add(o: &Options) -> Result<String, Failure> {
             },
         )
         .map_err(|e| Failure::Run(format!("cannot register the passkey: {e}")))?;
-    for subsystem in &scopes {
+    for subsystem in &new.scopes {
         roles
             .bind(RoleBinding {
                 admin: id.clone(),
@@ -255,7 +358,7 @@ pub(crate) fn admin_add(o: &Options) -> Result<String, Failure> {
         "'{admin}' is an administrator: {role} in scope {scope} for {days} day(s)\n\
          passkey: {} — this file is their credential. Keep it with them, never in the \
          state directory, and never copy it to anyone else.\n{}",
-        keystore_path.display(),
+        new.keystore.display(),
         totp_message(&enrolment_uri)
     ))
 }
@@ -413,7 +516,7 @@ fn one_time_code(o: &Options, admin: &str) -> Result<String, Failure> {
 
 /// A fresh challenge from `gateway`, issued to `signer`'s administrator for `purpose`
 /// (`request`, `approve`, `reject` or `list`, or `grant`, `grant-approve`,
-/// `grant-reject` or `grant-list`) and answered by `signer`: the fields every
+/// `grant-reject` or `grant-list`, or one of the `break-glass` ones) and answered by `signer`: the fields every
 /// administration request starts with, the one-time code among them. The gateway binds
 /// the challenge to the administrator named and to that one operation, and the passkey
 /// signs the purpose with the nonce, so the answer serves nothing else.
@@ -718,6 +821,156 @@ pub(crate) fn grant_list(o: &Options) -> Result<String, Failure> {
             field("requestedBy"),
             field("justification"),
             field("state"),
+        );
+    }
+    Ok(message)
+}
+
+// ---- break-glass request|approve|close|review|acknowledge|list (online) ---------------
+
+/// Send `fields` to `path` under a fresh proof for `purpose` from `--admin`.
+fn administer(
+    o: &Options,
+    purpose: &str,
+    path: &str,
+    fields: Vec<(&'static str, Json)>,
+) -> Result<Json, Failure> {
+    let gateway = o.require("gateway")?;
+    let signer = device(o)?;
+    let mut body = signed(gateway, &signer, purpose)?;
+    body.extend(fields);
+    post_json(gateway, path, &Json::obj(body).encode())
+}
+
+fn unix(row: &Json, key: &str) -> String {
+    match row.get(key) {
+        Some(Json::Int(at)) => at.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// `break-glass request`: ask for a window of `--minutes` in which `--admin` may enrol
+/// principals. It opens when a Security-Officer approves it. [RF-AD-2]
+pub(crate) fn breakglass_request(o: &Options) -> Result<String, Failure> {
+    let minutes: i64 = o
+        .require("minutes")?
+        .parse()
+        .map_err(|_| Failure::Usage("--minutes must be a whole number of minutes".into()))?;
+    let admin = o.require("admin")?;
+    let fields = vec![
+        ("justification", Json::s(o.require("justification")?)),
+        ("minutes", Json::Int(minutes)),
+    ];
+    let reply = administer(o, "break-glass", "/api/v1/admin/breakglass", fields)?;
+    let id = reply.str_field("id").unwrap_or_default();
+    Ok(format!(
+        "break-glass window {id} for '{admin}', {minutes} minute(s), is waiting for a \
+         Security-Officer: mg-admin break-glass approve --id {id} --holder {admin}. \
+         It lapses in 15 minutes, or if the gateway restarts."
+    ))
+}
+
+/// `break-glass approve`: open window `--id`, naming its `--holder`.
+pub(crate) fn breakglass_approve(o: &Options) -> Result<String, Failure> {
+    let (id, holder) = (o.require("id")?, o.require("holder")?);
+    let fields = vec![("id", Json::s(id)), ("holder", Json::s(holder))];
+    let path = "/api/v1/admin/breakglass/approve";
+    let reply = administer(o, "break-glass-approve", path, fields)?;
+    Ok(format!(
+        "opened {id}: until unix time {}, '{holder}' may enrol principals, and you may \
+         approve what they request. It must be reviewed when it ends.",
+        unix(&reply, "endsAt")
+    ))
+}
+
+/// `break-glass close`: end window `--id` before its time.
+pub(crate) fn breakglass_close(o: &Options) -> Result<String, Failure> {
+    let id = o.require("id")?;
+    let path = "/api/v1/admin/breakglass/close";
+    administer(o, "break-glass-close", path, vec![("id", Json::s(id))])?;
+    Ok(format!("closed {id}: it is waiting to be reviewed"))
+}
+
+/// `break-glass review`: record what a reviewer concluded about window `--id`.
+pub(crate) fn breakglass_review(o: &Options) -> Result<String, Failure> {
+    let id = o.require("id")?;
+    let fields = vec![("id", Json::s(id)), ("note", Json::s(o.require("note")?))];
+    let path = "/api/v1/admin/breakglass/review";
+    administer(o, "break-glass-review", path, fields)?;
+    Ok(format!("reviewed {id}"))
+}
+
+/// `break-glass acknowledge`: record that a person has seen alert `--id`.
+pub(crate) fn breakglass_acknowledge(o: &Options) -> Result<String, Failure> {
+    let id = o.require("id")?;
+    let path = "/api/v1/admin/breakglass/acknowledge";
+    let fields = vec![("id", Json::s(id))];
+    administer(o, "break-glass-acknowledge", path, fields)?;
+    Ok(format!("acknowledged {id}; it stays in the list"))
+}
+
+/// `break-glass list`: requests waiting, windows and alerts.
+pub(crate) fn breakglass_list(o: &Options) -> Result<String, Failure> {
+    let path = "/api/v1/admin/breakglass/list";
+    let reply = administer(o, "break-glass-list", path, Vec::new())?;
+    let rows = |key: &str| match reply.get(key) {
+        Some(Json::Arr(rows)) => rows.clone(),
+        _ => Vec::new(),
+    };
+    let (pending, windows, alerts) = (rows("pending"), rows("windows"), rows("alerts"));
+    let in_state = |state: &str| {
+        windows
+            .iter()
+            .filter(|w| w.str_field("state") == Some(state))
+            .count()
+    };
+    let unseen = alerts
+        .iter()
+        .filter(|a| a.str_field("acknowledgedBy").is_none())
+        .count();
+    let mut message = format!(
+        "{} request(s) waiting, {} window(s) open, {} to review, {unseen} alert(s) not \
+         acknowledged",
+        pending.len(),
+        in_state("open"),
+        in_state("review-due"),
+    );
+    let field = |row: &Json, key: &str| row.str_field(key).unwrap_or("-").to_string();
+    for row in &pending {
+        let _ = write!(
+            message,
+            "\n  request  {}  holder={}  minutes={}  justification={:?}",
+            field(row, "id"),
+            field(row, "holder"),
+            unix(row, "minutes"),
+            field(row, "justification"),
+        );
+    }
+    for row in &windows {
+        let _ = write!(
+            message,
+            "\n  window  {}  state={}  holder={}  approved-by={}  opened={}  ends={}  \
+             justification={:?}  reviewed-by={}",
+            field(row, "id"),
+            field(row, "state"),
+            field(row, "holder"),
+            field(row, "approvedBy"),
+            unix(row, "openedAt"),
+            unix(row, "endsAt"),
+            field(row, "justification"),
+            field(row, "reviewedBy"),
+        );
+    }
+    for row in &alerts {
+        let _ = write!(
+            message,
+            "\n  alert  {}  {}  window={}  holder={}  at={}  acknowledged-by={}",
+            field(row, "id"),
+            field(row, "kind"),
+            field(row, "window"),
+            field(row, "holder"),
+            unix(row, "at"),
+            field(row, "acknowledgedBy"),
         );
     }
     Ok(message)

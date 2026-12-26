@@ -58,6 +58,7 @@
 //! administrator is refused rather than anyone's challenge dropped.
 //! [VLD-ANB-MIDGARD-0020]
 
+pub mod breakglass;
 pub mod grants;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -66,7 +67,7 @@ use std::sync::Arc;
 
 use admin_identity::{
     AdminChallenge, AdminId, AdminSession, AuthFactor, DurableAdminPasskeys,
-    DurableIdentityDirectory, ResourceScope, WebAuthnAssertion, PASSKEY_SIG_ALG,
+    DurableIdentityDirectory, IdentityDirectory, ResourceScope, WebAuthnAssertion, PASSKEY_SIG_ALG,
 };
 use admin_orchestrator::{GuardedActionOrchestrator, OrchestratorError};
 use admin_privilege::{
@@ -148,11 +149,23 @@ pub enum AdminPurpose {
     GrantReject,
     /// `POST /api/v1/admin/grants/list`.
     GrantList,
+    /// `POST /api/v1/admin/breakglass`. [RF-AD-2]
+    BreakGlass,
+    /// `POST /api/v1/admin/breakglass/approve`.
+    BreakGlassApprove,
+    /// `POST /api/v1/admin/breakglass/close`.
+    BreakGlassClose,
+    /// `POST /api/v1/admin/breakglass/review`.
+    BreakGlassReview,
+    /// `POST /api/v1/admin/breakglass/acknowledge`.
+    BreakGlassAcknowledge,
+    /// `POST /api/v1/admin/breakglass/list`.
+    BreakGlassList,
 }
 
 impl AdminPurpose {
     /// Every purpose, in the order the refusal names them.
-    pub const ALL: [AdminPurpose; 8] = [
+    pub const ALL: [AdminPurpose; 14] = [
         Self::Request,
         Self::Approve,
         Self::Reject,
@@ -161,6 +174,12 @@ impl AdminPurpose {
         Self::GrantApprove,
         Self::GrantReject,
         Self::GrantList,
+        Self::BreakGlass,
+        Self::BreakGlassApprove,
+        Self::BreakGlassClose,
+        Self::BreakGlassReview,
+        Self::BreakGlassAcknowledge,
+        Self::BreakGlassList,
     ];
 
     /// The name a challenge request gives, and the passkey signs.
@@ -174,6 +193,12 @@ impl AdminPurpose {
             Self::GrantApprove => "grant-approve",
             Self::GrantReject => "grant-reject",
             Self::GrantList => "grant-list",
+            Self::BreakGlass => "break-glass",
+            Self::BreakGlassApprove => "break-glass-approve",
+            Self::BreakGlassClose => "break-glass-close",
+            Self::BreakGlassReview => "break-glass-review",
+            Self::BreakGlassAcknowledge => "break-glass-acknowledge",
+            Self::BreakGlassList => "break-glass-list",
         }
     }
 
@@ -375,6 +400,8 @@ pub struct AdminControl {
     ceiling_refusals: (Option<u64>, u64),
     /// Delegated grants waiting for a second administrator, once served.
     grants: Option<grants::GrantDesk>,
+    /// Break-glass windows, once served.
+    breakglass: Option<breakglass::BreakGlassDesk>,
 }
 
 impl AdminControl {
@@ -411,6 +438,7 @@ impl AdminControl {
             challenge_ceiling: MAX_CHALLENGES,
             ceiling_refusals: (None, 0),
             grants: None,
+            breakglass: None,
         })
     }
 
@@ -472,7 +500,8 @@ impl AdminControl {
     /// the administrator and the operation the body `{"admin": ..., "purpose": ...}`
     /// names: `request`, `approve`, `reject` or `list` for enrolments, `grant`,
     /// `grant-approve`, `grant-reject` or `grant-list` for delegated grants
-    /// ([`grants`]). The purpose is signed with the
+    /// ([`grants`]), and `break-glass` and its fellows for break-glass windows
+    /// ([`breakglass`]). The purpose is signed with the
     /// nonce, and the challenge answers that operation only. [VLD-ANB-MIDGARD-0020]
     pub fn challenge(&mut self, body: &Json, now: u64) -> Result<Json, AdminError> {
         let at = "the challenge request";
@@ -491,8 +520,10 @@ impl AdminControl {
         let purpose = AdminPurpose::from_name(named).ok_or_else(|| {
             refuse(
                 400,
-                "\"purpose\" must be request, approve, reject, list, grant, grant-approve, \
-                     grant-reject or grant-list",
+                format!(
+                    "\"purpose\" must be one of {}",
+                    AdminPurpose::ALL.map(AdminPurpose::as_str).join(", ")
+                ),
             )
         })?;
 
@@ -621,10 +652,12 @@ impl AdminControl {
             .find(|id| self.orchestrator.privilege().service().record(id).is_none())
             .expect("an unused id");
         let probes = principal.probes(policies);
+        // With any break-glass window the requester holds. [RF-AD-2]
+        let directory = self.enrolment_directory(&admin, None, now);
         let submission = self
             .orchestrator
             .submit(
-                self.roles.directory(),
+                &directory,
                 &session,
                 AdminActionRequest {
                     id: id.clone(),
@@ -700,7 +733,10 @@ impl AdminControl {
             .to_string();
 
         let (admin, session) = self.reauthenticated(body, AdminPurpose::Approve, now)?;
-        self.require_enrolment_capability(&admin, now)?;
+        // With any break-glass window the approver holds, or approved for the
+        // requester. [RF-AD-2]
+        let directory = self.enrolment_directory(&admin, Some(&id), now);
+        require_enrolment_capability(&directory, &admin, now)?;
         let enrolment = self.waiting(&id)?.clone();
         let subject = enrolment.subject.clone();
         if named != subject {
@@ -737,7 +773,7 @@ impl AdminControl {
             _ => self
                 .orchestrator
                 .approve(
-                    self.roles.directory(),
+                    &directory,
                     &session,
                     &id,
                     now,
@@ -817,7 +853,8 @@ impl AdminControl {
         }
 
         let (admin, session) = self.reauthenticated(body, AdminPurpose::Reject, now)?;
-        self.require_enrolment_capability(&admin, now)?;
+        let directory = self.enrolment_directory(&admin, Some(&id), now);
+        require_enrolment_capability(&directory, &admin, now)?;
         let subject = self.waiting(&id)?.subject.clone();
         match self.orchestrator.privilege().service().state_of(&id) {
             // Rejected before, but the settlement was not recorded: settle it now.
@@ -915,26 +952,6 @@ impl AdminControl {
         Ok((admin, session))
     }
 
-    /// Refuse an administrator who does not hold the capability that qualifies an
-    /// approver of a principal enrolment in the `iam` scope now, as the privilege
-    /// service requires of an approver. [MG-SEC-07]
-    fn require_enrolment_capability(&self, admin: &AdminId, now: u64) -> Result<(), AdminError> {
-        let capability = ActionClass::PrincipalEnroll.required_capability();
-        if self.roles.directory().has_capability(
-            admin,
-            capability,
-            &ResourceScope::all(IAM_SCOPE),
-            now,
-        ) {
-            Ok(())
-        } else {
-            Err(refuse(
-                403,
-                format!("ApproverNotQualified {{ capability: \"{capability}\" }}"),
-            ))
-        }
-    }
-
     /// The enrolment `id` parked, or a 404. Asked only once the caller has proved
     /// themselves and is qualified, so the answer is no oracle. [VLD-ANB-MIDGARD-0066]
     fn waiting(&self, id: &str) -> Result<&ParkedEnrolment, AdminError> {
@@ -1030,6 +1047,25 @@ impl AdminControl {
             .map_err(|_| refuse(401, SECOND_FACTOR_REQUIRED))?;
         session.record_factor(AuthFactor::Totp);
         Ok(session)
+    }
+}
+
+/// Refuse an administrator who does not hold, in `directory`, the capability that
+/// qualifies an approver of a principal enrolment in the `iam` scope now, as the
+/// privilege service requires of an approver. [MG-SEC-07]
+fn require_enrolment_capability(
+    directory: &IdentityDirectory,
+    admin: &AdminId,
+    now: u64,
+) -> Result<(), AdminError> {
+    let capability = ActionClass::PrincipalEnroll.required_capability();
+    if directory.has_capability(admin, capability, &ResourceScope::all(IAM_SCOPE), now) {
+        Ok(())
+    } else {
+        Err(refuse(
+            403,
+            format!("ApproverNotQualified {{ capability: \"{capability}\" }}"),
+        ))
     }
 }
 

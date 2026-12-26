@@ -160,18 +160,21 @@ the trust boundaries, with each threat mapped to the implemented, tested control
 - *Controls:* no all-powerful role; strictly read-only Auditor; scoped, expiring
   role bindings; step-up + fresh re-auth for admin scopes; **dual-control** for
   high-risk actions via the guarded-action orchestrator, gated on a single-use
-  time-boxed token (RT-31); **break-glass** is time-boxed, alerted, capability-scoped,
-  and auto-expiring with mandatory review (RT-32). Deny-by-default PDP; read-up
+  time-boxed token (RT-31); **break-glass**, opened by a second person, is time-boxed,
+  alerted, and auto-expiring with mandatory review, and unlocks principal enrolment
+  only, never role grants (RT-32, RF-AD-2). Deny-by-default PDP; read-up
   blocked by clearance dominance.
 - *Threat (administration):* one administrator, or whoever holds the state directory,
-  changing who may do what alone. *Controls:* every administration change the gateway
-  serves (principal enrolment) runs through the guarded-action orchestrator: simulated
+  changing who may do what alone. *Controls:* every change to who may do what that the
+  gateway serves (principal enrolment, role grants) runs through the guarded-action orchestrator: simulated
   against the served policy, approved by a second administrator, written only under a
   single-use commit token, and sealed in one chain; a test fails if a route or a call
   goes around it. Once the enclosure holds its two administrators, `mg-admin` refuses
   offline every change to who may do what. One administrator may not hold the
   auditor's role with one that changes something, or the break-glass approver's with
-  one that requests it (`docs/security/ROLE_CONFLICTS.md`). *Residual:* someone
+  one that requests it (`docs/security/ROLE_CONFLICTS.md`). Inside a break-glass window
+  the officer who opened it is the second person for its holder's enrolments, so one
+  administrator and one officer suffice; neither does alone. *Residual:* someone
   holding the host, the state directory and its passphrase can still change the files
   without `mg-admin`. [RF-AD-1] [RF-IAM-5]
 - *Threat (relay):* a peer speaking to `heimdall-feed` for a user it did not

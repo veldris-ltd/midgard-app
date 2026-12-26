@@ -35,6 +35,9 @@ OPERATOR_TOTP=yes
 # Two administrators for dual control (every profile).
 ADMIN_1=a.jones
 ADMIN_2=b.patel
+# Optional: a third person who can open a time-limited break-glass window and approve
+# new users when an administrator is out of reach. Can't be added after the install.
+#SECURITY_OFFICER=c.reid
 
 # Who approves a human-gated action. Every approval needs a fresh code from the
 # approver's authenticator. no: the person who asked may approve their own with it.

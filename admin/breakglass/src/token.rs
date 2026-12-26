@@ -8,6 +8,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::grant::BreakGlassGrant;
+
 /// A scoped, time-boxed elevation issued on a break-glass grant. It confers one
 /// capability within one scope, and is only live within `[granted_at, expires_at)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +29,18 @@ pub struct CapabilityToken {
 }
 
 impl CapabilityToken {
+    /// The elevation `grant` confers, for its time-box.
+    pub fn of(grant: &BreakGlassGrant) -> Self {
+        Self {
+            grant_id: grant.id.clone(),
+            principal: grant.principal.clone(),
+            scope: grant.scope.clone(),
+            capability: grant.capability.clone(),
+            granted_at: grant.granted_at,
+            expires_at: grant.expires_at,
+        }
+    }
+
     /// Whether this token is live at `now`.
     pub fn is_live(&self, now: u64) -> bool {
         now >= self.granted_at && now < self.expires_at
@@ -74,6 +88,14 @@ impl BreakGlassAuthority {
         self.tokens
             .values()
             .any(|t| t.covers(principal, scope, capability, now))
+    }
+
+    /// The live token elevating `principal` at `now`, if any: the window an action of
+    /// theirs is marked with. [RF-AD-2]
+    pub fn live_for(&self, principal: &str, now: u64) -> Option<&CapabilityToken> {
+        self.tokens
+            .values()
+            .find(|t| t.principal == principal && t.is_live(now))
     }
 
     /// A grant's token, if registered.
