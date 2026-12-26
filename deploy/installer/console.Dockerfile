@@ -24,16 +24,29 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY sdk/ts sdk/ts
 COPY ui ui
 COPY products/midgard/ui products/midgard/ui
+COPY products/heimdall/ui products/heimdall/ui
+COPY products/mimir/ui products/mimir/ui
+# The other apps to serve beside Midgard's console, of those with screens in the browser:
+# mg-install names the ones it installs. Their map draws no tiles from anywhere.
+ARG APPS=""
 ARG GATEWAY_URL=http://127.0.0.1:7710/api/v1
 RUN if ! printf '%s\n' "$GATEWAY_URL" | grep -Eq '^(https://|http://(127\.0\.0\.1|localhost|\[::1\])(:|/))'; then \
         echo "::fatal:: GATEWAY_URL=$GATEWAY_URL is a plaintext gateway URL off loopback; use https:// unless the edge is on loopback" >&2; \
         exit 1; \
     fi
-RUN pnpm install --frozen-lockfile --filter "@midgard/console-midgard..." \
-    && VITE_GATEWAY=http VITE_GATEWAY_URL="$GATEWAY_URL" \
-       pnpm --filter @midgard/console-midgard build
-# The content security policy admits the page's inline scripts by their SHA-256, taken
-# from the built page itself, so the policy cannot drift from the HTML it guards, and
+COPY deploy/installer/console-apps.sh /src/console-apps.sh
+RUN set -eu; \
+    for app in midgard $APPS; do \
+        case "$app" in midgard | heimdall | mimir) ;; *) echo "no screens for $app" >&2; exit 1 ;; esac; \
+        pnpm install --frozen-lockfile --filter "@midgard/console-$app..."; \
+        VITE_GATEWAY=http VITE_GATEWAY_URL="$GATEWAY_URL" VITE_HEIMDALL_TILE_SOURCE=none \
+            pnpm --filter "@midgard/console-$app" build; \
+    done; \
+    mv products/midgard/ui/dist /src/site; \
+    for app in $APPS; do mv "products/$app/ui/dist" "/src/site/$app"; done; \
+    sh /src/console-apps.sh /src/site
+# The content security policy admits the pages' inline scripts by their SHA-256, taken
+# from the built pages themselves, so the policy cannot drift from the HTML it guards, and
 # lets the page connect to the origin of the gateway URL it was built against. The
 # policy lives in the security headers file every location includes.
 # [VLD-ANB-MIDGARD-0085]
@@ -41,9 +54,11 @@ COPY deploy/installer/console.nginx.conf /src/console.nginx.conf
 COPY deploy/installer/console.security-headers.conf /src/console.security-headers.conf
 RUN node -e ' \
       const fs = require("fs"), crypto = require("crypto"); \
-      const html = fs.readFileSync("products/midgard/ui/dist/index.html", "utf8"); \
-      const hashes = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)] \
+      const pages = [".", ...fs.readdirSync("/src/site")].map((d) => `/src/site/${d}/index.html`); \
+      const html = pages.filter((p) => fs.existsSync(p)).map((p) => fs.readFileSync(p, "utf8")).join("\n"); \
+      const all = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)] \
         .map((m) => "\x27sha256-" + crypto.createHash("sha256").update(m[1]).digest("base64") + "\x27"); \
+      const hashes = [...new Set(all)]; \
       const gateway = new URL(process.env.GATEWAY_URL).origin; \
       if (!/^https?:[/][/][A-Za-z0-9.:\[\]-]+$/.test(gateway)) \
         throw new Error("unexpected gateway origin " + gateway); \
@@ -56,5 +71,5 @@ RUN node -e ' \
 FROM ${RUNTIME}
 COPY --from=build /src/console.nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /src/console.security-headers.conf /etc/nginx/console.security-headers.conf
-COPY --from=build /src/products/midgard/ui/dist/ /usr/share/nginx/html/
+COPY --from=build /src/site/ /usr/share/nginx/html/
 EXPOSE 8080

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Icon, IconButton, Input } from '@midgard/design-system';
-import { ModeToggle } from '@midgard/ui-shared';
+import { AccountMenu, ModeToggle } from '@midgard/ui-shared';
 
 /* Standard top-bar cluster shared by every Mimir screen: scoped search, the
  * colour-mode toggle, and account/notification affordances. */
@@ -18,9 +18,7 @@ export function ConsoleToolbar({ placeholder = 'Ask across the object fabric… 
       <IconButton label="Notifications">
         <Icon name="bell" size={17} />
       </IconButton>
-      <IconButton label="Account">
-        <Icon name="user" size={17} />
-      </IconButton>
+      <AccountMenu />
     </>
   );
 }

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { DataProvider } from './DataProvider';
+import { WEB_APPS, appHref, handOver, HANDOVER_MS, isWebApp, takeOver, withdraw, type WebApp } from './apps';
 import { FrontDoor, type Credentials, type FrontDoorProps } from './frontdoor/FrontDoor';
 import type { MicrosoftAnswer, MicrosoftOrganisation, MicrosoftSignIn } from './frontdoor/microsoft';
 import { NETWORK_EVERY_MS, type NetworkState } from './seals';
@@ -17,7 +18,9 @@ import { signOutAtServer, type Logout } from './signOut';
  *
  * The token is held in React state only, never in web storage, so no script on the
  * origin can read it back from there. A reload therefore returns to sign-in, by
- * design. Signing out tells the edge first (`logout`), which revokes the token so a
+ * design. The one exception is a move to another app of the same server, which takes
+ * the session along through this tab's storage for as long as the page takes to open
+ * (`apps.ts`). Signing out tells the edge first (`logout`), which revokes the token so a
  * copy of it is refused too, and only then clears the session here.
  * [RC-37] [RC-29] [VLD-ANB-MIDGARD-0021]
  *
@@ -80,6 +83,10 @@ export interface AuthGateProps<C, S extends SessionIdentity = SessionIdentity> {
   /** What the edge knows of its server's connection (the SDK `networkState`), for the
    *  frame's status light. Without it the light says it was not checked. */
   network?: (baseUrl: string, token: string) => Promise<NetworkState>;
+  /** Which app this is, and which its server runs (the SDK `installedApps`). With both,
+   *  the frame offers the others, and moving to one keeps the session. */
+  app?: WebApp;
+  apps?: (baseUrl: string, token: string, site: string) => Promise<string[]>;
   children: React.ReactNode;
 }
 
@@ -90,9 +97,27 @@ interface SessionState {
   signOut: (() => void) | null;
   /** Whether the server is cut off from outside networks; `null` in mock mode. */
   network: NetworkState | null;
+  /** The server's apps, this one included; empty until they are known, and in mock mode. */
+  apps: InstalledApp[];
 }
 
-const SessionContext = React.createContext<SessionState>({ session: null, signOut: null, network: null });
+/** An app this person can move to. */
+export interface InstalledApp {
+  id: WebApp;
+  href: string;
+  /** Open it in this tab, signed in as now. */
+  open: () => void;
+}
+
+const NONE: SessionState = { session: null, signOut: null, network: null, apps: [] };
+const SessionContext = React.createContext<SessionState>(NONE);
+
+/** The session another app left for this page, read once however often React asks. */
+let left: { token: string | null } | null = null;
+function sessionLeft(app: WebApp | undefined): string | null {
+  left ??= { token: app ? takeOver(window.sessionStorage, app, Date.now()) : null };
+  return left.token;
+}
 
 /** The signed-in session and a way to end it, for the console frame (the Account
  *  menu) and any screen that shows who is acting. [RC-37] */
@@ -103,7 +128,7 @@ export function useSession(): SessionState {
 export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
   props: AuthGateProps<C, S>,
 ): React.ReactElement {
-  const { mode, baseUrl, mockClient, makeClient, login, whoami, logout, activate, microsoft, health, network, children } = props;
+  const { mode, baseUrl, mockClient, makeClient, login, whoami, logout, activate, microsoft, health, network, app, apps, children } = props;
   if (mode === 'mock' && mockClient === undefined) {
     throw new Error(
       "AuthGate: mode 'mock' needs a mockClient; load one with await import('@midgard/sdk/mock')",
@@ -117,6 +142,9 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
   const [net, setNet] = React.useState<NetworkState>('unknown');
   // The front door stays over the console while its wall opens, then goes.
   const [atDoor, setAtDoor] = React.useState(true);
+  // Coming from another app, there is no door unless its session is refused.
+  const [arriving, setArriving] = React.useState(() => mode === 'http' && sessionLeft(app) !== null);
+  const [ids, setIds] = React.useState<WebApp[]>([]);
 
   const end = React.useCallback((message: string | null) => {
     setToken(null);
@@ -158,13 +186,41 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
     };
   }, [network, baseUrl, token]);
 
+  // What else the server runs. Unanswered, nothing is offered.
+  React.useEffect(() => {
+    setIds([]);
+    const site = app && appHref(app, 'midgard', window.location.href);
+    if (!apps || !token || !site) return undefined;
+    let gone = false;
+    void apps(baseUrl, token, site).then((found) => {
+      if (!gone) setIds(WEB_APPS.filter((id) => found.includes(id)));
+    });
+    return () => {
+      gone = true;
+    };
+  }, [apps, app, baseUrl, token]);
+  const installed = React.useMemo<InstalledApp[]>(() => {
+    if (!app || !token || !isWebApp(app)) return [];
+    return ids.flatMap((id) => {
+      const href = appHref(app, id, window.location.href);
+      if (href === null) return [];
+      const open = () => {
+        handOver(window.sessionStorage, token, id, Date.now());
+        // If this page is still here, the move did not happen.
+        setTimeout(() => withdraw(window.sessionStorage), HANDOVER_MS);
+        window.location.assign(href);
+      };
+      return [{ id, href, open }];
+    });
+  }, [app, token, ids]);
+
   const client = React.useMemo<C | undefined>(
     () => (mode === 'mock' || !token || !session ? mockClient : makeClient(token, session, expire)),
     [mode, token, session, mockClient, makeClient, expire],
   );
   const state = React.useMemo<SessionState>(
-    () => (mode === 'mock' ? { session: null, signOut: null, network: null } : { session, signOut, network: net }),
-    [mode, session, signOut, net],
+    () => (mode === 'mock' ? NONE : { session, signOut, network: net, apps: installed }),
+    [mode, session, signOut, net, installed],
   );
 
   const begin = React.useCallback(
@@ -176,6 +232,17 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
     },
     [whoami, baseUrl],
   );
+  // The session brought from another app: the server says whose it is, or it is over.
+  React.useEffect(() => {
+    if (!arriving) return;
+    const brought = sessionLeft(app);
+    left = { token: null };
+    if (brought === null) return;
+    begin(brought)
+      .then(() => setAtDoor(false))
+      .catch(() => setNotice(EXPIRED))
+      .finally(() => setArriving(false));
+  }, [arriving, app, begin]);
   const signIn = React.useCallback(
     async (creds: Credentials) => {
       const res = await login(baseUrl, creds);
@@ -212,7 +279,7 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
           <DataProvider client={client}>{children}</DataProvider>
         </SessionContext.Provider>
       )}
-      {mode === 'http' && (atDoor || !inside) && (
+      {mode === 'http' && !arriving && (atDoor || !inside) && (
         <FrontDoor
           key="front-door"
           signIn={signIn}

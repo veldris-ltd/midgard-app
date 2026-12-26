@@ -40,6 +40,10 @@ RELEASE_BINS="http-gateway mg-admin mimir-server mimir-probe bifrost-fleet bifro
 # The console the release signed: the HTTP-gateway console, built for this server's
 # loopback gateway.
 RELEASE_CONSOLE=midgard-console-midgard.ui.tar
+# The other apps served in the browser beside Midgard's, each its own signed bundle: any of
+# "heimdall mimir". None yet: their screens still show the demonstration's figures. An app
+# is added here, and "midgardWeb": "yes" to its package.json, once they do not. [AC-M-4]
+WEB_APPS="${MG_WEB_APPS-}"
 RELEASE_CONSOLE_GATEWAY=http://127.0.0.1:7710/api/v1
 GRANITE_GGUF=granite-3.3-2b-instruct-Q4_K_M.gguf
 GRANITE_URL="https://huggingface.co/ibm-granite/granite-3.3-2b-instruct-GGUF/resolve/7cdf86ccd1f1bb3491c9b7017b033f2e51367397/$GRANITE_GGUF"
@@ -1679,25 +1683,45 @@ stage_release_binaries() {
     done
 }
 
-# The console image from the release's signed bundle: unpacked, its headers written for
-# its inline scripts, and served as console.Dockerfile serves a built one.
-build_release_console() {
-    local ctx="$INSTALL_DIR/console-release"
-    release_verify "$RELEASE_CONSOLE" || return 1
-    if tar -tf "$RELEASE_DIR/$RELEASE_CONSOLE" | grep -qv '^dist\(/\|$\)'; then
-        echo "$RELEASE_CONSOLE holds something other than dist/" >&2
+# The installed products with screens in the browser, served beside Midgard's.
+web_apps() {
+    local app apps=""
+    for app in $WEB_APPS; do has "$app" && apps+=" $app"; done
+    echo "${apps# }"
+}
+
+# unpack_bundle FILE DIR: a signed console bundle, verified, into DIR/dist.
+unpack_bundle() {
+    release_verify "$1" || return 1
+    if tar -tf "$RELEASE_DIR/$1" | grep -qv '^dist\(/\|$\)'; then
+        echo "$1 holds something other than dist/" >&2
         return 1
     fi
+    install -d -m 0755 "$2"
+    tar -xf "$RELEASE_DIR/$1" -C "$2" --no-same-owner --no-same-permissions
+}
+
+# The console image from the release's signed bundles, Midgard's and each installed
+# app's: unpacked, the headers written for their inline scripts, and served as
+# console.Dockerfile serves a built one.
+build_release_console() {
+    local ctx="$INSTALL_DIR/console-release" app pages
     rm -rf "$ctx"
-    install -d -m 0755 "$ctx"
-    tar -xf "$RELEASE_DIR/$RELEASE_CONSOLE" -C "$ctx" --no-same-owner --no-same-permissions
+    unpack_bundle "$RELEASE_CONSOLE" "$ctx" || return 1
+    pages=("$ctx/dist/index.html")
+    for app in $(web_apps); do
+        unpack_bundle "midgard-console-$app-web.ui.tar" "$ctx/$app" || return 1
+        mv "$ctx/$app/dist" "$ctx/dist/$app" || return 1
+        pages+=("$ctx/dist/$app/index.html")
+    done
+    sh "$SRC/deploy/installer/console-apps.sh" "$ctx/dist" || return 1
     chmod -R a+rX "$ctx"
     cp "$SRC/deploy/installer/console.nginx.conf" "$ctx/"
-    python3 -I "$SRC/deploy/installer/console-csp.py" "$ctx/dist/index.html" \
+    python3 -I "$SRC/deploy/installer/console-csp.py" "${pages[@]}" \
         "$SRC/deploy/installer/console.security-headers.conf" "$RELEASE_CONSOLE_GATEWAY" \
         > "$ctx/console.security-headers.conf" || return 1
     docker build -f "$SRC/deploy/installer/console.release.Dockerfile" \
-        --label "org.midgard.source=$SOURCE_COMMIT" -t "$CONSOLE_IMAGE" "$ctx"
+        --label "org.midgard.source=$SOURCE_COMMIT" --label "org.midgard.apps=$(web_apps)" -t "$CONSOLE_IMAGE" "$ctx"
 }
 
 build_toolchain() {
@@ -2435,14 +2459,15 @@ install_now() {
         run "Building the Midgard services from source" dc build init
     fi
     if [ "$CONSOLE" = yes ]; then
-        if [ "$(docker image inspect -f '{{index .Config.Labels "org.midgard.source"}}' "$CONSOLE_IMAGE" 2>/dev/null)" = "$SOURCE_COMMIT" ] &&
+        if [ "$(docker image inspect -f '{{index .Config.Labels "org.midgard.source"}}/{{index .Config.Labels "org.midgard.apps"}}' "$CONSOLE_IMAGE" 2>/dev/null)" = "$SOURCE_COMMIT/$(web_apps)" ] &&
             [[ "$SOURCE_COMMIT" != unknown && "$SOURCE_COMMIT" != *+local-changes ]]; then
             ok "The web console is already built from $SOURCE_COMMIT."
         elif release_mode; then
             run "Verifying the release's web console and building its image" build_release_console
         else
             run "Building the web console" docker build -f "$SRC/deploy/installer/console.Dockerfile" \
-                --label "org.midgard.source=$SOURCE_COMMIT" -t "$CONSOLE_IMAGE" "$SRC"
+                --build-arg "APPS=$(web_apps)" \
+                --label "org.midgard.source=$SOURCE_COMMIT" --label "org.midgard.apps=$(web_apps)" -t "$CONSOLE_IMAGE" "$SRC"
         fi
     fi
     if has mimir && [ "$MODEL" = granite ]; then
@@ -2556,6 +2581,10 @@ gateway_extra_args() {
         printf ', --trusted-proxy, "%s"' "$proxy"
     fi
     [ "${TWO_PERSON:-no}" = yes ] && printf ', --two-person-approvals'
+    # The products whose screens and routes the gateway serves for the person signed in:
+    # only the installed ones, so that it never offers one that is not there.
+    has heimdall && printf ', --heimdall-addr, "heimdall-feed:7730"'
+    has mimir && printf ', --mimir-addr, "mimir-server:7720"'
     microsoft_on && printf ', --microsoft-via, "microsoft-egress:7750", --microsoft-origin, "https://%s"' "$(published_domain)"
     return 0
 }

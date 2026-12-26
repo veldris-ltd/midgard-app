@@ -25,6 +25,7 @@ export {
   microsoftFinish,
   microsoftOrganisations,
   microsoftStart,
+  installedApps,
   networkState,
   whoami,
   sessionPolicy,

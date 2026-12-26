@@ -3,11 +3,11 @@ import {
   ClassificationBanner,
   Icon,
   IconButton,
-  ProductMark,
   SideNav,
   StatusPill,
 } from '@midgard/design-system';
 import { NAV, type ConsoleProduct, type NavConfig } from './nav';
+import { AppSwitcher } from './AppSwitcher';
 import { useSession } from './AuthGate';
 import { connectedSeals } from './seals';
 import { PanelHandle, Scrim, useMedia } from './responsive';
@@ -93,7 +93,8 @@ export function ConsoleShell({
     items: s.items.map((it) => ({
       id: it.id,
       label: it.label,
-      badge: it.badge,
+      // The counts in `NAV` are the demonstration's: a connected console has none.
+      badge: network === null || navConfig ? it.badge : undefined,
       icon: <Icon name={it.icon} size={16} />,
     })),
   }));
@@ -208,7 +209,7 @@ export function ConsoleShell({
           background: 'var(--bg-sunken)',
         }}
       >
-        <ProductMark product={product} size="sm" showDescriptor={false} />
+        <AppSwitcher product={product} />
         {!isNarrow && (
           <span
             style={{

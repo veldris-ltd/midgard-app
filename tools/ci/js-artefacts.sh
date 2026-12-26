@@ -15,6 +15,10 @@
 #   - neither, otherwise — an internal library, which ships inside the bundles that
 #     import it and is listed in their bills of materials.
 #
+# A console whose package.json says `"midgardWeb": "yes"` ships a second bundle, `<id>-web`,
+# built to sign in at a gateway (VITE_GATEWAY=http): the one a server serves beside the
+# Midgard console. Its plain bundle is the demonstration.
+#
 # `build` is the reproducibility stage for these artefacts, the counterpart of mg-repro:
 # every artefact is built TWICE and the two results must be bit-identical, or the build
 # fails and names it. It writes, into DIR:
@@ -74,6 +78,9 @@ rows() {
             npm-package) file="$id-${version:-0.0.0}.tgz" ;;
         esac
         echo "$kind $id $dir $file $name"
+        if [ "$kind" = ui-bundle ] && [ "$(json_field "$dir/package.json" midgardWeb)" = yes ]; then
+            echo "$kind $id-web $dir $id-web.ui.tar $name"
+        fi
     done | sort -k2,2
 }
 
@@ -119,8 +126,10 @@ build_once() { # build_once KIND DIR FILE SCRATCH
             # The signed bundles have no map tiles: the Heimdall console's tile source is
             # pinned to none, whatever the environment says, so the release never ships
             # a build that makes an outbound request. [NFR-PRV-1]
+            local gateway=()
+            [[ "$file" == *-web.ui.tar ]] && gateway=(VITE_GATEWAY=http)
             (cd "$dir" && pnpm exec tsc -p tsconfig.json --noEmit \
-                && env -u VITE_HEIMDALL_TILE_MIRROR -u VITE_HEIMDALL_TILES VITE_HEIMDALL_TILE_SOURCE=none \
+                && env -u VITE_HEIMDALL_TILE_MIRROR -u VITE_HEIMDALL_TILES VITE_HEIMDALL_TILE_SOURCE=none "${gateway[@]}" \
                     pnpm exec vite build --outDir "$scratch/dist" --emptyOutDir --logLevel warn) >&2
             # A tar of the bundle with everything that is not content pinned: entries
             # sorted, times, owners and modes fixed. Two builds of the same source are

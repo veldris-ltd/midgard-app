@@ -14,6 +14,7 @@ import {
   microsoftFinish,
   microsoftOrganisations,
   microsoftStart,
+  installedApps,
   networkState,
   sessionPolicy,
   whoami,
@@ -93,6 +94,8 @@ async function bootstrap() {
           microsoft={MICROSOFT}
           health={health}
           network={networkState}
+          app="heimdall"
+          apps={installedApps}
         >
           <RouterProvider router={router} />
         </AuthGate>

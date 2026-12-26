@@ -223,6 +223,29 @@ export async function networkState(baseUrl: string, token: string): Promise<Netw
   }
 }
 
+/**
+ * The apps with screens at `site` whose services this server runs. Two answers are put
+ * together, so that an app is offered only when it will open: the edge's (`GET /apps`),
+ * and the site's own list of the screens it holds (`apps.json`). Either missing, none.
+ */
+export async function installedApps(baseUrl: string, token: string, site: string): Promise<string[]> {
+  const list = async (url: string, init?: RequestInit): Promise<string[]> => {
+    const res = await fetch(url, init);
+    const apps = res.ok ? ((await res.json()) as { apps?: unknown }).apps : undefined;
+    return Array.isArray(apps) ? apps.filter((a): a is string => typeof a === 'string') : [];
+  };
+  try {
+    const base = assertSafeBaseUrl(baseUrl).replace(/\/$/, '');
+    const [running, held] = await Promise.all([
+      list(`${base}/apps`, { headers: { Authorization: `Bearer ${token}` } }),
+      list(new URL('apps.json', site).href),
+    ]);
+    return running.filter((id) => held.includes(id));
+  } catch {
+    return [];
+  }
+}
+
 /** The policy context a session acts under. */
 export function sessionPolicy(s: Session): PolicyContext {
   return { subject: s.subject, purpose: s.purpose, clearance: s.clearance, roles: s.roles };

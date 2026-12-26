@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Icon, IconButton, Input } from '@midgard/design-system';
-import { ModeToggle } from '@midgard/ui-shared';
+import { AccountMenu, ModeToggle } from '@midgard/ui-shared';
 
 /* Standard top-bar cluster shared by every Heimdall screen: scoped search, the
  * colour-mode toggle, and alert/settings affordances. */
@@ -21,6 +21,7 @@ export function ConsoleToolbar({ placeholder = 'Search entities, feeds, tracksâ€
       <IconButton label="Settings">
         <Icon name="settings" size={17} />
       </IconButton>
+      <AccountMenu />
     </>
   );
 }

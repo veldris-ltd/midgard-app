@@ -738,6 +738,21 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         self
     }
 
+    /// `GET /api/v1/apps` — the apps this gateway serves, for the console's switcher:
+    /// Midgard, and each product it is connected to. [RC-37]
+    fn apps_json(&self) -> Json {
+        let apps = [
+            ("midgard", true),
+            ("heimdall", self.heimdall.is_some()),
+            ("mimir", self.agent.is_some()),
+        ];
+        let served = apps.iter().filter(|(_, on)| *on);
+        Json::obj(vec![(
+            "apps",
+            Json::Arr(served.map(|(id, _)| Json::s(id)).collect()),
+        )])
+    }
+
     /// `POST /api/v1/login {username, password}` → a PQ-signed bearer token. Verifies
     /// the password (constant-time) and mints a token via the IdP; a wrong credential
     /// yields a uniform 401 (no user enumeration). The returned `token` is the hex
@@ -2373,6 +2388,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                         .apply_action(&ctx, &action, params, token.as_deref(), now)
                 }),
             ("GET", "/api/v1/whoami") => Ok(whoami_json(claims)),
+            ("GET", "/api/v1/apps") => Ok(self.apps_json()),
             ("GET", "/api/v1/network") => Ok(self.network.to_json(now, self.microsoft_is_on())),
             ("GET", "/api/v1/approvals") => Ok(self.lock().approvals(&ctx, now)),
             ("POST", "/api/v1/approvals") => parse(&req.body)
@@ -3204,6 +3220,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/query"),
     ("POST", "/api/v1/actions"),
     ("GET", "/api/v1/whoami"),
+    ("GET", "/api/v1/apps"),
     ("GET", "/api/v1/network"),
     ("GET", "/api/v1/approvals"),
     ("POST", "/api/v1/approvals"),
@@ -3644,6 +3661,7 @@ mod tests {
                 "/api/v1/auth/microsoft/finish",
                 "/api/v1/auth/microsoft/finish",
             ),
+            ("GET", "/api/v1/apps", "/api/v1/apps"),
             ("GET", "/api/v1/network", "/api/v1/network"),
             ("GET", "/api/v1/approvals", "/api/v1/approvals"),
             ("POST", "/api/v1/approvals", "/api/v1/approvals"),

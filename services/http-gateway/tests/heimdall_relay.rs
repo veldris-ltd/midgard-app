@@ -196,6 +196,26 @@ fn without_a_relay_the_heimdall_routes_answer_503() {
     assert_eq!(r.status, 503, "{}", r.body);
 }
 
+/// The apps the console offers are the ones served here: Heimdall only when it is
+/// connected (the development gateway hosts the agent loop, so Mimir always is), and
+/// nothing to someone who is not signed in. [RC-37]
+#[test]
+fn only_connected_apps_are_listed() {
+    let fake = Fake::new();
+    for (fake, expected) in [
+        (Some(&fake), r#"{"apps":["midgard","heimdall","mimir"]}"#),
+        (None, r#"{"apps":["midgard","mimir"]}"#),
+    ] {
+        let gw = gateway(fake);
+        let token = login(&gw, "olive", t0());
+        let answer = call(&gw, "GET", "/api/v1/apps", "", "", Some(&token), t0());
+        assert_eq!(answer.status, 200);
+        assert_eq!(answer.body, expected);
+        let answer = call(&gw, "GET", "/api/v1/apps", "", "", None, t0());
+        assert_eq!(answer.status, 401);
+    }
+}
+
 #[test]
 fn a_decision_steps_up_before_it_reaches_heimdall() {
     let fake = Fake::new();

@@ -62,6 +62,12 @@ run "$root" --rows 2>/dev/null | grep -qx 'ui-bundle acme-newcomer products/newc
     && pass "a UI added to the workspace is an artefact with no edit anywhere" \
     || fail "a UI added to the workspace is an artefact with no edit anywhere"
 
+printf '{\n  "name": "@acme/newcomer",\n  "version": "1.2.3",\n  "midgardWeb": "yes"\n}\n' > "$root/products/newcomer/ui/package.json"
+[ "$(run "$root" --rows 2>/dev/null | grep -c 'acme-newcomer')" = 2 ] &&
+    run "$root" --rows 2>/dev/null | grep -qx 'ui-bundle acme-newcomer-web products/newcomer/ui acme-newcomer-web.ui.tar @acme/newcomer' \
+    && pass "a console served beside Midgard's ships its connected bundle too" \
+    || fail "a console served beside Midgard's ships its connected bundle too"
+
 package "$root" sdk/py-shim @acme/console
 sed -i 's|  - "sdk/ts"|  - "sdk/*"|' "$root/pnpm-workspace.yaml"
 : > "$root/sdk/py-shim/vite.config.ts"

@@ -10,6 +10,12 @@ CONTRIBUTING.md for the version policy.
 ## [Unreleased]
 
 ### Added
+- **Moving between a server's apps.** The product's name in the top bar opens the server's
+  other apps, and a click moves to one without signing in again. An app is offered only
+  when its screens are on the server and the gateway is connected to it
+  (`GET /api/v1/apps`). The installer and the release can serve Heimdall's and Mimir's
+  consoles beside Midgard's, but serve neither yet: their screens still hold the
+  demonstration's figures. [RC-37]
 - **Sign in with Microsoft 365.** Off by default. Two administrators add an organisation,
   then its people press one button on the sign-in page and use the account they already
   have. Microsoft says who they are and nothing more: roles, clearance and purposes are
@@ -66,6 +72,11 @@ CONTRIBUTING.md for the version policy.
   none of the demonstration's fixtures in the build.
 
 ### Fixed
+- **`mg-install` connects the gateway to Heimdall and Mimir.** Its own gateway command left
+  both out, so on a server it installed the Heimdall routes and the agent answered as
+  unavailable. Each is now connected when it is installed. [RF-H-4] [RF-MI-4]
+- **Connected consoles show no made-up counts in their menus**, and Heimdall's and Mimir's
+  have an account menu with Sign out. [AC-M-4]
 - **The installer no longer writes administrators' authenticator keys to its log.** It
   sent them to `install.log` (root-only) and never showed them, though its README said
   the log holds no secrets. Each administrator's key is now shown once, as the first

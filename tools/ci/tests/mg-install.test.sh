@@ -384,6 +384,36 @@ refuses "a console bundle with more than dist/ is refused" env MGV_OK=1 bash -c 
     '. "$1"; RELEASE_DIR="$2"; RELEASE_URL=""; INSTALL_DIR="$3"; SRC="$3/src"; build_release_console' \
     mg-install-test "$installer" "$rel" "$work"
 
+# The gateway is connected to the installed products, and to no other. [RF-H-4] [RF-MI-4]
+expect "the gateway is connected to Heimdall and Mimir when they are installed" \
+    ', --heimdall-addr, "heimdall-feed:7730", --mimir-addr, "mimir-server:7720"' \
+    env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; COMPONENTS="forge heimdall mimir"; gateway_extra_args' t "$installer"
+expect "and to neither when they are not" "" \
+    env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; COMPONENTS="forge bifrost"; gateway_extra_args' t "$installer"
+
+# The other apps' consoles: only those of installed products, each verified, in a folder
+# of its own, and listed for the switcher. [RC-37]
+expect "no other app is served until its screens are ready" "" \
+    bash -c '. "$1"; COMPONENTS="heimdall mimir"; web_apps' t "$installer"
+expect "an app is served only when its product is installed" "mimir" \
+    env MG_WEB_APPS="heimdall mimir" bash -c '. "$1"; COMPONENTS="mimir"; web_apps' t "$installer"
+if command -v python3 >/dev/null 2>&1; then
+    site="$work/site"
+    mkdir -p "$site/src/deploy/installer" "$site/a/dist" "$site/b/dist"
+    cp "$repo"/deploy/installer/console* "$site/src/deploy/installer/"
+    echo '<script>abc</script>' > "$site/a/dist/index.html"
+    echo '<script>abd</script>' > "$site/b/dist/index.html"
+    tar -cf "$rel/midgard-console-midgard.ui.tar" -C "$site/a" dist
+    tar -cf "$rel/midgard-console-mimir-web.ui.tar" -C "$site/b" dist
+    for s in sig att sbom.cdx.json; do echo x > "$rel/midgard-console-mimir-web.ui.tar.$s"; done
+    expect "a release's site holds each app and lists them, every page's script admitted" \
+        '{ "apps": ["midgard", "mimir"] } 2 yes' \
+        env MGV_OK=1 MG_WEB_APPS="heimdall mimir" bash -c '. "$1"; RELEASE_DIR="$2"; RELEASE_URL=""; INSTALL_DIR="$3"; SRC="$3/src"
+            COMPONENTS="mimir"; docker() { :; }; build_release_console >/dev/null 2>&1 || exit 1
+            d="$3/console-release"; echo "$(cat "$d/dist/apps.json") $(grep "^add_header Content" "$d/console.security-headers.conf" | grep -o "sha256-" | wc -l | tr -d " ") $([ -s "$d/dist/mimir/index.html" ] && echo yes)"' \
+        mg-install-test "$installer" "$rel" "$site"
+fi
+
 # The console's headers without Node: console-csp.py hashes what console.Dockerfile's
 # node step hashes, and refuses what it refuses.
 csp="$repo/deploy/installer/console-csp.py"

@@ -2,7 +2,7 @@
 # the same unprivileged nginx as console.Dockerfile, with nothing built.
 #
 # mg-install --release prepares the build context once mg-verify has verified the
-# bundle: dist/ (the bundle, as signed), console.nginx.conf, and
+# bundle: dist/ (the bundle, as signed, with the other apps' in folders of their own), console.nginx.conf, and
 # console.security-headers.conf with its placeholders filled by console-csp.py from
 # that dist/index.html. The runtime image is console.Dockerfile's, pinned to the same
 # digest (tools/ci/tests/mg-install.test.sh checks that they agree). [RC-33] [RC-37]
