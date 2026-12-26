@@ -7,7 +7,7 @@ import {
   SideNav,
   StatusPill,
 } from '@midgard/design-system';
-import { NAV, type ConsoleProduct } from './nav';
+import { NAV, type ConsoleProduct, type NavConfig } from './nav';
 import { PanelHandle, Scrim, useMedia } from './responsive';
 import { keepScrollRegionsFocusable } from './scrollFocus';
 
@@ -21,6 +21,9 @@ export interface ConsoleShellProps {
   aside?: React.ReactNode;
   asideWidth?: number;
   navFooter?: React.ReactNode;
+  /** The banner, seals and navigation to draw instead of `NAV[product]`, whose seals and
+   *  badge counts are the demonstration's. */
+  nav?: NavConfig;
   children?: React.ReactNode;
   mainStyle?: React.CSSProperties;
   /** Router hook: called with the target item's href + id on nav selection.
@@ -43,11 +46,12 @@ export function ConsoleShell({
   aside,
   asideWidth = 330,
   navFooter,
+  nav: navConfig,
   children,
   mainStyle,
   onNavigate,
 }: ConsoleShellProps) {
-  const cfg = NAV[product];
+  const cfg = navConfig ?? NAV[product];
   const isMobile = useMedia('(max-width: 900px)');
   const isNarrow = useMedia('(max-width: 640px)');
   const [navOpen, setNavOpen] = React.useState(() => localStorage.getItem('mg-nav') !== 'closed');

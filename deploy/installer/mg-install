@@ -293,7 +293,7 @@ valid_name() { [[ "$1" =~ ^[a-z][a-z0-9._-]{1,31}$ ]]; }
 
 # Answers files are read as KEY=VALUE lines, never executed.
 ANSWER_KEYS="INSTALL_PYTHON FRESH SAMPLES_ZIP FEEDS INSTALL_DIR PROFILE COMPONENTS MODEL MODEL_FILE CONSOLE OPERATOR
-  OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 INSTALL_DOCKER HOST_CHECKS_REVIEWED HARDEN HARDEN_REBOOT_TIME
+  OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 SECURITY_OFFICER INSTALL_DOCKER HOST_CHECKS_REVIEWED HARDEN HARDEN_REBOOT_TIME
   BACKUP_DIR RESTORE_ON_FAILURE TWO_PERSON_APPROVALS PUBLISH_DOMAIN PUBLISH_CERTIFICATE PUBLISH_CERT_FILE PUBLISH_KEY_FILE PUBLISH_EMAIL
   PUBLISH_ACME_TOS CONFIRM"
 # What the management commands ask (mg-install --with FILE COMMAND): kept apart from the
@@ -625,8 +625,8 @@ cmd_describe() {
         # shellcheck disable=SC2086
         printf ',"components":%s,"model":%s,"console":%s,"feeds":%s,"operator":%s' \
             "$(js_list $COMPONENTS)" "$(js "$MODEL")" "$(js "$CONSOLE")" "$(js_list $FEEDS)" "$(js "$OPERATOR")"
-        printf ',"operator_totp":%s,"admin_1":%s,"admin_2":%s,"samples_zip":%s' \
-            "$(js "$OPERATOR_TOTP")" "$(js "$ADMIN_1")" "$(js "$ADMIN_2")" "$(js "$SAMPLES_ZIP")"
+        printf ',"operator_totp":%s,"admin_1":%s,"admin_2":%s,"security_officer":%s,"samples_zip":%s' \
+            "$(js "$OPERATOR_TOTP")" "$(js "$ADMIN_1")" "$(js "$ADMIN_2")" "$(js "$SECURITY_OFFICER")" "$(js "$SAMPLES_ZIP")"
         printf ',"two_person":%s' "$(js "${TWO_PERSON:-no}")"
         # An upgrade: this run brings another release or commit.
         INSTALLED_SOURCE="$SOURCE_COMMIT"
@@ -687,8 +687,8 @@ cmd_describe() {
 
 INSTALL_DIR="" SRC="" SITE="" LOG="" STATE_FILE=""
 PROFILE="" COMPONENTS="" MODEL=reference CONSOLE=yes SAMPLES_ZIP="" FEEDS="" OPERATOR="" OPERATOR_TOTP=yes
-ADMIN_1="" ADMIN_2="" STATUS="" SOURCE_COMMIT="" INSTALLED_AT="" TWO_PERSON=""
-STATE_KEYS="INSTALL_DIR PROFILE COMPONENTS MODEL CONSOLE SAMPLES_ZIP FEEDS OPERATOR OPERATOR_TOTP ADMIN_1 ADMIN_2 TWO_PERSON STATUS SOURCE_COMMIT INSTALLED_AT"
+ADMIN_1="" ADMIN_2="" SECURITY_OFFICER="" STATUS="" SOURCE_COMMIT="" INSTALLED_AT="" TWO_PERSON=""
+STATE_KEYS="INSTALL_DIR PROFILE COMPONENTS MODEL CONSOLE SAMPLES_ZIP FEEDS OPERATOR OPERATOR_TOTP ADMIN_1 ADMIN_2 SECURITY_OFFICER TWO_PERSON STATUS SOURCE_COMMIT INSTALLED_AT"
 
 # validate_install_dir DIR: whether DIR may be the install folder, which the installer
 # fills as root and `uninstall --purge` deletes. Returns 0, or prints one reason to
@@ -1181,7 +1181,7 @@ confirm_profile_change() {
     fi
     if [ "$REPLY" = DELETE ]; then
         FRESH_ENCLOSURE=1
-        OPERATOR="" ADMIN_1="" ADMIN_2=""
+        OPERATOR="" ADMIN_1="" ADMIN_2="" SECURITY_OFFICER=""
     else
         PROFILE="$INSTALLED_PROFILE"
         # shellcheck disable=SC1090
@@ -1418,6 +1418,28 @@ step_people() {
             warn "Use a valid username, different from the other two."
         done
         ADMIN_2="$REPLY"
+        # The officer is created with the second administrator, or never: with two the
+        # enclosure is sealed. [RF-AD-2]
+        if ! has_passkey "$ADMIN_2"; then
+            echo
+            say "A third person, the security officer, is optional. If one administrator is out of"
+            say "reach, the officer can open a time-limited break-glass window and approve new users"
+            say "in their place. Without one, that is refused. One can't be added after the install."
+            while :; do
+                if [ "$UNATTENDED" = 1 ]; then
+                    REPLY="${ANSWER[SECURITY_OFFICER]:-none}"
+                else
+                    ask SECURITY_OFFICER "Security officer's username, or none:" "${SECURITY_OFFICER:-none}"
+                fi
+                [ "$REPLY" = none ] && REPLY="" && break
+                valid_name "$REPLY" && [ "$REPLY" != "$ADMIN_1" ] && [ "$REPLY" != "$ADMIN_2" ] &&
+                    [ "$REPLY" != "$OPERATOR" ] && break
+                [ "$UNATTENDED" = 1 ] && die "SECURITY_OFFICER is not a valid, distinct username"
+                warn "Use a valid username, different from the other three."
+                SECURITY_OFFICER=""
+            done
+            SECURITY_OFFICER="$REPLY"
+        fi
     fi
     step_approvals
     pause
@@ -1468,7 +1490,8 @@ step_review() {
     fi
     label "First user"; echo "$OPERATOR, operator and approver, $PROFILE_CLEARANCE, second factor: $OPERATOR_TOTP"
     label "Approvals"; [ "$TWO_PERSON" = yes ] && echo "two people: someone other than the person who asked" || echo "the person who asked may approve their own, with their code"
-    [ -n "$ADMIN_1" ] && { label "Administrators"; echo "$ADMIN_1 and $ADMIN_2 (IAM-Admin, dual control)"; }
+    [ -n "$ADMIN_1" ] && { label "Administrators"; echo "$ADMIN_1 and $ADMIN_2 (IAM-Admin, dual control)"
+        label "Security officer"; echo "${SECURITY_OFFICER:-none: break-glass windows cannot be opened}"; }
     label "Listens on"; echo "127.0.0.1 only (gateway 7710$([ "$CONSOLE" = yes ] && echo ", console 5173"))"
     echo
     rule
@@ -1787,48 +1810,78 @@ enrol_operator() {
     uri="$(grep -o 'otpauth://[^[:space:]]*' <<<"$out" | head -1 || true)"
     LOGIN_CHECK_TOTP_KEY="$(sed -n 's/.*[?&]secret=\([A-Z2-7]*\).*/\1/p' <<<"$uri")"
     if [ -n "$uri" ]; then
-        echo
-        printf '  %s%sSET UP THE AUTHENTICATOR APP NOW%s\n' "$C_WARN" "$B" "$R"
-        say "This is shown once and is not saved anywhere. Scan it with an authenticator app"
-        say "(for example Microsoft Authenticator, Google Authenticator or KeePassXC)."
-        echo
-        if command -v qrencode >/dev/null 2>&1 && [ "$INTERACTIVE_TERM" = 1 ]; then
-            qrencode -t ANSIUTF8 -m 2 "$uri" | sed 's/^/    /'
-        fi
-        local key
-        key="$(sed -n 's/.*[?&]secret=\([A-Z2-7]*\).*/\1/p' <<<"$uri")"
-        label "Account"; echo "$OPERATOR"
-        label "Key (type it in)"; printf '%s%s%s\n' "$B" "$(sed 's/.\{4\}/& /g' <<<"$key")" "$R"
-        [ "$INTERACTIVE_TERM" = 1 ] || { label "URI"; echo "$uri"; }
-        command -v qrencode >/dev/null 2>&1 || note "  Install qrencode to see a QR code here instead of typing the key."
-        if [ "$UNATTENDED" = 0 ]; then
-            echo
-            printf '  %sPress Enter once the app shows a 6-digit code for Midgard.%s ' "$C_BODY" "$R"
-            read -r _
-            step 9 "INSTALLING"
-            ok "Enrolled $OPERATOR. The authenticator key has been cleared from the screen."
-        fi
+        show_authenticator "$OPERATOR" "$uri"
+        [ "$UNATTENDED" = 1 ] || ok "Enrolled $OPERATOR. The authenticator key has been cleared from the screen."
     fi
 }
 
+# show_authenticator NAME URI: NAME's authenticator key, once, on the screen and never in
+# the log; at a terminal, cleared when they press Enter.
+show_authenticator() {
+    local name="$1" uri="$2" key
+    key="$(sed -n 's/.*[?&]secret=\([A-Z2-7]*\).*/\1/p' <<<"$uri")"
+    echo
+    printf '  %s%sSET UP THE AUTHENTICATOR APP NOW: %s%s\n' "$C_WARN" "$B" "$name" "$R"
+    say "This is shown once and is not saved anywhere. Scan it with $name's authenticator app"
+    say "(for example Microsoft Authenticator, Google Authenticator or KeePassXC)."
+    echo
+    if command -v qrencode >/dev/null 2>&1 && [ "$INTERACTIVE_TERM" = 1 ]; then
+        qrencode -t ANSIUTF8 -m 2 "$uri" | sed 's/^/    /'
+    fi
+    label "Account"; echo "$name"
+    label "Key (type it in)"; printf '%s%s%s\n' "$B" "$(sed 's/.\{4\}/& /g' <<<"$key")" "$R"
+    [ "$INTERACTIVE_TERM" = 1 ] || { label "URI"; echo "$uri"; }
+    command -v qrencode >/dev/null 2>&1 || note "  Install qrencode to see a QR code here instead of typing the key."
+    if [ "$UNATTENDED" = 0 ]; then
+        echo
+        printf '  %sPress Enter once the app shows a 6-digit code for Midgard.%s ' "$C_BODY" "$R"
+        read -r _
+        step 9 "INSTALLING"
+    fi
+}
+
+# has_passkey ADMIN: whether ADMIN was already created, their passkey here or handed over.
+has_passkey() { [ -f "$INSTALL_DIR/admin-passkeys/$1.passkey" ] || [ -f "$INSTALL_DIR/admin-passkeys/.$1.handed-over" ]; }
+
 enrol_admins() {
     [ -n "$ADMIN_1" ] || return 0
-    local keys="$INSTALL_DIR/admin-passkeys" a
+    local keys="$INSTALL_DIR/admin-passkeys" a officer out uris
     install -d -m 0700 "$keys"
     for a in "$ADMIN_1" "$ADMIN_2"; do
-        if [ -f "$keys/$a.passkey" ] || [ -f "$keys/.$a.handed-over" ]; then
+        if has_passkey "$a"; then
             ok "Administrator $a already exists."
             continue
         fi
+        officer=()
+        [ "$a" = "$ADMIN_2" ] && [ -n "$SECURITY_OFFICER" ] &&
+            officer=(--officer "$SECURITY_OFFICER" --officer-keystore "/admin-passkeys/$SECURITY_OFFICER.passkey")
         chown 10001:10001 "$keys"
-        dc run --rm --no-deps -T -v "$keys:/admin-passkeys" --entrypoint mg-admin init \
+        # The output carries each one's authenticator key: to the screen, never the log.
+        if ! out="$(dc run --rm --no-deps -T -v "$keys:/admin-passkeys" --entrypoint mg-admin init \
             admin add --state-dir /vol/core-state --admin "$a" --role IAM-Admin \
-            --keystore "/admin-passkeys/$a.passkey" >>"$LOG" 2>&1 ||
-            { chown root:root "$keys"; die "Creating administrator $a failed. See $LOG."; }
+            --keystore "/admin-passkeys/$a.passkey" "${officer[@]}" 2>&1)"; then
+            chown root:root "$keys"
+            grep -v 'otpauth://' <<<"$out" | sed 's/^/      /'
+            die "Creating administrator $a failed."
+        fi
+        echo "created administrator $a ${officer[1]:+and security officer ${officer[1]}}" >>"$LOG"
+        mapfile -t uris < <(grep -o 'otpauth://[^[:space:]]*' <<<"$out")
         chown root:root "$keys" "$keys/$a.passkey"
         chmod 0600 "$keys/$a.passkey"
         ok "Administrator $a created. Passkey: $keys/$a.passkey"
+        if [ "${#officer[@]}" -gt 0 ]; then
+            chown root:root "$keys/$SECURITY_OFFICER.passkey"
+            chmod 0600 "$keys/$SECURITY_OFFICER.passkey"
+            ok "Security officer $SECURITY_OFFICER created. Passkey: $keys/$SECURITY_OFFICER.passkey"
+        fi
+        [ -n "${uris[0]:-}" ] && show_authenticator "$a" "${uris[0]}"
+        [ -n "${uris[1]:-}" ] && show_authenticator "$SECURITY_OFFICER" "${uris[1]}"
     done
+    if [ -n "$SECURITY_OFFICER" ] && ! has_passkey "$SECURITY_OFFICER"; then
+        warn "$SECURITY_OFFICER was not made security officer: this enclosure already has its two administrators."
+        SECURITY_OFFICER=""
+        save_state
+    fi
 }
 
 stage_model() {
@@ -2578,6 +2631,7 @@ write_report() {
         echo "| Services | $(services_of) |"
         echo "| First user | \`$OPERATOR\` (operator, $PROFILE_CLEARANCE, purposes $PROFILE_PURPOSES, second factor $OPERATOR_TOTP) |"
         [ -n "$ADMIN_1" ] && echo "| Administrators | \`$ADMIN_1\`, \`$ADMIN_2\` (IAM-Admin) |"
+        [ -n "$ADMIN_1" ] && echo "| Security officer | ${SECURITY_OFFICER:-none, so break-glass windows cannot be opened} |"
         echo
         echo "## Reach it from your computer"
         echo
@@ -2680,6 +2734,7 @@ finish() {
         say "Give each administrator their passkey file, then delete it from this server:"
         note "  $INSTALL_DIR/admin-passkeys/$ADMIN_1.passkey"
         note "  $INSTALL_DIR/admin-passkeys/$ADMIN_2.passkey"
+        [ -n "$SECURITY_OFFICER" ] && note "  $INSTALL_DIR/admin-passkeys/$SECURITY_OFFICER.passkey"
         say "Whoever holds a passkey file can act as that administrator. Keep each in its"
         say "owner's encrypted password manager or on encrypted media, never in email or chat."
         say "Afterwards run:  sudo mg-install handed-over"
@@ -2821,12 +2876,14 @@ cmd_add_user() {
         [ "$json" = 0 ] || printf '{"enrolled":false,"reason":"sealed","admins":%s}\n' "$(js_list "$ADMIN_1" "$ADMIN_2")" >&3
         say "This enclosure has two administrators, so users are enrolled online, under dual control:"
         note "  1. $ADMIN_1 (or $ADMIN_2) requests it, with their passkey and authenticator code:"
-        note "       mg-admin enrol request --gateway https://<this server>/api/v1 --admin $ADMIN_1 \\"
+        note "       mg-admin enrol request --gateway http://127.0.0.1:7710 --admin $ADMIN_1 \\"
         note "         --keystore $INSTALL_DIR/admin-passkeys/$ADMIN_1.passkey --totp <code> \\"
         note "         --subject <name> --roles operator --clearance internal --purposes operations \\"
         note "         --justification '<why>'"
         note "  2. The other approves it (mg-admin enrol approve ... --id <enrolment id> --subject <name>)"
         note "     and hands the new user the activation code it prints."
+        [ -n "$SECURITY_OFFICER" ] &&
+            note "  If one of them is out of reach, $SECURITY_OFFICER can stand in: mg-admin break-glass request, then approve."
         note "  See 'Administrators and online enrolment' in $SRC/README.md."
         exit 1
     fi
@@ -2945,7 +3002,7 @@ cmd_handed_over() {
     need_root
     find_install
     local keys="$INSTALL_DIR/admin-passkeys" a
-    for a in $ADMIN_1 $ADMIN_2; do
+    for a in $ADMIN_1 $ADMIN_2 $SECURITY_OFFICER; do
         if [ -f "$keys/$a.passkey" ]; then
             shred -u "$keys/$a.passkey" 2>/dev/null || rm -f "$keys/$a.passkey"
             touch "$keys/.$a.handed-over"

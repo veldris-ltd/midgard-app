@@ -3,27 +3,40 @@ import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router'; // v7, one router package [AC-P4.2]
 import { initMode } from '@midgard/design-system';
 import { AuthGate, CoreAppBar, DemonstrationBanner } from '@midgard/ui-shared';
-import { login, whoami, type AdminGateway, type Session } from '@midgard/sdk';
-import { router } from './app/routes';
+import {
+  assertSafeBaseUrl,
+  createAdminHttpGateway,
+  gatewayBaseUrl,
+  login,
+  logout,
+  sessionPolicy,
+  whoami,
+  type AdminGateway,
+  type AdminLiveGateway,
+  type Session,
+} from '@midgard/sdk';
 
 import '@midgard/design-system/tokens.css';
 
 // Apply persisted colour mode + wire the OS listener.
 initMode();
 
-/* The data seam. Today the admin console runs on the in-enclosure mock. To point
- * it at real data, replace this one line with an HTTP-backed AdminGateway once a
- * browser-reachable admin-zone bridge exists — no screen changes required.
- *
- * Until then it runs in mock mode, behind `AuthGate mode="mock"` and the demonstration
- * banner, with `AdminMock` loaded by dynamic import from `@midgard/sdk/mock`; the
- * switch to http is the `mode` line below. [AC-25.2] [VLD-ANB-MIDGARD-0086] */
-const mode: 'http' | 'mock' = 'mock';
-const baseUrl = import.meta.env.VITE_GATEWAY_URL ?? 'http://127.0.0.1:7710/api/v1';
-
-/** No HTTP AdminGateway exists yet, so http mode has no client to build. */
-function noHttpGateway(): never {
-  throw new Error('The admin console has no HTTP gateway yet: run it in mock mode.');
+/* The data seam. Built with `VITE_GATEWAY=http`, the console signs in at the gateway
+ * and shows what it serves an administrator's console: break-glass windows and alerts
+ * (`./live`). The demonstration's screens and fixtures are a separate router, imported
+ * only by the other builds, so an http build holds neither. Otherwise it runs on the
+ * in-enclosure mock, behind `AuthGate mode="mock"` and the demonstration banner, with
+ * `AdminMock` loaded by dynamic import from `@midgard/sdk/mock`. [AC-25.2]
+ * [VLD-ANB-MIDGARD-0086] [RF-CA-11] */
+const mode: 'http' | 'mock' = import.meta.env.VITE_GATEWAY === 'http' ? 'http' : 'mock';
+const baseUrl = gatewayBaseUrl(import.meta.env.VITE_GATEWAY_URL, window.location);
+let refusal: string | null = null;
+if (mode === 'http') {
+  try {
+    assertSafeBaseUrl(baseUrl);
+  } catch (e) {
+    refusal = e instanceof Error ? e.message : String(e);
+  }
 }
 
 async function bootstrap() {
@@ -41,23 +54,35 @@ async function bootstrap() {
     }
     mockClient = new core.AdminCore(session);
     appBar = <CoreAppBar session={session} product="admin" />;
-  } else if (mode === 'mock') {
+  } else if (import.meta.env.VITE_GATEWAY !== 'http') {
     const { AdminMock } = await import('@midgard/sdk/mock');
     mockClient = new AdminMock();
   }
+  const { router } =
+    import.meta.env.VITE_GATEWAY === 'http' ? await import('./live/routes') : await import('./app/routes');
   createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       {appBar ?? (mode === 'mock' && <DemonstrationBanner />)}
-      <AuthGate<AdminGateway, Session>
-        mode={mode}
-        baseUrl={baseUrl}
-        mockClient={mockClient}
-        makeClient={noHttpGateway}
-        login={login}
-        whoami={whoami}
-      >
-        <RouterProvider router={router} />
-      </AuthGate>
+      {refusal !== null ? (
+        <main role="alert" style={{ padding: 24, fontSize: 14, color: 'var(--accent-danger, #e5484d)' }}>
+          <h1 style={{ fontSize: 16 }}>This console cannot connect to its gateway</h1>
+          <p>{refusal}</p>
+        </main>
+      ) : (
+        <AuthGate<AdminGateway | AdminLiveGateway, Session>
+          mode={mode}
+          baseUrl={baseUrl}
+          mockClient={mockClient}
+          makeClient={(token, session, onUnauthorized) =>
+            createAdminHttpGateway({ baseUrl, token, policy: sessionPolicy(session), onUnauthorized })
+          }
+          login={login}
+          whoami={whoami}
+          logout={logout}
+        >
+          <RouterProvider router={router} />
+        </AuthGate>
+      )}
     </React.StrictMode>,
   );
 }

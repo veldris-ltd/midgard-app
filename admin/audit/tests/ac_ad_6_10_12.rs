@@ -204,6 +204,7 @@ fn ac_ad_6_every_admin_action_including_denied_and_simulated_is_audited() {
             id: "bg-bad".into(),
             principal: "mallory".into(),
             scope: "kms".into(),
+            capability: "kms.key.rotate".into(),
             justification: String::new(),
             ttl_secs: 60,
         },
@@ -235,6 +236,7 @@ fn ac_ad_6_every_admin_action_including_denied_and_simulated_is_audited() {
                 id: "bg-1".into(),
                 principal: "mallory".into(),
                 scope: "kms".into(),
+                capability: "kms.key.rotate".into(),
                 justification: "prod incident #42".into(),
                 ttl_secs: 60,
             },
@@ -260,7 +262,7 @@ fn ac_ad_6_every_admin_action_including_denied_and_simulated_is_audited() {
     .unwrap();
 
     // (5) BREAK-GLASS REVIEWED — the forced post-hoc review.
-    bg.sweep(1100);
+    bg.sweep(1100).unwrap();
     bg.review("bg-1", "auditor", "justified", 1200).unwrap();
     log.record(
         AdminEvent::new(
@@ -365,6 +367,7 @@ fn ac_ad_12_break_glass_and_audit_work_offline() {
                 id: "bg-1".into(),
                 principal: "mallory".into(),
                 scope: "kms".into(),
+                capability: "kms.key.rotate".into(),
                 justification: "offline incident".into(),
                 ttl_secs: 30,
             },
@@ -388,7 +391,7 @@ fn ac_ad_12_break_glass_and_audit_work_offline() {
         "t0",
     )
     .unwrap();
-    bg.sweep(1031);
+    bg.sweep(1031).unwrap();
     bg.review("bg-1", "auditor", "ok", 1040).unwrap();
     log.record(
         AdminEvent::new(

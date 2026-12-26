@@ -1,6 +1,6 @@
 //! [RF-AD-1] [FR-AD-5] No administration path bypasses the guarded transaction. The gateway
 //! serves exactly these administration routes, and the only ones that change who may
-//! do what, enrolment's request, approval and rejection, reach the dual-control service
+//! do what, the request, approval and rejection of enrolments and role grants, reach the dual-control service
 //! only through the orchestrator, whose commit token alone writes the directory. A new
 //! administration route, or a call that reaches the privilege service around the
 //! orchestrator, fails this test until it is routed and listed here. The offline side
@@ -32,6 +32,15 @@ fn the_gateway_serves_exactly_the_listed_administration_routes() {
         "/api/v1/admin/challenge",
         "/api/v1/admin/enrolments/list",
         "/api/v1/admin/grants/list",
+        "/api/v1/admin/alerts",
+        "/api/v1/admin/breakglass/list",
+        // Break-glass windows: two people and a ledger of their own, and no write to who
+        // may do what (the test below). [RF-AD-2]
+        "/api/v1/admin/breakglass",
+        "/api/v1/admin/breakglass/approve",
+        "/api/v1/admin/breakglass/close",
+        "/api/v1/admin/breakglass/review",
+        "/api/v1/admin/breakglass/acknowledge",
         // Changes: each runs through the guarded transaction.
         "/api/v1/admin/enrolments",
         "/api/v1/admin/enrolments/approve",
@@ -46,6 +55,25 @@ fn the_gateway_serves_exactly_the_listed_administration_routes() {
         served, listed,
         "an administration route must be listed here"
     );
+}
+
+/// A break-glass window lends a capability; what it is used for still goes through the
+/// guarded transaction. Its own code submits, approves, commits and binds nothing.
+/// [RF-AD-2]
+#[test]
+fn break_glass_changes_nothing_itself() {
+    let code = squeezed(&source("admin_api/breakglass.rs"));
+    for write in [
+        "orchestrator.submit(",
+        "orchestrator.approve(",
+        "orchestrator.commit_with(",
+        "privilege_mut(",
+        "roles.grant(",
+        "roles.bind(",
+        "enroll(",
+    ] {
+        assert!(!code.contains(write), "{write}");
+    }
 }
 
 #[test]

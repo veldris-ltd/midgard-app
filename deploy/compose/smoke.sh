@@ -110,4 +110,7 @@ else
     echo "no connection out"
 fi
 
+# Last, because its two administrators seal the enclosure.
+bash ./breakglass-drill.sh midgard-smoke
+
 echo "compose smoke: PASS"
