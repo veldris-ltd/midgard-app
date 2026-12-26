@@ -1,6 +1,12 @@
-//! Real-time break-glass alerting. The sink is a trait so production wires it to
-//! the in-enclosure alert bus while tests use a deterministic recorder — no
-//! network dependency either way. `[FR-AD-8]` `[AC-AD-12]`
+//! Real-time break-glass alerting. The sink is a trait: a deployment uses the sealed
+//! [`AlertStore`], which keeps every alert until a person acknowledges it and after,
+//! while tests may use a deterministic recorder. Neither touches a network.
+//! `[FR-AD-8]` `[AC-AD-12]` `[RF-CA-11]`
+
+use audit_writer::{SealedJournal, Sealer};
+
+use crate::durable::{put_str, R};
+use crate::error::BreakGlassError;
 
 /// The kind of break-glass alert.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,11 +15,15 @@ pub enum AlertKind {
     Granted,
     /// A grant reached its time-box and expired without a post-hoc review yet.
     ExpiredUnreviewed,
+    /// The post-hoc review was recorded. `[RF-CA-11]`
+    Reviewed,
 }
 
 /// A break-glass alert delivered to security officers in real time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BreakGlassAlert {
+    /// When it happened (Unix seconds).
+    pub at: u64,
     /// What happened.
     pub kind: AlertKind,
     /// The grant id.
@@ -26,8 +36,10 @@ pub struct BreakGlassAlert {
 
 /// A sink that receives break-glass alerts as they happen.
 pub trait Alerter {
-    /// Deliver an alert. Must not block on anything external.
-    fn alert(&mut self, alert: BreakGlassAlert);
+    /// Record an alert where security officers read it. An error refuses the grant it
+    /// announces, so it must mean the alert was not recorded. Must not block on
+    /// anything external. [RF-CA-11]
+    fn alert(&mut self, alert: BreakGlassAlert) -> Result<(), BreakGlassError>;
 }
 
 /// A deterministic in-memory alerter (tests / dev): records alerts in order.
@@ -54,124 +66,161 @@ impl RecordingAlerter {
 }
 
 impl Alerter for RecordingAlerter {
-    fn alert(&mut self, alert: BreakGlassAlert) {
+    fn alert(&mut self, alert: BreakGlassAlert) -> Result<(), BreakGlassError> {
         self.alerts.push(alert);
-    }
-}
-
-// ---- real in-enclosure alert bus + durable delivery -----------------------
-
-/// A transient failure delivering to the alert bus (the bus is momentarily
-/// unavailable). The [`DurableAlerter`] retries — an alert is never dropped.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AlertBusError(pub String);
-
-/// The in-enclosure alert bus a break-glass alerter publishes to. Production wires
-/// this to the real security-officer notification channel; it stays in-enclosure
-/// (no outbound network). Delivery may fail transiently; the alerter handles retry.
-/// [FR-AD-8] [AC-AD-12]
-pub trait AlertBus {
-    /// Deliver one alert to subscribed security officers. `Err` means try again.
-    fn deliver(&mut self, alert: &BreakGlassAlert) -> Result<(), AlertBusError>;
-}
-
-/// A durable [`Alerter`] over an [`AlertBus`]: every alert is enqueued and retained
-/// until the bus **acknowledges** delivery, so a transient bus outage never drops a
-/// break-glass alert (at-least-once delivery). Undelivered alerts stay pending and
-/// are retried on [`DurableAlerter::flush`]. The pending queue is the delivery
-/// durability guarantee; a deployment persists it through the same sealed store the
-/// grants use for cross-restart durability. [FR-AD-8] [AC-AD-12] [RC-32]
-pub struct DurableAlerter<B: AlertBus> {
-    bus: B,
-    pending: Vec<BreakGlassAlert>,
-    delivered: usize,
-}
-
-impl<B: AlertBus> DurableAlerter<B> {
-    /// Build a durable alerter over an alert bus.
-    pub fn new(bus: B) -> Self {
-        Self {
-            bus,
-            pending: Vec::new(),
-            delivered: 0,
-        }
-    }
-
-    /// Retry every pending (undelivered) alert; returns the running delivered count.
-    pub fn flush(&mut self) -> usize {
-        self.drain();
-        self.delivered
-    }
-
-    /// How many alerts are still awaiting delivery (retained, not dropped).
-    pub fn pending(&self) -> usize {
-        self.pending.len()
-    }
-
-    /// How many alerts the bus has acknowledged.
-    pub fn delivered(&self) -> usize {
-        self.delivered
-    }
-
-    /// The underlying bus (for inspection).
-    pub fn bus(&self) -> &B {
-        &self.bus
-    }
-
-    fn drain(&mut self) {
-        let mut still = Vec::new();
-        for a in std::mem::take(&mut self.pending) {
-            match self.bus.deliver(&a) {
-                Ok(()) => self.delivered += 1,
-                Err(_) => still.push(a),
-            }
-        }
-        self.pending = still;
-    }
-}
-
-impl<B: AlertBus> Alerter for DurableAlerter<B> {
-    fn alert(&mut self, alert: BreakGlassAlert) {
-        // Enqueue first (durable), then attempt immediate delivery; on failure the
-        // alert remains pending for retry — never lost.
-        self.pending.push(alert);
-        self.drain();
-    }
-}
-
-/// A security-officer inbox standing in for the real notification channel (tests /
-/// dev): it records delivered alerts and can simulate a transient outage to exercise
-/// durable retry. A real deployment replaces it with the actual SO channel.
-#[derive(Debug, Default)]
-pub struct SecurityOfficerBus {
-    received: Vec<BreakGlassAlert>,
-    fail_remaining: usize,
-}
-
-impl SecurityOfficerBus {
-    /// A new, healthy bus.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Make the next `n` deliveries fail transiently (to test durable retry).
-    pub fn fail_next(&mut self, n: usize) {
-        self.fail_remaining = n;
-    }
-
-    /// The alerts security officers have actually received, in order.
-    pub fn received(&self) -> &[BreakGlassAlert] {
-        &self.received
-    }
-}
-
-impl AlertBus for SecurityOfficerBus {
-    fn deliver(&mut self, alert: &BreakGlassAlert) -> Result<(), AlertBusError> {
-        if self.fail_remaining > 0 {
-            self.fail_remaining -= 1;
-            return Err(AlertBusError("alert bus momentarily unavailable".into()));
-        }
-        self.received.push(alert.clone());
         Ok(())
     }
+}
+
+// ---- the sealed alert store ------------------------------------------------
+
+const DOMAIN: &[u8] = b"midgard-admin-breakglass-alerts-v1";
+const OP_RAISED: u8 = 0;
+const OP_ACKNOWLEDGED: u8 = 1;
+
+/// Who acknowledged an alert, and when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Acknowledgement {
+    /// The administrator.
+    pub by: String,
+    /// When (Unix seconds).
+    pub at: u64,
+}
+
+/// An alert as it is kept: never deleted, only acknowledged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredAlert {
+    /// Its id, `alert-<n>`, counting from 1 in the order raised.
+    pub id: String,
+    /// The alert.
+    pub alert: BreakGlassAlert,
+    /// Its acknowledgement, once a person has seen it.
+    pub acknowledged: Option<Acknowledgement>,
+}
+
+/// Break-glass alerts in a [`SealedJournal`]: sealed and `fsync`ed before the grant
+/// they announce is opened, and replayed on boot, so an alert nobody has acknowledged
+/// is still waiting after a restart. Nothing removes one. [RF-CA-11] [FR-AD-8]
+pub struct AlertStore {
+    journal: SealedJournal,
+    alerts: Vec<StoredAlert>,
+}
+
+impl AlertStore {
+    /// Open (creating if absent) the store at `path`, replaying it. A malformed
+    /// record fails the open.
+    pub fn open(
+        path: impl AsRef<std::path::Path>,
+        sealer: Box<dyn Sealer>,
+    ) -> Result<Self, BreakGlassError> {
+        let (journal, records) = SealedJournal::open(path, sealer, DOMAIN)
+            .map_err(|e| BreakGlassError::Io(e.to_string()))?;
+        let mut alerts: Vec<StoredAlert> = Vec::new();
+        for record in &records {
+            let mut r = R { b: record, p: 0 };
+            match r.u8()? {
+                OP_RAISED => {
+                    let alert = BreakGlassAlert {
+                        at: r.u64()?,
+                        kind: match r.u8()? {
+                            0 => AlertKind::Granted,
+                            1 => AlertKind::ExpiredUnreviewed,
+                            2 => AlertKind::Reviewed,
+                            _ => return Err(malformed()),
+                        },
+                        grant_id: r.s()?,
+                        principal: r.s()?,
+                        detail: r.s()?,
+                    };
+                    alerts.push(StoredAlert {
+                        id: alert_id(alerts.len()),
+                        alert,
+                        acknowledged: None,
+                    });
+                }
+                OP_ACKNOWLEDGED => {
+                    let id = r.s()?;
+                    let by = r.s()?;
+                    let at = r.u64()?;
+                    alerts
+                        .iter_mut()
+                        .find(|a| a.id == id)
+                        .ok_or_else(malformed)?
+                        .acknowledged = Some(Acknowledgement { by, at });
+                }
+                _ => return Err(malformed()),
+            }
+            if r.p != record.len() {
+                return Err(malformed());
+            }
+        }
+        Ok(Self { journal, alerts })
+    }
+
+    /// Every alert, oldest first, acknowledged ones included.
+    pub fn alerts(&self) -> &[StoredAlert] {
+        &self.alerts
+    }
+
+    /// Record that `by` has seen alert `id`. The first acknowledgement stands: a
+    /// second is refused. [RF-CA-11]
+    pub fn acknowledge(
+        &mut self,
+        id: &str,
+        by: &str,
+        now: u64,
+    ) -> Result<&StoredAlert, BreakGlassError> {
+        let i = self
+            .alerts
+            .iter()
+            .position(|a| a.id == id)
+            .ok_or_else(|| BreakGlassError::UnknownAlert(id.to_string()))?;
+        if self.alerts[i].acknowledged.is_some() {
+            return Err(BreakGlassError::AlreadyAcknowledged(id.to_string()));
+        }
+        let mut o = vec![OP_ACKNOWLEDGED];
+        put_str(&mut o, id);
+        put_str(&mut o, by);
+        o.extend_from_slice(&now.to_le_bytes());
+        self.journal
+            .append(&o)
+            .map_err(|e| BreakGlassError::Io(e.to_string()))?;
+        self.alerts[i].acknowledged = Some(Acknowledgement {
+            by: by.to_string(),
+            at: now,
+        });
+        Ok(&self.alerts[i])
+    }
+}
+
+impl Alerter for AlertStore {
+    fn alert(&mut self, alert: BreakGlassAlert) -> Result<(), BreakGlassError> {
+        let mut o = vec![OP_RAISED];
+        o.extend_from_slice(&alert.at.to_le_bytes());
+        o.push(match alert.kind {
+            AlertKind::Granted => 0,
+            AlertKind::ExpiredUnreviewed => 1,
+            AlertKind::Reviewed => 2,
+        });
+        put_str(&mut o, &alert.grant_id);
+        put_str(&mut o, &alert.principal);
+        put_str(&mut o, &alert.detail);
+        self.journal
+            .append(&o)
+            .map_err(|e| BreakGlassError::AlertNotRecorded(e.to_string()))?;
+        self.alerts.push(StoredAlert {
+            id: alert_id(self.alerts.len()),
+            alert,
+            acknowledged: None,
+        });
+        Ok(())
+    }
+}
+
+fn alert_id(index: usize) -> String {
+    format!("alert-{}", index + 1)
+}
+
+fn malformed() -> BreakGlassError {
+    BreakGlassError::Io("a break-glass alert record is malformed".into())
 }

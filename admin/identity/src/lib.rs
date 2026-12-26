@@ -32,7 +32,7 @@ pub mod webauthn;
 
 pub use binding::{AdminId, ResourceScope, RoleBinding, Subsystem};
 pub use capability::Capability;
-pub use directory::{IdentityDirectory, GRANT_CAPABILITY};
+pub use directory::{Elevation, IdentityDirectory, GRANT_CAPABILITY};
 pub use durable::DurableIdentityDirectory;
 pub use error::IdentityError;
 pub use passkeys::DurableAdminPasskeys;

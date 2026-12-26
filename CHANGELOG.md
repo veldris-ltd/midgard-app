@@ -10,13 +10,50 @@ CONTRIBUTING.md for the version policy.
 ## [Unreleased]
 
 ### Added
+- **Break-glass, served by the gateway.** When the second administrator is out of reach,
+  an administrator can ask for a time-limited window and a Security-Officer can open it
+  (`mg-admin break-glass request`, then `approve`; `close`, `review`, `acknowledge` and
+  `list` beside them, on `/api/v1/admin/breakglass`). A window unlocks the enrolment of
+  principals only, never role grants, and while it is open the officer who opened it may
+  approve what its holder requests: two people are still needed for each. It ends at its
+  original time even if the gateway restarts, and must be reviewed by someone other than
+  its holder before that holder can open another. Its alert is sealed before it opens;
+  if that fails, it does not open. Each action inside a window names it in the audit
+  ledger as `breakglass=<id>`. [RF-AD-2] [RF-CA-11] [FR-AD-8] [AC-AD-8]
+- **A Security-Officer, created with the second administrator.** `mg-admin admin add`
+  takes `--officer` and `--officer-keystore`, and the installer offers an optional third
+  person (`SECURITY_OFFICER`). Without one, a break-glass request is refused with that
+  reason. An enclosure that already has its two administrators cannot add one offline:
+  see `docs/ops/UPGRADING.md`, step 8.
+- **Break-glass alerts, read by policy.** `GET /api/v1/admin/alerts` serves requests,
+  windows and alerts to a user whose policy grants `ReadAlerts` on `breakglass-alerts`;
+  the shipped policies give it to new login roles `security-officer` and `auditor`. An
+  existing `policy.json` needs the two rules added. Each alert is also a warning in the
+  gateway's log and a count in `breakglass_alerts_total`; the gateway pages nobody.
+- **The admin console shows real break-glass data.** Built with `VITE_GATEWAY=http` it
+  signs in to an enclosure and shows windows, reviews due and alerts, read-only, with
+  none of the demonstration's fixtures in the build.
 - **A warning before a state volume fills.** Every service measures the volume its state
   is on once a minute, as `state_volume_size_bytes` and `state_volume_available_bytes` in
   `/metrics`, and logs a warning when less than a fifth is left and once a day while that
   lasts. `docs/ops/RUNBOOKS.md` (RB-12) says how to enlarge a volume on a running
   install.
 
+### Fixed
+- **The installer no longer writes administrators' authenticator keys to its log.** It
+  sent them to `install.log` (root-only) and never showed them, though its README said
+  the log holds no secrets. Each administrator's key is now shown once, as the first
+  user's is. After an earlier install, once each administrator has their key, delete the
+  `otpauth://` lines from `/opt/midgard/install.log`.
+- **A write cut short no longer stops the Forge worker starting.** A crash or a full disk
+  while a dataset version was being saved left an unfinished file that the next start
+  read as a version or a branch, so the worker could not start again, even with space
+  given back. It is now cleared away: it was never committed.
+
 ### Changed
+- `admin-breakglass`: an alert is recorded before the window exists, in a sealed store
+  that replaces the retrying in-memory alert bus; windows and the capability they lend
+  survive a restart.
 - **The Forge worker's ledger no longer grows with every run.** Each run wrote a signed
   entry of about 5 KB, so the sample jobs wrote 16 MB a day, nearly all of it for runs
   that found nothing new, and would have filled the chart's 128 MiB volume in about a
@@ -28,12 +65,6 @@ CONTRIBUTING.md for the version policy.
 - **The Forge worker stops when it is told to.** It ignored the orchestrator's stop
   request and was killed after the grace period, 30 seconds on Kubernetes. It now
   finishes the run it is on, writes its counts and exits.
-
-### Fixed
-- **A write cut short no longer stops the Forge worker starting.** A crash or a full disk
-  while a dataset version was being saved left an unfinished file that the next start
-  read as a version or a branch, so the worker could not start again, even with space
-  given back. It is now cleared away: it was never committed.
 
 ## [0.1.0-rc.6] — release candidate
 

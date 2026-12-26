@@ -25,7 +25,7 @@ The short version, for each way of running Midgard:
 | Every audit ledger keeps a signed checkpoint. | MG-SEC-05 | A ledger written before checkpoints does not open. → [Step 3](#3--adopt-the-audit-ledgers). |
 | The gateway does not start without `--state-dir`; development mode needs `--dev` and listens on loopback only. | MG-SEC-06 | Change any command line, unit file or script that starts `http-gateway` with no options or with a bare address. → [Step 5](#5--change-the-gateways-command-line). |
 | Passwords are stored with Argon2id; stored hashes outside fixed cost bounds are refused. | MG-SEC-11 | Nothing to do. Existing PBKDF2 passwords (210,000 iterations) still sign in, and each is replaced with Argon2id at its owner's next sign-in. |
-| Break-glass needs two people holding the right roles. | MG-SEC-07 | The requester needs `breakglass.request` and the approver `breakglass.approve` (the Security-Officer role), each signed in with their own passkey. Check your role bindings before you need it. |
+| Break-glass needs two people holding the right roles. | MG-SEC-07 | The requester needs `breakglass.request` and the approver `breakglass.approve` (the Security-Officer role), each signed in with their own passkey. → [Step 8](#8--afterwards). |
 | Model manifests are format 2, signed over their own bytes; a model sidecar loads a staged copy of the verified weights. | MG-SEC-14 | A format-1 manifest is refused, and `mimir-server` with `--engine llama-cpp` or `vllm` needs `--serve-dir`. → [Step 6](#6--re-sign-models-and-give-the-sidecar-a-serve-directory). |
 | The image no longer reads `MIDGARD_RELEASE_TRUST_KEY`. | MG-SEC-14 | Verification always uses `/trust/release-trust.pub`. Remove the variable from your environment; it has no effect. |
 | Keystores are format version 3: the custody root is wrapped under a passphrase, bound to the whole header, and every program that opens one needs `--keystore-passphrase-file` or `MIDGARD_KEYSTORE_PASSPHRASE_FILE`. | VLD-ANB-MIDGARD-0007 | A version 1 keystore (root in the clear) and a version 2 keystore (header not authenticated) are refused everywhere. → [Keystores](#keystores-wrap-the-custody-root). |
@@ -284,8 +284,28 @@ its log says which file and why. Then:
   the service it renews ([PKI.md](PKI.md)). Services do not yet renew themselves.
 - **Revocation now works.** `mg-admin mesh revoke --cert FILE --out DIR,DIR,...` signs a
   newer list into every directory named; running services pick it up within 30 seconds.
-- **Check the break-glass role bindings.** A grant now needs the requester to hold
-  `breakglass.request` and a different administrator holding `breakglass.approve`.
+- **Break-glass needs a Security-Officer, and an enclosure sealed without one cannot add
+  one.** The officer is created in the same step as the second administrator
+  (`mg-admin admin add --officer`). In an enclosure that already has two administrators
+  and no officer, a break-glass request is refused with that reason, and nothing else
+  changes. Neither of two IAM administrators can be granted the role
+  ([ROLE_CONFLICTS.md](../security/ROLE_CONFLICTS.md)), so having an officer means a new
+  enclosure.
+- **Let people read the break-glass alerts.** `policy.json` is yours and is not changed by
+  an upgrade, so until you add these rules `GET /api/v1/admin/alerts` refuses everyone.
+  Add them and restart the gateway:
+
+  ```json
+  { "id": "security-officer-alerts", "role": "security-officer", "action": "ReadAlerts",
+    "resource": "breakglass-alerts", "effect": "permit" },
+  { "id": "auditor-alerts", "role": "auditor", "action": "ReadAlerts",
+    "resource": "breakglass-alerts", "effect": "permit" }
+  ```
+
+  Then give those roles to users beside the ones they sign in with.
+- **Break-glass windows are kept from this release on**, in `admin/breakglass.journal`,
+  `admin/alerts.journal` and `admin/breakglass.ledger` in the gateway's state directory.
+  Back them up with the rest of it.
 
 ## Rolling back
 

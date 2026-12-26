@@ -38,6 +38,13 @@ pub enum BreakGlassError {
     UnknownGrant(String),
     /// The grant has already been reviewed.
     AlreadyReviewed(String),
+    /// The alert could not be recorded, so nothing was opened: emergency access that
+    /// nobody is told about is refused. `[RF-CA-11]`
+    AlertNotRecorded(String),
+    /// No such alert.
+    UnknownAlert(String),
+    /// The alert has already been acknowledged.
+    AlreadyAcknowledged(String),
     /// Sealing a break-glass transition into the audit chain failed. [RC-32]
     Audit(String),
 }
@@ -78,6 +85,13 @@ impl std::fmt::Display for BreakGlassError {
             BreakGlassError::UnknownGrant(id) => write!(f, "unknown break-glass grant {id}"),
             BreakGlassError::AlreadyReviewed(id) => {
                 write!(f, "break-glass grant {id} already reviewed")
+            }
+            BreakGlassError::AlertNotRecorded(m) => {
+                write!(f, "the break-glass alert could not be recorded: {m}")
+            }
+            BreakGlassError::UnknownAlert(id) => write!(f, "unknown break-glass alert {id}"),
+            BreakGlassError::AlreadyAcknowledged(id) => {
+                write!(f, "break-glass alert {id} already acknowledged")
             }
             BreakGlassError::Audit(m) => write!(f, "break-glass audit failed: {m}"),
         }

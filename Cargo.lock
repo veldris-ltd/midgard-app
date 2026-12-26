@@ -832,6 +832,7 @@ dependencies = [
 name = "http-gateway"
 version = "0.1.0-rc.6"
 dependencies = [
+ "admin-breakglass",
  "admin-config",
  "admin-identity",
  "admin-orchestrator",

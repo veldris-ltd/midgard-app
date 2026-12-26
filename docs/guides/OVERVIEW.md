@@ -18,7 +18,7 @@ Each domain above is what that product's SAD specifies. What runs today is narro
 
 Two cross-cutting layers complete the suite:
 
-- **Admin Control Panel**: specified in `SAD_07` as one self-governing console over IAM, Governance, KMS, Fabric, Mimir, Bifrost and Observability, with role-separated RBAC (no super-admin), dual control on high-risk actions, time-boxed break-glass and versioned configuration. Dual control, break-glass and signed configuration are implemented and tested as libraries. In the running services dual control applies to principal enrolment only, and the admin console runs on fixture data.
+- **Admin Control Panel**: specified in `SAD_07` as one self-governing console over IAM, Governance, KMS, Fabric, Mimir, Bifrost and Observability, with role-separated RBAC (no super-admin), dual control on high-risk actions, time-boxed break-glass and versioned configuration. In the running services dual control applies to principal enrolment and role grants, and break-glass lets a security officer stand in for an absent administrator on enrolments. Signed configuration is implemented and tested as a library. The admin console shows live break-glass windows and alerts when built against an enclosure; its other screens run on fixture data.
 - **Client Platforms**: specified in `SAD_06`: native mobile (iOS / Android / Linux), native desktop (Tauri: macOS / Windows / Linux), and web (WASM app + broker-mode browser extension), offline-first and key-custody-aware. The shared client core is implemented and tested as a library. None of the six shells is built: they are scaffolded as manifests and accessibility declarations.
 
 ### Design principles

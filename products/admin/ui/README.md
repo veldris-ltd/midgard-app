@@ -11,7 +11,7 @@ TypeScript, built on the same ported design system as the reference console.
 
 ```bash
 pnpm install                                # from the repo root (once)
-pnpm --filter @midgard/console-admin dev    # http://localhost:5176
+pnpm --filter @midgard/console-admin dev    # http://localhost:5178
 pnpm --filter @midgard/console-admin build  # typecheck + production bundle
 pnpm --filter @midgard/console-admin preview # serve the built bundle
 ```
@@ -51,7 +51,8 @@ const g = useGateway<AdminGateway>();
 const { data } = useAsync<AdminOverview, AdminGateway>((c) => c.getOverview());
 ```
 
-The app is wired to `AdminMock` in [`src/main.tsx`](src/main.tsx):
+Signed in to an enclosure (`VITE_GATEWAY=http`, below) it reads the gateway instead.
+Otherwise the app is wired to `AdminMock` in [`src/main.tsx`](src/main.tsx):
 
 ```ts
 const gateway: AdminGateway = new AdminMock();
@@ -61,13 +62,28 @@ The mock models real self-governing behaviour: a dual-control `approve()` that
 enforces separation of duties and PQ-signs both granted and denied paths, a
 GitOps config lifecycle (`simulateConfig` → `commitConfig` → `rollbackConfig`), a
 break-glass request that time-boxes an active session, a live signed audit ledger
-(`auditStream`), and an advisory-only copilot thread. When a browser-reachable
-admin-zone bridge exists, swap that one line for an HTTP-backed `AdminGateway` —
-no screen changes.
+(`auditStream`), and an advisory-only copilot thread. 
+## Against an enclosure
+
+```bash
+VITE_GATEWAY=http VITE_GATEWAY_URL=http://127.0.0.1:7710/api/v1 pnpm --filter @midgard/console-admin build
+```
+
+Start the gateway with `--allow-origin` for wherever you serve it (for `vite dev`,
+`--allow-origin http://localhost:5178`).
+
+This build signs in at the gateway and shows `/breakglass` from
+`GET /api/v1/admin/alerts`: requests waiting for an officer, windows, and alerts, for a
+user whose policy grants `ReadAlerts` on `breakglass-alerts` (the `security-officer` and
+`auditor` roles). It is read-only; changes need a passkey, so they are made with
+`mg-admin break-glass`. The gateway serves no other admin screen yet, so this
+build has only that one, and none of the demonstration's screens or fixtures. `mg-install` installs
+only the Midgard console, not this one.
 
 ## Structure
 
 - `src/main.tsx` — bootstrap: tokens CSS, mode init, DataProvider, router.
+- `src/live/` — the router and break-glass screen of the `VITE_GATEWAY=http` build.
 - `src/app/` — `routes.tsx` (hash router), `ConsolePage` (router-aware shell
   wrapper, `product="admin"`), `ConsoleToolbar`.
 - `src/screens/` — one component per screen (named exports). `ApprovalsScreen` is

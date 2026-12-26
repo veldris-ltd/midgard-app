@@ -240,7 +240,8 @@ class App:
             "MODEL": inst.get("model") or "granite", "CONSOLE": inst.get("console") or "yes",
             "FEEDS": " ".join(inst.get("feeds") or []), "OPERATOR": inst.get("operator") or "",
             "OPERATOR_TOTP": inst.get("operator_totp") or "yes", "ADMIN_1": inst.get("admin_1") or "",
-            "ADMIN_2": inst.get("admin_2") or "", "SAMPLES_ZIP": inst.get("samples_zip") or "", "HARDEN": "",
+            "ADMIN_2": inst.get("admin_2") or "", "SECURITY_OFFICER": inst.get("security_officer") or "",
+            "SAMPLES_ZIP": inst.get("samples_zip") or "", "HARDEN": "",
             "TWO_PERSON_APPROVALS": inst.get("two_person") or "no"})
         pub = self.cat.get("publish") or {}
         if pub.get("published"):
@@ -325,7 +326,7 @@ class App:
     def choose_profile(self, pid: str) -> None:
         keep = self.answers
         self.answers = engine.defaults(self.cat, pid)
-        for k in ("INSTALL_DIR", "OPERATOR", "ADMIN_1", "ADMIN_2", "HOST_CHECKS_REVIEWED", "INSTALL_DOCKER", "FRESH_CONFIRM"):
+        for k in ("INSTALL_DIR", "OPERATOR", "ADMIN_1", "ADMIN_2", "SECURITY_OFFICER", "HOST_CHECKS_REVIEWED", "INSTALL_DOCKER", "FRESH_CONFIRM"):
             if keep.get(k):
                 self.answers[k] = keep[k]
 
@@ -410,7 +411,10 @@ class App:
                         "OPERATOR_TOTP", disabled=locked))
         if int(p.get("admins") or 0) >= 2:
             out += [Item("gap"), Item("text", "ADMINISTRATORS, FOR DUAL CONTROL", "accent"),
-                    Item("field", "First administrator", "ADMIN_1"), Item("field", "Second administrator", "ADMIN_2")]
+                    Item("field", "First administrator", "ADMIN_1"), Item("field", "Second administrator", "ADMIN_2"),
+                    Item("field", "Security officer (optional)", "SECURITY_OFFICER"),
+                    Item("text", "The officer can stand in when an administrator is out of reach, in a "
+                         "time-limited break-glass window. One can't be added after the install.")]
         # Who approves a human-gated action; every decision needs an authenticator code.
         out += [Item("gap"), Item("text", "APPROVING ACTIONS", "accent"),
                 Item("text", "Every approval needs a fresh code from the approver's authenticator. The first user "
@@ -463,6 +467,7 @@ class App:
             rows.append(("Feeds", ", ".join(self.words("FEEDS")) or "none"))
         if int(p.get("admins") or 0) >= 2:
             rows.append(("Administrators", f"{self.A('ADMIN_1')} and {self.A('ADMIN_2')}"))
+            rows.append(("Security officer", self.A("SECURITY_OFFICER") or "none"))
         titles = {m["id"]: m["title"] for m in (self.cat.get("hardening") or [])}
         rows.append(("Access", f"SSH tunnel, and https://{self.A('PUBLISH_DOMAIN')}/" if self.A("PUBLISH_ON") == "yes"
                      and self.A("PUBLISH_DOMAIN") else "SSH tunnel only"))
