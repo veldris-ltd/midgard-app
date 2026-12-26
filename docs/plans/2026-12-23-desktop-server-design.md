@@ -1,7 +1,8 @@
 # A Midgard server on a Mac or Windows PC: design
 
 **Status:** approved by the owner on 23 December 2026. Built so far: D1's `mg-install`
-additions (section 5, "As built"). Nothing in the clients yet.
+additions (section 5, "As built") and Windows image (section 2), and D2's check of the
+computer (section 3), which release builds do not show.
 Base: `dev` at `71a214ae`, release v0.1.0-rc.6. Builds on the
 [server installer](2026-12-09-server-installer-design.md) and the
 [Windows client](2026-12-09-windows-client-design.md). [RC-33] [RF-CL-5] [FR-C-1]
@@ -127,6 +128,19 @@ it shows the change and asks.
 
 The option is always visible. On a machine that falls short, it says what is missing and
 offers the Linux server route instead.
+
+*As built (the first part of D2, Windows).*
+
+- **It only looks:** `server_check.rs` in the Windows client starts no program, `wsl.exe`
+  included, needs no administrator and changes nothing.
+- **Three answers:** ready, ready once the user puts something right (disk space, the
+  Windows version, virtualisation in the firmware), or not on this computer (processor,
+  memory). A missing WSL, or one older than 0.67.6 (the first with systemd), is setup's to
+  put right. What Windows does not say is shown as not known, never as fine.
+- **Not offered in release builds.** The sign-in choice shows in debug builds only, until
+  the rest is there (section 10).
+- **Not yet:** the WSL memory limit and disk encryption, which belong to the Prepare step,
+  and any step after the check.
 
 ## 4. What the user sees
 

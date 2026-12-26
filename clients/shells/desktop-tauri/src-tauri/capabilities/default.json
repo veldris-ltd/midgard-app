@@ -32,6 +32,7 @@
     "allow-data-chip",
     "allow-dismiss-invite",
     "allow-touch",
-    "allow-reset-device"
+    "allow-reset-device",
+    "allow-server-check"
   ]
 }
