@@ -9,6 +9,32 @@ CONTRIBUTING.md for the version policy.
 
 ## [Unreleased]
 
+### Added
+- **A warning before a state volume fills.** Every service measures the volume its state
+  is on once a minute, as `state_volume_size_bytes` and `state_volume_available_bytes` in
+  `/metrics`, and logs a warning when less than a fifth is left and once a day while that
+  lasts. `docs/ops/RUNBOOKS.md` (RB-12) says how to enlarge a volume on a running
+  install.
+
+### Changed
+- **The Forge worker's ledger no longer grows with every run.** Each run wrote a signed
+  entry of about 5 KB, so the sample jobs wrote 16 MB a day, nearly all of it for runs
+  that found nothing new, and would have filled the chart's 128 MiB volume in about a
+  week. Every sync is still an entry, and so is the first of any other result; the same
+  result again is counted, and the count is written once a day with the first and last
+  time. A sync closes a failure, so the next failure is an entry at once. A year of the
+  sample jobs is under 4 MB, or 12 MB if the worker is restarted daily. Every run is still
+  in the worker's log. A worker that is killed loses the counts since its last summary.
+- **The Forge worker stops when it is told to.** It ignored the orchestrator's stop
+  request and was killed after the grace period, 30 seconds on Kubernetes. It now
+  finishes the run it is on, writes its counts and exits.
+
+### Fixed
+- **A write cut short no longer stops the Forge worker starting.** A crash or a full disk
+  while a dataset version was being saved left an unfinished file that the next start
+  read as a version or a branch, so the worker could not start again, even with space
+  given back. It is now cleared away: it was never committed.
+
 ## [0.1.0-rc.6] — release candidate
 
 The sixth release candidate. `v0.1.0-rc.5` was tagged on 2026-12-18 and never

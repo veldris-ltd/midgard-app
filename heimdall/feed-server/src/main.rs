@@ -125,7 +125,7 @@ use service_runtime::marking::{open_marking, parse_marking};
 use service_runtime::policy_file::parse_policy;
 use service_runtime::{
     apply_mesh_limits, mesh_limits_from_args, serve_mesh_with, spawn_health_port, unix_seconds,
-    Args, DirLock, MeshLimits, ServiceIdentity,
+    watch_volume, Args, DirLock, MeshLimits, ServiceIdentity,
 };
 use telemetry::{HealthRegistry, Logger, MetricsRegistry, StdoutJsonSink, Toggle};
 
@@ -314,6 +314,7 @@ fn run(args: &Args, limits: &MeshLimits, picture_limits: PictureLimits) -> Resul
         .map_err(|e| format!("cannot bind the health port: {e}"))?;
 
     let _lock = DirLock::acquire(state_dir, "feed.lock", service)?;
+    watch_volume(service, state_dir, metrics.clone());
     let passphrase = service_runtime::load_passphrase(
         args.get(service_runtime::PASSPHRASE_FLAG),
         std::env::var(service_runtime::PASSPHRASE_ENV).ok(),

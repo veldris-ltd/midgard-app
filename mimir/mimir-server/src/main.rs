@@ -123,8 +123,8 @@ use pqc_agility::backend::fips::provider as fips_provider;
 use service_runtime::marking::{open_marking, parse_marking};
 use service_runtime::policy_file::parse_policy;
 use service_runtime::{
-    apply_mesh_limits, mesh_limits_from_args, serve_mesh_with, spawn_health_port, Args, DirLock,
-    MeshLimits, ServiceIdentity,
+    apply_mesh_limits, mesh_limits_from_args, serve_mesh_with, spawn_health_port, watch_volume,
+    Args, DirLock, MeshLimits, ServiceIdentity,
 };
 use telemetry::{HealthRegistry, Logger, MetricsRegistry, ReadinessCheck, StdoutJsonSink, Toggle};
 
@@ -698,6 +698,7 @@ fn run(args: &Args, limits: &MeshLimits, admission: &Admission) -> Result<(), St
         .map_err(|e| format!("cannot bind the health port: {e}"))?;
 
     let _lock = DirLock::acquire(state_dir, "mimir.lock", service)?;
+    watch_volume(service, state_dir, metrics.clone());
     let identity = ServiceIdentity::load(
         identity_dir,
         service,

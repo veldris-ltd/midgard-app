@@ -16,6 +16,7 @@ Index:
 - [RB-9: Rotate or withdraw the model trust anchor](#rb-9-rotate-or-withdraw-the-model-trust-anchor)
 - [RB-10: Heimdall feed observations refused as stale or replayed](#rb-10-heimdall-feed-observations-refused-as-stale-or-replayed)
 - [RB-11: A service could not lock process memory](#rb-11-memory-lock)
+- [RB-12: A state volume is running out of space](#rb-12-state-volume)
 
 Release engineering (not an in-enclosure operational task):
 - [Execute the GA gate — readiness §4 A–C](RUNBOOK_ga_gate.md)
@@ -188,3 +189,34 @@ shows `Ingest refused` rows with reason `observed-at-out-of-window`, `replay` or
    process lock) and record the decision.
 4. **Verify:** restart the service; it no longer logs the line, and
    `grep -E "VmLck|VmRSS" /proc/<pid>/status` shows locked memory close to its resident size.
+
+## RB-12: State volume
+**Trigger:** a service logs `the state volume is running out of space`, which it does
+when less than a fifth is left and once a day while that lasts; or
+`state_volume_available_bytes` is under 20% of `state_volume_size_bytes` in its
+`/metrics`. Act before it is full. A service on a full volume keeps answering, and its
+probes stay green, but it refuses what it cannot write or audit: Forge, for one, stops
+syncing.
+1. See what grew: `kubectl -n <namespace> exec <service>-0 -- ls -l /state`. Nothing in
+   `/state` may be deleted or trimmed to make room: the ledgers and journals are
+   append-only, and a service refuses to start on one cut short.
+2. Enlarge the volume. It can grow while in use, and can never be made smaller again:
+   `kubectl -n <namespace> patch pvc state-<service>-0 -p
+   '{"spec":{"resources":{"requests":{"storage":"1Gi"}}}}'`. The storage class must have
+   `allowVolumeExpansion: true`; without it Kubernetes refuses the change, and the
+   service's state has to be moved to a larger volume from a verified backup
+   ([BACKUP_RESTORE.md](BACKUP_RESTORE.md)).
+   Leave `storage` in the chart's values as it is for this install: Kubernetes does not
+   let a StatefulSet's volume template be changed.
+3. If it is `worker.ledger` that grew, look at why. Forge writes an entry for every sync
+   and one a day for the runs that found nothing new, so a ledger that grows by
+   megabytes a day belongs to a source that changes at nearly every run. Raise that
+   job's `every` in the jobs file. A worker from v0.1.0-rc.6 or earlier writes an entry
+   of about 5 KB for every run, changed or not, and one every ten seconds for a job that
+   keeps failing: raise `every` there until it is upgraded.
+4. A service reads its whole ledger into memory when it starts, about 9 KB for each
+   entry, so a ledger past some 50,000 entries (250 MB) also needs a higher memory limit
+   than the chart's 512 MiB before the next restart.
+5. **Verify:** `kubectl -n <namespace> get pvc` shows the new capacity,
+   `state_volume_available_bytes` has risen at the next minute's measurement, and the
+   service's log no longer says `not audited`.

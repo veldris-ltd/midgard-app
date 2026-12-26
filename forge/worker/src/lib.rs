@@ -74,6 +74,7 @@ use service_runtime::strict_json::{
 };
 
 pub mod egress;
+pub mod run_audit;
 
 /// The one jobs file version this build reads.
 pub const JOBS_FILE_VERSION: i64 = 1;
@@ -1207,7 +1208,7 @@ mod tests {
     }
 
     /// A ledger that refuses every write.
-    struct RefusingLedger;
+    pub(crate) struct RefusingLedger;
     impl fabric::LedgerStore for RefusingLedger {
         fn append(&mut self, _: audit_writer::SealedEntry) -> Result<(), audit_writer::AuditError> {
             Err(audit_writer::AuditError::Store("disk full".into()))
@@ -1229,7 +1230,7 @@ mod tests {
         }
     }
 
-    fn governance_over<L: fabric::LedgerStore>(ledger: L) -> governance::Governance<L> {
+    pub(crate) fn governance_over<L: fabric::LedgerStore>(ledger: L) -> governance::Governance<L> {
         use pqc_agility::backend::fips::{provider, FipsSig};
         let alg = governance::GOV_SIG_ALG;
         let (vk, sk) = provider()

@@ -1423,6 +1423,7 @@ dependencies = [
  "governance",
  "iam",
  "kms",
+ "libc",
  "ontology-import",
  "policy",
  "pq-mtls",

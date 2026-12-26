@@ -12,6 +12,8 @@
 //!   [`spawn_health_port`] serves `/healthz`, `/readyz` and `/metrics` on a separate
 //!   plain-HTTP port. [`client::call`] is the other end: one routed request to a
 //!   service, as a certified workload.
+//! - [`watch_volume`] measures the space left for a service's state and warns while there
+//!   is time to enlarge it; [`on_terminate`] lets a service finish before it stops.
 //! - [`Args`] parses options strictly; [`policy_file`] reads the rule set a service
 //!   enforces; [`DirLock`] keeps two processes from writing one ledger.
 //! - [`mesh::mesh_context`] is the policy context every mesh service authorises a
@@ -31,6 +33,8 @@ pub mod mesh;
 pub mod policy_file;
 pub mod serve;
 pub mod sync;
+pub mod terminate;
+pub mod volume;
 
 // The JSON codec, strict readers and marking bands live in `ontology-import`, so the
 // client core reads the deployment files with the same code; re-exported at their old
@@ -52,6 +56,8 @@ pub use serve::{
     serve_mesh, serve_mesh_with, BoundedListener, ConnectionGate, ListenerLimits, MeshLimits,
     CONNECTION_STACK,
 };
+pub use terminate::{on_terminate, Terminate};
+pub use volume::watch_volume;
 
 /// Harden the process before anything else runs: lock all of its memory into RAM
 /// (`mlockall`), so key material never reaches swap and dropping one secret cannot
