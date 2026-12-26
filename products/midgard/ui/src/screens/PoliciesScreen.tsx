@@ -100,7 +100,6 @@ export function PoliciesScreen() {
       context="ENCLOSURE / GOVERNANCE"
       asideWidth={340}
       toolbar={<ConsoleToolbar />}
-      navFooter={<Terminal lines={['> midgard status', '# ALL SYSTEMS NOMINAL']} style={{ fontSize: 10 }} />}
       aside={aside}
     >
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px 24px', flexWrap: 'wrap' }}>
@@ -111,7 +110,6 @@ export function PoliciesScreen() {
         <div style={{ flex: 1 }} />
         <StatBlock value={String(rules.length)} label="POLICIES" size="sm" />
         <StatBlock value="4" label="MARKING LEVELS" size="sm" />
-        <StatBlock value="0" label="UNGOVERNED TYPES" size="sm" accent />
         <Button variant="primary" iconLeft={<Icon name="plus" size={15} />} disabled title="Not available yet: policies come from the policy file at boot">New policy</Button>
       </div>
 

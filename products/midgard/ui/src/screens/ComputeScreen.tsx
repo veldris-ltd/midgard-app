@@ -14,14 +14,16 @@ import {
 import { useAsync } from '@midgard/ui-shared';
 import type { ComputeJob } from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
+import { PlatformNotice } from '../app/PlatformNotice';
+import { platformView } from '../app/platformView';
 import { SampleData } from '../app/SampleData';
 import { ConsoleToolbar } from '../app/ConsoleToolbar';
 
 /* Compute: the enclosure workload scheduler — typed queries, function applies,
  * and projection rebuilds dispatched to in-process or forge backends, with live
  * progress and state, sourced from `listComputeJobs()`.
- * The gateway serves this view from fixed example data, so the page is labelled
- * SAMPLE DATA, and its controls are disabled and say why. [AC-M-4] */
+ * Not wired to the gateway yet: the page says so, shows a development gateway's examples
+ * only under a SAMPLE DATA label, and its controls are disabled and say why. [AC-M-4] */
 const STATE_PILL: Record<ComputeJob['state'], { status: 'live' | 'offline' | 'secure' | 'danger'; label: string }> = {
   running: { status: 'live', label: 'Running' },
   queued: { status: 'offline', label: 'Queued' },
@@ -37,8 +39,10 @@ const STATE_ICON: Record<ComputeJob['state'], string> = {
 };
 
 export function ComputeScreen() {
-  const { data, loading } = useAsync((c) => c.listComputeJobs(), []);
-  const rows: ComputeJob[] = data ?? [];
+  const read = useAsync((c) => c.listComputeJobs(), []);
+  const view = platformView(read);
+  const examples = view === 'examples';
+  const rows: ComputeJob[] = examples ? read.data ?? [] : [];
 
   const [sel, setSel] = React.useState(0);
   const j = rows[sel];
@@ -79,38 +83,46 @@ export function ComputeScreen() {
       context="ENCLOSURE / COMPUTE"
       asideWidth={340}
       toolbar={<ConsoleToolbar />}
-      navFooter={<Terminal lines={['> midgard status', '# ALL SYSTEMS NOMINAL']} style={{ fontSize: 10 }} />}
       aside={aside}
     >
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px 24px', flexWrap: 'wrap' }}>
         <div>
           <SectionLabel number={10}>COMPUTE</SectionLabel>
-          <h1 style={{ fontSize: 'var(--fs-h3)', marginTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>Jobs <SampleData /></h1>
+          <h1 style={{ fontSize: 'var(--fs-h3)', marginTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>Jobs {examples && <SampleData />}</h1>
         </div>
         <div style={{ flex: 1 }} />
-        <StatBlock value={running} label="RUNNING" size="sm" accent />
-        <StatBlock value={queued} label="QUEUED" size="sm" />
-        <StatBlock value={failed} label="FAILED" size="sm" />
+        {examples && (
+          <>
+            <StatBlock value={running} label="RUNNING" size="sm" accent />
+            <StatBlock value={queued} label="QUEUED" size="sm" />
+            <StatBlock value={failed} label="FAILED" size="sm" />
+          </>
+        )}
         <Button variant="primary" iconLeft={<Icon name="plus" size={15} />} disabled title="Not available yet: jobs are scheduled by the compute service, not from here">Schedule job</Button>
       </div>
 
-      <div style={{ overflowX: 'auto' }}>
-        <Table<ComputeJob>
-          columns={[
-            { header: 'Job', cell: (r) => <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}><Icon name={STATE_ICON[r.state]} size={14} color="var(--accent)" />{r.id}</span> },
-            { header: 'Kind', key: 'kind', width: 160 },
-            { header: 'Backend', key: 'backend', mono: true, width: 130 },
-            { header: 'Progress', cell: (r) => <MeterBar value={r.progress} width={90} />, width: 170 },
-            { header: 'Submitted', key: 'submitted', mono: true, width: 110 },
-            { header: 'State', cell: (r) => <StatusPill status={STATE_PILL[r.state].status} pulse={false} label={STATE_PILL[r.state].label} />, width: 130 },
-          ]}
-          rows={rows}
-          selectedIndex={sel}
-          onRowClick={(i) => setSel(i)}
-          style={{ minWidth: 760 }}
-        />
-        {loading && <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>DISPATCHING SCHEDULER…</div>}
-      </div>
+      <PlatformNotice view={view} error={read.error}>
+        No scheduler is connected to this page, so it cannot show the enclosure&rsquo;s jobs.
+      </PlatformNotice>
+      {examples && (
+        <div style={{ overflowX: 'auto' }}>
+          <Table<ComputeJob>
+            columns={[
+              { header: 'Job', cell: (r) => <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}><Icon name={STATE_ICON[r.state]} size={14} color="var(--accent)" />{r.id}</span> },
+              { header: 'Kind', key: 'kind', width: 160 },
+              { header: 'Backend', key: 'backend', mono: true, width: 130 },
+              { header: 'Progress', cell: (r) => <MeterBar value={r.progress} width={90} />, width: 170 },
+              { header: 'Submitted', key: 'submitted', mono: true, width: 110 },
+              { header: 'State', cell: (r) => <StatusPill status={STATE_PILL[r.state].status} pulse={false} label={STATE_PILL[r.state].label} />, width: 130 },
+            ]}
+            rows={rows}
+            selectedIndex={sel}
+            onRowClick={(i) => setSel(i)}
+            style={{ minWidth: 760 }}
+          />
+        </div>
+      )}
+      {view === 'loading' && <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>DISPATCHING SCHEDULER…</div>}
     </ConsolePage>
   );
 }

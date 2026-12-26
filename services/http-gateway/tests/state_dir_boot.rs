@@ -116,6 +116,74 @@ fn call(
     )
 }
 
+/// A gateway serving an enclosure never shows invented users, keys or figures: the
+/// platform reads that are not wired yet are empty, and still need a sign-in. The
+/// development gateway is the one that answers them with examples. [AC-M-4]
+#[test]
+fn a_served_enclosure_never_shows_the_development_examples() {
+    const READS: [&str; 6] = [
+        "/api/v1/identities",
+        "/api/v1/keys",
+        "/api/v1/compute",
+        "/api/v1/observability",
+        "/api/v1/resilience",
+        "/api/v1/sdk-surface",
+    ];
+    let dir = scratch("no-examples");
+    let state = provision(&dir);
+    let served = open_state_dir(
+        &state,
+        Vec::new(),
+        &pin(&state),
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .expect("the state directory boots");
+    let gw = &served.gateway;
+    let token = login(gw, "olivia");
+    for path in READS {
+        assert_eq!(call(gw, "GET", path, "", None).status, 401, "{path}");
+        let r = call(gw, "GET", path, "", Some(&token));
+        assert_eq!((r.status, r.body.as_str()), (200, "[]"), "{path}");
+    }
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let dev = http_gateway::SecuredGateway::dev();
+    let ask = |method: &str, path: &str, body: &str, token: Option<&str>| {
+        dev.handle(
+            &Request {
+                method: method.into(),
+                path: path.into(),
+                query: String::new(),
+                body: body.into(),
+                authorization: token.map(|t| format!("Bearer {t}")),
+                origin: None,
+                forwarded_for: None,
+            },
+            NOW,
+        )
+    };
+    let r = ask(
+        "POST",
+        "/api/v1/login",
+        r#"{"username":"operator","password":"midgard-demo"}"#,
+        None,
+    );
+    let token = parse(&r.body)
+        .unwrap()
+        .str_field("token")
+        .unwrap()
+        .to_string();
+    for path in READS {
+        let r = ask("GET", path, "", Some(&token));
+        assert!(
+            r.status == 200 && r.body.starts_with("[{"),
+            "{path}: {}",
+            r.body
+        );
+    }
+}
+
 fn login(gw: &DurableGateway, username: &str) -> String {
     let body = format!(r#"{{"username":"{username}","password":"{PASSWORD}"}}"#);
     let r = call(gw, "POST", "/api/v1/login", &body, None);

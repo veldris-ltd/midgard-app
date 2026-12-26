@@ -35,6 +35,14 @@ CONTRIBUTING.md for the version policy.
   none of the demonstration's fixtures in the build.
 
 ### Fixed
+- **The console shows no invented data on a real enclosure.** The gateway answered
+  identities, keys, compute, observability, resilience and the SDK surface with fixed
+  examples whatever it served. Now only the development gateway (`--dev`) does; a
+  gateway serving a state directory answers each with an empty list, and the console
+  says the page is not connected yet instead of drawing figures. The console also drops
+  its fixed claims ("ALL SYSTEMS NOMINAL", "restore tested 6d ago", "0 UNGOVERNED
+  TYPES", and the PQ-SEALED and AIR-GAP pills), Search-around starts with no object
+  chosen, and the SDK page's examples are calls the gateway answers. [AC-M-4]
 - **The installer no longer writes administrators' authenticator keys to its log.** It
   sent them to `install.log` (root-only) and never showed them, though its README said
   the log holds no secrets. Each administrator's key is now shown once, as the first

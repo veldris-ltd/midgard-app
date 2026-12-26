@@ -14,6 +14,8 @@ import {
 import { useAsync } from '@midgard/ui-shared';
 import type { RolloutState } from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
+import { PlatformNotice } from '../app/PlatformNotice';
+import { platformView } from '../app/platformView';
 import { SampleData } from '../app/SampleData';
 import { ConsoleToolbar } from '../app/ConsoleToolbar';
 
@@ -30,12 +32,14 @@ const GATE_TONE: Record<RolloutState['healthGate'], { tone: React.ComponentProps
   fail: { tone: 'danger', label: 'GATE FAIL' },
 };
 
-/* Resilience · rollouts and health gates. The gateway serves this view from fixed
- * example data until the delivery subsystem is wired to it, and the page is labelled
- * SAMPLE DATA so the examples are not taken for this enclosure's own. [AC-M-4] */
+/* Resilience · rollouts and health gates. Not wired to the delivery subsystem
+ * yet: the page says so, and shows a development gateway's examples only under a SAMPLE
+ * DATA label. [AC-M-4] */
 export function ResilienceScreen() {
-  const { data, loading } = useAsync((c) => c.getResilience(), []);
-  const rows: RolloutState[] = data ?? [];
+  const read = useAsync((c) => c.getResilience(), []);
+  const view = platformView(read);
+  const examples = view === 'examples';
+  const rows: RolloutState[] = examples ? read.data ?? [] : [];
 
   const [sel, setSel] = React.useState(0);
   const r = rows[sel];
@@ -90,40 +94,49 @@ export function ResilienceScreen() {
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px 24px', flexWrap: 'wrap' }}>
         <div>
           <SectionLabel number={12}>RESILIENCE</SectionLabel>
-          <h1 style={{ fontSize: 'var(--fs-h3)', marginTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>Rollouts & health gates <SampleData /></h1>
+          <h1 style={{ fontSize: 'var(--fs-h3)', marginTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>Rollouts & health gates {examples && <SampleData />}</h1>
         </div>
         <div style={{ flex: 1 }} />
-        <StatBlock value={healthy} label="ROLLOUTS HEALTHY" size="sm" accent />
-        <StatBlock value={inProgress} label="IN PROGRESS" size="sm" />
-        <StatBlock value={watches} label="GATE WATCHES" size="sm" />
+        {examples && (
+          <>
+            <StatBlock value={healthy} label="ROLLOUTS HEALTHY" size="sm" accent />
+            <StatBlock value={inProgress} label="IN PROGRESS" size="sm" />
+            <StatBlock value={watches} label="GATE WATCHES" size="sm" />
+          </>
+        )}
       </div>
 
-      <div style={{ overflowX: 'auto' }}>
-        <Table<RolloutState>
-          columns={[
-            { header: 'Rollout', cell: (x) => <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}><Icon name="git-branch" size={14} color="var(--accent)" />{x.id}</span> },
-            { header: 'Ring', cell: (x) => <Badge tone={x.ring === 'canary' ? 'info' : 'neutral'}>{x.ring.toUpperCase()}</Badge>, width: 110 },
-            { header: 'Version', key: 'version', mono: true, width: 120 },
-            { header: 'Progress', cell: (x) => <MeterBar value={x.progress} width={90} warnAt={x.healthGate === 'watch' ? 0 : null} format={(v) => `${v}%`} />, width: 190 },
-            { header: 'State', cell: (x) => <StatusPill status={STATE_PILL[x.state].status} pulse={STATE_PILL[x.state].pulse} label={STATE_PILL[x.state].label} />, width: 150 },
-            { header: 'Health gate', cell: (x) => <Badge tone={GATE_TONE[x.healthGate].tone}>{GATE_TONE[x.healthGate].label}</Badge>, width: 140 },
-          ]}
-          rows={rows}
-          selectedIndex={sel}
-          onRowClick={(i) => setSel(i)}
-          style={{ minWidth: 820 }}
-        />
-        {loading && <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>RECONCILING RINGS…</div>}
-      </div>
+      <PlatformNotice view={view} error={read.error}>
+        The delivery service is not connected to this page, so it cannot show rollouts or their health gates.
+      </PlatformNotice>
+      {examples && (
+        <div style={{ overflowX: 'auto' }}>
+          <Table<RolloutState>
+            columns={[
+              { header: 'Rollout', cell: (x) => <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}><Icon name="git-branch" size={14} color="var(--accent)" />{x.id}</span> },
+              { header: 'Ring', cell: (x) => <Badge tone={x.ring === 'canary' ? 'info' : 'neutral'}>{x.ring.toUpperCase()}</Badge>, width: 110 },
+              { header: 'Version', key: 'version', mono: true, width: 120 },
+              { header: 'Progress', cell: (x) => <MeterBar value={x.progress} width={90} warnAt={x.healthGate === 'watch' ? 0 : null} format={(v) => `${v}%`} />, width: 190 },
+              { header: 'State', cell: (x) => <StatusPill status={STATE_PILL[x.state].status} pulse={STATE_PILL[x.state].pulse} label={STATE_PILL[x.state].label} />, width: 150 },
+              { header: 'Health gate', cell: (x) => <Badge tone={GATE_TONE[x.healthGate].tone}>{GATE_TONE[x.healthGate].label}</Badge>, width: 140 },
+            ]}
+            rows={rows}
+            selectedIndex={sel}
+            onRowClick={(i) => setSel(i)}
+            style={{ minWidth: 820 }}
+          />
+        </div>
+      )}
+      {view === 'loading' && <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>RECONCILING RINGS…</div>}
 
-      <div>
+      {examples && <div>
         <SectionLabel number={13} muted>PRINCIPLE</SectionLabel>
         <Card size="sm" style={{ marginTop: 8 }}>
           <p style={{ margin: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', lineHeight: 1.6 }}>
             Rollouts move ring by ring — canary before broad — and never without a passing health gate. A gate that trips triggers an automatic, zero-downtime rollback to the last-good version; the decision and its lineage are signed, so every advance and reversal is auditable after the fact.
           </p>
         </Card>
-      </div>
+      </div>}
     </ConsolePage>
   );
 }

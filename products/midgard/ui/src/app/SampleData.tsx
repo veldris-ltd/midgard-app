@@ -1,9 +1,9 @@
 import { Badge } from '@midgard/design-system';
 
-/* SampleData — marks a page whose figures are fixed examples, not this enclosure's.
- * The gateway serves identities, keys, compute, observability, resilience and the SDK
- * surface from fixed data (services/http-gateway/src/data.rs) until those subsystems
- * are wired to it, so these pages say so rather than pass the examples off as live.
+/* SampleData — marks a page whose figures are invented examples. Only a development
+ * gateway (`http-gateway --dev`, services/http-gateway/src/data.rs) and the offline demo
+ * serve identities, keys, compute, observability, resilience and the SDK surface; a
+ * gateway serving an enclosure answers each with an empty list (see `platformView`).
  * [AC-M-4] */
 export function SampleData() {
   return (

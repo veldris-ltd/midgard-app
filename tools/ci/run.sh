@@ -645,6 +645,8 @@ job_js_build() {
     # [FR-C-5]
     MIDGARD_REQUIRE_TAG=1 bash tools/ci/tests/sample-data.test.sh
     bash tools/ci/tests/gen-read-models.test.sh
+    # The Midgard console's unit tests: it shows no invented figure or fixed claim. [AC-M-4]
+    pnpm --filter @midgard/console-midgard test
     # The Heimdall console's unit tests (the tile source setting, the allow-lists, the
     # loader's limits, the decode limits, the pause and the rest), and the bundle test:
     # a none build (the default, and the signed one) holds no tile host or tile code, a

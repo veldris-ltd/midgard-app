@@ -1,7 +1,9 @@
-//! Static platform read models the HTTP edge still serves from fixed data:
-//! identities, keys, compute, observability, resilience and the SDK contract
-//! surface. Each belongs to a subsystem (IAM, KMS, the scheduler, telemetry) that is
-//! not yet wired to this edge.
+//! The platform reads: identities, keys, compute, observability, resilience and the SDK
+//! contract surface. Each belongs to a subsystem (IAM, KMS, the scheduler, telemetry)
+//! that is not yet wired to this edge, so the gateway has nothing of its own to say.
+//! It answers each with an empty list, and only the development gateway
+//! ([`SecuredGateway::dev`](crate::SecuredGateway::dev)) answers with fixed examples: a
+//! gateway serving a real enclosure never shows invented users, keys or figures.
 //!
 //! The object fabric and the governance spine are **not** here. Object types,
 //! queries, search-around, actions, policies, the policy dry-run and the audit ledger
@@ -12,24 +14,45 @@
 
 use crate::json::Json;
 
-/// The static platform read models. Holds no state: every read is a fixed view.
-pub struct State;
-
-impl Default for State {
-    fn default() -> Self {
-        Self::new()
-    }
+/// What the platform reads answer: nothing, or the development gateway's examples.
+#[derive(Default)]
+pub struct State {
+    examples: bool,
 }
 
 impl State {
-    /// The static platform read models.
+    /// Platform reads with nothing to show: every one is an empty list.
     pub fn new() -> State {
-        State
+        State::default()
     }
 
-    // ---- platform read models (static) --------------------------------------
+    /// Platform reads that answer with fixed, invented examples. For the development
+    /// gateway only. [AC-M-4]
+    pub fn with_examples() -> State {
+        State { examples: true }
+    }
 
-    pub fn identities(&self) -> Json {
+    /// The platform read served at `path`, or `None` if there is none there.
+    pub fn read(&self, path: &str) -> Option<Json> {
+        let example: fn(&State) -> Json = match path {
+            "/api/v1/identities" => State::identities,
+            "/api/v1/keys" => State::keys,
+            "/api/v1/compute" => State::compute,
+            "/api/v1/observability" => State::observability,
+            "/api/v1/resilience" => State::resilience,
+            "/api/v1/sdk-surface" => State::contract_surface,
+            _ => return None,
+        };
+        Some(if self.examples {
+            example(self)
+        } else {
+            Json::Arr(Vec::new())
+        })
+    }
+
+    // ---- the examples --------------------------------------------------------
+
+    fn identities(&self) -> Json {
         fn id(
             subject: &str,
             kind: &str,
@@ -98,7 +121,7 @@ impl State {
         ])
     }
 
-    pub fn keys(&self) -> Json {
+    fn keys(&self) -> Json {
         fn k(
             id: &str,
             purpose: &str,
@@ -158,7 +181,7 @@ impl State {
         ])
     }
 
-    pub fn compute(&self) -> Json {
+    fn compute(&self) -> Json {
         fn j(
             id: &str,
             kind: &str,
@@ -212,7 +235,7 @@ impl State {
         ])
     }
 
-    pub fn observability(&self) -> Json {
+    fn observability(&self) -> Json {
         fn m(label: &str, value: &str, target: &str, healthy: bool) -> Json {
             Json::obj(vec![
                 ("label", Json::s(label)),
@@ -230,7 +253,7 @@ impl State {
         ])
     }
 
-    pub fn resilience(&self) -> Json {
+    fn resilience(&self) -> Json {
         fn r(id: &str, ring: &str, version: &str, progress: i64, state: &str, gate: &str) -> Json {
             Json::obj(vec![
                 ("id", Json::s(id)),
@@ -249,7 +272,7 @@ impl State {
         ])
     }
 
-    pub fn contract_surface(&self) -> Json {
+    fn contract_surface(&self) -> Json {
         fn rpc(name: &str, req: &str, res: &str, note: &str) -> Json {
             Json::obj(vec![
                 ("name", Json::s(name)),

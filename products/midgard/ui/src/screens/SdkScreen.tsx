@@ -14,43 +14,42 @@ import {
 import { useAsync } from '@midgard/ui-shared';
 import type { RpcSurface } from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
+import { PlatformNotice } from '../app/PlatformNotice';
+import { platformView } from '../app/platformView';
 import { SampleData } from '../app/SampleData';
 import { ConsoleToolbar } from '../app/ConsoleToolbar';
 
 type Rpc = RpcSurface['rpcs'][number];
-type Lang = 'ts' | 'py' | 'cli';
+type Lang = 'ts' | 'http';
 
+/* Calls this gateway answers, with the names to change in capitals or as `your-type`. */
 const SNIPPETS: Record<Lang, string[]> = {
   ts: [
-    'import { fabric } from "@midgard/sdk";',
+    'import { createHttpGateway, login, sessionPolicy, whoami } from "@midgard/sdk";',
     '',
-    'const risky = await fabric.objects("aircraft")',
-    '  .where(a => a.riskScore.gt(0.6))',
-    '  .searchAround("maintenanceEvents")',
-    '  .fetch(); // policy applied at query time',
-  ],
-  py: [
-    'from midgard import fabric',
+    'const { token } = await login(baseUrl, { username, password, totp });',
+    'const policy = sessionPolicy(await whoami(baseUrl, token));',
+    'const midgard = createHttpGateway({ baseUrl, token, policy });',
     '',
-    'risky = (fabric.objects("aircraft")',
-    '  .where(lambda a: a.risk_score > 0.6)',
-    '  .search_around("maintenance_events")',
-    '  .fetch())  # policy applied at query time',
+    'const page = await midgard.query({ policy, objectType: "your-type", maxResults: 50 });',
+    'const near = await midgard.searchAround("your-type/your-id", 2);',
   ],
-  cli: [
-    '> midgard query --type aircraft \\',
-    '    --where "risk_score > 0.6" \\',
-    '    --search-around maintenance_events',
-    '# 14 objects · purpose: maintenance · audited',
+  http: [
+    'curl "$GATEWAY/api/v1/query" \\',
+    '  -H "Authorization: Bearer $TOKEN" \\',
+    '  -H "Content-Type: application/json" \\',
+    '  -d \'{"objectType": "your-type", "maxResults": 50}\'',
   ],
 };
 
-/* SDK & API surface. The contract surface is fixed example data from the gateway,
- * labelled SAMPLE DATA; the SDKs ship in the repository, so Download SDKs is disabled
+/* SDK & API surface. Not wired to the service registry yet: the page says so, and shows a
+ * development gateway's examples only under a SAMPLE DATA label. The SDKs ship in the repository, so Download SDKs is disabled
  * and says where they are. [AC-M-4] */
 export function SdkScreen() {
-  const { data, loading } = useAsync((c) => c.getContractSurface(), []);
-  const surfaces: RpcSurface[] = data ?? [];
+  const read = useAsync((c) => c.getContractSurface(), []);
+  const view = platformView(read);
+  const examples = view === 'examples';
+  const surfaces: RpcSurface[] = examples ? read.data ?? [] : [];
 
   const [sel, setSel] = React.useState(0);
   const [lang, setLang] = React.useState<Lang>('ts');
@@ -100,15 +99,22 @@ export function SdkScreen() {
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px 24px', flexWrap: 'wrap' }}>
         <div>
           <SectionLabel number={11}>SDK & APIS</SectionLabel>
-          <h1 style={{ fontSize: 'var(--fs-h3)', marginTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>SDK & API surface <SampleData /></h1>
+          <h1 style={{ fontSize: 'var(--fs-h3)', marginTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>SDK & API surface {examples && <SampleData />}</h1>
         </div>
         <div style={{ flex: 1 }} />
-        <StatBlock value={surfaces.length} label="SERVICES" size="sm" />
-        <StatBlock value={rpcCount} label="RPCS" size="sm" />
-        <StatBlock value="TS · PY · RS · GO" label="SDK TARGETS" size="sm" accent />
+        {examples && (
+          <>
+            <StatBlock value={surfaces.length} label="SERVICES" size="sm" />
+            <StatBlock value={rpcCount} label="RPCS" size="sm" />
+            <StatBlock value="TS · PY · RS · GO" label="SDK TARGETS" size="sm" accent />
+          </>
+        )}
         <Button variant="primary" iconLeft={<Icon name="download" size={15} />} disabled title="Not available yet: the SDKs ship in the repository (sdk/)">Download SDKs</Button>
       </div>
 
+      <PlatformNotice view={view} error={read.error}>
+        The gateway does not list its services here yet. The example below shows how a program signs in and reads objects.
+      </PlatformNotice>
       {surfaces.map((svc, si) => (
         <Card key={svc.service} accentRule={si === sel} onClick={() => setSel(si)} interactive>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
@@ -132,20 +138,20 @@ export function SdkScreen() {
           </div>
         </Card>
       ))}
-      {loading && <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>RESOLVING CONTRACT SURFACE…</div>}
+      {view === 'loading' && <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>RESOLVING CONTRACT SURFACE…</div>}
 
       <div>
-        <SectionLabel number={12} muted>TYPED CLIENT · EXAMPLE</SectionLabel>
+        <SectionLabel number={12} muted>CLIENT · EXAMPLE</SectionLabel>
         <div style={{ display: 'flex', gap: 8, margin: '10px 0 8px' }}>
-          {(['ts', 'py', 'cli'] as Lang[]).map((k) => (
+          {(['ts', 'http'] as Lang[]).map((k) => (
             <Tag key={k} active={lang === k} onClick={() => setLang(k)}>
-              {k === 'ts' ? 'TypeScript' : k === 'py' ? 'Python' : 'CLI'}
+              {k === 'ts' ? 'TypeScript' : 'HTTP'}
             </Tag>
           ))}
         </div>
-        <Terminal title={`TYPED CLIENT · ${lang.toUpperCase()}`} lines={SNIPPETS[lang]} />
+        <Terminal title={`CLIENT · ${lang.toUpperCase()}`} lines={SNIPPETS[lang]} />
         <div style={{ marginTop: 8, fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', letterSpacing: 'var(--ls-label)', textTransform: 'uppercase', color: 'var(--text-faint)' }}>
-          CODEGEN · buf generate from contracts/proto/** · transport gRPC over PQ-mTLS
+          Every call is signed in, checked against policy and audited
         </div>
       </div>
     </ConsolePage>
