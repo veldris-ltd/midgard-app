@@ -200,6 +200,8 @@ def make_handler(w: Wizard):
                 return self.secret()
             if path == "/api/report":
                 return self.host_report()
+            if path == "/api/harden-confirm":
+                return self.harden_confirm()
             if path == "/api/close":
                 self.json(200, {"closing": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -277,6 +279,17 @@ def make_handler(w: Wizard):
             secret["qr"] = qr_svg(secret["uri"])
             return self.json(200, secret)
 
+        def harden_confirm(self):
+            # Only in Midgard's own Linux on a user's computer: on a server, keeping an SSH
+            # or firewall change must come from a new SSH session (harden.py, the net).
+            if not w.describe().get("hosted"):
+                return self.refuse(409, "Confirm it from a new SSH session: sudo mg-install harden --confirm")
+            try:
+                kept, said = w.engine.harden_confirm()
+            except (OSError, subprocess.SubprocessError) as e:
+                return self.refuse(500, f"The change could not be kept: {e}")
+            return self.json(200, {"kept": True}) if kept else self.refuse(409, said)
+
         def host_report(self):
             try:
                 w.report = w.engine.report()
@@ -299,6 +312,8 @@ def main(argv) -> int:
     ap.add_argument("--design", required=True, help="ui/design-system/src")
     ap.add_argument("--release", help="the release folder get.sh verified")
     ap.add_argument("--pages", help="the wizard's pages (default: wizard/ beside this file)")
+    ap.add_argument("--embedded", action="store_true",
+                    help="started by a Midgard app: print one JSON line with the link, and nothing else")
     ap.add_argument("--port", type=int, default=0, help="the loopback port (default: a free one)")
     args = ap.parse_args(argv[1:])
     pages = args.pages or os.path.join(os.path.dirname(os.path.abspath(__file__)), "wizard")
@@ -307,39 +322,47 @@ def main(argv) -> int:
     server.daemon_threads = True
     port = server.server_address[1]
 
+    def say(text: str = "") -> None:
+        if not args.embedded:
+            print(text)
+
     def watchdog():
         while True:
             time.sleep(15)
             if w.idle():
-                print("\n  The wizard was idle for 30 minutes and has stopped. Run mg-install wizard again.")
+                say("\n  The wizard was idle for 30 minutes and has stopped. Run mg-install wizard again.")
                 server.shutdown()
                 return
     threading.Thread(target=watchdog, daemon=True).start()
 
-    print()
-    print("  The Midgard installer is waiting for you in your browser.")
-    print()
-    print("  1. On your own computer, open the tunnel (and leave it open):")
-    print()
-    print(f"       {tunnel_hint(port)}")
-    print()
-    print("  2. Then open this link there. It works for this run of the wizard only:")
-    print()
-    print(f"       http://127.0.0.1:{port}/#{w.token}")
-    print()
-    print("  Nothing here is reachable from the network. Ctrl+C stops the wizard, and an install")
-    print("  it is running with it; run mg-install again to resume where it stopped.")
-    print()
+    if args.embedded:
+        # The app that started this shows the pages in a window of its own. The link is a
+        # secret of this run: it goes to that app's pipe and nowhere else.
+        print(json.dumps({"event": "wizard", "port": port, "url": f"http://127.0.0.1:{port}/#{w.token}"}))
+    say()
+    say("  The Midgard installer is waiting for you in your browser.")
+    say()
+    say("  1. On your own computer, open the tunnel (and leave it open):")
+    say()
+    say(f"       {tunnel_hint(port)}")
+    say()
+    say("  2. Then open this link there. It works for this run of the wizard only:")
+    say()
+    say(f"       http://127.0.0.1:{port}/#{w.token}")
+    say()
+    say("  Nothing here is reachable from the network. Ctrl+C stops the wizard, and an install")
+    say("  it is running with it; run mg-install again to resume where it stopped.")
+    say()
     sys.stdout.flush()
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
-        print("\n  The wizard has stopped.")
+        say("\n  The wizard has stopped.")
     finally:
         server.server_close()
         if w.run is not None and w.run.state == "running":
             w.run.stop()
-            print("  The install was stopped. Run mg-install again to resume where it stopped.")
+            say("  The install was stopped. Run mg-install again to resume where it stopped.")
     return 0
 
 

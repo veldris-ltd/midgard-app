@@ -294,6 +294,77 @@ fi
 expect "without MG_EVENTS, no event is written" "" \
     bash -c '. "$1"; unset MG_EVENTS; cd "$2" && event screen number=1 title=x && ls' mg-install-test "$installer" "$(mktemp -d)"
 
+# --- Midgard's own Linux on a Mac or PC, and the Midgard apps' commands ------------------ [RC-33] [RF-CL-5]
+hostfile="$work/hosted"
+hosted_with() { printf '%s' "$1" >"$hostfile"; MG_HOST_FILE="$hostfile" call hosted; }
+expect "a host file saying wsl is Midgard's own Linux on Windows" wsl hosted_with wsl
+expect "a host file saying mac, with a newline, is one on a Mac" mac hosted_with $'mac\n'
+if hosted_with 'wsl; id' >/dev/null || hosted_with '' >/dev/null || MG_HOST_FILE="$work/none" call hosted >/dev/null; then
+    fail "only the words wsl and mac make a hosted Linux"
+else pass "any other word, an empty file and no file are a server like any other"; fi
+printf 'wsl' >"$hostfile"; ln -s "$hostfile" "$work/hosted-link"
+if MG_HOST_FILE="$work/hosted-link" call hosted >/dev/null; then fail "a symbolic link is not the host file"
+else pass "a symbolic link is not the host file"; fi
+
+# A stand-in docker and curl: every service healthy unless FAKE_STATE says otherwise.
+fb="$work/fakebin"; mkdir -p "$fb"
+cat >"$fb/docker" <<'SH'
+#!/bin/sh
+case "$*" in
+    *"init user add"*) read -r pw; [ "$pw" = "a long password!" ] || { echo "wrong password"; exit 1; }
+        echo "otpauth://totp/Midgard:n?secret=JBSWY3DPEHPK3PXP&issuer=Midgard" ;;
+    inspect*Health*) echo healthy ;;
+    inspect*) echo "${FAKE_STATE:-running}" ;;
+esac
+SH
+printf '#!/bin/sh\nexit 0\n' >"$fb/curl"; chmod +x "$fb/docker" "$fb/curl"
+inst="$work/inst/midgard"; mkdir -p "$inst/src/deploy/compose" "$inst/site"
+printf 'PROFILE="utilities"\nCOMPONENTS="forge"\nCONSOLE="no"\nOPERATOR="j.smith"\nSTATUS="complete"\nSOURCE_COMMIT="abc"\n' >"$inst/install.env"
+# manage CODE: run CODE in the sourced installer on that install, as if root, compose stood in.
+manage() { PATH="$fb:$PATH" MG_INSTALL_DIR="$inst" bash -c '. "$1"; need_root() { :; }; dc() { docker compose "$@"; }
+    eval "$2"' mg-install-test "$installer" "$1"; }
+json_is() { # json_is NAME PYTHON-CONDITION-ON-d  <json
+    if python3 -I -c 'import json,sys; d=json.loads(sys.stdin.read()); sys.exit(not eval(sys.argv[1]))' "$2" 2>"$work/json.err"; then pass "$1"
+    else fail "$1: $(tail -n 2 "$work/json.err")"; fi
+}
+if command -v python3 >/dev/null 2>&1; then
+    manage 'main status --json' 2>/dev/null | json_is "status --json: healthy, with each service" \
+        'd["healthy"] and d["gateway"] and [s["name"] for s in d["services"]]==["gateway","forge-worker"]'
+    FAKE_STATE=exited manage 'main status --json' 2>/dev/null | json_is "status --json: a stopped service is not healthy" \
+        'not d["healthy"] and d["services"][0]["state"]=="exited"'
+    printf 'a long password!\n' >"$work/pw"; chmod 600 "$work/pw"
+    printf 'NEW_USER=a.new\nROLE=approver\nNEW_USER_PASSWORD_FILE=%s\n' "$work/pw" >"$work/add"
+    # The password file must be root's; these tests run as anyone, so they pass their own uid.
+    as_me='eval "$(declare -f require_private_file | sed "s/uid=\"\${2:-0}\"/uid=$(id -u)/")"; '
+    manage "$as_me main --with '$work/add' add-user --json" 2>"$work/add.err" | json_is "add-user --json: enrolled from a file, with the authenticator key" \
+        'd["enrolled"] and d["subject"]=="a.new" and d["roles"]=="approver" and d["authenticator_uri"].startswith("otpauth://")'
+    if grep -q 'JBSWY3DP\|JBSW Y3DP\|a long password' "$work/add.err"; then fail "add-user --json repeats a secret on stderr"
+    else pass "add-user --json gives the key in its answer only, and the password nowhere"; fi
+    printf 'NEW_USER=Not Valid\nNEW_USER_PASSWORD_FILE=%s\n' "$work/pw" >"$work/bad"
+    out="$(manage "$as_me main --with '$work/bad' add-user --json" 2>&1)" && fail "a bad NEW_USER is refused" || {
+        case "$out" in *"NEW_USER must be"*) pass "a bad NEW_USER is refused, not asked for again" ;; *) fail "a bad NEW_USER: $out" ;; esac; }
+    printf 'ADMIN_1="a"\nADMIN_2="b"\n' >>"$inst/install.env"
+    manage "main --with '$work/add' add-user --json" 2>/dev/null | json_is "add-user --json: a sealed enclosure says so" \
+        'd=={"enrolled":False,"reason":"sealed","admins":["a","b"]}'
+    MG_HOST_FILE="$hostfile" MG_INSTALL_DIR="$work/no-install" bash "$installer" describe 2>/dev/null |
+        json_is "describe names Midgard's own Linux" 'd["hosted"]=="wsl"'
+    MG_HOST_FILE="$work/none" MG_INSTALL_DIR="$work/no-install" bash "$installer" describe 2>/dev/null |
+        json_is "describe: any other server is not hosted" 'd["hosted"] is None'
+fi
+said() { call "$@" >&2; }  # die speaks on stdout
+refuses "--with answers only the management commands" said main --with "$work/add" install
+printf 'PROFILE=legal\n' >"$work/mixed"
+refuses "--with refuses an install's keys" said main --with "$work/mixed" uninstall
+printf 'PURGE=DELETE\n' >"$work/mixed2"
+refuses "an install's answers file cannot carry PURGE" said read_answers "$work/mixed2"
+# The wizard reads the logs and the full report through --release when run from one.
+for c in "logs --no-follow gateway" "check --report"; do
+    # shellcheck disable=SC2086
+    expect "--release passes on: $c" "$c" bash -c '. "$1"; check_release() { :; }; d="$(mktemp -d)"
+        eval "$(declare -f main | sed "1s/main/main0/")"; main() { echo "$*"; }; main0 --release "$d" "${@:2}"' \
+        mg-install-test "$installer" $c
+done
+
 # --- an install found: upgrade or repair, and the backup check ------------------------- [RC-33]
 up() { bash -c '. "$1"; RELEASE_DIR=/r; RELEASE_VERSION="$2"; STATUS="$3"; INSTALLED_SOURCE="$4"; upgrading' \
     mg-install-test "$installer" "$@"; }

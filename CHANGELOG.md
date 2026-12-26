@@ -10,6 +10,11 @@ CONTRIBUTING.md for the version policy.
 ## [Unreleased]
 
 ### Added
+- **The installer can be started by a Midgard app**, the first step towards setting up a
+  server from the Mac and Windows clients (`docs/plans/2026-12-23-desktop-server-design.md`):
+  `wizard --embedded`, a hosted mode for Midgard's own Linux on a user's computer,
+  `--json` answers from `status`, `backup` and `add-user`, and `--with FILE` for
+  `add-user`, `restore` and `uninstall`. Nothing changes on a Linux server. [RC-33] [RF-CL-5]
 - **Break-glass, served by the gateway.** When the second administrator is out of reach,
   an administrator can ask for a time-limited window and a Security-Officer can open it
   (`mg-admin break-glass request`, then `approve`; `close`, `review`, `acknowledge` and
@@ -35,6 +40,10 @@ CONTRIBUTING.md for the version policy.
   none of the demonstration's fixtures in the build.
 
 ### Fixed
+- **The wizard's service logs and full host report work from a signed release.** Run
+  through `get.sh`, it asked `mg-install --release` for both, which refused them. [RC-33]
+- **`mg-install backup` and `add-user` fail when they fail.** Both said what went wrong
+  and then exited with success. [RC-33]
 - **The installer no longer writes administrators' authenticator keys to its log.** It
   sent them to `install.log` (root-only) and never showed them, though its README said
   the log holds no secrets. Each administrator's key is now shown once, as the first

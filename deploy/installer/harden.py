@@ -53,6 +53,9 @@ APT_AUTO = "/etc/apt/apt.conf.d/52midgard-auto-upgrades"
 # Written by `mg-install publish` (publish.py) while Midgard is published on a domain: the
 # firewall then lets HTTPS in, and port 80 only while a certificate is being issued.
 PUBLISH_STATE = "/etc/midgard/publish.json"
+# One word, `wsl` or `mac`, in the Linux the Midgard clients run a server in on a user's own
+# computer (mg-install's HOST_FILE; docs/plans/2026-12-23-desktop-server-design.md).
+HOSTED_FILE = "/etc/midgard/hosted"
 
 Runner = Callable[[List[str], Optional[str]], Tuple[int, str]]
 
@@ -257,6 +260,12 @@ class Journal:
 # ---- the modules -------------------------------------------------------------------------
 
 
+def hosted(host: Host) -> Optional[str]:
+    """`wsl` or `mac` in Midgard's own Linux on a user's computer, else None."""
+    word = host.text(HOSTED_FILE)
+    return word.strip() if word is not None and word.strip() in ("wsl", "mac") else None
+
+
 class Module:
     id = ""
     title = ""
@@ -307,6 +316,14 @@ class Module:
     @staticmethod
     def blocked(why: str) -> dict:
         return {"status": "blocked", "why": why, "changes": []}
+
+    @staticmethod
+    def unsupported(why: str) -> dict:
+        return {"status": "unsupported", "why": why, "changes": []}
+
+    def no_ssh_here(self) -> bool:
+        """Midgard's own Linux, which has no SSH server unless someone added one."""
+        return hosted(self.h) is not None and not self.h.text("/etc/ssh/sshd_config")
 
 
 class Updates(Module):
@@ -409,6 +426,8 @@ class Firewall(Module):
     risky = True
 
     def ssh_ports(self) -> List[int]:
+        if self.no_ssh_here():
+            return []
         rc, out = self.h.run("sshd", "-T")
         ports = sorted({int(p) for p in re.findall(r"^port (\d+)", out, re.M)}) if rc == 0 else []
         return ports or [22]
@@ -421,6 +440,8 @@ class Firewall(Module):
         if self.published():
             ports.append(443)
         allow = ", ".join(str(p) for p in sorted(set(ports)))
+        # nft has no empty set: with no port to allow, the line is left out.
+        accept = f"tcp dport {{ {allow} }} accept\n        " if allow else ""
         return f"""#!/usr/sbin/nft -f
 # Written by mg-install harden (the firewall module). Default-deny inbound; SSH allowed,
 # and HTTPS while Midgard is published. The `acme` set is empty except while a
@@ -438,8 +459,7 @@ table inet midgard_filter {{
         ct state established,related accept
         ct state invalid drop
         meta l4proto {{ 1, 58 }} accept
-        tcp dport {{ {allow} }} accept
-        tcp dport @acme accept
+        {accept}tcp dport @acme accept
     }}
 }}
 """
@@ -466,6 +486,11 @@ WantedBy=multi-user.target
         changes = [self.file_change(FIREWALL_FILE, self.rules()), self.file_change(FIREWALL_UNIT, self.UNIT)]
         if not self.h.has("nft") and "nftables" not in self.h.packages():
             changes.append({"what": "package", "before": "(not installed)", "after": "nftables"})
+        if hosted(self.h):
+            ports = self.ssh_ports()
+            said = "nftables, default-deny inbound. Docker's own rules are kept. Reverted by itself unless you keep it within five minutes."
+            return {"summary": said, **self.result(changes, (f"Allows SSH on {', '.join(map(str, ports))}. " if ports else "Allows nothing in: no SSH server is installed. ")
+                               + "Reverted unless kept with a second step within 5 minutes.")}
         return self.result(changes, f"Allows SSH on {', '.join(map(str, self.ssh_ports()))}. "
                                     "Reverted unless confirmed from a new session in 5 minutes.")
 
@@ -542,6 +567,8 @@ class Intrusion(Module):
         fam = self.h.family()
         if fam == "unknown":
             return {"status": "unsupported", "why": "Not a Debian or Red Hat family system.", "changes": []}
+        if self.no_ssh_here():
+            return self.unsupported("No SSH server is installed, so there are no SSH sign-ins to protect.")
         tool = self.tool()
         if self.h.service("sshguard")["active"] or self.h.service("fail2ban")["active"]:
             return self.result([])
@@ -586,6 +613,9 @@ class Kernel(Module):
         return "\n".join(lines) + "\n"
 
     def plan(self) -> dict:
+        if hosted(self.h) == "wsl":
+            return self.unsupported("Windows runs one Linux kernel for every WSL distribution, so these settings "
+                                    "would change the others too.")
         changes = []
         for key, want in SYSCTL_BASELINE.items():
             now = self.current(key)
@@ -747,7 +777,10 @@ def apply(host: Host, ids: List[str], options: Dict[str, str], say: Callable[[st
     if not todo:
         return {"applied": [], "pending": None}
     risky = [m for m in todo if BY_ID[m].risky]
-    if risky and session_id(host) == "unknown":
+    # In Midgard's own Linux the client runs commands without the network, so a firewall
+    # change cannot lock it out and needs no second sign-in to prove that. The revert is
+    # scheduled all the same, and `confirm` keeps the change.
+    if risky and session_id(host) == "unknown" and not hosted(host):
         for m in risky:
             say(f"{BY_ID[m].title}: not applied. This session cannot be told apart from a new one, so the "
                 "confirm-from-a-new-session net cannot work here; run it from an SSH session.")
@@ -852,7 +885,7 @@ def confirm(host: Host) -> str:
         raise HardenError("Nothing waits for confirmation.")
     # A session that cannot be told apart is never taken for a new one; only the net's
     # own revert, or `harden --undo`, ends a change made from such a session.
-    if pending["session"] == "unknown" or session_id(host) == pending["session"]:
+    if not hosted(host) and (pending["session"] == "unknown" or session_id(host) == pending["session"]):
         raise HardenError("This is the session the change was made from. Open a NEW SSH session to this server "
                           "and run `sudo mg-install harden --confirm` there: that proves you can still sign in.")
     cancel_revert(host)
@@ -910,7 +943,10 @@ def main(argv: List[str]) -> int:
                 print("harden apply: name the modules to apply.", file=sys.stderr)
                 return 2
             r = apply(host, ids, options)
-            if r["pending"]:
+            if r["pending"] and hosted(host):
+                print(f"\nThe {', '.join(BY_ID[m].title for m in r['pending']['modules'])} change reverts by itself at "
+                      f"{r['pending']['until']} unless you keep it:\n\n    sudo mg-install harden --confirm\n")
+            elif r["pending"]:
                 print(f"\nThe {', '.join(BY_ID[m].title for m in r['pending']['modules'])} change reverts by itself at "
                       f"{r['pending']['until']} unless you confirm it. Open a NEW SSH session to this server now, and "
                       "run there:\n\n    sudo mg-install harden --confirm\n")
