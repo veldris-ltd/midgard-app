@@ -122,8 +122,9 @@ fn init_lays_out_a_state_directory_and_never_overwrites_one() {
     }
     let policy = parse_policy(&std::fs::read_to_string(state.policy()).unwrap())
         .expect("the starter policy loads");
-    // Read, Apply and Approve, and ReadAudit on the ledger view. [VLD-ANB-MIDGARD-0031]
-    assert_eq!(policy.rules().len(), 7);
+    // Read, Apply and Approve, ReadAudit on the ledger view, and ReadAlerts on the
+    // break-glass alerts. [VLD-ANB-MIDGARD-0031] [RF-CA-11]
+    assert_eq!(policy.rules().len(), 9);
     let ontology = parse_ontology(&std::fs::read_to_string(state.ontology()).unwrap())
         .expect("the starter ontology loads");
     assert!(ontology.object_types.is_empty());

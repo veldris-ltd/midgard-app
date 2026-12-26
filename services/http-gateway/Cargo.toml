@@ -59,6 +59,9 @@ admin-privilege = { path = "../../admin/privilege" }
 # dual control, a single-use commit token, the commit sealed in the same chain.
 # [RF-AD-1]
 admin-orchestrator = { path = "../../admin/orchestrator" }
+# Break-glass windows: time-boxed power to enrol, opened by two people, alerted and
+# reviewed. [RF-AD-2] [RF-CA-11]
+admin-breakglass = { path = "../../admin/breakglass" }
 admin-sim = { path = "../../admin/sim" }
 admin-config = { path = "../../admin/config" }
 # The JSON codec, strict readers, policy file and directory lock the mesh services

@@ -9,6 +9,31 @@ CONTRIBUTING.md for the version policy.
 
 ## [Unreleased]
 
+### Added
+- **Break-glass, served by the gateway.** When the second administrator is out of reach,
+  an administrator can ask for a time-limited window and a Security-Officer can open it
+  (`mg-admin break-glass request`, then `approve`; `close`, `review`, `acknowledge` and
+  `list` beside them, on `/api/v1/admin/breakglass`). A window unlocks the enrolment of
+  principals only, never role grants, and while it is open the officer who opened it may
+  approve what its holder requests: two people are still needed for each. It ends at its
+  original time even if the gateway restarts, and must be reviewed by someone other than
+  its holder before that holder can open another. Its alert is sealed before it opens;
+  if that fails, it does not open. Each action inside a window names it in the audit
+  ledger as `breakglass=<id>`. [RF-AD-2] [RF-CA-11] [FR-AD-8] [AC-AD-8]
+- **A Security-Officer, created with the second administrator.** `mg-admin admin add`
+  takes `--officer` and `--officer-keystore`, and the installer offers an optional third
+  person (`SECURITY_OFFICER`). Without one, a break-glass request is refused with that
+  reason. An enclosure that already has its two administrators cannot add one offline:
+  see `docs/ops/UPGRADING.md`, step 8.
+- **Break-glass alerts, read by policy.** `GET /api/v1/admin/alerts` serves requests,
+  windows and alerts to a user whose policy grants `ReadAlerts` on `breakglass-alerts`;
+  the shipped policies give it to new login roles `security-officer` and `auditor`. An
+  existing `policy.json` needs the two rules added. Each alert is also a warning in the
+  gateway's log and a count in `breakglass_alerts_total`; the gateway pages nobody.
+- **The admin console shows real break-glass data.** Built with `VITE_GATEWAY=http` it
+  signs in to an enclosure and shows windows, reviews due and alerts, read-only, with
+  none of the demonstration's fixtures in the build.
+
 ### Fixed
 - **The console shows no invented data on a real enclosure.** The gateway answered
   identities, keys, compute, observability, resilience and the SDK surface with fixed
@@ -18,6 +43,16 @@ CONTRIBUTING.md for the version policy.
   its fixed claims ("ALL SYSTEMS NOMINAL", "restore tested 6d ago", "0 UNGOVERNED
   TYPES", and the PQ-SEALED and AIR-GAP pills), Search-around starts with no object
   chosen, and the SDK page's examples are calls the gateway answers. [AC-M-4]
+- **The installer no longer writes administrators' authenticator keys to its log.** It
+  sent them to `install.log` (root-only) and never showed them, though its README said
+  the log holds no secrets. Each administrator's key is now shown once, as the first
+  user's is. After an earlier install, once each administrator has their key, delete the
+  `otpauth://` lines from `/opt/midgard/install.log`.
+
+### Changed
+- `admin-breakglass`: an alert is recorded before the window exists, in a sealed store
+  that replaces the retrying in-memory alert bus; windows and the capability they lend
+  survive a restart.
 
 ## [0.1.0-rc.6] — release candidate
 

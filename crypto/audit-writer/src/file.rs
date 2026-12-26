@@ -566,7 +566,7 @@ fn cut_torn_tail(path: &Path, at: usize, len: usize) -> Result<Recovered, AuditE
 
 /// The file operations an append makes, so that taking back a failed write can be
 /// tested without filling a disk.
-trait FrameFile {
+pub(crate) trait FrameFile {
     fn len(&self) -> std::io::Result<u64>;
     fn write_all(&mut self, frame: &[u8]) -> std::io::Result<()>;
     fn sync_all(&self) -> std::io::Result<()>;
@@ -592,7 +592,7 @@ impl FrameFile for File {
 /// disk, say) the file is cut back to its length before the write, so the file and
 /// the entries in memory stay in step. Should that fail too, the partial frame is
 /// left for the next open to cut off as a torn tail. [VLD-ANB-MIDGARD-0040]
-fn append_frame(file: &mut impl FrameFile, frame: &[u8]) -> std::io::Result<()> {
+pub(crate) fn append_frame(file: &mut impl FrameFile, frame: &[u8]) -> std::io::Result<()> {
     let before = file.len()?;
     let written = file.write_all(frame).and_then(|()| file.sync_all());
     if written.is_err() {

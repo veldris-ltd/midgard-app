@@ -13,6 +13,8 @@ pub struct GrantRequest {
     pub principal: String,
     /// The scope the elevation applies to.
     pub scope: String,
+    /// The one capability it confers within that scope (e.g. `iam.user.write`).
+    pub capability: String,
     /// Mandatory written justification. `[FR-AD-8]`
     pub justification: String,
     /// Time-box duration in seconds; must be non-zero and at most
@@ -59,6 +61,9 @@ pub struct BreakGlassGrant {
     pub approver: String,
     /// The scope.
     pub scope: String,
+    /// The one capability it confers within the scope: kept with the grant, so a
+    /// window still within its time-box elevates again after a restart. `[RF-AD-2]`
+    pub capability: String,
     /// The justification.
     pub justification: String,
     /// When it was granted (Unix seconds).

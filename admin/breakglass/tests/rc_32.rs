@@ -1,12 +1,12 @@
 //! RC-32 — Given a break-glass grant, when issued, then a real-time alert is
-//! delivered AND a time-boxed capability actually elevates the grantee's access,
+//! raised AND a time-boxed capability actually elevates the grantee's access,
 //! expiring automatically and audited throughout. [FR-AD-8] [RC-32]
 
 mod common;
 
 use admin_breakglass::{
     AlertKind, BreakGlassController, BreakGlassError, BreakGlassService, BreakGlassState,
-    DurableAlerter, GrantRequest, SecurityOfficerBus,
+    GrantRequest, RecordingAlerter,
 };
 use admin_identity::{AdminSession, IdentityDirectory, ROLE_IAM_ADMIN, ROLE_SECURITY_OFFICER};
 use audit_writer::{verify_chain, AuditWriter, InMemoryLedger, LedgerId};
@@ -46,10 +46,10 @@ fn provider() -> CryptoProvider {
     p
 }
 
-type Alerts = DurableAlerter<SecurityOfficerBus>;
-type Controller = BreakGlassController<Alerts, InMemoryLedger, BreakGlassService<Alerts>>;
+type Controller =
+    BreakGlassController<RecordingAlerter, InMemoryLedger, BreakGlassService<RecordingAlerter>>;
 
-fn controller(bus: SecurityOfficerBus) -> Controller {
+fn controller() -> Controller {
     let (vk, sk) = keypair(7);
     let audit = AuditWriter::new(
         InMemoryLedger::new(),
@@ -58,7 +58,7 @@ fn controller(bus: SecurityOfficerBus) -> Controller {
         vk,
         LedgerId("admin-breakglass".into()),
     );
-    BreakGlassController::new(BreakGlassService::new(DurableAlerter::new(bus)), audit)
+    BreakGlassController::new(BreakGlassService::new(RecordingAlerter::new()), audit)
 }
 
 fn request(id: &str) -> GrantRequest {
@@ -66,6 +66,7 @@ fn request(id: &str) -> GrantRequest {
         id: id.into(),
         principal: "responder".into(),
         scope: "kms".into(),
+        capability: "kms.key.rotate".into(),
         justification: "prod incident: root key custody unreachable".into(),
         ttl_secs: TTL,
     }
@@ -98,7 +99,7 @@ fn chain_ok(c: &Controller) -> bool {
 
 #[test]
 fn grant_delivers_a_real_alert_and_elevates_access_which_auto_expires() {
-    let mut c = controller(SecurityOfficerBus::new());
+    let mut c = controller();
     let (responder, officer) = sessions();
     let dir = roles();
 
@@ -113,7 +114,6 @@ fn grant_delivers_a_real_alert_and_elevates_access_which_auto_expires() {
             &responder,
             &officer,
             APPROVAL_MAX_AGE,
-            "kms.key.rotate",
             NOW,
             "t0",
         )
@@ -121,14 +121,12 @@ fn grant_delivers_a_real_alert_and_elevates_access_which_auto_expires() {
     assert_eq!(token.capability, "kms.key.rotate");
     assert_eq!(token.expires_at, NOW + TTL);
 
-    // A real-time alert was DELIVERED to the security-officer bus (not just recorded).
-    let alerter = c.service().alerter();
-    assert_eq!(alerter.delivered(), 1);
-    assert_eq!(alerter.pending(), 0);
-    let received = alerter.bus().received();
+    // A real-time alert was raised.
+    let received = c.service().alerter().alerts();
     assert_eq!(received.len(), 1);
     assert_eq!(received[0].kind, AlertKind::Granted);
     assert_eq!(received[0].grant_id, "bg-1");
+    assert_eq!(received[0].at, NOW);
 
     // The capability ACTUALLY elevates access, within scope, during the time-box.
     assert!(c.elevates("responder", "kms", "kms.key.rotate", NOW));
@@ -145,9 +143,9 @@ fn grant_delivers_a_real_alert_and_elevates_access_which_auto_expires() {
     // Sweeping after expiry raises the ExpiredUnreviewed alert and revokes the token.
     let expired = c.sweep(NOW + TTL, "t1").unwrap();
     assert_eq!(expired, vec!["bg-1".to_string()]);
-    assert_eq!(c.service().alerter().bus().received().len(), 2);
+    assert_eq!(c.service().alerter().alerts().len(), 2);
     assert_eq!(
-        c.service().alerter().bus().received()[1].kind,
+        c.service().alerter().alerts()[1].kind,
         AlertKind::ExpiredUnreviewed
     );
 
@@ -172,49 +170,7 @@ fn grant_delivers_a_real_alert_and_elevates_access_which_auto_expires() {
     .unwrap();
     assert_eq!(c.audit_entries()[3].record.action.0, "breakglass-review");
     assert!(chain_ok(&c));
-}
-
-#[test]
-fn alert_delivery_is_durable_across_a_transient_bus_outage() {
-    // The bus fails the first delivery attempt (transient outage).
-    let mut bus = SecurityOfficerBus::new();
-    bus.fail_next(1);
-    let mut c = controller(bus);
-    let (responder, officer) = sessions();
-    let dir = roles();
-
-    // Granting still succeeds (the grant is not lost), but the alert is pending.
-    c.grant(
-        &dir,
-        request("bg-1"),
-        &responder,
-        &officer,
-        APPROVAL_MAX_AGE,
-        "kms.key.rotate",
-        NOW,
-        "t0",
-    )
-    .unwrap();
-    assert_eq!(
-        c.service().alerter().delivered(),
-        0,
-        "first delivery failed"
-    );
-    assert_eq!(
-        c.service().alerter().pending(),
-        1,
-        "alert retained, not dropped"
-    );
-    assert!(c.service().alerter().bus().received().is_empty());
-
-    // The elevation is live regardless — access is not blocked on alert delivery.
-    assert!(c.elevates("responder", "kms", "kms.key.rotate", NOW));
-
-    // A flush retries the pending alert; the bus is healthy now → delivered.
-    let delivered = c.alerter_mut().flush();
-    assert_eq!(delivered, 1);
-    assert_eq!(c.service().alerter().pending(), 0);
-    assert_eq!(c.service().alerter().bus().received().len(), 1);
+    assert_eq!(c.service().alerter().count(AlertKind::Reviewed), 1);
 }
 
 /// Open `bg-1` for the responder, elevating kms.key.rotate.
@@ -226,7 +182,6 @@ fn open_grant(c: &mut Controller) {
         &responder,
         &officer,
         APPROVAL_MAX_AGE,
-        "kms.key.rotate",
         NOW,
         "t0",
     )
@@ -238,7 +193,7 @@ fn open_grant(c: &mut Controller) {
 /// the review is sealed. [FR-AD-8] [RC-32] [VLD-ANB-MIDGARD-0055]
 #[test]
 fn review_revokes_the_capability_immediately() {
-    let mut c = controller(SecurityOfficerBus::new());
+    let mut c = controller();
     open_grant(&mut c);
 
     c.review("bg-1", "security-officer", "stand down", NOW + 10, "t1")
@@ -261,7 +216,7 @@ fn review_revokes_the_capability_immediately() {
 /// [FR-AD-8] [AC-AD-8] [RC-32] [VLD-ANB-MIDGARD-0055]
 #[test]
 fn close_revokes_and_audits() {
-    let mut c = controller(SecurityOfficerBus::new());
+    let mut c = controller();
     open_grant(&mut c);
 
     c.close("bg-1", "responder", NOW + 20, "t1").unwrap();

@@ -106,6 +106,7 @@ def defaults(catalogue: dict, pid: str) -> Dict[str, str]:
         "OPERATOR_TOTP": "yes",
         "ADMIN_1": "",
         "ADMIN_2": "",
+        "SECURITY_OFFICER": "",
         "FEEDS": " ".join(p.get("feeds", [])),
         "INSTALL_DOCKER": "no" if catalogue.get("server", {}).get("docker") else "yes",
         "INSTALL_PYTHON": "no",
@@ -220,6 +221,11 @@ def validate(catalogue: dict, answers: Dict[str, str], password: Optional[str]) 
             problems.append("The two administrators must be two different people.")
         if operator and operator in admins:
             problems.append("The first user and the administrators must be different people.")
+        officer = answers.get("SECURITY_OFFICER", "")
+        if officer and not NAME.match(officer):
+            problems.append("The security officer needs a name like the first user's, or none.")
+        if officer and officer in admins + [operator]:
+            problems.append("The security officer must be someone other than the first user and the administrators.")
     if needs_password(catalogue, answers):
         if password is None or len(password) < 12:
             problems.append("The first user's password needs at least 12 characters.")
@@ -270,8 +276,8 @@ class Run:
         self.state = "new"          # new, running, done, failed
         self.returncode: Optional[int] = None
         self.started = 0.0
-        self._secret: Optional[Dict[str, str]] = None
-        self._secret_taken = False
+        # Authenticator keys not yet shown: the first user's, then each administrator's.
+        self._secrets: List[Dict[str, str]] = []
         self._lines: List[str] = []
         self._lock = threading.Lock()
         self._proc: Optional[subprocess.Popen] = None
@@ -303,8 +309,7 @@ class Run:
             found = re.search(r"otpauth://\S+", line)
             if found:
                 with self._lock:
-                    if self._secret is None and not self._secret_taken:
-                        self._secret = secret_of(found.group(0))
+                    self._secrets.append(secret_of(found.group(0)))
                 continue
             if line.strip().startswith("Key (type it in)"):
                 continue
@@ -345,15 +350,12 @@ class Run:
 
     def secret_waiting(self) -> bool:
         with self._lock:
-            return self._secret is not None
+            return bool(self._secrets)
 
     def take_secret(self) -> Optional[Dict[str, str]]:
-        """The authenticator key, once: after this it is gone from memory too."""
+        """The next authenticator key, once: after this it is gone from memory too."""
         with self._lock:
-            secret, self._secret = self._secret, None
-            if secret:
-                self._secret_taken = True
-            return secret
+            return self._secrets.pop(0) if self._secrets else None
 
     def stop(self) -> None:
         if self._proc and self._proc.poll() is None:

@@ -118,6 +118,12 @@ pub const ACTION_READ_AUDIT: &str = "ReadAudit";
 pub const AUDIT_LEDGER_RESOURCE: &str = "audit-ledger";
 /// The resource whose `ReadAudit` grant shows other principals' login rows.
 pub const AUDIT_SESSIONS_RESOURCE: &str = "audit-ledger:sessions";
+/// The action that admits `GET /api/v1/admin/alerts`: reading break-glass windows and
+/// alerts is its own permission, for the security officer and auditor roles.
+/// [RF-CA-11]
+pub const ACTION_READ_ALERTS: &str = "ReadAlerts";
+/// The resource `ReadAlerts` is decided on.
+pub const ALERTS_RESOURCE: &str = "breakglass-alerts";
 /// The response header that says the ledger view omitted rows the caller may not see.
 pub const AUDIT_FILTERED_HEADER: &str = "X-Audit-Filtered";
 
@@ -358,6 +364,10 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         metrics.describe(
             telemetry::DROPPED_SERIES,
             "metric series not recorded because their family was at its series cap",
+        );
+        metrics.describe(
+            "breakglass_alerts_total",
+            "break-glass alerts raised, by kind: opened, ended-unreviewed or reviewed",
         );
         let mut actor_hash_key = [0u8; 32];
         OsRng.fill(&mut actor_hash_key);
@@ -1141,9 +1151,10 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             return self.handle_admin_challenge(control, &body, now);
         }
 
-        // What an enrolment may grant: the roles and purposes the served policy names.
-        // Read before the administration lock is taken, and released at once.
-        // [VLD-ANB-MIDGARD-0002]
+        // A window past its time-box is ended, and its alert raised, before anything is
+        // decided. [RF-AD-2]
+        self.sweep_breakglass(now);
+
         // The served policy: what an enrolment may grant, and what its dry-run
         // simulates against. Read before the administration lock is taken, and
         // released at once. [VLD-ANB-MIDGARD-0002] [RF-AD-1]
@@ -1151,9 +1162,9 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         let catalogue = (req.path == "/api/v1/admin/enrolments")
             .then(|| admin_api::RoleCatalogue::from_policy(&policies, LOGIN_PURPOSE));
 
-        let outcome = {
+        let (outcome, window) = {
             let mut admin = self.recover(control, "admin");
-            match req.path.as_str() {
+            let outcome = match req.path.as_str() {
                 "/api/v1/admin/enrolments" => {
                     let directory = self.recover(&self.directory, "directory");
                     if let Logins::InMemory(_) = &*directory {
@@ -1246,17 +1257,53 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 "/api/v1/admin/grants/list" => {
                     admin.list_grants(&body, now).map(|json| (json, None))
                 }
+                // Break-glass windows: two people, time-boxed, alerted. [RF-AD-2]
+                "/api/v1/admin/breakglass" => admin
+                    .request_breakglass(&body, now)
+                    .map(|r| breakglass_event(r, "BREAKGLASS requested", "breakglass")),
+                "/api/v1/admin/breakglass/approve" => admin
+                    .approve_breakglass(&body, now)
+                    .map(|r| breakglass_event(r, "BREAKGLASS approved", "breakglass")),
+                "/api/v1/admin/breakglass/close" => admin
+                    .close_breakglass(&body, now)
+                    .map(|r| breakglass_event(r, "BREAKGLASS closed", "breakglass")),
+                "/api/v1/admin/breakglass/review" => admin
+                    .review_breakglass(&body, now)
+                    .map(|r| breakglass_event(r, "BREAKGLASS reviewed", "breakglass")),
+                "/api/v1/admin/breakglass/acknowledge" => admin
+                    .acknowledge_alert(&body, now)
+                    .map(|r| breakglass_event(r, "BREAKGLASS alert acknowledged", "alert")),
+                "/api/v1/admin/breakglass/list" => {
+                    admin.list_breakglass(&body, now).map(|json| (json, None))
+                }
                 _ => {
                     return Response::json(404, error_json("no such administration route").encode())
                 }
-            }
+            };
+            // The window the action was taken in, if any: its record names it. An
+            // enrolment id counts only on the enrolment routes. [RF-AD-2]
+            let window = match &outcome {
+                Ok((_, Some((actor, _, _)))) => {
+                    let enrolment = req
+                        .path
+                        .starts_with("/api/v1/admin/enrolments")
+                        .then(|| body.str_field("id"))
+                        .flatten();
+                    admin.window_of(&actor.admin, enrolment, now)
+                }
+                _ => None,
+            };
+            (outcome, window)
         };
+        self.announce_alerts();
 
         let (response, event) = match outcome {
             Ok((json, event)) => (
                 Response::ok(json.encode()),
-                event.map(|(actor, action, subject): (admin_api::AdminActor, _, _)| {
-                    let resource = audit_resource(&format!("{subject} {}", actor.evidence()));
+                event.map(|(actor, action, subject): AdminEvent| {
+                    let window = window.map_or(String::new(), |id| format!(" breakglass={id}"));
+                    let resource =
+                        audit_resource(&format!("{subject} {}{window}", actor.evidence()));
                     (actor.admin, action.to_string(), resource)
                 }),
             ),
@@ -1281,6 +1328,79 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                     Err(e) => Response::internal(format!("audit failure: {e}")),
                 }
             }
+        }
+    }
+
+    /// End break-glass windows past their time-box, raising each one's alert and
+    /// recording its end. Called on a timer, and before any administration request or
+    /// alert listing. A failure is logged and tried again next time: the access has
+    /// lapsed by the clock either way. [RF-AD-2]
+    pub fn sweep_breakglass(&self, now: u64) {
+        let Some(control) = &self.admin else { return };
+        let swept = self.recover(control, "admin").sweep_breakglass(now);
+        match swept {
+            Ok(ended) => {
+                for (id, holder) in ended {
+                    let recorded = self.lock().governance_mut().record_event(
+                        &holder,
+                        "BREAKGLASS expired",
+                        &audit_resource(&format!("breakglass:{id}")),
+                        now,
+                    );
+                    if let Err(e) = recorded {
+                        self.logger().error(
+                            "break-glass expiry not recorded",
+                            &[("window", &id), ("reason", &e.to_string())],
+                        );
+                        self.recover(control, "admin").expiry_unrecorded(id, holder);
+                    }
+                }
+            }
+            Err(e) => self
+                .logger()
+                .error("break-glass sweep failed", &[("reason", &e)]),
+        }
+        self.announce_alerts();
+    }
+
+    /// Log and count the break-glass alerts raised since the last call, so whatever
+    /// watches the log or `/metrics` sees them as they happen. [RF-CA-11]
+    fn announce_alerts(&self) {
+        let Some(control) = &self.admin else { return };
+        let new = self.recover(control, "admin").new_alerts();
+        for a in new {
+            let kind = admin_api::breakglass::kind_name(a.alert.kind);
+            self.metrics
+                .inc("breakglass_alerts_total", &[("kind", kind)]);
+            self.logger().warn(
+                "break-glass alert",
+                &[
+                    ("alert", &a.id),
+                    ("kind", kind),
+                    ("window", &a.alert.grant_id),
+                    ("holder", &a.alert.principal),
+                    ("detail", &a.alert.detail),
+                ],
+            );
+        }
+    }
+
+    /// `GET /api/v1/admin/alerts` — break-glass requests, windows and alerts, for a
+    /// caller the policy lets `ReadAlerts`. [RF-CA-11]
+    fn breakglass_alerts(&self, now: u64) -> Response {
+        self.sweep_breakglass(now);
+        let view = match &self.admin {
+            None => {
+                return Response::json(
+                    404,
+                    error_json("administration is not served by this gateway").encode(),
+                )
+            }
+            Some(control) => self.recover(control, "admin").breakglass_view(now),
+        };
+        match view {
+            Ok(json) => Response::ok(json.encode()),
+            Err(e) => admin_refusal(e.status, &e.message),
         }
     }
 
@@ -2185,6 +2305,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 let filtered = if filtered { "true" } else { "false" };
                 return Response::ok(rows.encode()).with_header(AUDIT_FILTERED_HEADER, filtered);
             }
+            ("GET", "/api/v1/admin/alerts") => return self.breakglass_alerts(now),
             ("GET", "/api/v1/policies") => Ok(self.lock().policies()),
             ("POST", "/api/v1/policy/simulate") => parse(&req.body)
                 .map_err(|e| EdgeError::bad_request(&e))
@@ -2412,6 +2533,12 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 AUDIT_LEDGER_RESOURCE.to_string(),
                 self.marking_for("__audit__"),
                 ACTION_READ_AUDIT,
+            ),
+            // Nor does it admit the break-glass alerts. [RF-CA-11]
+            ("GET", "/api/v1/admin/alerts") => (
+                ALERTS_RESOURCE.to_string(),
+                self.marking_for("__audit__"),
+                ACTION_READ_ALERTS,
             ),
             (_, path) => (audit_resource(path), self.marking_for(path), "Read"),
         }
@@ -2698,7 +2825,8 @@ where
     )
 }
 
-fn now_secs() -> u64 {
+/// The wall clock, in Unix seconds.
+pub fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -2947,6 +3075,13 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/admin/grants/approve"),
     ("POST", "/api/v1/admin/grants/reject"),
     ("POST", "/api/v1/admin/grants/list"),
+    ("POST", "/api/v1/admin/breakglass"),
+    ("POST", "/api/v1/admin/breakglass/approve"),
+    ("POST", "/api/v1/admin/breakglass/close"),
+    ("POST", "/api/v1/admin/breakglass/review"),
+    ("POST", "/api/v1/admin/breakglass/acknowledge"),
+    ("POST", "/api/v1/admin/breakglass/list"),
+    ("GET", "/api/v1/admin/alerts"),
     ("GET", "/api/v1/object-types"),
     ("POST", "/api/v1/query"),
     ("POST", "/api/v1/actions"),
@@ -2972,6 +3107,18 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/heimdall/orders/hold"),
     ("POST", "/api/v1/heimdall/orders/release"),
 ];
+
+/// What an administration request puts in the ledger: who, the action, and on what.
+type AdminEvent = (admin_api::AdminActor, &'static str, String);
+
+/// A break-glass outcome as a response and its ledger event, on `<noun>:<id>`.
+fn breakglass_event(
+    (json, actor, id): (Json, admin_api::AdminActor, String),
+    action: &'static str,
+    noun: &str,
+) -> (Json, Option<AdminEvent>) {
+    (json, Some((actor, action, format!("{noun}:{id}"))))
+}
 
 /// A proposal state's name, for a refusal message.
 fn state_label(state: &agent::ProposalState) -> &'static str {
@@ -3285,6 +3432,37 @@ mod tests {
                 "POST",
                 "/api/v1/admin/enrolments/list",
                 "/api/v1/admin/enrolments/list",
+            ),
+            ("GET", "/api/v1/admin/alerts", "/api/v1/admin/alerts"),
+            (
+                "POST",
+                "/api/v1/admin/breakglass",
+                "/api/v1/admin/breakglass",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/breakglass/approve",
+                "/api/v1/admin/breakglass/approve",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/breakglass/close",
+                "/api/v1/admin/breakglass/close",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/breakglass/review",
+                "/api/v1/admin/breakglass/review",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/breakglass/acknowledge",
+                "/api/v1/admin/breakglass/acknowledge",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/breakglass/list",
+                "/api/v1/admin/breakglass/list",
             ),
             ("POST", "/api/v1/admin/grants", "/api/v1/admin/grants"),
             (

@@ -107,6 +107,10 @@ use http_gateway::state_dir::StateDir;
 use policy::DefaultPdp;
 use service_runtime::{MeshLimits, RootWrap, ServiceIdentity};
 
+/// How often break-glass windows past their time-box are ended and announced. Their
+/// power lapses by the clock at once; this bounds how late the alert is. [RF-AD-2]
+const BREAKGLASS_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+
 fn main() {
     service_runtime::harden_process("http-gateway");
     let argv: Vec<String> = std::env::args().skip(1).collect();
@@ -308,6 +312,14 @@ fn main() {
             }
         }
     }
+
+    // Break-glass windows end, and say so, whether or not anyone is administering.
+    // [RF-AD-2]
+    let sweeper = Arc::clone(&gateway);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(BREAKGLASS_SWEEP_INTERVAL);
+        sweeper.sweep_breakglass(http_gateway::now_secs());
+    });
 
     if let Err(e) = http_gateway::serve_shared_with(&bind, gateway, bind_policy, edge) {
         eprintln!("http-gateway: failed to bind {bind}: {e}");

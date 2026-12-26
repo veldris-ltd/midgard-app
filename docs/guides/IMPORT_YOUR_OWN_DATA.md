@@ -225,7 +225,7 @@ You can also check files before you import, with any JSON Schema (draft 2020-12)
 
 ## 6 — Allow the actions
 
-The starter `policy.json` lets role `operator` `Read` and `Apply`, and role `approver` `Read` and `Approve` the human gates that gated actions need. Both may `ReadAudit` on `audit-ledger`, which opens the audit view, and `operator` also on `audit-ledger:sessions`, which shows other people's login rows in it. Each action also needs a rule granting its **`name`**, otherwise it is refused. [`examples/utility/policy.json`](examples/utility/policy.json) adds one for each example action:
+The starter `policy.json` lets role `operator` `Read` and `Apply`, and role `approver` `Read` and `Approve` the human gates that gated actions need. Both may `ReadAudit` on `audit-ledger`, which opens the audit view, and `operator` also on `audit-ledger:sessions`, which shows other people's login rows in it. Roles `security-officer` and `auditor`, given to someone who also has one of those, open the break-glass alerts (`ReadAlerts` on `breakglass-alerts`). Each action also needs a rule granting its **`name`**, otherwise it is refused. [`examples/utility/policy.json`](examples/utility/policy.json) adds one for each example action:
 
 ```json
 {
@@ -238,6 +238,8 @@ The starter `policy.json` lets role `operator` `Read` and `Apply`, and role `app
     { "id": "operator-audit",   "role": "operator", "action": "ReadAudit",         "resource": "audit-ledger", "effect": "permit" },
     { "id": "operator-audit-sessions", "role": "operator", "action": "ReadAudit",  "resource": "audit-ledger:sessions", "effect": "permit" },
     { "id": "approver-audit",   "role": "approver", "action": "ReadAudit",         "resource": "audit-ledger", "effect": "permit" },
+    { "id": "security-officer-alerts", "role": "security-officer", "action": "ReadAlerts", "resource": "breakglass-alerts", "effect": "permit" },
+    { "id": "auditor-alerts", "role": "auditor", "action": "ReadAlerts", "resource": "breakglass-alerts", "effect": "permit" },
     { "id": "operator-flag",    "role": "operator", "action": "flagTransformer",   "resource": "*", "effect": "permit" },
     { "id": "operator-isolate", "role": "operator", "action": "isolateSubstation", "resource": "*", "effect": "permit" }
   ]
