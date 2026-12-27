@@ -585,4 +585,4 @@ Not yet, and why it matters:
 | The console loads but sign-in does nothing | Both ports must be forwarded, and the browser must use `http://localhost:5173` or `http://127.0.0.1:5173` exactly. |
 | The authenticator code is refused | The server's and phone's clocks must agree within 30 seconds. Check the server with `timedatectl`. |
 | Signed out after an hour | Expected: a session lasts an hour, and survives restarts. Sign in again. |
-| Forget the first user's authenticator | Enrol a new user: with `sudo mg-install add-user` before the enclosure has its two administrators, or by the two administrators' online enrolment after. An enrolled user is never replaced. |
+| Forget the first user's authenticator | Once the enclosure has its two administrators, they reset the user online (`mg-admin user reset`, see [Removing and resetting users](../../docs/guides/RUNNING.md#removing-and-resetting-users)). Before that, enrol a new user with `sudo mg-install add-user`. |

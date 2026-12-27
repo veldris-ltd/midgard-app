@@ -935,6 +935,52 @@ impl<S: ObjectStore, L: LedgerStore> Enclosure<S, L> {
         Ok(())
     }
 
+    /// Cancel every open approval `requester` asked for, pending or approved and not yet
+    /// used, because `actor` removed them. Each is written to the ledger as `APPROVAL
+    /// cancelled (requester removed)` and then forgotten, as an expired one is, so
+    /// nothing runs later in the name of someone without access. Returns how many.
+    /// [FR-AD-5] [NFR-AI-1] [VLD-ANB-MIDGARD-0039]
+    pub fn cancel_approvals_of(
+        &mut self,
+        requester: &str,
+        actor: &str,
+        now: u64,
+    ) -> Result<usize, EdgeError> {
+        self.cancel_approvals(&|a| a.requester == requester, actor, now)
+    }
+
+    /// Cancel, as [`Self::cancel_approvals_of`], the open approvals of requesters
+    /// `enrolled` does not know: what a removal interrupted before it was finished
+    /// leaves. Called at start-up, before anyone can be enrolled again. [FR-AD-5]
+    pub fn cancel_orphaned_approvals(
+        &mut self,
+        enrolled: &dyn Fn(&str) -> bool,
+        now: u64,
+    ) -> Result<usize, EdgeError> {
+        self.cancel_approvals(&|a| !enrolled(&a.requester), "(gateway)", now)
+    }
+
+    fn cancel_approvals(
+        &mut self,
+        which: &dyn Fn(&Approval) -> bool,
+        actor: &str,
+        now: u64,
+    ) -> Result<usize, EdgeError> {
+        let mut cancelled = 0;
+        while let Some(i) = self
+            .approvals
+            .iter()
+            .position(|a| is_open(a, now) && which(a))
+        {
+            let a = self.approvals[i].clone();
+            self.approval_row(actor, "APPROVAL cancelled (requester removed)", &a, now)?;
+            self.journal_approval(&ApprovalFrame::Prune { id: a.id })?;
+            self.approvals.remove(i);
+            cancelled += 1;
+        }
+        Ok(cancelled)
+    }
+
     /// Mark approval `i` used once its action has run: journalled, so it cannot be
     /// redeemed again after a restart, and written to the ledger as `APPROVAL
     /// redeemed`. The action has already applied, so if either write fails the

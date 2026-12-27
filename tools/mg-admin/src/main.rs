@@ -16,6 +16,8 @@
 //!   mg-admin user add --state-dir <dir> --subject <name> --roles <r,..>
 //!                     --clearance <band> --purposes <p,..> [--compartments <c,..>] [--totp]
 //!   mg-admin user list --state-dir <dir>
+//!   mg-admin user list|remove|reset request|reset approve|reset reject --gateway <url>
+//!                      --admin <name> --keystore <path> ...
 //!   mg-admin import --state-dir <dir> --file <objects.jsonl>
 //!   mg-admin admin add --state-dir <dir> --admin <name> --role <role> --keystore <path>
 //!   mg-admin admin totp-reset --state-dir <dir> --admin <name>
@@ -102,7 +104,9 @@ Once the state directory holds two administrators the enclosure is sealed: user 
 admin add, admin totp-reset, import and mesh issue are refused, and users are enrolled
 online under dual control (enrol request, then enrol approve by the other). An
 administrator who may write role bindings over a scope grants roles within it the same
-way (grant request, then grant approve by another qualified over that scope).
+way (grant request, then grant approve by another qualified over that scope). One
+administrator removes a user at once (user remove); giving a user new credentials takes
+two (user reset request, then user reset approve by the other).
 
 When the second administrator is out of reach, break-glass lets a Security-Officer stand
 in: break-glass request, then break-glass approve by the officer, opens a window in which
@@ -114,6 +118,15 @@ USAGE:
   mg-admin user add --state-dir <dir> --subject <name> --roles <r,..> \\
                     --clearance <band> --purposes <p,..> [--compartments <c,..>] [--totp]
   mg-admin user list --state-dir <dir>
+  mg-admin user list   --gateway <url> --admin <name> --keystore <path> [--totp <code>]
+  mg-admin user remove --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                       --subject <name> --reason <text>
+  mg-admin user reset request --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                              --subject <name> --reason <text>
+  mg-admin user reset approve --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                              --id <reset> --subject <name>
+  mg-admin user reset reject  --gateway <url> --admin <name> --keystore <path> [--totp <code>] \\
+                              --id <reset> --reason <text>
   mg-admin import --state-dir <dir> --file <objects.jsonl>
   mg-admin admin add --state-dir <dir> --admin <name> --role <role> --keystore <path> \\
                      [--scope <subsystem,..>] [--days <n>] \\
@@ -181,7 +194,21 @@ COMMANDS:
              internal, restricted, confidential. --totp also enrols a TOTP second
              factor and prints its otpauth:// URI once. An enrolled principal is never
              replaced.
-  user list  list enrolled principals with their roles, clearance and purposes.
+  user list  list enrolled principals with their roles, clearance and purposes: from the
+             state directory with the gateway stopped, or from a running gateway with
+             --gateway, which also shows who has not activated and each waiting reset.
+  user remove
+             remove a user while the gateway runs. One IAM administrator does it, at
+             once, with a --reason: the user cannot sign in, their sessions end, and
+             approvals they had asked for that still wait are cancelled. The name can be
+             enrolled again, under dual control.
+  user reset give a user who lost their password or authenticator new ones, under dual
+             control. From `request` on, the user cannot sign in and their sessions have
+             ended. A *different* IAM administrator runs `approve`, naming the
+             --subject, and is given a single-use activation code, valid for 72 hours,
+             to hand to them; their roles, clearance and purposes stay as they were.
+             `reject` lets the old password and authenticator work again. It also
+             replaces an activation code that was lost or has expired.
   import     add objects and links from a JSON Lines file to the object store. Every
              record is checked against ontology.json first; the first bad line, an
              object that already exists, or a link to an object that does not refuses
@@ -271,9 +298,9 @@ COMMANDS:
              since their root seals the enclosure's data. With --state-dir the rotation
              is recorded in that enclosure's audit ledger.
 
-init, user, import, admin add and admin totp-reset need the state directory's lock, which a
-running gateway holds: stop it first. The enrol commands talk to the running gateway
-instead.
+init, user add, user list --state-dir, import, admin add and admin totp-reset need the
+state directory's lock, which a running gateway holds: stop it first. The commands that
+take --gateway talk to the running gateway instead.
 ";
 
 /// The shortest password `user add` accepts.
@@ -327,7 +354,30 @@ fn run(argv: &[String]) -> Result<String, Failure> {
             ],
             &["totp"],
         )?),
+        ["user", "list", rest @ ..] if rest.contains(&"--gateway") => admin::user_list_online(
+            &options(rest, &["gateway", "admin", "keystore", "totp"], &[])?,
+        ),
         ["user", "list", rest @ ..] => user_list(&options(rest, &["state-dir"], &[])?),
+        ["user", "remove", rest @ ..] => admin::user_remove(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp", "subject", "reason"],
+            &[],
+        )?),
+        ["user", "reset", "request", rest @ ..] => admin::user_reset_request(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp", "subject", "reason"],
+            &[],
+        )?),
+        ["user", "reset", "approve", rest @ ..] => admin::user_reset_approve(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp", "id", "subject"],
+            &[],
+        )?),
+        ["user", "reset", "reject", rest @ ..] => admin::user_reset_reject(&options(
+            rest,
+            &["gateway", "admin", "keystore", "totp", "id", "reason"],
+            &[],
+        )?),
         ["import", rest @ ..] => import_data(&options(rest, &["state-dir", "file"], &[])?),
         ["admin", "add", rest @ ..] => admin::admin_add(&options(
             rest,

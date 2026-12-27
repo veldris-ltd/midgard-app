@@ -1,6 +1,6 @@
 //! [RF-AD-1] [FR-AD-5] No administration path bypasses the guarded transaction. The gateway
 //! serves exactly these administration routes, and the only ones that change who may
-//! do what, the request, approval and rejection of enrolments and role grants, reach the dual-control service
+//! do what, those on enrolments, role grants and users, reach the dual-control service
 //! only through the orchestrator, whose commit token alone writes the directory. A new
 //! administration route, or a call that reaches the privilege service around the
 //! orchestrator, fails this test until it is routed and listed here. The offline side
@@ -34,6 +34,7 @@ fn the_gateway_serves_exactly_the_listed_administration_routes() {
         "/api/v1/admin/grants/list",
         "/api/v1/admin/alerts",
         "/api/v1/admin/breakglass/list",
+        "/api/v1/admin/users/list",
         // Break-glass windows: two people and a ledger of their own, and no write to who
         // may do what (the test below). [RF-AD-2]
         "/api/v1/admin/breakglass",
@@ -48,6 +49,10 @@ fn the_gateway_serves_exactly_the_listed_administration_routes() {
         "/api/v1/admin/grants",
         "/api/v1/admin/grants/approve",
         "/api/v1/admin/grants/reject",
+        "/api/v1/admin/users/remove",
+        "/api/v1/admin/users/reset",
+        "/api/v1/admin/users/reset/approve",
+        "/api/v1/admin/users/reset/reject",
     ]
     .into_iter()
     .collect();
@@ -78,9 +83,12 @@ fn break_glass_changes_nothing_itself() {
 
 #[test]
 fn administration_reaches_dual_control_only_through_the_orchestrator() {
-    // Enrolments, and delegated grants of administrator roles. [RF-IAM-5]
+    // Enrolments, delegated grants of administrator roles [RF-IAM-5], and removing and
+    // resetting users [FR-AD-5].
     let grants = squeezed(&source("admin_api/grants.rs"));
     let admin = squeezed(&source("admin_api.rs")) + &grants;
+    let users = squeezed(&source("admin_api/users.rs"));
+    let admin = admin + &users;
     // The privilege service is held only inside the orchestrator.
     assert!(
         admin.contains("orchestrator:GuardedActionOrchestrator<DurablePrivilege>"),
@@ -91,9 +99,10 @@ fn administration_reaches_dual_control_only_through_the_orchestrator() {
         "no field reaches it directly"
     );
     for (call, times) in [
-        ("self.orchestrator.submit(", 2),
+        ("self.orchestrator.submit(", 4),
+        // One for grants, and one enrolments and resets share.
         ("self.orchestrator.approve(", 2),
-        ("self.orchestrator.commit_with(", 2),
+        ("self.orchestrator.commit_with(", 4),
     ] {
         assert_eq!(admin.matches(call).count(), times, "{call}");
     }
@@ -130,4 +139,20 @@ fn administration_reaches_dual_control_only_through_the_orchestrator() {
         "the grant runs inside commit_with"
     );
     assert_eq!(grants.matches("roles.grant(").count(), 1, "one write");
+    // So are a removal and a reset's new credentials. Outside a commit a user is only
+    // held or released, which gives nobody access they did not have.
+    for write in [
+        "directory.remove(&subject,now)",
+        "directory.enroll(&subject,enrollment)",
+    ] {
+        let at = users.find(write).expect(write);
+        let commit = users[..at]
+            .rfind("self.orchestrator.commit_with(")
+            .expect("a commit before it");
+        assert!(at - commit < 300, "{write} runs inside commit_with");
+        assert_eq!(users.matches(write).count(), 1, "one write: {write}");
+    }
+    for write in ["directory.remove(", "directory.enroll("] {
+        assert_eq!(users.matches(write).count(), 1, "one write: {write}");
+    }
 }

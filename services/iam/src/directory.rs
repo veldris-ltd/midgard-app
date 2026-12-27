@@ -22,6 +22,17 @@
 //! 3 (and version 1 no pending activation). Later fields extend the tagged form
 //! rather than breaking it again. [VLD-ANB-MIDGARD-0002] [VLD-ANB-MIDGARD-0026]
 //! [VLD-ANB-MIDGARD-0084]
+//!
+//! ## Removal and reset
+//! Version 4, kind 3 removes a principal: a subject and when. Kind 4 holds one while a
+//! reset of their credentials waits for approval: a subject, the reset's id and when.
+//! Kind 5 ends that hold. A held principal is still enrolled ([`DurableDirectory::get`])
+//! but cannot authenticate: [`Directory::enrollment`] does not return them. Both a
+//! removal and a hold end every session issued up to that moment, for good: the name
+//! keeps that time through a restart, a released hold and a new enrolment, so a token
+//! from before is never accepted again ([`DurableDirectory::accepts_session`]). A build
+//! without these kinds refuses to open a directory that holds one, rather than bring a
+//! removed principal back. [FR-AD-5] [VLD-ANB-MIDGARD-0021]
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -50,6 +61,12 @@ const KIND_ENROLLMENT: u8 = 0;
 const KIND_TOTP_STEP: u8 = 1;
 /// A tagged record holding the signature counter last accepted for one passkey.
 const KIND_PASSKEY_COUNT: u8 = 2;
+/// A tagged record removing a principal.
+const KIND_REMOVED: u8 = 3;
+/// A tagged record holding a principal while a reset of their credentials waits.
+const KIND_HELD: u8 = 4;
+/// A tagged record ending a principal's hold.
+const KIND_RELEASED: u8 = 5;
 
 /// A principal approved under dual control who has not yet activated their account.
 /// The gateway mints the credentials at approval and hands the approver a single-use
@@ -99,10 +116,25 @@ pub struct Enrollment {
     pub credentials: Credentials,
 }
 
+/// Why an enrolled principal cannot sign in for now: a reset of their credentials was
+/// asked for and waits for a second administrator. [FR-AD-5]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hold {
+    /// The reset's id.
+    pub id: String,
+    /// When it was asked for (Unix seconds).
+    pub since: u64,
+}
+
 /// A durable, encrypted, restart-surviving directory of enrollments.
 pub struct DurableDirectory {
     journal: SealedJournal,
     entries: BTreeMap<String, Enrollment>,
+    /// Principals held while a reset waits.
+    holds: BTreeMap<String, Hold>,
+    /// Per name, the last moment at which a session issued to it was ended. It
+    /// outlives the principal, so a name enrolled again never revives one.
+    ended: BTreeMap<String, u64>,
 }
 
 impl DurableDirectory {
@@ -124,6 +156,8 @@ impl DurableDirectory {
     ) -> Result<Self, AuditError> {
         let (journal, records) = SealedJournal::open(path, sealer, domain)?;
         let mut entries = BTreeMap::new();
+        let mut holds = BTreeMap::new();
+        let mut ended = BTreeMap::new();
         for rec in records {
             match decode_record(&rec)
                 .map_err(|e| AuditError::Store(format!("directory decode: {e}")))?
@@ -143,9 +177,89 @@ impl DurableDirectory {
                         advance_count(&mut entry.credentials, &credential_id, count);
                     }
                 }
+                Record::Removed(subject, at) => {
+                    entries.remove(&subject);
+                    holds.remove(&subject);
+                    end_sessions(&mut ended, &subject, at);
+                }
+                Record::Held(subject, hold) => {
+                    end_sessions(&mut ended, &subject, hold.since);
+                    holds.insert(subject, hold);
+                }
+                Record::Released(subject) => {
+                    holds.remove(&subject);
+                }
             }
         }
-        Ok(Self { journal, entries })
+        Ok(Self {
+            journal,
+            entries,
+            holds,
+            ended,
+        })
+    }
+
+    /// Remove `subject`: append a sealed record and update memory. They can no longer
+    /// authenticate, any hold on them ends, and every session issued up to `now` is
+    /// ended for good, even if the name is enrolled again. `Ok(false)` if `subject` is
+    /// not enrolled. [FR-AD-5] [VLD-ANB-MIDGARD-0021]
+    pub fn remove(&mut self, subject: &str, now: u64) -> Result<bool, AuditError> {
+        if !self.entries.contains_key(subject) {
+            return Ok(false);
+        }
+        self.journal
+            .append(&encode_timed(KIND_REMOVED, subject, now))?;
+        self.entries.remove(subject);
+        self.holds.remove(subject);
+        end_sessions(&mut self.ended, subject, now);
+        Ok(true)
+    }
+
+    /// Hold `subject` while reset `id` waits: until [`Self::release`] they cannot
+    /// authenticate, and every session issued up to `now` is ended for good. `Ok(false)`
+    /// if `subject` is not enrolled. [FR-AD-5]
+    pub fn hold(&mut self, subject: &str, id: &str, now: u64) -> Result<bool, AuditError> {
+        if !self.entries.contains_key(subject) {
+            return Ok(false);
+        }
+        let mut record = encode_timed(KIND_HELD, subject, now);
+        put_str(&mut record, id);
+        self.journal.append(&record)?;
+        end_sessions(&mut self.ended, subject, now);
+        self.holds.insert(
+            subject.to_string(),
+            Hold {
+                id: id.to_string(),
+                since: now,
+            },
+        );
+        Ok(true)
+    }
+
+    /// End the hold on `subject`, who can authenticate again with the credentials the
+    /// directory holds for them now. `Ok(false)` if they were not held. [FR-AD-5]
+    pub fn release(&mut self, subject: &str) -> Result<bool, AuditError> {
+        if !self.holds.contains_key(subject) {
+            return Ok(false);
+        }
+        let mut record = vec![TAGGED, RECORD_VERSION, KIND_RELEASED];
+        put_str(&mut record, subject);
+        self.journal.append(&record)?;
+        self.holds.remove(subject);
+        Ok(true)
+    }
+
+    /// The principals held while a reset waits, by subject.
+    pub fn holds(&self) -> &BTreeMap<String, Hold> {
+        &self.holds
+    }
+
+    /// Whether a session issued to `subject` at `issued_at` still counts: they are
+    /// enrolled, not held, and it was issued after any removal or hold of that name. A
+    /// session from the same second is refused. [VLD-ANB-MIDGARD-0021]
+    pub fn accepts_session(&self, subject: &str, issued_at: u64) -> bool {
+        self.enrollment(subject).is_some()
+            && self.ended.get(subject).map_or(true, |at| issued_at > *at)
     }
 
     /// Enroll (or replace) a principal: append the sealed record and update memory.
@@ -232,7 +346,8 @@ impl DurableDirectory {
         Ok(true)
     }
 
-    /// Look up an enrollment.
+    /// Look up an enrollment, held or not. What authenticates goes through
+    /// [`Directory::enrollment`] instead, which does not return a held principal.
     pub fn get(&self, subject: &str) -> Option<&Enrollment> {
         self.entries.get(subject)
     }
@@ -257,7 +372,8 @@ impl DurableDirectory {
 /// the [`DurableDirectory`]; development and tests use the [`InMemoryDirectory`] —
 /// and both go through the same password-then-MFA path. [RC-29]
 pub trait Directory {
-    /// The enrollment for `subject`, if one exists.
+    /// The enrollment `subject` may authenticate against, if there is one: none for a
+    /// principal held while a reset of their credentials waits.
     fn enrollment(&self, subject: &str) -> Option<&Enrollment>;
 
     /// Replace `subject`'s stored password hash with `new_hash` — the rehash-on-sign-in
@@ -275,6 +391,12 @@ pub trait Directory {
         let _ = (subject, current, new_hash);
         Err("this directory cannot update stored credentials".into())
     }
+}
+
+/// End `subject`'s sessions issued up to `at`, never winding an earlier end back.
+fn end_sessions(ended: &mut BTreeMap<String, u64>, subject: &str, at: u64) {
+    let end = ended.entry(subject.to_string()).or_insert(at);
+    *end = (*end).max(at);
 }
 
 /// Keep the greater of `credentials`' last accepted TOTP step and `step`.
@@ -318,6 +440,9 @@ fn with_password_hash(
 
 impl Directory for DurableDirectory {
     fn enrollment(&self, subject: &str) -> Option<&Enrollment> {
+        if self.holds.contains_key(subject) {
+            return None;
+        }
         self.get(subject)
     }
 
@@ -504,6 +629,14 @@ fn encode_passkey_count(subject: &str, credential_id: &[u8], count: u32) -> Vec<
     o
 }
 
+/// A tagged version-4 record of `kind` starting with a subject and a time.
+fn encode_timed(kind: u8, subject: &str, at: u64) -> Vec<u8> {
+    let mut o = vec![TAGGED, RECORD_VERSION, kind];
+    put_str(&mut o, subject);
+    o.extend_from_slice(&at.to_le_bytes());
+    o
+}
+
 /// The version-1 body, which a tagged record carries unchanged: subject, attributes
 /// and credentials, with no activation.
 fn encode_body(subject: &str, e: &Enrollment) -> Vec<u8> {
@@ -585,6 +718,12 @@ enum Record {
     TotpStep(String, u64),
     /// The signature counter last accepted for one of the subject's passkeys.
     PasskeyCount(String, Vec<u8>, u32),
+    /// The subject was removed, and when.
+    Removed(String, u64),
+    /// The subject is held while a reset waits.
+    Held(String, Hold),
+    /// The subject's hold ended.
+    Released(String),
 }
 
 /// Decode a record of any version. A tagged record that does not decode is tried as
@@ -617,6 +756,22 @@ fn decode_tagged(b: &[u8]) -> Result<Record, String> {
                 return Err("trailing bytes".into());
             }
             return Ok(Record::PasskeyCount(subject, credential_id, count));
+        }
+        (RECORD_VERSION, kind @ (KIND_REMOVED | KIND_HELD | KIND_RELEASED)) => {
+            let subject = r.string()?;
+            let record = match kind {
+                KIND_REMOVED => Record::Removed(subject, r.u64()?),
+                KIND_HELD => {
+                    let since = r.u64()?;
+                    let id = r.string()?;
+                    Record::Held(subject, Hold { id, since })
+                }
+                _ => Record::Released(subject),
+            };
+            if r.pos != b.len() {
+                return Err("trailing bytes".into());
+            }
+            return Ok(record);
         }
         (version @ (RECORD_VERSION | RECORD_VERSION_3 | RECORD_VERSION_2), KIND_ENROLLMENT) => {
             version

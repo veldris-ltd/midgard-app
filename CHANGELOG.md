@@ -10,6 +10,17 @@ CONTRIBUTING.md for the version policy.
 ## [Unreleased]
 
 ### Added
+- **Administrators can remove a user, and reset one who lost their password or
+  authenticator**, while the gateway runs. `mg-admin user remove` takes one IAM
+  administrator and works at once: the user cannot sign in, their sessions end, and the
+  approvals they had asked for are cancelled. The name can be enrolled again under dual
+  control, and no earlier session comes back. `mg-admin user reset request`, `approve`
+  and `reject` take two: the user is held from the request on, and the approval replaces
+  every credential with a single-use activation code, which also serves someone whose
+  first code was lost or expired. `mg-admin user list --gateway` lists users and waiting
+  resets. All are served under `/api/v1/admin/users` and recorded in the audit ledger. An
+  earlier build does not open an enclosure in which a user has been removed or reset.
+  [FR-AD-5] [VLD-ANB-MIDGARD-0021]
 - **The installer can be started by a Midgard app**, the first step towards setting up a
   server from the Mac and Windows clients (`docs/plans/2026-12-23-desktop-server-design.md`):
   `wizard --embedded`, a hosted mode for Midgard's own Linux on a user's computer,
@@ -46,6 +57,9 @@ CONTRIBUTING.md for the version policy.
   none of the demonstration's fixtures in the build.
 
 ### Fixed
+- **A one-time code typed with the space the authenticator app shows (`123 456`) is
+  accepted**, at sign-in, for an approval and by `mg-admin`. It was refused as
+  `invalid credentials`. [VLD-ANB-MIDGARD-0026]
 - **The wizard's service logs and full host report work from a signed release.** Run
   through `get.sh`, it asked `mg-install --release` for both, which refused them. [RC-33]
 - **`mg-install backup` and `add-user` fail when they fail.** Both said what went wrong
