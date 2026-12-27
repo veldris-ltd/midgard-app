@@ -394,12 +394,52 @@ fn mesh_issue_binds_clearance_and_purposes_into_the_certificate() {
         "feed-source-1",
         "--out",
         &out_arg,
-        "--clearance",
-        "internal",
     ]);
     assert!(renewed.status.success(), "{}", stderr(&renewed));
     let renewed = decode_cert(&std::fs::read(&path).unwrap()).unwrap();
+    assert_ne!(renewed, cert);
     assert_eq!(renewed.terms.purposes, Some(purposes));
+    // It keeps the clearance and compartments too. [MG-SEC-04]
+    assert_eq!(renewed.terms.clearance, cert.terms.clearance);
+
+    // `mesh show` says so, with no key and no state directory.
+    let shown = mg_admin(&["mesh", "show", "--cert", &path.display().to_string()]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    let shown = String::from_utf8_lossy(&shown.stdout).into_owned();
+    for line in [
+        "service: feed-source-1",
+        "roles: feed-source",
+        "clearance: internal",
+        "compartments: OPS-N",
+        "purposes: situational-awareness,training",
+        "left: 29 days",
+    ] {
+        assert!(shown.lines().any(|l| l == line), "{line}: {shown}");
+    }
+    let keystore = out.join("feed-source-1.keystore").display().to_string();
+    let not_a_cert = mg_admin(&["mesh", "show", "--cert", &keystore]);
+    assert!(!not_a_cert.status.success());
+
+    // Told to, a renewal does change the clearance.
+    let lowered = mg_admin(&[
+        "mesh",
+        "renew",
+        "--state-dir",
+        &dir_arg,
+        "--service",
+        "feed-source-1",
+        "--out",
+        &out_arg,
+        "--clearance",
+        "open",
+    ]);
+    assert!(lowered.status.success(), "{}", stderr(&lowered));
+    let lowered = decode_cert(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        lowered.terms.clearance.level,
+        http_gateway::enclosure::level_of("open").unwrap()
+    );
+    assert!(lowered.terms.clearance.compartments.is_empty());
 
     // Without --purposes, nothing is bound and the certificate is version 2.
     let plain = mg_admin(&[

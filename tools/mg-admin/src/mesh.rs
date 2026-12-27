@@ -501,14 +501,15 @@ pub(crate) fn mesh_upgrade(o: &Options) -> Result<String, Failure> {
 /// Reissue a service's certificate with a fresh identity key, replacing its keystore
 /// and certificate in `--out`. With `--within <days>` nothing happens until the current
 /// certificate expires within that many days, so it can run on a timer. The service
-/// keeps its roles; `--days` and `--clearance` apply to the new certificate. The old
-/// certificate is not revoked — it simply expires. [MG-SEC-02]
+/// keeps its roles and, without `--clearance` or `--compartments`, its clearance; `--days`
+/// applies to the new certificate. The old certificate is not revoked: it simply expires,
+/// and one that already has is renewed the same way. [MG-SEC-02] [MG-SEC-04]
 pub(crate) fn mesh_renew(o: &Options) -> Result<String, Failure> {
     let state = StateDir::new(o.require("state-dir")?);
     let service = o.require("service")?;
     check_service_name(service)?;
     let days = lifetime_days(o)?;
-    let clearance = granted_clearance(o)?;
+    let asked = granted_clearance(o)?;
     let purposes = bound_purposes(o)?;
     let out = Path::new(o.require("out")?);
     let key_path = identity_keystore(out, service);
@@ -550,6 +551,12 @@ pub(crate) fn mesh_renew(o: &Options) -> Result<String, Failure> {
     // A renewal keeps the purposes the old certificate bound unless told otherwise, so
     // a timer never widens what a service may declare. [VLD-ANB-MIDGARD-0063]
     let purposes = purposes.or(old.terms.purposes.clone());
+    // Nor does a renewal change the clearance unless told to. [MG-SEC-04]
+    let clearance = if o.get("clearance").is_none() && o.get("compartments").is_none() {
+        old.terms.clearance.clone()
+    } else {
+        asked
+    };
     let grant = describe_grant(&clearance, &purposes);
     let cert = certify_service(
         &idp,
@@ -582,6 +589,67 @@ pub(crate) fn mesh_renew(o: &Options) -> Result<String, Failure> {
          ({grant}). \
          Restart the service to present it."
     ))
+}
+
+/// What a certificate says, for an operator or a renewal script to read: one `name:
+/// value` line each. It needs no key and no state directory. It does not check the
+/// signature, so it says what the file claims. [MG-SEC-02] [MG-SEC-04]
+pub(crate) fn mesh_show(o: &Options) -> Result<String, Failure> {
+    let path = Path::new(o.require("cert")?);
+    let cert = decode_cert(
+        &std::fs::read(path)
+            .map_err(|e| Failure::Run(format!("cannot read {}: {e}", path.display())))?,
+    )
+    .map_err(|e| Failure::Run(format!("{} is not a certificate: {e}", path.display())))?;
+    let names = |names: Vec<&str>| {
+        if names.is_empty() {
+            "none".to_string()
+        } else {
+            names.join(",")
+        }
+    };
+    let terms = &cert.terms;
+    let now = now_secs();
+    let left = if terms.not_after > now {
+        format!("{} days", (terms.not_after - now) / DAY)
+    } else {
+        "expired".to_string()
+    };
+    let compartments = terms.clearance.compartments.iter();
+    let fingerprint: Vec<String> = cert_fingerprint(&cert)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let lines = [
+        ("service", cert.identity.id.0.clone()),
+        (
+            "roles",
+            names(cert.identity.roles.iter().map(|r| r.0.as_str()).collect()),
+        ),
+        (
+            "clearance",
+            http_gateway::enclosure::band(terms.clearance.level).to_string(),
+        ),
+        (
+            "compartments",
+            names(compartments.map(|c| c.0.as_str()).collect()),
+        ),
+        (
+            "purposes",
+            terms.purposes.as_ref().map_or_else(
+                || "any (none bound)".to_string(),
+                |p| names(p.iter().map(|p| p.0.as_str()).collect()),
+            ),
+        ),
+        ("serial", terms.serial.to_string()),
+        ("not-before", terms.not_before.to_string()),
+        ("not-after", terms.not_after.to_string()),
+        ("left", left),
+        ("fingerprint", fingerprint.concat()),
+    ];
+    Ok(lines
+        .map(|(name, value)| format!("{name}: {value}"))
+        .join("\n"))
 }
 
 /// Revoke a certificate: add it to the enclosure's revocation list, sign the next

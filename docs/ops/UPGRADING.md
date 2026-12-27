@@ -281,7 +281,8 @@ its log says which file and why. Then:
 
 - **Renew certificates before they expire.** They are valid for 30 days by default.
   Run `mg-admin mesh renew --within 10` for each service daily, from a timer, and restart
-  the service it renews ([PKI.md](PKI.md)). Services do not yet renew themselves.
+  the service it renews ([PKI.md](PKI.md)). Services do not yet renew themselves. On a Helm
+  install, use [MESH_RENEWAL_KUBERNETES.md](MESH_RENEWAL_KUBERNETES.md).
 - **Revocation now works.** `mg-admin mesh revoke --cert FILE --out DIR,DIR,...` signs a
   newer list into every directory named; running services pick it up within 30 seconds.
 - **Break-glass needs a Security-Officer, and an enclosure sealed without one cannot add

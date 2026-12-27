@@ -10,6 +10,12 @@ CONTRIBUTING.md for the version policy.
 ## [Unreleased]
 
 ### Added
+- **Mesh certificates can be renewed on a Kubernetes install**: `deploy/helm/mesh-renew.sh`
+  renews every service's and client's identity of a sealed enclosure offline, expired ones
+  included, and can be resumed or undone if it is interrupted. It travels in the air-gap
+  bundle's deploy kit. See `docs/ops/MESH_RENEWAL_KUBERNETES.md`. [MG-SEC-02] [RC-35]
+- **`mg-admin mesh show --cert FILE`** prints what a certificate grants and how long it has
+  left. [MG-SEC-02]
 - **The installer can be started by a Midgard app**, the first step towards setting up a
   server from the Mac and Windows clients (`docs/plans/2026-12-23-desktop-server-design.md`):
   `wizard --embedded`, a hosted mode for Midgard's own Linux on a user's computer,
@@ -46,6 +52,9 @@ CONTRIBUTING.md for the version policy.
   none of the demonstration's fixtures in the build.
 
 ### Fixed
+- **Renewing a mesh certificate keeps its clearance and compartments.** Without
+  `--clearance`, `mg-admin mesh renew` used to set them to `open` with none, saying so only
+  in its output. [MG-SEC-04]
 - **The wizard's service logs and full host report work from a signed release.** Run
   through `get.sh`, it asked `mg-install --release` for both, which refused them. [RC-33]
 - **`mg-install backup` and `add-user` fail when they fail.** Both said what went wrong

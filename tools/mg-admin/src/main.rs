@@ -29,6 +29,7 @@
 //!   mg-admin mesh renew --state-dir <dir> --service <name> --out <dir> [--within <days>]
 //!                       [--days <n>] [--clearance <band>] [--compartments <c,..>]
 //!                       [--purposes <p,..>]
+//!   mg-admin mesh show --cert <file>
 //!   mg-admin mesh revoke --state-dir <dir> --cert <file> --out <dir,..>
 //!   mg-admin mesh upgrade --state-dir <dir> --service <name> --roles <r,..> --out <dir>
 //!                         [--days <n>] [--clearance <band>] [--compartments <c,..>]
@@ -152,6 +153,7 @@ USAGE:
   mg-admin mesh renew --state-dir <dir> --service <name> --out <dir> [--within <days>] \\
                       [--days <n>] [--clearance <band>] [--compartments <c,..>] \\
                       [--purposes <p,..>]
+  mg-admin mesh show --cert <file>
   mg-admin mesh revoke --state-dir <dir> --cert <file> --out <dir,..>
   mg-admin mesh upgrade --state-dir <dir> --service <name> --roles <r,..> --out <dir> \\
                         [--days <n>] [--clearance <band>] [--compartments <c,..>] \\
@@ -220,9 +222,13 @@ COMMANDS:
              declared for any other is refused; without, it binds none. Never
              overwrites an existing service's identity.
   mesh renew give a service a fresh key and certificate in --out, keeping its roles
-             and, unless --purposes is given, the purposes its certificate binds.
+             and, unless --clearance or --purposes says otherwise, the clearance its
+             certificate grants and the purposes it binds. An expired certificate is
+             renewed the same way.
              With --within, does nothing until the certificate expires within that many
              days, so it can run from a timer. Restart the service afterwards.
+  mesh show  print what the certificate in --cert says: its service, roles, clearance,
+             purposes and how long it has left. Needs no key.
   mesh revoke
              revoke the certificate in --cert: sign the next revocation list and write it
              as mesh.crl into each --out service directory. Running services pick it up
@@ -487,6 +493,7 @@ fn run(argv: &[String]) -> Result<String, Failure> {
             ],
             &["no-purposes"],
         )?),
+        ["mesh", "show", rest @ ..] => mesh::mesh_show(&options(rest, &["cert"], &[])?),
         ["mesh", "revoke", rest @ ..] => {
             mesh::mesh_revoke(&options(rest, &["state-dir", "cert", "out"], &[])?)
         }
