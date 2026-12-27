@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "midgardWeb": "yes",
   "description": "Mimir console — local agentic AI studio (agents, evals, guardrails, model plane)",
   "scripts": {
     "dev": "vite",

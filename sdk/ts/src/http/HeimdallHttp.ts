@@ -6,13 +6,11 @@
  *
  * heimdall-feed serves the fused picture and the workflow. It has no feed telemetry
  * (rates, latency), no replica sites and no tactical fields beyond an entity's
- * attributes, so those read as unknown (`—`) or empty here rather than invented. */
+ * attributes, so those are absent or empty here rather than invented. [AC-M-4] */
 
 import type { AuditRecord, MarkingLevel, PolicyContext } from '../types';
 import type {
   HeimdallDecision,
-  HeimdallEntity,
-  HeimdallFeed,
   HeimdallGateway,
   HeimdallLayerId,
   HeimdallOption,
@@ -29,7 +27,13 @@ import type {
   HeimdallParam,
   HeimdallQueuedWorkflow,
 } from '../products/heimdallOrders';
-import type { HeimdallPictureLayer, HeimdallPictureTrack, HeimdallPictureView } from '../products/heimdallPicture';
+import type {
+  HeimdallCatalogueEntity,
+  HeimdallListedFeed,
+  HeimdallPictureLayer,
+  HeimdallPictureTrack,
+  HeimdallPictureView,
+} from '../products/heimdallPicture';
 import { GatewayError, HumanGateRequiredError } from '../errors';
 import { assertSafeBaseUrl } from './baseUrl';
 
@@ -108,7 +112,7 @@ interface WireOptions {
 
 const NO_SESSION: PolicyContext = { subject: '', purpose: 'operations', clearance: 'open', roles: [] };
 const LAYERS: readonly HeimdallLayerId[] = ['air', 'maritime', 'ground', 'feeds'];
-const LAYER_LABELS: Record<HeimdallLayerId, string> = { air: 'Air', maritime: 'Maritime', ground: 'Ground', feeds: 'Feeds' };
+const LAYER_LABELS: Record<HeimdallLayerId, string> = { air: 'Air', maritime: 'Maritime', ground: 'Ground', feeds: 'Other' };
 const BANDS: readonly MarkingLevel[] = ['open', 'internal', 'restricted', 'confidential'];
 /** The most picture pages one read follows. */
 const MAX_PAGES = 20;
@@ -131,15 +135,21 @@ function when(seconds: number): string {
 }
 
 /** The entity as the catalogue lists it. */
-export function heimdallEntity(e: WireEntity): HeimdallEntity {
+export function heimdallEntity(e: WireEntity): HeimdallCatalogueEntity {
   const conf = num(e.attributes.confidence);
   return {
     id: e.id,
     cls: (e.classification?.label ?? 'unknown').toUpperCase(),
-    conf: conf === undefined ? 0 : Math.round(conf <= 1 ? conf * 100 : conf),
+    ...(conf === undefined ? {} : { conf: Math.round(conf <= 1 ? conf * 100 : conf) }),
     feeds: e.sources.length,
     track: e.attributes.anomalous === true ? 'anomalous' : 'stable',
     firstSeen: when(e.firstSeen),
+    lastSeen: when(e.lastSeen),
+    layer: layerOf(e.layer),
+    sources: e.sources,
+    ...(e.classification
+      ? { classifiedBy: { source: e.classification.source, rationale: e.classification.rationale } }
+      : {}),
     marking: BANDS.find((b) => b === e.marking.band) ?? 'confidential',
     compartment: e.marking.compartments.length ? e.marking.compartments.join(',') : null,
     status: e.stale ? 'warn' : 'online',
@@ -155,17 +165,19 @@ export function heimdallTrack(e: WireEntity): HeimdallPictureTrack {
   const placed = lat !== undefined && lon !== undefined;
   const alt = num(e.attributes.altitude ?? e.attributes.alt);
   const entity = heimdallEntity(e);
+  const hdg = num(e.attributes.heading);
+  const spd = num(e.attributes.speed);
   return {
     id: e.id,
     cls: entity.cls,
-    conf: entity.conf / 100,
+    ...(entity.conf === undefined ? {} : { conf: entity.conf / 100 }),
     x: placed ? ((lon + 180) / 360) * 100 : Number.NaN,
     y: placed ? ((90 - lat) / 180) * 100 : Number.NaN,
     ...(placed ? { lat, lon } : {}),
     layer: layerOf(e.layer),
     track: entity.track,
-    hdg: num(e.attributes.heading) ?? 0,
-    spd: num(e.attributes.speed) ?? 0,
+    ...(hdg === undefined ? {} : { hdg }),
+    ...(spd === undefined ? {} : { spd }),
     alt: alt === undefined ? '—' : String(alt),
     feeds: e.sources.length,
     ...(e.notes?.length ? { notes: e.notes.map(({ text, by }) => ({ text, by })) } : {}),
@@ -237,6 +249,9 @@ export function heimdallWorkflow(w: WireWorkflow, receiver: string | null = null
     status,
     statusLabel,
     humanGated: w.state === 'proposed' || at?.state === 'expired',
+    denied: w.state === 'denied',
+    citations: w.citations,
+    auditSeqs: w.auditSeqs,
     ...(at ? { execution: at } : {}),
   };
 }
@@ -304,35 +319,33 @@ class HeimdallHttp implements HeimdallGateway {
     }
     for (const e of entities) if (!layers.has(layerOf(e.layer))) layers.set(layerOf(e.layer), true);
     const pictureLayers: HeimdallPictureLayer[] = [...layers].map(([id, active]) => ({ id, label: LAYER_LABELS[id], active }));
-    return { layers: pictureLayers, tracks: entities.map(heimdallTrack), entities: entities.map(heimdallEntity) };
+    return { layers: pictureLayers, tracks: entities.map(heimdallTrack), entities: entities.map(heimdallEntity), total: page.total };
   }
 
   /** The feeds behind the entities the user may read; each was admitted only after
    *  its signature verified against its certified key. */
-  async listFeeds(): Promise<HeimdallFeed[]> {
+  async listFeeds(): Promise<HeimdallListedFeed[]> {
     const { entities } = await this.entities();
-    const kinds = new Map<string, Map<string, number>>();
+    const feeds = new Map<string, { kinds: Map<string, number>; entities: number }>();
     for (const e of entities) {
-      for (const f of e.sources) {
-        const k = kinds.get(f) ?? new Map<string, number>();
-        k.set(e.kind, (k.get(e.kind) ?? 0) + 1);
-        kinds.set(f, k);
+      for (const f of new Set(e.sources)) {
+        const seen = feeds.get(f) ?? { kinds: new Map<string, number>(), entities: 0 };
+        seen.kinds.set(e.kind, (seen.kinds.get(e.kind) ?? 0) + 1);
+        seen.entities += 1;
+        feeds.set(f, seen);
       }
     }
-    return [...kinds].map(([name, k]) => ({
+    return [...feeds].map(([name, f]) => ({
       name,
-      kind: [...k].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '—',
-      rate: '—',
-      latency: '—',
-      weight: 'medium',
+      kind: [...f.kinds].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '—',
+      entities: f.entities,
       auth: true,
-      scheme: 'ML-DSA',
       status: 'secure',
       statusLabel: 'VERIFIED',
     }));
   }
 
-  async listEntities(): Promise<HeimdallEntity[]> {
+  async listEntities(): Promise<HeimdallCatalogueEntity[]> {
     return (await this.entities()).entities.map(heimdallEntity);
   }
 

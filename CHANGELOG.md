@@ -13,9 +13,15 @@ CONTRIBUTING.md for the version policy.
 - **Moving between a server's apps.** The product's name in the top bar opens the server's
   other apps, and a click moves to one without signing in again. An app is offered only
   when its screens are on the server and the gateway is connected to it
-  (`GET /api/v1/apps`). The installer and the release can serve Heimdall's and Mimir's
-  consoles beside Midgard's, but serve neither yet: their screens still hold the
-  demonstration's figures. [RC-37]
+  (`GET /api/v1/apps`). The session goes along through the tab's own storage, once, and is
+  erased as the next page opens; nowhere else is it put in web storage. [RC-37]
+- **Heimdall and Mimir in the browser.** The installer and the release serve their consoles
+  beside Midgard's when they are installed, and the screens show only what the server
+  says. Heimdall has the picture, on a map area fitted to its tracks, with feeds, entities,
+  workflows and decisions; Mimir has the agent and what it proposed for you. A count is a
+  count, an unknown value is a dash, and a failed read says so. A screen the server has
+  nothing for is not listed. The build refuses a connected console that holds any of the
+  demonstration's content. [AC-M-4]
 - **Sign in with Microsoft 365.** Off by default. Two administrators add an organisation,
   then its people press one button on the sign-in page and use the account they already
   have. Microsoft says who they are and nothing more: roles, clearance and purposes are

@@ -393,7 +393,7 @@ expect "and to neither when they are not" "" \
 
 # The other apps' consoles: only those of installed products, each verified, in a folder
 # of its own, and listed for the switcher. [RC-37]
-expect "no other app is served until its screens are ready" "" \
+expect "Heimdall and Mimir are served beside Midgard when installed" "heimdall mimir" \
     bash -c '. "$1"; COMPONENTS="heimdall mimir"; web_apps' t "$installer"
 expect "an app is served only when its product is installed" "mimir" \
     env MG_WEB_APPS="heimdall mimir" bash -c '. "$1"; COMPONENTS="mimir"; web_apps' t "$installer"

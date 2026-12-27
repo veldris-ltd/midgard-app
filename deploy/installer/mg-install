@@ -41,9 +41,9 @@ RELEASE_BINS="http-gateway mg-admin mimir-server mimir-probe bifrost-fleet bifro
 # loopback gateway.
 RELEASE_CONSOLE=midgard-console-midgard.ui.tar
 # The other apps served in the browser beside Midgard's, each its own signed bundle: any of
-# "heimdall mimir". None yet: their screens still show the demonstration's figures. An app
-# is added here, and "midgardWeb": "yes" to its package.json, once they do not. [AC-M-4]
-WEB_APPS="${MG_WEB_APPS-}"
+# "heimdall mimir". An app is added here, and "midgardWeb": "yes" to its package.json, only
+# once its connected screens show nothing the server did not say. [AC-M-4]
+WEB_APPS="${MG_WEB_APPS-heimdall mimir}"
 RELEASE_CONSOLE_GATEWAY=http://127.0.0.1:7710/api/v1
 GRANITE_GGUF=granite-3.3-2b-instruct-Q4_K_M.gguf
 GRANITE_URL="https://huggingface.co/ibm-granite/granite-3.3-2b-instruct-GGUF/resolve/7cdf86ccd1f1bb3491c9b7017b033f2e51367397/$GRANITE_GGUF"

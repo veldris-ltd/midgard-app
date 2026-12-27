@@ -4,6 +4,8 @@
 #
 #   bash tools/ci/js-artefacts.sh --rows                  "kind id dir file package" lines
 #   bash tools/ci/js-artefacts.sh --check                 exit 1 if the derivation is unusable
+#   bash tools/ci/js-artefacts.sh --check-web DIR         exit 1 if a connected bundle holds
+#                                                         the demonstration's content
 #   bash tools/ci/js-artefacts.sh build ID... --out DIR   build each twice, compare, emit
 #   bash tools/ci/js-artefacts.sh build --all --out DIR
 #
@@ -101,6 +103,19 @@ revision() {
     echo "${MIDGARD_SOURCE_REVISION:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}"
 }
 
+# A connected bundle is what a server's own users see, so nothing of the demonstration may
+# be in it: its fixtures, its site, or what its screens claim. [AC-M-4] [AC-25.2]
+DEMONSTRATION='SYNTHETIC PICTURE|NM FROM SITE|NORTH-2|E-0871|D-4468|Mistral Small 3|WEIGHTS ML-DSA VERIFIED|SIGNED \+ REPLAYABLE'
+check_web() { # check_web DIR
+    local found
+    [ -s "$1/index.html" ] || { echo "js-artefacts: $1 holds no console" >&2; return 1; }
+    if found="$(grep -rhoE "$DEMONSTRATION" "$1" | sort -u)" && [ -n "$found" ]; then
+        echo "js-artefacts: a connected bundle holds the demonstration's content:" >&2
+        sed 's/^/  /' <<<"$found" >&2
+        return 1
+    fi
+}
+
 # Write mg-repro's report for one artefact.
 report() { # report OUT ID FILE DIGEST1 DIGEST2
     local same=false
@@ -131,6 +146,7 @@ build_once() { # build_once KIND DIR FILE SCRATCH
             (cd "$dir" && pnpm exec tsc -p tsconfig.json --noEmit \
                 && env -u VITE_HEIMDALL_TILE_MIRROR -u VITE_HEIMDALL_TILES VITE_HEIMDALL_TILE_SOURCE=none "${gateway[@]}" \
                     pnpm exec vite build --outDir "$scratch/dist" --emptyOutDir --logLevel warn) >&2
+            if [ "${#gateway[@]}" -gt 0 ]; then check_web "$scratch/dist" || return 1; fi
             # A tar of the bundle with everything that is not content pinned: entries
             # sorted, times, owners and modes fixed. Two builds of the same source are
             # then the same bytes or the build is not reproducible.
@@ -207,6 +223,9 @@ case "${1:-}" in
         check
         echo "js-artefacts: $(rows | wc -l | tr -d ' ') artefact(s) derived from $WORKSPACE"
         ;;
+    --check-web)
+        check_web "${2:?--check-web needs a directory}"
+        ;;
     --commit)
         revision
         ;;
@@ -215,7 +234,7 @@ case "${1:-}" in
         build "$@"
         ;;
     *)
-        echo "usage: $0 --rows | --check | --commit | build (ID... | --all) --out DIR" >&2
+        echo "usage: $0 --rows | --check | --check-web DIR | --commit | build (ID... | --all) --out DIR" >&2
         exit 2
         ;;
 esac

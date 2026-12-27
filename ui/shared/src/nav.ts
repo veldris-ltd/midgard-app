@@ -21,6 +21,9 @@ export interface NavItem {
   icon: string;
   href: string;
   badge?: string;
+  /** On screens an enclosure's gateway has nothing to fill with: only the demonstration
+   *  and the desktop clients list them. [AC-M-4] */
+  notConnected?: true;
 }
 export interface NavSection {
   title: string;
@@ -79,16 +82,16 @@ export const NAV: Record<ConsoleProduct, NavConfig> = {
     sections: [
       { title: 'BUILD', items: [
         { id: 'agents', label: 'Agents', icon: 'bot', href: '/', badge: '12' },
-        { id: 'logic', label: 'Logic (no-code)', icon: 'workflow', href: '/logic' },
-        { id: 'sessions', label: 'Session traces', icon: 'terminal', href: '/sessions' },
+        { id: 'logic', label: 'Logic (no-code)', icon: 'workflow', href: '/logic', notConnected: true },
+        { id: 'sessions', label: 'Session traces', icon: 'terminal', href: '/sessions', notConnected: true },
       ] },
       { title: 'GOVERN', items: [
-        { id: 'evals', label: 'Evals', icon: 'gauge', href: '/evals' },
-        { id: 'guardrails', label: 'Guardrails', icon: 'shield-check', href: '/guardrails' },
-        { id: 'feedback', label: 'Governed feedback', icon: 'refresh-cw', href: '/feedback' },
+        { id: 'evals', label: 'Evals', icon: 'gauge', href: '/evals', notConnected: true },
+        { id: 'guardrails', label: 'Guardrails', icon: 'shield-check', href: '/guardrails', notConnected: true },
+        { id: 'feedback', label: 'Governed feedback', icon: 'refresh-cw', href: '/feedback', notConnected: true },
       ] },
       { title: 'SERVE', items: [
-        { id: 'models', label: 'Model plane', icon: 'cpu', href: '/models', badge: '4' },
+        { id: 'models', label: 'Model plane', icon: 'cpu', href: '/models', badge: '4', notConnected: true },
       ] },
     ],
   },
@@ -116,7 +119,7 @@ export const NAV: Record<ConsoleProduct, NavConfig> = {
         { id: 'cop', label: 'Operating picture', icon: 'map', href: '/' },
         { id: 'feeds', label: 'Feeds', icon: 'radio-tower', href: '/feeds', badge: '12' },
         { id: 'entities', label: 'Entities', icon: 'crosshair', href: '/entities', badge: '1,204' },
-        { id: 'sync', label: 'Picture sync', icon: 'network', href: '/sync' },
+        { id: 'sync', label: 'Picture sync', icon: 'network', href: '/sync', notConnected: true },
       ] },
       { title: 'DECIDE', items: [
         { id: 'workflows', label: 'Action workflows', icon: 'workflow', href: '/workflows', badge: '2' },
@@ -147,3 +150,11 @@ export const NAV: Record<ConsoleProduct, NavConfig> = {
     ],
   },
 };
+
+/** The menu of a console signed in to an enclosure: the screens it can fill, without the
+ *  demonstration's counts. */
+export function connectedSections(sections: readonly NavSection[]): NavSection[] {
+  return sections
+    .map((s) => ({ ...s, items: s.items.filter((i) => !i.notConnected).map(({ badge: _, ...i }) => i) }))
+    .filter((s) => s.items.length > 0);
+}

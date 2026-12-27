@@ -12,10 +12,11 @@ import {
   Table,
   Terminal,
 } from '@midgard/design-system';
-import { useAsync, useGateway } from '@midgard/ui-shared';
+import { ReadState, useAsync, useGateway } from '@midgard/ui-shared';
 import { HumanGateRequiredError } from '@midgard/sdk';
 import type { HeimdallControls, HeimdallGateway, HeimdallQueuedWorkflow } from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
+import { isDenied, isFinished, workflowRecord, workflowStages } from '../app/facts';
 import { ActionDetails, consequence } from './ActionDetails';
 import { ExecutePanel } from './ExecutePanel';
 import { OrderHold } from './OrderHold';
@@ -28,7 +29,8 @@ type GateState = { id: string; state: 'pending' | 'authorised' | 'rejected'; aud
 
 export function WorkflowsScreen() {
   const gateway = useGateway<HeimdallGateway>();
-  const { data, loading, error: loadError, reload } = useAsync<HeimdallQueuedWorkflow[], HeimdallGateway>((c) => c.listWorkflows(), []);
+  const state = useAsync<HeimdallQueuedWorkflow[], HeimdallGateway>((c) => c.listWorkflows(), []);
+  const { data, reload } = state;
   const { data: controls, reload: reloadControls } = useAsync<HeimdallControls, HeimdallGateway>((c) => c.getControls(), []);
   const refresh = React.useCallback(() => { reload(); reloadControls(); }, [reload, reloadControls]);
   React.useEffect(() => {
@@ -87,24 +89,9 @@ export function WorkflowsScreen() {
   const authorised = gate?.state === 'authorised';
   const gatedPending = w?.humanGated && (!authorised || at?.state === 'expired');
 
-  const stages: [string, boolean][] = w
-    ? [
-        ['Anomaly detected', true],
-        ['Options generated · cited', true],
-        ['Operator review', true],
-        ['Human authorisation', !gatedPending],
-        ['Execution', at ? at.state === 'done' : w.stage === 'executing' || w.stage === 'complete'],
-        ['Signed lineage', at ? at.state === 'done' || at.state === 'failed' : w.stage === 'complete' || authorised],
-      ]
-    : [];
-
-  const signedLabel = w
-    ? authorised
-      ? `AUTHORISED · AUDIT #${gate?.auditId ?? '—'}`
-      : w.stage === 'complete'
-        ? 'COMPLETE · AUDIT #D-4468'
-        : 'AUTHORISED · EXECUTING'
-    : '';
+  const made = gate?.state === 'authorised' || gate?.state === 'rejected' ? gate.state : null;
+  const stages = w ? workflowStages(w, made) : [];
+  const denied = w !== undefined && isDenied(w);
 
   const aside = w ? (
     <>
@@ -114,10 +101,10 @@ export function WorkflowsScreen() {
       </div>
       <div>
         <div className="mg-label" style={{ color: 'var(--text-faint)', marginBottom: 8 }}>STAGES</div>
-        {stages.map(([s, done], i) => (
-          <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: '1px solid var(--divider)' }}>
-            <Icon name={done ? 'check' : 'clock'} size={14} color={done ? 'var(--secure)' : 'var(--text-faint)'} />
-            <span style={{ fontSize: 'var(--fs-xs)', color: done ? 'var(--text-body)' : 'var(--text-faint)' }}>{s}</span>
+        {stages.map(([s, how]) => (
+          <div key={s} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 0', borderBottom: '1px solid var(--divider)' }}>
+            <Icon name={how === 'done' ? 'check' : how === 'stopped' ? 'x' : 'clock'} size={14} color={how === 'done' ? 'var(--secure)' : how === 'stopped' ? 'var(--danger)' : 'var(--text-faint)'} />
+            <span style={{ fontSize: 'var(--fs-xs)', color: how === 'waiting' ? 'var(--text-faint)' : 'var(--text-body)' }}>{s}{how === 'waiting' ? ' · not yet' : how === 'stopped' && s === 'Carried out' ? ' · no' : ''}</span>
           </div>
         ))}
       </div>
@@ -162,19 +149,16 @@ export function WorkflowsScreen() {
       ) : at && at.state !== 'proposed' ? (
         <ExecutePanel key={w.id} workflow={w} at={at} heldBy={controls?.heldBy ?? null} onChanged={refresh} />
       ) : (
-        <div style={{ padding: '12px 14px', background: 'var(--surface-inset)', border: '1px solid var(--secure)', borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', gap: 9 }}>
-          <Icon name="shield-check" size={16} color="var(--secure)" />
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, letterSpacing: '0.08em', color: 'var(--secure)' }}>{signedLabel}</span>
+        <div style={{ padding: '12px 14px', background: 'var(--surface-inset)', border: `1px solid ${denied ? 'var(--danger)' : 'var(--secure)'}`, borderRadius: 'var(--radius-md)', display: 'flex', alignItems: 'center', gap: 9 }}>
+          <Icon name={denied ? 'x' : 'shield-check'} size={16} color={denied ? 'var(--danger)' : 'var(--secure)'} />
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, letterSpacing: '0.08em', color: denied ? 'var(--danger)' : 'var(--secure)' }}>
+            {denied ? `DENIED BY ${w.owner}` : authorised ? `AUTHORISED · AUDIT #${gate?.auditId ?? '—'}` : w.statusLabel.toUpperCase()}
+          </span>
         </div>
       )}
       <Terminal
-        title="DECISION RECORD"
-        lines={[
-          'workflow  ' + w.id,
-          'authoriser ' + (at?.state === 'proposed' ? '—' : w.owner),
-          'basis     ' + w.opts + ' cited options · reviewed',
-          'sig       ML-DSA · decision lineage',
-        ]}
+        title="WORKFLOW RECORD"
+        lines={workflowRecord(w)}
         style={{ marginTop: 'auto' }}
       />
     </>
@@ -194,14 +178,10 @@ export function WorkflowsScreen() {
           <h1 style={{ fontSize: 'var(--fs-h3)', marginTop: 6 }}>Action workflows</h1>
         </div>
         <div style={{ flex: 1 }} />
-        <StatBlock value={String(rows.length)} label="ACTIVE" size="sm" />
-        <StatBlock value="100%" label="HUMAN-AUTHORISED" size="sm" accent />
-        <StatBlock value="0" label="AUTO-EXECUTED · EVER" size="sm" />
+        <StatBlock value={data ? String(rows.filter((r) => !isFinished(r)).length) : '—'} label="OPEN" size="sm" accent />
+        <StatBlock value={data ? String(rows.filter(isFinished).length) : '—'} label="FINISHED" size="sm" />
       </div>
       {controls?.available && <OrderHold heldBy={controls.heldBy} onChanged={refresh} />}
-      {loadError && (
-        <div role="alert" style={{ fontSize: 'var(--fs-xs)', color: 'var(--danger)' }}>The workflows could not be read: {loadError.message}. What is shown may be out of date.</div>
-      )}
       <div style={{ overflowX: 'auto' }}>
         <Table<HeimdallQueuedWorkflow>
           columns={[
@@ -209,8 +189,7 @@ export function WorkflowsScreen() {
             { header: 'Action', key: 'title' },
             { header: 'Stage', key: 'stage', width: 190 },
             { header: 'Owner', key: 'owner', mono: true, width: 110 },
-            { header: 'Options', key: 'opts', mono: true, align: 'right', width: 70 },
-            { header: 'Age', key: 'age', mono: true, width: 60 },
+            ...(rows.some((r) => r.age !== '—') ? [{ header: 'Age', key: 'age' as const, mono: true, width: 60 }] : []),
             { header: 'State', cell: (r) => <StatusPill status={r.status} pulse={r.status === 'online'} label={r.statusLabel} />, width: 130 },
           ]}
           rows={rows}
@@ -218,7 +197,7 @@ export function WorkflowsScreen() {
           onRowClick={select}
           style={{ minWidth: 760 }}
         />
-        {loading && !data && <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>LOADING WORKFLOWS…</div>}
+        <ReadState state={state} count={rows.length} what="the workflows" empty="No action has been proposed. One is proposed from an option on the operating picture." />
       </div>
       <div>
         <SectionLabel number={4} muted>PRINCIPLE</SectionLabel>

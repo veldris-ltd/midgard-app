@@ -60,7 +60,19 @@ test('without a logout only the local session ends', async () => {
 
 test('AuthGate keeps the token out of web storage and signs out at the server', () => {
   const source = readFileSync(new URL('./AuthGate.tsx', import.meta.url), 'utf8');
-  assert.doesNotMatch(source, /sessionStorage|localStorage|midgard\.session\.token/);
+  // The one exception: leaving for another app of the same server hands the session over,
+  // through these calls and no others. apps.test.ts holds them to once, and to seconds.
+  const handover = [
+    'takeOver(window.sessionStorage, app, Date.now())',
+    'handOver(window.sessionStorage, token, id, Date.now())',
+    'withdraw(window.sessionStorage)',
+  ];
+  let rest = source;
+  for (const call of handover) {
+    assert.equal(rest.split(call).length, 2, call);
+    rest = rest.replace(call, '');
+  }
+  assert.doesNotMatch(rest, /sessionStorage|localStorage|midgard\.session\.token/);
   // The token starts empty on every load, so a reload returns to sign-in.
   assert.match(source, /useState<string \| null>\(null\)/);
   assert.match(source, /signOutAtServer\(logout, baseUrl, token, end\)/);

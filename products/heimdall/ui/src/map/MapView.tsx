@@ -5,6 +5,7 @@ import { useResolvedMode } from '@midgard/ui-shared';
 import { Credits } from '../app/Credits';
 import { NATURAL_EARTH } from '../app/dataSources.ts';
 import { VECTOR_CREDIT } from '../tiles/credits.ts';
+import { CONNECTED } from '../app/connected';
 import { TrackTooltip, headingLabel } from '../app/TrackTooltip';
 import { loadOutlines } from '../globe/outlineAssets.ts';
 import { type Region, buildRegions, regionAt } from '../globe/presets.ts';
@@ -72,7 +73,7 @@ export default function MapView({ tracks, layerOn, selectedId, onSelect }: MapVi
   const mode = useResolvedMode();
   const summaryId = React.useId();
 
-  const regions = React.useMemo(() => buildRegions(tracks), [tracks]);
+  const regions = React.useMemo(() => buildRegions(tracks, false, CONNECTED), [tracks]);
   const sector = regions[regions.length - 1];
   const listed = tracks.filter((t) => layerOn(t.layer));
   const placed = listed.filter((t) => typeof t.lat === 'number' && typeof t.lon === 'number');

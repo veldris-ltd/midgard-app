@@ -1,7 +1,6 @@
 import * as React from 'react';
 import {
   Badge,
-  Button,
   Card,
   Icon,
   ProvenanceTag,
@@ -9,17 +8,32 @@ import {
   StatBlock,
   StatusPill,
   Table,
-  Terminal,
 } from '@midgard/design-system';
-import { useAsync } from '@midgard/ui-shared';
-import type { HeimdallFeed, HeimdallGateway } from '@midgard/sdk';
+import { ReadState, useAsync, useRefresh } from '@midgard/ui-shared';
+import type { HeimdallGateway, HeimdallListedFeed } from '@midgard/sdk';
+import { CONNECTED } from '../app/connected';
 import { ConsolePage } from '../app/ConsolePage';
 
+const REFRESH_MS = 15_000;
+
 export function FeedsScreen() {
-  const { data, loading } = useAsync<HeimdallFeed[], HeimdallGateway>((c) => c.listFeeds(), []);
-  const rows: HeimdallFeed[] = data ?? [];
-  const [sel, setSel] = React.useState(5);
-  const f = rows[Math.min(sel, rows.length - 1)];
+  const state = useAsync<HeimdallListedFeed[], HeimdallGateway>((c) => c.listFeeds(), []);
+  useRefresh(state.reload, CONNECTED ? REFRESH_MS : null);
+  const rows: HeimdallListedFeed[] = state.data ?? [];
+  // By name: the list is read again while it is open.
+  const [sel, setSel] = React.useState<string | null>(null);
+  const idx = Math.max(0, rows.findIndex((r) => r.name === sel));
+  const f = rows[idx];
+  const out = rows.filter((r) => r.status === 'danger').length;
+  const facts: [string, string][] = f
+    ? ([
+        ['Kind', f.kind],
+        ['Entities', f.entities === undefined ? undefined : `${f.entities} you may see`],
+        ['Rate', f.rate],
+        ['Latency', f.latency],
+        ['Fusion weight', f.weight],
+      ] as [string, string | undefined][]).filter((r): r is [string, string] => r[1] !== undefined)
+    : [];
 
   const aside = f ? (
     <>
@@ -28,13 +42,7 @@ export function FeedsScreen() {
         <h2 style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, fontSize: 15, flex: 1 }}>{f.name}</h2>
         <StatusPill status={f.status} pulse={f.status === 'online'} label={f.statusLabel} />
       </div>
-      <Card size="sm">
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-          <StatBlock value={f.latency} label="LATENCY" size="sm" />
-          <StatBlock value={f.weight.toUpperCase()} label="FUSION WEIGHT" size="sm" />
-        </div>
-      </Card>
-      {String(f.scheme) === 'none' ? (
+      {f.scheme === 'none' ? (
         // A user's own feed (Windows client): not signed, so never fused into signed tracks.
         // The host gives it the scheme `none`, which is not one of the contract's schemes. [FR-H-3]
         <Card size="sm" style={{ borderColor: f.status === 'danger' ? 'var(--danger)' : 'var(--warn)' }}>
@@ -46,30 +54,25 @@ export function FeedsScreen() {
       ) : f.status === 'danger' ? (
         <Card size="sm" style={{ borderColor: 'var(--danger)' }}>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.12em', color: 'var(--danger)', marginBottom: 6 }}>EXCLUDED FROM FUSION</div>
-          <p style={{ margin: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-body)', lineHeight: 1.55 }}>PQ signature check failed on the bridge relay at 13:58. The feed is quarantined; the picture runs without it. Nothing unauthenticated reaches fusion.</p>
-          <Button variant="outline" size="sm" style={{ marginTop: 10 }}>Re-key bridge</Button>
+          <p style={{ margin: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-body)', lineHeight: 1.55 }}>Its signature check failed, so the picture runs without it. Nothing unauthenticated reaches fusion.</p>
         </Card>
       ) : (
-        <Terminal
-          title="AUTHENTICATION"
-          lines={['> heimdall feed verify ' + f.name, 'transport  PQ-mTLS OK', 'payload    ' + f.scheme + ' per frame OK', '# admitted to fusion']}
-        />
+        <Card size="sm">
+          <p style={{ margin: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-body)', lineHeight: 1.55 }}>
+            {CONNECTED
+              ? 'The enclosure checks each observation’s signature against this feed’s registered key before it can change the picture.'
+              : 'Its signature checked, so it is in the picture.'}
+          </p>
+        </Card>
       )}
-      {String(f.scheme) !== 'none' && (
-        <div>
-          <div className="mg-label" style={{ color: 'var(--text-faint)', marginBottom: 8 }}>CONTRIBUTION</div>
-          {([
-            ['Entities fed', f.weight === 'high' ? '412' : f.weight === 'medium' ? '188' : '9'],
-            ['Unique coverage', f.name === 'SAT-IR-7' ? '31%' : '12%'],
-            ['Marking', 'CONFIDENTIAL // OPS-N'],
-          ] as [string, string][]).map(([k, v]) => (
-            <div key={k} style={{ display: 'flex', gap: 10, padding: '7px 0', borderBottom: '1px solid var(--divider)', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-xs)' }}>
-              <span style={{ color: 'var(--text-faint)', width: 110, flex: 'none' }}>{k.toUpperCase()}</span>
-              <span style={{ color: 'var(--grey-100)' }}>{v}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      <div>
+        {facts.map(([k, v]) => (
+          <div key={k} style={{ display: 'flex', gap: 10, padding: '7px 0', borderBottom: '1px solid var(--divider)', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-xs)' }}>
+            <span style={{ color: 'var(--text-faint)', width: 110, flex: 'none' }}>{k.toUpperCase()}</span>
+            <span style={{ color: 'var(--grey-100)', overflowWrap: 'anywhere' }}>{v}</span>
+          </div>
+        ))}
+      </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 'auto' }}>
         <ProvenanceTag id="FR-H-1" title="Fuse multiple live feeds into one common picture" />
         <ProvenanceTag id="FR-H-3" title="Authenticate feed sources with PQ signatures; reject unverified feeds" />
@@ -81,7 +84,6 @@ export function FeedsScreen() {
     <ConsolePage
       active="feeds"
       context="PICTURE / FEED MANAGER"
-      toolbar={<Button variant="primary" size="sm" iconLeft={<Icon name="plus" size={14} />}>Register feed</Button>}
       aside={aside}
     >
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 24, flexWrap: 'wrap' }}>
@@ -90,27 +92,28 @@ export function FeedsScreen() {
           <h1 style={{ fontSize: 'var(--fs-h3)', marginTop: 6 }}>Feed manager</h1>
         </div>
         <div style={{ flex: 1 }} />
-        <StatBlock value="12" label="REGISTERED" size="sm" />
-        <StatBlock value="11" label="IN FUSION" size="sm" />
-        <StatBlock value="1" label="QUARANTINED" size="sm" accent />
+        <StatBlock value={state.data ? String(rows.length) : '—'} label="FEEDS" size="sm" />
+        {out > 0 && <StatBlock value={String(out)} label="EXCLUDED" size="sm" accent />}
       </div>
       <div style={{ overflowX: 'auto' }}>
-        <Table<HeimdallFeed>
+        <Table<HeimdallListedFeed>
           columns={[
             { header: 'Feed', cell: (r) => <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}><Icon name="radio-tower" size={14} color={r.status === 'danger' ? 'var(--danger)' : 'var(--accent)'} />{r.name}</span> },
             { header: 'Kind', key: 'kind', width: 140 },
-            { header: 'Rate', key: 'rate', mono: true, width: 80 },
-            { header: 'Latency', key: 'latency', mono: true, align: 'right', width: 80 },
-            { header: 'Weight', key: 'weight', mono: true, width: 80 },
-            { header: 'PQ auth', cell: (r) => <Badge tone={r.auth ? 'secure' : 'danger'}>{r.auth ? `${r.scheme} ✓` : String(r.scheme) === 'none' ? 'UNVERIFIED' : 'FAILED'}</Badge>, width: 120 },
+            // A column only for what the server says of at least one feed. [AC-M-4]
+            ...(rows.some((r) => r.entities !== undefined) ? [{ header: 'Entities', key: 'entities' as const, mono: true, width: 80 }] : []),
+            ...(rows.some((r) => r.rate) ? [{ header: 'Rate', key: 'rate' as const, mono: true, width: 80 }] : []),
+            ...(rows.some((r) => r.latency) ? [{ header: 'Latency', key: 'latency' as const, mono: true, width: 80 }] : []),
+            ...(rows.some((r) => r.weight) ? [{ header: 'Weight', key: 'weight' as const, mono: true, width: 80 }] : []),
+            { header: 'Signature', cell: (r) => <Badge tone={r.auth ? 'secure' : 'danger'}>{r.auth ? `${r.scheme ?? 'CHECKED'} ✓` : r.scheme === 'none' ? 'UNVERIFIED' : 'FAILED'}</Badge>, width: 120 },
             { header: 'State', cell: (r) => <StatusPill status={r.status} pulse={r.status === 'online'} label={r.statusLabel} />, width: 130 },
           ]}
           rows={rows}
-          selectedIndex={Math.min(sel, rows.length - 1)}
-          onRowClick={setSel}
+          selectedIndex={rows.length ? idx : -1}
+          onRowClick={(i) => setSel(rows[i]?.name ?? null)}
           style={{ minWidth: 760 }}
         />
-        {loading && <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>VERIFYING FEEDS…</div>}
+        <ReadState state={state} count={rows.length} what="the feeds" empty="No feed is behind anything you may see. A feed appears here once a signed observation from it is in the picture." />
       </div>
     </ConsolePage>
   );
