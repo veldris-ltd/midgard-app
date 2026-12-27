@@ -69,6 +69,14 @@ CONTRIBUTING.md for the version policy.
   install.
 
 ### Fixed
+- **The console shows no invented data on a real enclosure.** The gateway answered
+  identities, keys, compute, observability, resilience and the SDK surface with fixed
+  examples whatever it served. Now only the development gateway (`--dev`) does; a
+  gateway serving a state directory answers each with an empty list, and the console
+  says the page is not connected yet instead of drawing figures. The console also drops
+  its fixed claims ("ALL SYSTEMS NOMINAL", "restore tested 6d ago", "0 UNGOVERNED
+  TYPES", and the PQ-SEALED and AIR-GAP pills), Search-around starts with no object
+  chosen, and the SDK page's examples are calls the gateway answers. [AC-M-4]
 - **The wizard's service logs and full host report work from a signed release.** Run
   through `get.sh`, it asked `mg-install --release` for both, which refused them. [RC-33]
 - **`mg-install backup` and `add-user` fail when they fail.** Both said what went wrong
@@ -98,6 +106,18 @@ CONTRIBUTING.md for the version policy.
 - **The Forge worker stops when it is told to.** It ignored the orchestrator's stop
   request and was killed after the grace period, 30 seconds on Kubernetes. It now
   finishes the run it is on, writes its counts and exits.
+
+### Security
+- **The installer's web console runs nginx 1.30.9, not 1.30.6.** nginx published
+  sixteen advisories for the stable line after the pinned image was built, fixed in 1.30.7,
+  1.30.8 and 1.30.9. The console's configuration reaches none of the affected features: it
+  serves static files over plain HTTP/1.1, with no TLS, HTTP/2, HTTP/3, proxying,
+  resolver, `alias`, mail, stream, mp4 or subrequests. The
+  `nginxinc/nginx-unprivileged` image had no fixed build, so the console now uses the
+  official `nginx:1.30.9-alpine-slim`, run as the same unprivileged user with a main
+  configuration of its own that writes under `/tmp` only. The pin names the exact
+  version, so an old one can be seen. Upgrading an install to a later release rebuilds its
+  console. [RC-37] [NFR-SEC-1]
 
 ## [0.1.0-rc.6] — release candidate
 

@@ -190,7 +190,6 @@ export function DataSearchScreen() {
       context="ENCLOSURE / DATA SEARCH"
       asideWidth={340}
       toolbar={<ConsoleToolbar />}
-      navFooter={<Terminal lines={['> midgard status', '# ALL SYSTEMS NOMINAL']} style={{ fontSize: 10 }} />}
       aside={text ? null : aside}
     >
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px 24px', flexWrap: 'wrap' }}>

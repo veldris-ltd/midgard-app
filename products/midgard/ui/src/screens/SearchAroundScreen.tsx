@@ -15,9 +15,10 @@ import {
   Terminal,
 } from '@midgard/design-system';
 import { useAsync } from '@midgard/ui-shared';
-import type { GraphEdge, GraphNode, ObjectType } from '@midgard/sdk';
+import type { GraphEdge, GraphNode, ObjectType, SearchGraph } from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
 import { ConsoleToolbar } from '../app/ConsoleToolbar';
+import { LIMITS, firstTraversal, type Traversal } from '../app/searchSeed';
 
 /* Search-around · query engine. An interactive traversal: pick a seed object and a
  * hop depth, run `searchAround(seedId, hops)` through the gateway, and render the
@@ -26,45 +27,28 @@ import { ConsoleToolbar } from '../app/ConsoleToolbar';
  * the gateway's error instead of the previous results, and nothing on screen is a
  * placeholder. [DD-1] [NFR-SEC-2] */
 
-/** One traversal as it was run, so typing a new seed changes nothing until Run. */
-interface Traversal {
-  seedType: string;
-  seedId: string;
-  hops: number;
-  /** Most objects to return; the gateway says when the walk had more. */
-  limit: number;
-}
-
-/** Node limits on offer; the gateway allows up to 500. */
-const LIMITS = [60, 200, 500];
-
 export function SearchAroundScreen() {
-  const { data: types } = useAsync((c) => c.listObjectTypes(), []);
+  const { data: types, loading: typesLoading } = useAsync((c) => c.listObjectTypes(), []);
   const objectTypes: ObjectType[] = types ?? [];
 
-  // "Explore instances" on Object types opens this page as /search?type=<apiName>:
-  // every object of that type, one hop out. Data search opens one object as
-  // /search?seed=<type>/<id>.
   const [params] = useSearchParams();
-  const explore = params.get('type');
-  const seedParam = params.get('seed');
-  const [seedParamType, ...seedParamId] = seedParam?.split('/') ?? [];
-  const first: Traversal = seedParam && seedParamId.length
-    ? { seedType: seedParamType, seedId: seedParamId.join('/'), hops: 2, limit: LIMITS[0] }
-    : explore
-      ? { seedType: explore, seedId: '', hops: 1, limit: LIMITS[0] }
-      : { seedType: 'aircraft', seedId: 'AC-2214', hops: 2, limit: LIMITS[0] };
-  const [seedType, setSeedType] = React.useState(first.seedType);
-  const [seedId, setSeedId] = React.useState(first.seedId);
-  const [hops, setHops] = React.useState(first.hops);
-  const [limit, setLimit] = React.useState(first.limit);
-  const [run, setRun] = React.useState<Traversal>(first);
+  const first = firstTraversal(params);
+  const [pickedType, setSeedType] = React.useState(first?.seedType ?? '');
+  const [seedId, setSeedId] = React.useState(first?.seedId ?? '');
+  const [hops, setHops] = React.useState(first?.hops ?? 2);
+  const [limit, setLimit] = React.useState(first?.limit ?? LIMITS[0]);
+  const [run, setRun] = React.useState<Traversal | null>(first);
+  // What the list shows when nothing is picked: its first type, if there are any.
+  const seedType = pickedType || objectTypes[0]?.apiName || '';
   const [selId, setSelId] = React.useState<string | null>(null);
 
   // Re-runs only when a traversal is requested: the button drives the query, not
   // every keystroke.
-  const seed = `${run.seedType}/${run.seedId || '*'}`;
-  const { data: result, loading, error } = useAsync((c) => c.searchAround(seed, run.hops, run.limit), [run]);
+  const seed = run ? `${run.seedType}/${run.seedId || '*'}` : '';
+  const { data: result, loading, error } = useAsync<SearchGraph | null>(
+    (c) => (run ? c.searchAround(seed, run.hops, run.limit) : Promise.resolve(null)),
+    [run],
+  );
   // While a run is in flight, or after it failed, the previous run's results are not
   // this one's: show none.
   const graph = loading || error ? null : result;
@@ -74,7 +58,7 @@ export function SearchAroundScreen() {
   const hopLevels = Array.from(new Set(nodes.map((n) => n.hop))).sort((a, b) => a - b);
   const node = nodes.find((n) => n.id === selId) ?? nodes[0];
 
-  const aside = node ? (
+  const aside = run && node ? (
     <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <Icon name="boxes" size={17} color="var(--accent)" />
@@ -118,24 +102,23 @@ export function SearchAroundScreen() {
       context="ENCLOSURE / SEARCH-AROUND"
       asideWidth={340}
       toolbar={<ConsoleToolbar />}
-      navFooter={<Terminal lines={['> midgard status', '# ALL SYSTEMS NOMINAL']} style={{ fontSize: 10 }} />}
       aside={aside}
     >
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px 24px', flexWrap: 'wrap' }}>
         <div>
           <SectionLabel number={13}>QUERY ENGINE</SectionLabel>
-          <h1 style={{ fontSize: 'var(--fs-h3)', marginTop: 6 }}>Search-around · {run.seedId || `every ${run.seedType}`}</h1>
+          <h1 style={{ fontSize: 'var(--fs-h3)', marginTop: 6 }}>Search-around{run && ` · ${run.seedId || `every ${run.seedType}`}`}</h1>
         </div>
         <div style={{ flex: 1 }} />
-        <StatBlock value={String(nodes.length)} label="OBJECTS" size="sm" />
-        <StatBlock value={`${edges.length} · ${run.hops} HOPS`} label="LINKS" size="sm" />
+        {run && <StatBlock value={String(nodes.length)} label="OBJECTS" size="sm" />}
+        {run && <StatBlock value={`${edges.length} · ${run.hops} HOPS`} label="LINKS" size="sm" />}
       </div>
 
       <Card size="sm">
         <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}>
           <Select
             label="Seed object type"
-            options={objectTypes.map((t) => ({ value: t.apiName, label: t.name }))}
+            options={objectTypes.length ? objectTypes.map((t) => ({ value: t.apiName, label: t.name })) : [{ value: '', label: 'None yet' }]}
             value={seedType}
             onChange={(e) => setSeedType(e.target.value)}
             size="sm"
@@ -146,7 +129,7 @@ export function SearchAroundScreen() {
             size="sm"
             value={seedId}
             onChange={(e) => setSeedId(e.target.value)}
-            placeholder="AC-2214"
+            placeholder="blank for all"
             style={{ width: 160 }}
           />
           <Select
@@ -167,6 +150,7 @@ export function SearchAroundScreen() {
           <Button
             variant="primary"
             iconLeft={<Icon name="search" size={15} />}
+            disabled={!seedType}
             onClick={() => { setRun({ seedType, seedId, hops, limit }); setSelId(null); }}
           >
             Run traversal
@@ -174,13 +158,21 @@ export function SearchAroundScreen() {
         </div>
       </Card>
 
-      {loading && (
+      {!run && !typesLoading && (
+        <div role="status" style={{ padding: '12px 4px', fontSize: 'var(--fs-sm)', color: 'var(--text-body)' }}>
+          {objectTypes.length
+            ? 'Choose where to start, then run the traversal to see what it links to.'
+            : 'There are no object types you can read yet, so there is nothing to search around.'}
+        </div>
+      )}
+
+      {run && loading && (
         <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>
           EXPANDING LINKS · POLICY AT QUERY TIME…
         </div>
       )}
 
-      {graph?.truncated && (
+      {run && graph?.truncated && (
         <div
           role="status"
           style={{ padding: '12px 14px', background: 'var(--surface-inset)', border: '1px solid var(--warn)', borderRadius: 'var(--radius-md)', fontSize: 'var(--fs-sm)', color: 'var(--text-body)' }}
@@ -234,7 +226,7 @@ export function SearchAroundScreen() {
         );
       })}
 
-      <div>
+      {run && <div>
         <SectionLabel number={14} muted>LINK TRAVERSALS · {edges.length}</SectionLabel>
         <div style={{ overflowX: 'auto', marginTop: 8 }}>
           <Table<GraphEdge>
@@ -248,9 +240,9 @@ export function SearchAroundScreen() {
             style={{ minWidth: 560 }}
           />
         </div>
-      </div>
+      </div>}
 
-      {graph && (
+      {run && graph && (
         <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', letterSpacing: '0.12em', color: 'var(--text-faint)' }}>
           SEARCH-AROUND · {run.hops} HOPS · POLICY AT QUERY TIME · DECISION AUDITED #{graph.auditId}
         </div>
