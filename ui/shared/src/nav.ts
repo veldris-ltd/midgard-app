@@ -35,7 +35,8 @@ export interface NavConfig {
 export const NAV: Record<ConsoleProduct, NavConfig> = {
   midgard: {
     banner: { level: 'confidential' },
-    seals: [['secure', 'PQ-SEALED', true], ['online', 'AIR-GAP', false]],
+    // None: the console does not check how its enclosure is sealed or connected. [AC-M-4]
+    seals: [],
     sections: [
       { title: 'FABRIC', items: [
         { id: 'objects', label: 'Object types', icon: 'boxes', href: '/' },

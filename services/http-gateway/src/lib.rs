@@ -8,8 +8,9 @@
 //!
 //! In production this edge terminates the browser session and forwards to the
 //! enclosure over PQ-mTLS. Its object-fabric and governance reads and writes go
-//! through the real `fabric` and `governance` crates (see `enclosure.rs`); only the
-//! static platform read models in `data.rs` remain fixed data. CORS is locked to an
+//! through the real `fabric` and `governance` crates (see `enclosure.rs`). The platform
+//! reads in `data.rs` are not wired to their subsystems yet: they are empty, except on
+//! the development gateway, which answers them with examples. CORS is locked to an
 //! origin allowlist. `[DD-6] [NFR-SEC-1]`
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -2066,6 +2067,8 @@ impl SecuredGateway {
         gw.lock()
             .seed_dev(LOGIN_PURPOSE, now_secs())
             .expect("dev enclosure seeds");
+        // The one gateway whose platform reads answer with invented examples. [AC-M-4]
+        gw.state = State::with_examples();
         // The deterministic reference agent, which acts only on an intent the turn
         // names: the development gateway's stand-in for Mimir. [RF-MI-4]
         gw.with_agent(Box::new(agent_runtime::ReferenceAgent), true)
@@ -2245,7 +2248,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
 
     /// Serve a request that has passed authentication and edge admission. Fabric and
     /// governance routes are answered by the enclosure, scoped to the caller; anything
-    /// else falls through to the static platform read models. [AC-M-4]
+    /// else falls through to the platform reads. [AC-M-4]
     fn serve(&self, req: &Request, claims: &TokenClaims, audit_seq: u64, now: u64) -> Response {
         if req.path.starts_with("/api/v1/agent/") {
             return self.serve_agent(req, claims, now);
@@ -3330,14 +3333,11 @@ pub fn route(req: &Request, state: &State) -> Response {
         // Object fabric, governance and audit routes are NOT served here: they are
         // caller-scoped (marking-filtered and audited against an authenticated
         // identity), so they exist only behind `SecuredGateway`.
-        ("GET", "/api/v1/identities") => ok(state.identities()),
-        ("GET", "/api/v1/keys") => ok(state.keys()),
-        ("GET", "/api/v1/compute") => ok(state.compute()),
-        ("GET", "/api/v1/observability") => ok(state.observability()),
-        ("GET", "/api/v1/resilience") => ok(state.resilience()),
-        ("GET", "/api/v1/sdk-surface") => ok(state.contract_surface()),
-
-        ("GET", _) | ("POST", _) => Response::json(404, error_json("not found").encode()),
+        ("GET", path) => match state.read(path) {
+            Some(json) => ok(json),
+            None => Response::json(404, error_json("not found").encode()),
+        },
+        ("POST", _) => Response::json(404, error_json("not found").encode()),
         _ => Response::json(405, error_json("method not allowed").encode()),
     }
 }
