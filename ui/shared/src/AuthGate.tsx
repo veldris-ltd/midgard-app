@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { DataProvider } from './DataProvider';
 import { FrontDoor, type Credentials, type FrontDoorProps } from './frontdoor/FrontDoor';
+import { alreadyOver, CLOCK_AHEAD } from './frontdoor/problems';
 import { NETWORK_EVERY_MS, type NetworkState } from './seals';
 import { signOutAtServer, type Logout } from './signOut';
 
@@ -160,11 +161,16 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
     async (creds: Credentials) => {
       const res = await login(baseUrl, creds);
       const s = await whoami(baseUrl, res.token);
+      if (alreadyOver(s.expiresAt, Date.now())) {
+        // Never opened here, so end it at the edge too, where it may still be good.
+        void logout?.(baseUrl, res.token).catch(() => undefined);
+        throw new Error(CLOCK_AHEAD);
+      }
       setNotice(null);
       setSession(s);
       setToken(res.token);
     },
-    [login, whoami, baseUrl],
+    [login, whoami, logout, baseUrl],
   );
   const activateHere = React.useMemo<FrontDoorProps['activate']>(
     () => activate && ((details) => activate(baseUrl, details)),

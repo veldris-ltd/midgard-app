@@ -14,7 +14,7 @@ CONTRIBUTING.md for the version policy.
   built from the console's own files, holds still when the person asks for less motion,
   and works on a phone and by keyboard. The code has its own step, which always appears,
   so the page does not show which accounts have one. A refusal, a lockout, an ended
-  session and an unreachable gateway each say what to do next. [RC-37] [AC-C-11]
+  session, a wrong clock and an unreachable gateway each say what to do next. [RC-37] [AC-C-11]
 - **Activating an account in the browser.** A person approved by two administrators types
   their activation code, chooses a password and scans their authenticator's square code
   on the page, which until now needed a command. The page checks the first code against
