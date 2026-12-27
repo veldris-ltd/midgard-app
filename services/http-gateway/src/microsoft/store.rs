@@ -1,6 +1,6 @@
 //! What the enclosure keeps about Microsoft sign-in, sealed at rest: the organisations
 //! people may come from, who each Microsoft person is here, who is asking for access,
-//! and changes waiting for a second administrator. [RF-IAM-4]
+//! and changes waiting for a second administrator. [RF-IAM-4] [RC-29]
 //!
 //! A person is their organisation and the identifier it gave them, never their email
 //! address. Each record is one JSON object in a sealed journal, replayed at boot.

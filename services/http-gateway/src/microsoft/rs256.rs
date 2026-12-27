@@ -1,5 +1,5 @@
 //! RS256 verification (RSASSA-PKCS1-v1_5 with SHA-256, RFC 8017 §8.2.2), for the one
-//! thing in the enclosure signed with RSA: Microsoft's identity tokens. [RF-IAM-4]
+//! thing in the enclosure signed with RSA: Microsoft's identity tokens. [RF-IAM-4] [RC-29]
 //!
 //! It verifies and nothing else, on public values only, so its running time gives
 //! nothing away and there is no private key to protect. No vetted RSA crate is vendored:
