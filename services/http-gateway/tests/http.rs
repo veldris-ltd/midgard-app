@@ -1,6 +1,6 @@
 //! End-to-end tests for the HTTP/JSON edge's unauthenticated surface: the pure
-//! `route()` entry, which serves only the static platform read models, and a real
-//! socket round-trip through `serve()`.
+//! `route()` entry, which serves only the platform reads, and a real socket
+//! round-trip through `serve()`.
 //!
 //! The object fabric, governance and audit routes are caller-scoped and live behind
 //! `SecuredGateway`; they are exercised end to end in `fabric_edge.rs`. [RC-37]
@@ -54,9 +54,10 @@ fn fabric_and_governance_routes_are_not_reachable_without_a_caller() {
     }
 }
 
+/// Nothing is invented unless it is asked for: the platform reads are empty lists, and
+/// only `State::with_examples`, the development gateway's, fills them. [AC-M-4]
 #[test]
-fn platform_reads_serve_json() {
-    let s = State::new();
+fn platform_reads_are_empty_unless_examples_are_asked_for() {
     for path in [
         "/api/v1/identities",
         "/api/v1/keys",
@@ -65,12 +66,13 @@ fn platform_reads_serve_json() {
         "/api/v1/resilience",
         "/api/v1/sdk-surface",
     ] {
-        let r = route(&req("GET", path, "", ""), &s);
-        assert_eq!(r.status, 200, "{path} should be 200");
-        assert!(
-            r.body.starts_with('[') || r.body.starts_with('{'),
-            "{path} should be JSON"
-        );
+        let r = route(&req("GET", path, "", ""), &State::new());
+        assert_eq!((r.status, r.body.as_str()), (200, "[]"), "{path}");
+        let r = route(&req("GET", path, "", ""), &State::with_examples());
+        assert_eq!(r.status, 200, "{path}");
+        assert!(r.body.starts_with("[{"), "{path} has examples: {}", r.body);
+        let r = route(&req("POST", path, "", "{}"), &State::with_examples());
+        assert_eq!(r.status, 404, "{path} is read only");
     }
 }
 
