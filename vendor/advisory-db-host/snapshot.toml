@@ -1,0 +1,17 @@
+# Pinned snapshot of the advisories for the packages in Midgard's own Linux
+# (deploy/host-image). Written by `mg-scan import-host` (just
+# advisory-db-host-refresh). Do not edit: the scan refuses a directory that does not
+# hold exactly `advisory_count` lines, and a package that packages.txt does not list.
+#
+# Adapted from: Ubuntu Security Notices and CVE data, Canonical Ltd, CC-BY-SA 4.0
+# (https://github.com/canonical/ubuntu-security-notices); the GitHub Advisory
+# Database and the Go Vulnerability Database, both CC-BY 4.0, through osv.dev.
+[snapshot]
+source = "https://security-metadata.canonical.com/osv/osv-all.tar.xz"
+source_go = "https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip"
+date = "2026-12-23"
+advisory_count = 903
+
+[staleness]
+warn_after_days = 30
+fail_after_days = 45

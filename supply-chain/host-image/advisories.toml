@@ -1,0 +1,6 @@
+# Accepted vulnerability exposure in Midgard's own Linux (deploy/host-image). The rules
+# and the format are supply-chain/advisories.toml's; `crate` names the source package or
+# Go module. A fault Ubuntu or Docker has fixed needs no entry here: write
+# deploy/host-image/host-image.lock again.
+
+[advisories]

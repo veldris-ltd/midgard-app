@@ -32,6 +32,8 @@ on:
       - 'supply-chain/**'
       - 'vendor/advisory-db/snapshot.toml'
       - 'vendor/advisory-db-npm/snapshot.toml'
+      - 'vendor/advisory-db-host/snapshot.toml'
+      - 'deploy/host-image/**'
       - 'deploy/images/**'
       - 'deploy/air-gap-bundle/**'
       - 'deploy/acceptance/Dockerfile'
@@ -87,6 +89,7 @@ jobs:
           node-version: '22'
           package-manager-cache: false
       - run: bash tools/ci/run.sh js-build
+      - run: bash tools/ci/run.sh host-packages
       - run: bash tools/ci/run.sh release-dry-run
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
@@ -165,6 +168,7 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tools/ci/run.sh js-build
+      - run: bash tools/ci/run.sh host-packages
       - run: bash tools/ci/run.sh release
       - run: bash tools/ci/run.sh release-images
       - run: bash tools/ci/run.sh release-bundle

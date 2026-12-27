@@ -375,5 +375,61 @@ class Cli(Base):
         json.dumps(s)
 
 
+class Hosted(Base):
+    """Midgard's own Linux on a Mac or PC: the same modules, saying why one cannot apply. [RF-CL-5]"""
+
+    def host_on(self, word, ssh=False):
+        put(self.root, harden.HOSTED_FILE, word)
+        if not ssh:
+            os.remove(os.path.join(self.root, "etc/ssh/sshd_config"))
+        put(self.root, "/proc/self/sessionid", "4294967295\n")
+
+    def statuses(self):
+        return {p["id"]: p["status"] for p in harden.plan(self.host, [m.id for m in harden.MODULES], {})}
+
+    def test_on_wsl_the_shared_kernel_is_left_alone(self):
+        self.host_on("wsl\n")
+        self.assertEqual(self.statuses(), {
+            "updates": "ready", "ssh": "unsupported", "firewall": "ready", "auto-updates": "ready",
+            "intrusion": "unsupported", "kernel": "unsupported", "audit": "ready", "time": "ready"})
+        self.assertIn("every WSL distribution", self.plan_of("kernel")["why"])
+        r, _ = self.apply("kernel")
+        self.assertEqual(r["applied"], [])
+        self.assertFalse([c for c in self.sys.calls if c[0] == "sysctl"])
+
+    def test_on_a_mac_the_kernel_is_midgards_own(self):
+        self.host_on("mac")
+        self.assertEqual(self.statuses()["kernel"], "ready")
+
+    def test_with_no_ssh_the_firewall_opens_nothing_and_has_no_empty_set(self):
+        self.host_on("wsl")
+        rules = harden.Firewall(self.host, {}).rules()
+        self.assertNotIn("tcp dport {", rules)
+        self.assertIn("policy drop", rules)
+        self.assertNotIn("SSH session", self.plan_of("firewall")["summary"])
+        self.assertIn("tcp dport { 7000 } accept", harden.Firewall(self.host, {"open_ports": "7000"}).rules())
+
+    def test_the_firewall_keeps_its_net_and_is_kept_without_a_new_sign_in(self):
+        self.host_on("wsl")
+        r, _ = self.apply("firewall")
+        self.assertEqual(r["applied"], ["firewall"])
+        self.assertEqual(r["pending"]["modules"], ["firewall"])
+        self.assertIn(harden.REVERT_UNIT + ".timer", self.sys.active)
+        self.assertEqual(harden.confirm(self.host), "Firewall")
+        self.assertIsNone(harden.status(self.host)["pending"])
+
+    def test_unkept_it_still_reverts(self):
+        self.host_on("mac")
+        self.apply("firewall")
+        self.assertEqual(harden.revert_pending(self.host), ["firewall"])
+        self.assertIsNone(read(self.root, harden.FIREWALL_FILE))
+
+    def test_any_other_word_is_a_server_like_any_other(self):
+        self.host_on("vmware", ssh=True)
+        self.assertIsNone(harden.hosted(self.host))
+        r, _ = self.apply("firewall")
+        self.assertEqual(r["applied"], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

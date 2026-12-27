@@ -432,6 +432,32 @@ advisory-db-npm-refresh from="":
     cargo run -q --release -p mg-scan -- import-osv --from "$osv" --packages "$tmp/packages.txt" \
         --out vendor/advisory-db-npm --date "$(date -u +%F)" --source "$source"
 
+# Refresh the vendored advisories for Midgard's own Linux (vendor/advisory-db-host).
+# ONLINE, like the two above. Ubuntu's come from Canonical's own export and Docker's from
+# osv.dev's for Go, kept for the packages deploy/host-image/host-image.lock pins; run it
+# again whenever that lock is written. osv.dev's copy of Ubuntu's is not used: the one for
+# 24.04 stopped in October 2024. Ubuntu's export is several gigabytes unpacked, so it is
+# read as a stream. [FR-MS-6] [AC-RF-SC-5b]
+#
+# `from` names a folder already holding ubuntu.tar.xz and go/, as for the others.
+advisory-db-host-refresh from="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "${tmp:?}"' EXIT
+    src="{{from}}"
+    if [ -z "$src" ]; then
+        src="$tmp"
+        curl -fsSL -o "$src/ubuntu.tar.xz" https://security-metadata.canonical.com/osv/osv-all.tar.xz
+        curl -fsSL -o "$src/go.zip" https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip
+        mkdir "$src/go"
+        unzip -q "$src/go.zip" -d "$src/go"
+    fi
+    cargo run -q --release -p mg-sbom -- --deb-lock deploy/host-image/host-image.lock --list-packages > "$tmp/packages.txt"
+    cargo build -q --release -p mg-scan
+    xz -dc "$src/ubuntu.tar.xz" | cargo run -q --release -p mg-scan -- import-host --from "$src/go" \
+        --packages "$tmp/packages.txt" --out vendor/advisory-db-host --date "$(date -u +%F)"
+
 # Build every JavaScript artefact twice and require the two to be bit-identical: the
 # UI bundles and the SDK package. Needs the workspace installed for the UI bundles
 # (`pnpm install --frozen-lockfile`). `only` narrows it to named artefacts. [AC-M-6]
