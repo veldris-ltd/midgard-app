@@ -370,6 +370,40 @@ The password file must be a regular file, not a symbolic link, owned by root wit
 
 [`answers.example`](answers.example) lists every key. The file is read as `KEY=VALUE` lines and never executed. An unattended install changes nothing unless the file says `CONFIRM=yes`. It prints the first user's authenticator key once, in its output: if you capture that output to a file, treat the file as a secret and delete it once the key is in the app.
 
+### Managing it from a script or a Midgard app
+
+These answer in JSON, one object on standard output; what they say for a person goes to
+standard error:
+
+| Command | Answers |
+|---|---|
+| `mg-install status --json` | `healthy`, whether the gateway answers, and each service |
+| `mg-install backup --json [DIR]` | `ok` and the backup's folder |
+| `mg-install add-user --json` | `enrolled`, and once only, `authenticator_uri`: treat it as a secret. `reason` is `sealed` where people are added online by two administrators |
+| `mg-install harden --plan --json`, `harden --status --json` | each module's plan; what is applied and what waits |
+| `mg-install publish --status --json`, `history --json` | the domain and certificate; every installer run |
+
+`add-user`, `restore` and `uninstall` ask questions. `--with FILE` answers them from a
+file instead, for example `sudo mg-install --with add.answers add-user --json`:
+
+| Key | For |
+|---|---|
+| `NEW_USER`, `ROLE`, `CLEARANCE`, `PURPOSES`, `TOTP` | `add-user`, as its screens ask; `ROLE` is `operator,approver`, `operator`, `approver` or `viewer` |
+| `NEW_USER_PASSWORD_FILE` | `add-user`: a file owned by root with mode 0600, holding the password |
+| `CONFIRM=yes` | `restore` |
+| `PURGE=DELETE` | `uninstall --purge`, which deletes all data |
+
+Apart from `CONFIRM`, these keys are refused in an install's answers file, and an install's are refused here.
+
+**In a Midgard app.** The Mac and Windows apps are being given the option to run this
+installer in a Linux of its own on the user's computer
+([the design](../../docs/plans/2026-12-23-desktop-server-design.md)). That Linux says so
+in `/etc/midgard/hosted` (`wsl` or `mac`), and `mg-install wizard --embedded` prints the
+one-time link as one line of JSON for the app to open. The screens and choices are the
+same. The SSH tunnel is not mentioned, hardening that cannot apply says why, and a firewall
+change, which still reverts after five minutes, is kept with a button. Do not create that
+file on a server: it turns off the new-session check that protects your SSH access.
+
 ## The host checks
 
 The server screen, `mg-install check` and `check --report` read the host and change

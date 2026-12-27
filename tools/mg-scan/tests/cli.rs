@@ -966,3 +966,97 @@ fn help_cannot_turn_a_scan_into_a_success() {
     assert!(out.status.success());
     assert!(stdout(&out).contains("usage:"));
 }
+
+/// One Ubuntu package's bill of materials, and a snapshot with the given lines.
+fn scan_deb(tag: &str, purl: &str, tsv: &str, date: &str) -> Output {
+    let mut f = Fixture::new(tag);
+    f.advisory("RUSTSEC-2026-0001", "unrelated", HIGH, "\">= 2\"");
+    f.snapshot();
+    let db = f.dir.join("host-db");
+    std::fs::create_dir_all(&db).unwrap();
+    std::fs::write(db.join("advisories.tsv"), tsv).unwrap();
+    std::fs::write(db.join("packages.txt"), "ubuntu openssl\ngo m/v2\n").unwrap();
+    std::fs::write(
+        db.join("snapshot.toml"),
+        format!("[snapshot]\ndate = \"{date}\"\nadvisory_count = 1\n"),
+    )
+    .unwrap();
+    let sbom = f.raw_sbom(&format!(
+        r#"{{"bomFormat":"CycloneDX","specVersion":"1.5","version":1,
+            "metadata":{{"component":{{"type":"application","name":"i","version":"0"}}}},
+            "components":[{{"type":"library","name":"p","version":"1","purl":"{purl}",
+            "licenses":[{{"expression":"MIT"}}]}}]}}"#
+    ));
+    f.command(&sbom)
+        .arg("--host-advisory-db")
+        .arg(&db)
+        .output()
+        .expect("run mg-scan")
+}
+
+#[test]
+fn ac_rf_sc_5b_a_debian_package_is_matched_by_its_source_or_modules() {
+    let ubuntu = |v: &str| {
+        format!(
+            "pkg:deb/ubuntu/libssl3t64@{v}?arch=amd64&distro=ubuntu-24.04&upstream=openssl%40{v}"
+        )
+    };
+    // LOW, and a fix the package does not have: refused.
+    let fixed = "USN-1\tubuntu\topenssl\t0\t3.0-2ubuntu10\tlow\tu\n";
+    let out = scan_deb("deb-behind", &ubuntu("3.0-2ubuntu9"), fixed, "2026-10-10");
+    let said = String::from_utf8_lossy(&out.stdout).to_string();
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("BLOCK") && said.contains("USN-1"), "{said}");
+    let out = scan_deb("deb-current", &ubuntu("3.0-2ubuntu10"), fixed, "2026-10-10");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // Nothing fixes it yet: reported when MEDIUM, refused when HIGH.
+    for (severity, code) in [("medium", 0), ("high", 1)] {
+        let open = format!("CVE-1\tubuntu\topenssl\t0\t-\t{severity}\tu\n");
+        let out = scan_deb(
+            &format!("deb-open-{severity}"),
+            &ubuntu("9"),
+            &open,
+            "2026-10-10",
+        );
+        assert_eq!(out.status.code(), Some(code), "{severity}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("no fix is published"));
+    }
+    // Another vendor's package, by module.
+    let docker =
+        "pkg:deb/docker/p@1?distro=ubuntu-24.04&upstream=p%401&modules=m/v2%402.0.0-beta.9";
+    let go = "GHSA-1\tgo\tm/v2\t0\t2.0.0-beta.25\thigh\tu\n";
+    assert_eq!(
+        scan_deb("deb-go", docker, go, "2026-10-10").status.code(),
+        Some(1)
+    );
+}
+
+#[test]
+fn ac_rf_sc_5b_a_debian_package_nobody_can_speak_for_is_refused() {
+    let line = "USN-1\tubuntu\topenssl\t0\t1\tlow\tu\n";
+    for (tag, purl, date) in [
+        (
+            "uncovered",
+            "pkg:deb/ubuntu/z@1?distro=ubuntu-24.04&upstream=z%401",
+            "2026-10-10",
+        ),
+        (
+            "vendorless",
+            "pkg:deb/docker/p@1?distro=ubuntu-24.04&upstream=p%401",
+            "2026-10-10",
+        ),
+        (
+            "stale",
+            "pkg:deb/ubuntu/p@1?distro=ubuntu-24.04&upstream=openssl%403",
+            "2025-10-10",
+        ),
+    ] {
+        let out = scan_deb(&format!("deb-{tag}"), purl, line, date);
+        assert_eq!(out.status.code(), Some(1), "{tag}");
+    }
+}
