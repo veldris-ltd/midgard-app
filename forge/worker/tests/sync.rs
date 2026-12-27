@@ -354,3 +354,92 @@ fn pin(state: &StateDir) -> audit_writer::PinnedKey {
         .verifying_key,
     )
 }
+
+/// Told to stop, the worker stops at once and cleanly, and its ledger holds one entry for
+/// the runs that found nothing new, not one each: the first of them, and how many
+/// followed. [AC-M-4]
+#[cfg(unix)]
+#[test]
+fn a_worker_told_to_stop_leaves_its_counted_runs_on_the_ledger() {
+    let root = scratch("stop");
+    let state = provision(&root.join("enclosure"));
+    let idp = Idp::generate("midgard-idp", &mut OsRng).unwrap();
+    let identities = root.join("identities");
+    issue(&idp, &identities, "http-gateway", &["fabric-gateway"]);
+    issue(&idp, &identities, "forge-worker", &["forge-worker"]);
+    std::fs::write(root.join("facilities.csv"), "key,name\nFAC-N,North\n").unwrap();
+    std::fs::write(
+        root.join("aircraft.csv"),
+        "tail,hours,base\nAC-1,100,FAC-N\n",
+    )
+    .unwrap();
+    let jobs = root.join("jobs.json");
+    std::fs::write(&jobs, JOBS.replace("\"every\": 60", "\"every\": 1")).unwrap();
+    let passphrase = test_passphrase();
+    let wrap = RootWrap::Passphrase(&passphrase);
+    let (gateway, _lock) = open_state_dir(&state, Vec::new(), &pin(&state), &wrap)
+        .unwrap()
+        .into_parts();
+    let mesh = spawn_mesh_listener(
+        Arc::new(gateway),
+        &ServiceIdentity::load(&identities, "http-gateway", &wrap).unwrap(),
+        DefaultPdp::new(policy()),
+        "127.0.0.1:0",
+        PURPOSE,
+        MeshLimits::default(),
+    )
+    .unwrap()
+    .to_string();
+    let worker_state = root.join("worker");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_forge-worker"))
+        .env(
+            "MIDGARD_KEYSTORE_PASSPHRASE_FILE",
+            attest::keystore::test_support::shared_test_passphrase_file(),
+        )
+        .arg("--identity-dir")
+        .arg(&identities)
+        .arg("--state-dir")
+        .arg(&worker_state)
+        .arg("--jobs")
+        .arg(&jobs)
+        .args(["--gateway", &mesh])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap()));
+    let mut seen = 0;
+    while seen < 4 {
+        let line = lines.next().expect("the worker is running").unwrap();
+        seen += usize::from(line.contains("\"outcome\":\"unchanged\""));
+    }
+    let told = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(told.success());
+    let rest: Vec<String> = lines.map(Result::unwrap).collect();
+    assert!(child.wait().unwrap().success(), "{rest:?}");
+    let runs = seen
+        + rest
+            .iter()
+            .filter(|l| l.contains("\"outcome\":\"unchanged\""))
+            .count();
+
+    let ledger = ServiceIdentity::load(&identities, "forge-worker", &wrap)
+        .unwrap()
+        .audit_writer(worker_state.join("worker.ledger"), "forge-worker-audit")
+        .unwrap();
+    let rows: Vec<&str> = ledger
+        .entries()
+        .iter()
+        .map(|e| e.record.resource.0.as_str())
+        .collect();
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert!(rows[0].starts_with("job:facilities:") && rows[0].ends_with(":synced"));
+    assert!(rows[1].starts_with("job:aircraft:") && rows[1].ends_with(":synced"));
+    assert!(rows[2].starts_with("job:aircraft:") && rows[2].ends_with(":unchanged"));
+    let counted = format!("job:aircraft:unchanged:{}-more-runs:", runs - 1);
+    assert!(rows[3].starts_with(&counted), "{runs} runs, {rows:?}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
