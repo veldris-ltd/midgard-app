@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 
 import { returned, why } from './microsoft.ts';
 import { belongs, codeAt, readLink } from './otp.ts';
-import { passwordLength, problem, secondsIn, waitFor } from './problems.ts';
+import { alreadyOver, CLOCK_AHEAD, passwordLength, problem, secondsIn, waitFor } from './problems.ts';
 import { qrMatrix, qrPath } from './qr.ts';
 import { detailFor, rgb } from './scene.ts';
 
@@ -72,6 +72,17 @@ test('a lockout says how long, an outage says so, and nothing raw is shown for a
   assert.equal(waitFor(45), '45 seconds');
   assert.match(problem(new TypeError('Failed to fetch'), 'sign-in'), /cannot be reached/);
   assert.doesNotMatch(problem(new Refused(500, 'disk full at /state'), 'sign-in'), /disk/);
+});
+
+test('a session over as it starts is refused with a hint about the clock', () => {
+  assert.equal(alreadyOver(1_000, 999_999), false);
+  assert.equal(alreadyOver(1_000, 1_000_000), true);
+  assert.match(problem(new Error(CLOCK_AHEAD), 'sign-in'), /computer's date and time/);
+  const gate = readFileSync(new URL('../AuthGate.tsx', import.meta.url), 'utf8');
+  const [check, opened] = [gate.indexOf('alreadyOver(s.expiresAt'), gate.indexOf('setToken(fresh)')];
+  assert.ok(check > 0 && check < opened, 'checked before the console opens');
+  // Every way in goes through that check: a password, Microsoft and another app.
+  assert.equal(gate.split('setToken(fresh)').length, 2);
 });
 
 test('passwords are counted as the gateway counts them', () => {

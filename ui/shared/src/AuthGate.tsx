@@ -3,6 +3,7 @@ import { DataProvider } from './DataProvider';
 import { WEB_APPS, appHref, handOver, HANDOVER_MS, isWebApp, takeOver, withdraw, type WebApp } from './apps';
 import { FrontDoor, type Credentials, type FrontDoorProps } from './frontdoor/FrontDoor';
 import type { MicrosoftAnswer, MicrosoftOrganisation, MicrosoftSignIn } from './frontdoor/microsoft';
+import { alreadyOver, CLOCK_AHEAD } from './frontdoor/problems';
 import { NETWORK_EVERY_MS, type NetworkState } from './seals';
 import { signOutAtServer, type Logout } from './signOut';
 
@@ -226,11 +227,16 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
   const begin = React.useCallback(
     async (fresh: string) => {
       const s = await whoami(baseUrl, fresh);
+      if (alreadyOver(s.expiresAt, Date.now())) {
+        // Never opened here, so end it at the edge too, where it may still be good.
+        void logout?.(baseUrl, fresh).catch(() => undefined);
+        throw new Error(CLOCK_AHEAD);
+      }
       setNotice(null);
       setSession(s);
       setToken(fresh);
     },
-    [whoami, baseUrl],
+    [whoami, logout, baseUrl],
   );
   // The session brought from another app: the server says whose it is, or it is over.
   React.useEffect(() => {

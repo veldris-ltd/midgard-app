@@ -39,7 +39,7 @@ CONTRIBUTING.md for the version policy.
   built from the console's own files, holds still when the person asks for less motion,
   and works on a phone and by keyboard. The code has its own step, which always appears,
   so the page does not show which accounts have one. A refusal, a lockout, an ended
-  session and an unreachable gateway each say what to do next. [RC-37] [AC-C-11]
+  session, a wrong clock and an unreachable gateway each say what to do next. [RC-37] [AC-C-11]
 - **Activating an account in the browser.** A person approved by two administrators types
   their activation code, chooses a password and scans their authenticator's square code
   on the page, which until now needed a command. The page checks the first code against
@@ -53,6 +53,17 @@ CONTRIBUTING.md for the version policy.
   answers it at `GET /api/v1/network` from `--network-file`; nothing probes the internet.
   A proxy on the local network is not a route, so the check cannot see one. Kubernetes
   installs have no such check yet and never show the green light. [NFR-PRV-1]
+- **The installer can be started by a Midgard app**, the first step towards setting up a
+  server from the Mac and Windows clients (`docs/plans/2026-12-23-desktop-server-design.md`):
+  `wizard --embedded`, a hosted mode for Midgard's own Linux on a user's computer,
+  `--json` answers from `status`, `backup` and `add-user`, and `--with FILE` for
+  `add-user`, `restore` and `uninstall`. Nothing changes on a Linux server. [RC-33] [RF-CL-5]
+- **Midgard's own Linux for a Windows PC is a release artefact**
+  (`midgard-host-wsl-x86_64`, `midgard-host-wsl-aarch64`): Ubuntu 24.04 with Docker, for
+  the client to import into WSL. It is built twice and compared, carries a bill of
+  materials of every operating-system package, is scanned against Ubuntu's and Docker's
+  advisories, and is signed and admitted like every other artefact. No client uses it yet
+  (`deploy/host-image/README.md`). [RC-33] [FR-MS-6] [AC-RF-SC-5b]
 - **Break-glass, served by the gateway.** When the second administrator is out of reach,
   an administrator can ask for a time-limited window and a Security-Officer can open it
   (`mg-admin break-glass request`, then `approve`; `close`, `review`, `acknowledge` and
@@ -76,6 +87,11 @@ CONTRIBUTING.md for the version policy.
 - **The admin console shows real break-glass data.** Built with `VITE_GATEWAY=http` it
   signs in to an enclosure and shows windows, reviews due and alerts, read-only, with
   none of the demonstration's fixtures in the build.
+- **A warning before a state volume fills.** Every service measures the volume its state
+  is on once a minute, as `state_volume_size_bytes` and `state_volume_available_bytes` in
+  `/metrics`, and logs a warning when less than a fifth is left and once a day while that
+  lasts. `docs/ops/RUNBOOKS.md` (RB-12) says how to enlarge a volume on a running
+  install.
 
 ### Fixed
 - **`mg-install` connects the gateway to Heimdall and Mimir.** Its own gateway command left
@@ -83,16 +99,35 @@ CONTRIBUTING.md for the version policy.
   unavailable. Each is now connected when it is installed. [RF-H-4] [RF-MI-4]
 - **Connected consoles show no made-up counts in their menus**, and Heimdall's and Mimir's
   have an account menu with Sign out. [AC-M-4]
+- **The wizard's service logs and full host report work from a signed release.** Run
+  through `get.sh`, it asked `mg-install --release` for both, which refused them. [RC-33]
+- **`mg-install backup` and `add-user` fail when they fail.** Both said what went wrong
+  and then exited with success. [RC-33]
 - **The installer no longer writes administrators' authenticator keys to its log.** It
   sent them to `install.log` (root-only) and never showed them, though its README said
   the log holds no secrets. Each administrator's key is now shown once, as the first
   user's is. After an earlier install, once each administrator has their key, delete the
   `otpauth://` lines from `/opt/midgard/install.log`.
+- **A write cut short no longer stops the Forge worker starting.** A crash or a full disk
+  while a dataset version was being saved left an unfinished file that the next start
+  read as a version or a branch, so the worker could not start again, even with space
+  given back. It is now cleared away: it was never committed.
 
 ### Changed
 - `admin-breakglass`: an alert is recorded before the window exists, in a sealed store
   that replaces the retrying in-memory alert bus; windows and the capability they lend
   survive a restart.
+- **The Forge worker's ledger no longer grows with every run.** Each run wrote a signed
+  entry of about 5 KB, so the sample jobs wrote 16 MB a day, nearly all of it for runs
+  that found nothing new, and would have filled the chart's 128 MiB volume in about a
+  week. Every sync is still an entry, and so is the first of any other result; the same
+  result again is counted, and the count is written once a day with the first and last
+  time. A sync closes a failure, so the next failure is an entry at once. A year of the
+  sample jobs is under 4 MB, or 12 MB if the worker is restarted daily. Every run is still
+  in the worker's log. A worker that is killed loses the counts since its last summary.
+- **The Forge worker stops when it is told to.** It ignored the orchestrator's stop
+  request and was killed after the grace period, 30 seconds on Kubernetes. It now
+  finishes the run it is on, writes its counts and exits.
 
 ## [0.1.0-rc.6] — release candidate
 

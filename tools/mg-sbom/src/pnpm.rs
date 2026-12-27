@@ -343,6 +343,7 @@ pub fn components(lock: &Lock, importer: &str, root: &Path) -> Result<Vec<Compon
                 sha512: None,
                 source: Source::Workspace,
                 ecosystem: Ecosystem::Npm,
+                purl: None,
             },
         );
         queue.push((deps.clone(), path.to_string()));
@@ -393,6 +394,7 @@ pub fn components(lock: &Lock, importer: &str, root: &Path) -> Result<Vec<Compon
                     sha512: Some(sha512),
                     source: Source::Registry,
                     ecosystem: Ecosystem::Npm,
+                    purl: None,
                 },
             );
             // Registry packages never link back into the workspace.

@@ -113,6 +113,21 @@ export function FrontDoor(props: FrontDoorProps): React.ReactElement {
     return () => clearTimeout(t);
   }, [open, still, onOpened]);
 
+  // The session ended while the wall was still opening: back to the form, where the
+  // notice says so.
+  const wasOpen = React.useRef(false);
+  React.useEffect(() => {
+    if (wasOpen.current && !open) {
+      setPassword('');
+      setCode('');
+      setLink(null);
+      setViaMicrosoft(false);
+      setError(null);
+      setView('password');
+    }
+    wasOpen.current = open;
+  }, [open]);
+
   // Each view starts at its first empty field; after a refusal, that is the password.
   React.useEffect(() => {
     const fields = [...(card.current?.querySelectorAll<HTMLInputElement>('input') ?? [])];

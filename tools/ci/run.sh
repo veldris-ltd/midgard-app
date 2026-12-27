@@ -58,9 +58,10 @@ check-backends|toolchain|no release binary can carry the insecure test backend; 
 test|toolchain|the test suite, both crypto backends; its log is kept in target/gate
 repro|toolchain|two normalised builds of the workspace are bit-identical
 scan|toolchain|advisory and licence scan of the dependency graph, PR mode
-advisory-refresh|host|weekly: refresh both advisory snapshots, re-scan, and propose the change when they moved
+advisory-refresh|host|weekly: refresh the advisory snapshots, re-scan, and propose the change when they moved
 acceptance|host|the full acceptance suite under a genuine air gap; its log is kept in target/gate
 js-build|host|install the JS workspace and build every JavaScript artefact twice, bit-identical
+host-packages|host|fetch the pinned packages of the Linux image for a user computer (deploy/host-image), or check the ones already there
 release-dry-run|toolchain|the whole release gate with throwaway keys, publishing nothing
 release-preflight|host|the signing runner is provisioned
 release-tag|host|the release tag is annotated, signed, and verifies against deploy/trust/allowed_signers
@@ -338,19 +339,22 @@ job_scan() {
 
 # --- the weekly advisory refresh [AC-P4.5] (VLD-ANB-MIDGARD-0076) --------------------
 # The vendored snapshots are only as good as their last refresh, so a schedule runs
-# this every week on both forges. The two downloads happen here on the runner; the
-# offline toolchain then rewrites vendor/advisory-db and vendor/advisory-db-npm from
-# them (the same just recipes a maintainer runs). If either snapshot moved: on GitHub the
+# this every week on both forges. The downloads happen here on the runner; the offline
+# toolchain then rewrites vendor/advisory-db, vendor/advisory-db-npm and
+# vendor/advisory-db-host from them (the same just recipes a maintainer runs). If any moved: on GitHub the
 # snapshots leave as the run's artefact and an issue, carrying the scan diff, asks a
 # maintainer to commit them signed (the workflow token cannot sign a commit that dev or
 # main accepts); on GitLab the change is committed to deps/advisory-refresh-<date> and
 # proposed as a merge request. Nothing is merged here: a person reviews it.
 RUSTSEC_REPO=https://github.com/rustsec/advisory-db.git
 NPM_OSV_EXPORT=https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip
+GO_OSV_EXPORT=https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip
+UBUNTU_OSV_EXPORT=https://security-metadata.canonical.com/osv/osv-all.tar.xz
 
 # What the scan says about every workspace SBOM against the snapshots as they stand:
-# the Rust workspace (the scan job, PR mode) and each JavaScript artefact's production
-# closure. Findings and summaries only, so two runs compare line by line; a scan that
+# the Rust workspace (the scan job, PR mode), each JavaScript artefact's production
+# closure, and the packages of Midgard's own Linux, whose BLOCK lines name what a new
+# deploy/host-image/host-image.lock would fix. Findings and summaries only, so two runs compare line by line; a scan that
 # fails still has a result.
 advisory_scan_result() {
     local js
@@ -366,6 +370,12 @@ advisory_scan_result() {
                     --out "target/ci/$id.sbom.cdx.json" "$id" >/dev/null 2>&1
                 cargo run -q --release -p mg-scan -- "target/ci/$id.sbom.cdx.json" --advisory-only 2>&1
             done <<<"$1"
+            echo "== midgard-host-wsl (deploy/host-image)"
+            cargo run -q --release -p mg-sbom -- --deb-lock deploy/host-image/host-image.lock \
+                --deb-licences deploy/host-image/licences.txt --arch amd64 \
+                --out target/ci/host-image.sbom.cdx.json midgard-host-wsl >/dev/null 2>&1
+            cargo run -q --release -p mg-scan -- target/ci/host-image.sbom.cdx.json \
+                --policy-dir supply-chain/host-image 2>&1
             true' _ "$js"
     } | tr -d '\r' | grep -E '^(== |BLOCK|note |mg-scan: )' | grep -v '^mg-scan: wrote ' || true
 }
@@ -382,21 +392,25 @@ job_advisory_refresh() {
     date="$(date -u +%F)"
     branch="deps/advisory-refresh-$date"
     rm -rf "$work"
-    mkdir -p "$work/osv"
+    mkdir -p "$work/osv" "$work/host/go"
 
-    ci_group "fetch the RustSec database and the OSV npm export"
+    ci_group "fetch the RustSec database, the OSV npm and Go exports, and Ubuntu's"
     git clone -q --depth 1 "$RUSTSEC_REPO" "$work/rustsec"
     curl -fsSL -o "$work/npm.zip" "$NPM_OSV_EXPORT"
     unzip -q "$work/npm.zip" -d "$work/osv"
-    rm -f "$work/npm.zip"
+    curl -fsSL -o "$work/go.zip" "$GO_OSV_EXPORT"
+    unzip -q "$work/go.zip" -d "$work/host/go"
+    curl -fsSL -o "$work/host/ubuntu.tar.xz" "$UBUNTU_OSV_EXPORT"
+    rm -f "$work/npm.zip" "$work/go.zip"
     ci_endgroup
 
     ci_group "scan against the committed snapshots"
     advisory_scan_result > "$work/scan-before.txt"
     ci_endgroup
-    ci_group "refresh both snapshots, offline"
+    ci_group "refresh the snapshots, offline"
     in_toolchain just advisory-db-refresh "$work/rustsec"
     in_toolchain just advisory-db-npm-refresh "$work/osv"
+    in_toolchain just advisory-db-host-refresh "$work/host"
     ci_endgroup
     ci_group "scan against the refreshed snapshots"
     advisory_scan_result > "$work/scan-after.txt"
@@ -405,8 +419,8 @@ job_advisory_refresh() {
     # The scan reads nothing but the snapshots and the lockfiles, so a scan result that
     # moved without a snapshot moving cannot happen within one run: the snapshot
     # directories decide.
-    if [ -z "$(git status --porcelain -- vendor/advisory-db vendor/advisory-db-npm)" ]; then
-        echo "advisory-refresh: both snapshots are already current; no change to propose"
+    if [ -z "$(git status --porcelain -- vendor/advisory-db vendor/advisory-db-npm vendor/advisory-db-host)" ]; then
+        echo "advisory-refresh: the snapshots are already current; no change to propose"
         return 0
     fi
 
@@ -415,11 +429,11 @@ job_advisory_refresh() {
         echo
         echo "| Snapshot | Date | Advisories |"
         echo "|---|---|---|"
-        for db in vendor/advisory-db vendor/advisory-db-npm; do
+        for db in vendor/advisory-db vendor/advisory-db-npm vendor/advisory-db-host; do
             echo "| \`$db\` | $(sed -n 's/^date = "\(.*\)"/\1/p' "$db/snapshot.toml" | head -1) | $(sed -n 's/^advisory_count = //p' "$db/snapshot.toml" | head -1) |"
         done
         echo
-        echo "Scan result before and after (the Rust workspace and every JavaScript artefact):"
+        echo "Scan result before and after (the Rust workspace, every JavaScript artefact and Midgard's own Linux):"
         echo
         echo '```diff'
         diff -u --label before --label after "$work/scan-before.txt" "$work/scan-after.txt" | head -c 60000 \
@@ -449,13 +463,13 @@ job_advisory_refresh() {
             user=oauth2 token=MIDGARD_MR_TOKEN
             ;;
         *)
-            ci_error "advisory-refresh: the snapshots changed; commit vendor/advisory-db and vendor/advisory-db-npm (the scan diff is in $work/body.md)"
+            ci_error "advisory-refresh: the snapshots changed; commit vendor/advisory-db, vendor/advisory-db-npm and vendor/advisory-db-host (the scan diff is in $work/body.md)"
             exit 1
             ;;
     esac
 
     git checkout -q -B "$branch"
-    git add -A -- vendor/advisory-db vendor/advisory-db-npm
+    git add -A -- vendor/advisory-db vendor/advisory-db-npm vendor/advisory-db-host
     git -c user.name="${MIDGARD_BOT_NAME:-midgard-advisory-refresh}" \
         -c user.email="${MIDGARD_BOT_EMAIL:-advisory-refresh@users.noreply.invalid}" \
         commit -q -m "chore(advisories): refresh snapshots $date"
@@ -489,7 +503,7 @@ advisory_refresh_github() {
     : "${GH_TOKEN:?advisory-refresh: GH_TOKEN is not set}" "${GITHUB_REPOSITORY:?}"
     run_url="${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-}"
     mkdir -p "$work/out"
-    tar -cf "$work/out/advisory-snapshots.tar" vendor/advisory-db vendor/advisory-db-npm
+    tar -cf "$work/out/advisory-snapshots.tar" vendor/advisory-db vendor/advisory-db-npm vendor/advisory-db-host
     cp "$work/body.md" "$work/out/body.md"
     {
         echo "The weekly refresh on $date moved the vendored advisory snapshots. They are the"
@@ -499,9 +513,9 @@ advisory_refresh_github() {
         echo
         echo '```bash'
         echo "gh run download ${GITHUB_RUN_ID:-<run>} --repo $GITHUB_REPOSITORY -n advisory-refresh -D target/advisory-refresh"
-        echo "rm -rf vendor/advisory-db vendor/advisory-db-npm"
+        echo "rm -rf vendor/advisory-db vendor/advisory-db-npm vendor/advisory-db-host"
         echo "tar -xf target/advisory-refresh/advisory-snapshots.tar"
-        echo "git add -A vendor/advisory-db vendor/advisory-db-npm"
+        echo "git add -A vendor/advisory-db vendor/advisory-db-npm vendor/advisory-db-host"
         echo "git commit -m \"chore(advisories): refresh snapshots $date\""
         echo '```'
         echo
@@ -656,6 +670,19 @@ job_js_build() {
     bash tools/ci/js-artefacts.sh build --all --out "${MIDGARD_JS_OUT:-target/js-out}"
 }
 
+# The packages of Midgard's own Linux, for the release to build it from offline: every file
+# deploy/host-image/host-image.lock pins, fetched by its SHA-256. An online step on the
+# runner, as js-build is. Files already there are checked, not fetched: a machine with no
+# route out names a folder filled in advance in MIDGARD_HOST_PACKAGES (docs/ops/PKI.md).
+job_host_packages() {
+    need curl "host-packages: curl is needed"
+    if [ -n "${MIDGARD_HOST_PACKAGES:-}" ]; then
+        mkdir -p target/host-packages
+        cp -R "$MIDGARD_HOST_PACKAGES/." target/host-packages/
+    fi
+    bash deploy/host-image/host-image.sh fetch target/host-packages
+}
+
 job_release_dry_run() { in_toolchain bash tools/ci/release.sh --dry-run "$@"; }
 
 job_release_preflight() { bash tools/ci/release-preflight.sh; }
@@ -794,6 +821,8 @@ job_release_bundle() {
     # id version component file — what the release gated, binaries and JS alike.
     while read -r id _ component file; do
         [ -n "$id" ] || continue
+        # Midgard's own Linux is for a user's computer, not for a cluster behind the gap.
+        [ "$component" != host-image ] || continue
         specs+=("$component=$id:$version:$o/$file"
                 "attestation=$id.sig:$version:$o/$file.sig"
                 "attestation=$id.att:$version:$o/$file.att")
@@ -1012,7 +1041,7 @@ job_release_offline() {
         exit 1
     }
     local step
-    for step in "release-tag $tag" release-preflight "gate-record --release" numbers js-build \
+    for step in "release-tag $tag" release-preflight "gate-record --release" numbers js-build host-packages \
         "release $tag" release-images release-bundle "release-publish $tag"; do
         ci_group "release-offline: $step"
         # shellcheck disable=SC2086 # a step and its arguments, split on purpose

@@ -1,0 +1,57 @@
+#!/bin/sh
+# The first start of Midgard's own Linux on a user's computer: installs the packages the
+# signed image carries, then leaves the system ready for get.sh. [RC-33]
+#
+#   /usr/lib/midgard/host-setup            set up, or finish a setup that was interrupted
+#   /usr/lib/midgard/host-setup --status   "ready" (0) or "not ready" (1); changes nothing
+#
+# The image is Ubuntu's base file system with the packages beside it, not yet installed
+# (deploy/host-image/README.md says why), so their own install scripts run here, once,
+# on the machine they are for. Nothing is downloaded: every package is in the image, and
+# is checked against the list the image was signed with. Runs as root, before systemd.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+
+READY=/etc/midgard/host-ready
+
+die() { echo "host-setup: $*" >&2; exit 1; }
+
+case "${1:-}" in
+    "") ;;
+    --status) if [ -e "$READY" ]; then echo ready; exit 0; else echo "not ready"; exit 1; fi ;;
+    *) echo "usage: $0 [--status]" >&2; exit 2 ;;
+esac
+[ "$(id -u)" = 0 ] || die "run it as root"
+[ ! -e "$READY" ] || { echo "host-setup: already done"; exit 0; }
+hosted="$(cat /etc/midgard/hosted 2>/dev/null || true)"
+[ "$hosted" = wsl ] || die "/etc/midgard/hosted does not say this is Midgard's own Linux; nothing was changed"
+
+cd /var/cache/midgard-host || die "this image holds no packages"
+sha256sum --quiet --strict -c SHA256SUMS || die "a package is missing or damaged; import the image again"
+
+# No service starts while its package is being installed: systemd is not running yet.
+printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+chmod 0755 /usr/sbin/policy-rc.d
+trap 'rm -f /usr/sbin/policy-rc.d' EXIT
+
+echo "host-setup: installing $(wc -l < SHA256SUMS) packages"
+dpkg --configure -a
+# No source is configured for this run, so nothing but the packages here can be installed.
+apt-get install -y -q --no-install-recommends \
+    -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=/dev/null \
+    -o Dpkg::Options::=--force-confold -o Dpkg::Use-Pty=0 /var/cache/midgard-host/*.deb
+[ -z "$(dpkg --audit)" ] || die "some packages did not finish installing; run it again"
+
+# nginx is here for publishing on a domain. Until then nothing listens on port 80.
+systemctl disable nginx.service >/dev/null 2>&1 || true
+rm -f /etc/nginx/sites-enabled/default
+systemctl enable docker.service containerd.service >/dev/null 2>&1 || die "Docker could not be enabled"
+
+# Only now is there a systemd for WSL to start.
+grep -q '^systemd=true$' /etc/wsl.conf || printf '\n[boot]\nsystemd=true\n' >> /etc/wsl.conf
+
+date -u +%FT%TZ > "$READY.part"
+mv "$READY.part" "$READY"
+rm -f /var/cache/midgard-host/*.deb /var/cache/midgard-host/SHA256SUMS
+echo "host-setup: ready; restart this Linux once"

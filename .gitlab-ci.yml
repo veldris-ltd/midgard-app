@@ -167,6 +167,8 @@ default:
         - supply-chain/**/*
         - vendor/advisory-db/snapshot.toml
         - vendor/advisory-db-npm/snapshot.toml
+        - vendor/advisory-db-host/snapshot.toml
+        - deploy/host-image/**/*
         - deploy/images/**/*
         - deploy/air-gap-bundle/**/*
         - deploy/acceptance/Dockerfile
@@ -320,11 +322,25 @@ js-build:
     paths:
       - target/js-out/
 
+# The pinned packages of Midgard's own Linux, handed to the release the same way.
+host-packages:
+  stage: hygiene
+  extends: .on-dry-run
+  image: node:22-bookworm@sha256:18a6d90fd60542269850c80ca03b29b1d9b14d6b221ac7ee8e35b0d33ef904bd # node:22-bookworm resolved 2026-10-31
+  script:
+    - bash tools/ci/run.sh host-packages
+  artifacts:
+    paths:
+      - target/host-packages/
+    expire_in: 1 day
+
 release-dry-run:
   stage: verify
   extends: [.toolchain, .on-dry-run]
   needs:
     - job: js-build
+      artifacts: true
+    - job: host-packages
       artifacts: true
   script:
     - bash tools/ci/run.sh release-dry-run
@@ -431,6 +447,7 @@ release:
     - job: shell-audit-gate
   script:
     - bash tools/ci/run.sh js-build
+    - bash tools/ci/run.sh host-packages
     - bash tools/ci/run.sh release
     - bash tools/ci/run.sh release-images
     - bash tools/ci/run.sh release-bundle

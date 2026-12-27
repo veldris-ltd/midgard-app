@@ -20,6 +20,15 @@ export function secondsIn(message: string): number | null {
   return found ? Number(found[1]) : null;
 }
 
+/** A session can be over as it starts only if this computer's clock is ahead of the
+ *  gateway's, as clocks on cut-off networks come to be: no other sign-in will do better
+ *  until the clock is right, so the page says to look there. */
+export const CLOCK_AHEAD =
+  "Midgard accepted your sign-in, but by this computer's clock the session is already over. Check this computer's date and time, then sign in again.";
+
+/** Whether a session that ends at `expiresAt` (unix seconds) is over at `now` (ms). */
+export const alreadyOver = (expiresAt: number, now: number): boolean => expiresAt * 1000 <= now;
+
 export type Attempt = 'sign-in' | 'activation';
 
 /** What to tell the person about `error`, thrown by the SDK's `login` or `activate`. */

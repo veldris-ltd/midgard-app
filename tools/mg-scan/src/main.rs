@@ -13,17 +13,21 @@
 //!
 //! ```text
 //! mg-scan <sbom.cdx.json> [--advisory-db <dir>] [--npm-advisory-db <dir>]
-//!         [--policy-dir <dir>] [--today YYYY-MM-DD] [--advisory-only]
+//!         [--host-advisory-db <dir>] [--policy-dir <dir>] [--today YYYY-MM-DD]
+//!         [--advisory-only]
 //!         [--out findings.json]
 //! mg-scan import-osv --from <dir> --packages <file> --out <dir>
 //!         --date YYYY-MM-DD --source <url>
+//! mg-scan import-host --from <dir> --packages <file> --out <dir>
+//!         --date YYYY-MM-DD < ubuntu-osv.tar
 //! ```
 //!
 //! ## One database per ecosystem
 //! A component is matched against the advisory database of **its own**
 //! ecosystem, read from its purl: `pkg:cargo/…` against RustSec
 //! (`vendor/advisory-db`), `pkg:npm/…` against the vendored OSV snapshot
-//! (`vendor/advisory-db-npm`). A crate and an npm package can share a name, and
+//! (`vendor/advisory-db-npm`), `pkg:deb/…` against the snapshot of Ubuntu's and
+//! Docker's (`vendor/advisory-db-host`, see [`packages`]). A crate and an npm package can share a name, and
 //! an advisory for one says nothing about the other. A component of an ecosystem
 //! with no vendored database, or an npm package the snapshot was not filtered
 //! for, is a blocking finding: "nobody looked" must never read as "clean".
@@ -59,6 +63,7 @@
 
 mod advisory;
 mod licence;
+mod packages;
 mod semver;
 
 use std::path::{Path, PathBuf};
@@ -72,10 +77,12 @@ use semver::Version;
 const USAGE: &str = "\
 usage:
   mg-scan <sbom.cdx.json> [--advisory-db <dir>] [--npm-advisory-db <dir>]
-          [--policy-dir <dir>] [--today YYYY-MM-DD] [--advisory-only]
-          [--out <findings.json>]
+          [--host-advisory-db <dir>] [--policy-dir <dir>] [--today YYYY-MM-DD]
+          [--advisory-only] [--out <findings.json>]
   mg-scan import-osv --from <dir> --packages <file> --out <dir>
           --date YYYY-MM-DD --source <url>
+  mg-scan import-host --from <dir> --packages <file> --out <dir>
+          --date YYYY-MM-DD < ubuntu-osv.tar
 
 Refuses unless every component in the SBOM has an allowed licence and no
 blocking advisory. Exceptions live in supply-chain/{licences,advisories}.toml
@@ -99,6 +106,7 @@ fn main() -> ExitCode {
     }
     let result = match argv.first().map(String::as_str) {
         Some("import-osv") => import_osv(&argv[1..]),
+        Some("import-host") => import_host(&argv[1..]),
         _ => run(&argv),
     };
     match result {
@@ -170,6 +178,7 @@ fn run(argv: &[String]) -> Result<ExitCode, Failure> {
     let mut sbom_path: Option<PathBuf> = None;
     let mut db_dir = PathBuf::from("vendor/advisory-db");
     let mut npm_db_dir = PathBuf::from("vendor/advisory-db-npm");
+    let mut host_db_dir = PathBuf::from("vendor/advisory-db-host");
     let mut policy_dir = PathBuf::from("supply-chain");
     let mut today: Option<String> = None;
     let mut advisory_only = false;
@@ -195,6 +204,10 @@ fn run(argv: &[String]) -> Result<ExitCode, Failure> {
             }
             "--npm-advisory-db" => {
                 npm_db_dir = PathBuf::from(need(i, "--npm-advisory-db")?);
+                i += 2;
+            }
+            "--host-advisory-db" => {
+                host_db_dir = PathBuf::from(need(i, "--host-advisory-db")?);
                 i += 2;
             }
             "--policy-dir" => {
@@ -320,15 +333,39 @@ fn run(argv: &[String]) -> Result<ExitCode, Failure> {
         None
     };
 
+    // The same rules for the image snapshot, loaded only for an image's packages.
+    let host = if components.iter().any(|c| c.ecosystem == "deb") {
+        let unusable = |e: String| {
+            Failure::Refused(format!(
+                "the SBOM lists Debian packages, and their advisory database is not usable: {e}"
+            ))
+        };
+        let expected = check_db_freshness(&host_db_dir, &today, false).map_err(unusable)?;
+        let snapshot = packages::Snapshot::load(&host_db_dir).map_err(unusable)?;
+        if snapshot.count != expected {
+            return Err(unusable(format!(
+                "it declares {expected} advisories but {} loaded",
+                snapshot.count
+            )));
+        }
+        Some(snapshot)
+    } else {
+        None
+    };
+
     let members = components.iter().filter(|c| c.workspace_member).count();
     eprintln!(
-        "mg-scan: {} component(s) — {} matched against advisories ({} RustSec{}), {} workspace \
+        "mg-scan: {} component(s) — {} matched against advisories ({} RustSec{}{}), {} workspace \
          member(s) exempt from advisory matching; {} allowed licence id(s)",
         components.len(),
         components.len() - members,
         db.count,
         match &npm {
             Some((n, _)) => format!(", {} npm", n.count),
+            None => String::new(),
+        },
+        match &host {
+            Some(h) => format!(", {} for Debian packages", h.count),
             None => String::new(),
         },
         members,
@@ -401,6 +438,60 @@ fn run(argv: &[String]) -> Result<ExitCode, Failure> {
         // `telemetry`) as a phantom vulnerability. Licence checks above still
         // apply to every component. [RT-41] [FR-MS-6]
         if c.workspace_member {
+            continue;
+        }
+
+        if let ("deb", Some(snapshot)) = (c.ecosystem.as_str(), &host) {
+            let mut flag = |kind: String, detail: String, blocking: bool| {
+                findings.push(Finding {
+                    component: format!("{}@{}", c.name, c.version),
+                    purl: c.purl.clone(),
+                    kind,
+                    detail,
+                    blocking,
+                })
+            };
+            let wanted = match packages::lookups(&c.purl) {
+                Ok(w) => w,
+                Err(e) => {
+                    flag("advisory-uncovered".into(), e, true);
+                    continue;
+                }
+            };
+            for (ecosystem, name, version) in wanted {
+                let Some(ranges) = snapshot.affecting(ecosystem, &name, &version) else {
+                    flag(
+                        "advisory-uncovered".into(),
+                        format!(
+                            "the advisory snapshot was not filtered for {name}; refresh it \
+                             (just advisory-db-host-refresh)"
+                        ),
+                        true,
+                    );
+                    continue;
+                };
+                for r in ranges {
+                    // An exception names the source package or module, which is what
+                    // the advisory is about, not each package built from it.
+                    let excused = advisory_exceptions
+                        .iter()
+                        .any(|e| e.id == r.id && e.krate == name && !expired(&e.expires, &today));
+                    let fix = match r.fixed.as_str() {
+                        "-" => "no fix is published".to_string(),
+                        f => format!("fixed: {f}"),
+                    };
+                    flag(
+                        format!("advisory-{}", r.severity),
+                        format!(
+                            "{} in {name} {version}, {fix} {}{}",
+                            r.id,
+                            r.url,
+                            if excused { " [exception recorded]" } else { "" }
+                        ),
+                        r.blocks() && !excused,
+                    );
+                }
+            }
             continue;
         }
 
@@ -1018,6 +1109,97 @@ fn import_osv(argv: &[String]) -> Result<ExitCode, Failure> {
         "mg-scan: imported {kept} advisories affecting {} locked npm package(s), from {} OSV document(s), into {}",
         packages.len(),
         files.len(),
+        out.display()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `mg-scan import-host`: build the snapshot of Ubuntu's and Docker's advisories.
+///
+/// Ubuntu's own OSV export is read as a tar stream from standard input, and osv.dev's
+/// Go export from `--from`, unpacked;
+/// `--packages` is `mg-sbom --deb-lock … --list-packages`. Each feed's newest document
+/// must be recent: osv.dev's per-release copy of Ubuntu's stopped in October 2024 and is
+/// still served, and a feed that stopped reads as "nothing is wrong".
+fn import_host(argv: &[String]) -> Result<ExitCode, Failure> {
+    /// Both feeds change every working day.
+    const FEED_DAYS: i64 = 14;
+    let mut opts: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::new();
+    for pair in argv.chunks(2) {
+        match pair {
+            [k, v] if ["--from", "--packages", "--out", "--date"].contains(&k.as_str()) => {
+                opts.insert(k, v)
+            }
+            _ => return Err(Failure::Usage(format!("import-host: {pair:?}"))),
+        };
+    }
+    let get = |k: &str| {
+        opts.get(k)
+            .copied()
+            .ok_or_else(|| Failure::Usage(format!("import-host: {k} is required")))
+    };
+    let (from, packages_path, out, date) = (
+        get("--from")?,
+        get("--packages")?,
+        PathBuf::from(get("--out")?),
+        get("--date")?,
+    );
+    let packages = std::fs::read_to_string(packages_path)
+        .map_err(|e| Failure::Refused(format!("cannot read {packages_path}: {e}")))?;
+    let mut made = packages::Import::new(&packages).map_err(Failure::Refused)?;
+    let mut files = Vec::new();
+    json_files(Path::new(from), &mut files).map_err(Failure::Refused)?;
+    for path in &files {
+        std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| made.add(&text))
+            .map_err(|e| Failure::Refused(format!("{}: {e}", path.display())))?;
+    }
+    made.add_tar(std::io::stdin().lock())
+        .map_err(|e| Failure::Refused(format!("standard input: {e}")))?;
+    for feed in ["ubuntu", "go"] {
+        let newest = made.newest.get(feed).ok_or_else(|| {
+            Failure::Refused(format!("no {feed} advisory was read: the feed is missing"))
+        })?;
+        let age = days_between(newest, date)
+            .ok_or_else(|| Failure::Usage(format!("--date {date:?} is not YYYY-MM-DD")))?;
+        if age > FEED_DAYS {
+            return Err(Failure::Refused(format!(
+                "the {feed} feed's newest advisory is from {newest}, {age} days before {date}: \
+                 the feed has stopped, and would report everything since as clean"
+            )));
+        }
+    }
+    let manifest = format!(
+        "# Pinned snapshot of the advisories for the packages in Midgard's own Linux\n\
+         # (deploy/host-image). Written by `mg-scan import-host` (just\n\
+         # advisory-db-host-refresh). Do not edit: the scan refuses a directory that does not\n\
+         # hold exactly `advisory_count` lines, and a package that packages.txt does not list.\n\
+         #\n\
+         # Adapted from: Ubuntu Security Notices and CVE data, Canonical Ltd, CC-BY-SA 4.0\n\
+         # (https://github.com/canonical/ubuntu-security-notices); the GitHub Advisory\n\
+         # Database and the Go Vulnerability Database, both CC-BY 4.0, through osv.dev.\n\
+         [snapshot]\n\
+         source = \"https://security-metadata.canonical.com/osv/osv-all.tar.xz\"\n\
+         source_go = \"https://osv-vulnerabilities.storage.googleapis.com/Go/all.zip\"\n\
+         date = \"{date}\"\n\
+         advisory_count = {}\n\
+         \n\
+         [staleness]\n\
+         warn_after_days = 30\n\
+         fail_after_days = 45\n",
+        made.count()
+    );
+    std::fs::create_dir_all(&out)
+        .and_then(|()| std::fs::write(out.join("advisories.tsv"), made.tsv()))
+        .and_then(|()| std::fs::write(out.join("packages.txt"), &packages))
+        .and_then(|()| std::fs::write(out.join("snapshot.toml"), manifest))
+        .map_err(|e| Failure::Refused(format!("cannot write {}: {e}", out.display())))?;
+    println!(
+        "mg-scan: imported {} advisory range(s) for {} name(s), from {} OSV document(s), into {}",
+        made.count(),
+        packages.lines().count(),
+        made.documents,
         out.display()
     );
     Ok(ExitCode::SUCCESS)

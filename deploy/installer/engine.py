@@ -23,7 +23,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlsplit
 
 NAME = re.compile(r"^[a-z][a-z0-9._-]{1,31}$")
@@ -66,6 +66,13 @@ class Engine:
         done = subprocess.run(self.command("logs", "--no-follow", service), stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, check=False)
         return strip_ansi(done.stdout.decode(errors="replace"))[-60000:]
+
+    def harden_confirm(self, timeout: int = 120) -> Tuple[bool, str]:
+        """Keep a pending firewall change (mg-install harden --confirm): kept or not, and its words."""
+        # Not through --release: the change and its journal are the host's, not the release's.
+        done = subprocess.run(["bash", self.installer, "harden", "--confirm"], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, check=False)
+        return done.returncode == 0, strip_ansi(done.stdout.decode(errors="replace")).strip()[-600:]
 
     def report(self, timeout: int = 900) -> dict:
         """Every host check, the slow ones too, written where `check --report` writes it."""
