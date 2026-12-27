@@ -1,3 +1,4 @@
+/** How each decision came about, as the server recorded it. [AC-M-4] */
 import * as React from 'react';
 import {
   Badge,

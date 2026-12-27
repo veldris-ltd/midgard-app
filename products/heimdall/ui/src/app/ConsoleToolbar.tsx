@@ -1,6 +1,6 @@
 import { Icon, Input } from '@midgard/design-system';
 
-/** The top bar's search box, over what the screen lists. */
+/** The top bar's search box, over what the screen lists. [AC-M-4] */
 export function ConsoleSearch({ placeholder, value, onChange }: { placeholder: string; value: string; onChange: (v: string) => void }) {
   return (
     <Input
