@@ -12,6 +12,8 @@ import {
 import { useAsync } from '@midgard/ui-shared';
 import type { SloMetric } from '@midgard/sdk';
 import { ConsolePage } from '../app/ConsolePage';
+import { PlatformNotice } from '../app/PlatformNotice';
+import { platformView } from '../app/platformView';
 import { SampleData } from '../app/SampleData';
 import { ConsoleToolbar } from '../app/ConsoleToolbar';
 
@@ -22,11 +24,13 @@ function pct(value: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/* Observability · SLOs and traces. The gateway serves this view from fixed example
- * data until telemetry is wired to it, so the page is labelled SAMPLE DATA. [AC-M-4] */
+/* Observability · SLOs and traces. Not wired to telemetry yet: the page says so,
+ * and shows a development gateway's examples only under a SAMPLE DATA label. [AC-M-4] */
 export function ObservabilityScreen() {
-  const { data, loading } = useAsync((c) => c.getObservability(), []);
-  const metrics: SloMetric[] = data ?? [];
+  const read = useAsync((c) => c.getObservability(), []);
+  const view = platformView(read);
+  const examples = view === 'examples';
+  const metrics: SloMetric[] = examples ? read.data ?? [] : [];
 
   const [sel, setSel] = React.useState(0);
   const s = metrics[sel];
@@ -68,14 +72,21 @@ export function ObservabilityScreen() {
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: '12px 24px', flexWrap: 'wrap' }}>
         <div>
           <SectionLabel number={12}>OBSERVABILITY</SectionLabel>
-          <h1 style={{ fontSize: 'var(--fs-h3)', marginTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>SLOs & traces <SampleData /></h1>
+          <h1 style={{ fontSize: 'var(--fs-h3)', marginTop: 6, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>SLOs & traces {examples && <SampleData />}</h1>
         </div>
         <div style={{ flex: 1 }} />
-        <StatBlock value="99.9%" label="CONTROL-PLANE SLO" size="sm" accent />
-        <StatBlock value={metrics.length} label="SLOS TRACKED" size="sm" />
-        <StatBlock value="0" label="EXTERNAL SINKS" size="sm" />
+        {examples && (
+          <>
+            <StatBlock value="99.9%" label="CONTROL-PLANE SLO" size="sm" accent />
+            <StatBlock value={metrics.length} label="SLOS TRACKED" size="sm" />
+            <StatBlock value="0" label="EXTERNAL SINKS" size="sm" />
+          </>
+        )}
       </div>
 
+      <PlatformNotice view={view} error={read.error}>
+        Telemetry is not connected to this page, so it cannot show service levels, traces or backups. The gateway itself reports its readiness at <code>/api/v1/ready</code> and its counters at <code>/metrics</code>, for monitoring inside the enclosure.
+      </PlatformNotice>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
         {metrics.map((m, i) => {
           const meter = pct(m.value);
@@ -95,16 +106,15 @@ export function ObservabilityScreen() {
           );
         })}
       </div>
-      {loading && <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>SAMPLING SLOS…</div>}
+      {view === 'loading' && <div style={{ padding: '12px 4px', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-micro)', color: 'var(--text-faint)' }}>SAMPLING SLOS…</div>}
 
-      <div>
+      {examples && <div>
         <SectionLabel number={13} muted>TELEMETRY · IN-ENCLOSURE SINKS</SectionLabel>
         <div style={{ display: 'flex', gap: 12, marginTop: 8, flexWrap: 'wrap' }}>
           {([
             ['LOGS', 'structured · correlation-tagged', 'in-enclosure aggregation'],
             ['METRICS', 'control plane + inference', 'SLO dashboards, burn alerts'],
             ['TRACES', 'distributed · mesh-wide', 'request + action paths'],
-            ['BACKUP', 'encrypted snapshots · nightly', 'restore tested 6d ago'],
           ] as [string, string, string][]).map(([t, v, d]) => (
             <Card key={t} size="sm" style={{ flex: 1, minWidth: 200 }}>
               <div className="mg-label" style={{ color: 'var(--text-faint)' }}>{t}</div>
@@ -113,7 +123,7 @@ export function ObservabilityScreen() {
             </Card>
           ))}
         </div>
-      </div>
+      </div>}
     </ConsolePage>
   );
 }
