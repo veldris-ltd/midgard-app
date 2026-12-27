@@ -8,6 +8,8 @@ import {
   StatusPill,
 } from '@midgard/design-system';
 import { NAV, type ConsoleProduct, type NavConfig } from './nav';
+import { useSession } from './AuthGate';
+import { connectedSeals } from './seals';
 import { PanelHandle, Scrim, useMedia } from './responsive';
 import { keepScrollRegionsFocusable } from './scrollFocus';
 
@@ -52,6 +54,9 @@ export function ConsoleShell({
   onNavigate,
 }: ConsoleShellProps) {
   const cfg = navConfig ?? NAV[product];
+  // A connected console shows what its server says, never the demonstration's lights.
+  const { network } = useSession();
+  const seals = network === null || navConfig ? cfg.seals : connectedSeals(network);
   const isMobile = useMedia('(max-width: 900px)');
   const isNarrow = useMedia('(max-width: 640px)');
   const [navOpen, setNavOpen] = React.useState(() => localStorage.getItem('mg-nav') !== 'closed');
@@ -217,8 +222,8 @@ export function ConsoleShell({
           </span>
         )}
         <div style={{ flex: 1 }} />
-        {!isNarrow && cfg.seals.map(([st, lb, pulse]) => <StatusPill key={lb} status={st} label={lb} pulse={pulse} />)}
-        {isNarrow && cfg.seals.slice(0, 1).map(([st, lb, pulse]) => <StatusPill key={lb} status={st} label={lb} pulse={pulse} />)}
+        {!isNarrow && seals.map(([st, lb, pulse]) => <StatusPill key={lb} status={st} label={lb} pulse={pulse} />)}
+        {isNarrow && seals.slice(0, 1).map(([st, lb, pulse]) => <StatusPill key={lb} status={st} label={lb} pulse={pulse} />)}
         {toolbar}
       </header>
       <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>

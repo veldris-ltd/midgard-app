@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { logout } from './login.ts';
+import { activate, health, login, logout, networkState } from './login.ts';
 
 interface Call {
   url: string;
@@ -48,4 +48,56 @@ test('logout reports any other failure', async () => {
     assert.match(String(e), /sign-out not recorded/);
     return true;
   });
+});
+
+test('a refused login carries its status, so the page can say what to do', async () => {
+  for (const status of [401, 429, 501]) {
+    fakeFetch(status, { error: 'try again in 30 seconds' });
+    await assert.rejects(login('http://127.0.0.1:7710/api/v1', { username: 'a', password: 'b' }), { status });
+  }
+});
+
+test('activate posts the three fields and returns the authenticator link', async () => {
+  const calls = fakeFetch(200, { activated: 'a', otpauth: 'otpauth://totp/Midgard:a?secret=ABCD' });
+  const details = { username: 'a', activationCode: 'c0de', password: 'twelve chars' };
+  assert.deepEqual(await activate('http://127.0.0.1:7710/api/v1/', details), {
+    otpauth: 'otpauth://totp/Midgard:a?secret=ABCD',
+  });
+  assert.deepEqual(calls, [
+    { url: 'http://127.0.0.1:7710/api/v1/activate', method: 'POST', authorization: null },
+  ]);
+  fakeFetch(200, { activated: 'a' });
+  assert.deepEqual(await activate('http://127.0.0.1:7710/api/v1', details), {});
+  fakeFetch(401, { error: 'invalid activation' });
+  await assert.rejects(activate('http://127.0.0.1:7710/api/v1', details), { status: 401 });
+});
+
+test('nothing typed is sent to a plaintext address off this machine', async () => {
+  const calls = fakeFetch(200);
+  const details = { username: 'a', activationCode: 'c', password: 'p' };
+  await assert.rejects(activate('http://midgard.example.org/api/v1', details));
+  assert.equal(calls.length, 0);
+});
+
+test('health is true only for the gateway saying so', async () => {
+  fakeFetch(200, { status: 'ok' });
+  assert.equal(await health('http://127.0.0.1:7710/api/v1'), true);
+  fakeFetch(503, { status: 'ok' });
+  assert.equal(await health('http://127.0.0.1:7710/api/v1'), false);
+  globalThis.fetch = (async () => new Response('<html>')) as typeof fetch;
+  assert.equal(await health('http://127.0.0.1:7710/api/v1'), false);
+});
+
+test('an air gap is only what the edge plainly says', async () => {
+  const at = 'http://127.0.0.1:7710/api/v1';
+  for (const [status, body, expected] of [
+    [200, { state: 'isolated' }, 'isolated'],
+    [200, { state: 'open' }, 'open'],
+    [200, { state: 'air-gapped' }, 'unknown'],
+    [200, {}, 'unknown'],
+    [404, { state: 'isolated' }, 'unknown'],
+  ] as const) {
+    fakeFetch(status, body);
+    assert.equal(await networkState(at, 't'), expected);
+  }
 });

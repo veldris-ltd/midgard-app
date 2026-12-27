@@ -52,7 +52,7 @@ usage:
                [--max-connections N] [--idle-timeout SECONDS] [--edge-rate-per-sec N]
                [--rate-burst N] [--rate-per-sec N] [--requests-per-conn N]
                [--login-burst N] [--login-per-sec N] [--trusted-proxy IP]...
-               [--two-person-approvals]
+               [--network-file FILE] [--two-person-approvals]
       --mesh-sync-clearance: the highest marking a mesh sync may write (default: the
       highest band, no compartments)
       --heimdall-addr: relay the Heimdall routes to heimdall-feed there, as the mesh
@@ -70,6 +70,8 @@ usage:
       --login-per-sec (default 0.5) limit login and administration attempts from one
       address; --trusted-proxy IP (repeatable) is a reverse proxy whose
       X-Forwarded-For names that address, ignored from any other peer;
+      --network-file: the check of the server's own routes its host keeps, by which a
+      console shows an air gap; without it none is ever shown;
       --two-person-approvals: no one decides their own human-gate approval, even with
       the one-time code every decision needs (by default a requester may, with it)
   http-gateway --dev [ADDR]
@@ -136,6 +138,9 @@ pub struct ServeArgs {
     /// The reverse proxies whose `X-Forwarded-For` names the source address for that
     /// allowance. [VLD-ANB-MIDGARD-0005]
     pub trusted_proxies: Vec<IpAddr>,
+    /// Where the host keeps its check of the server's own routes. `None` never answers
+    /// that the server is isolated. [NFR-PRV-1]
+    pub network_file: Option<String>,
     /// The highest marking a mesh sync may write. `None` keeps the gateway's default:
     /// the highest band, no compartments. [VLD-ANB-MIDGARD-0001]
     pub mesh_sync_clearance: Option<Clearance>,
@@ -225,6 +230,7 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
         login_burst: LOGIN_SOURCE_BURST,
         login_per_sec: LOGIN_SOURCE_PER_SEC,
         trusted_proxies: Vec::new(),
+        network_file: None,
         mesh_sync_clearance: None,
         two_person_approvals: false,
         heimdall_addr: None,
@@ -281,6 +287,7 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
                     format!("--agent-max-tokens takes a whole number above 0, not \"{value}\"")
                 })?
             }
+            "--network-file" => serve.network_file = Some(value.clone()),
             "--login-burst" => serve.login_burst = non_negative(flag, value)?,
             "--login-per-sec" => serve.login_per_sec = non_negative(flag, value)?,
             "--trusted-proxy" => serve.trusted_proxies.push(
