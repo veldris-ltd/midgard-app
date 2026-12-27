@@ -110,7 +110,7 @@ Authenticated requests are authorised through the real policy PDP and audited th
 
 | Limit | Detail |
 |---|---|
-| **Illustrative data, real enforcement** | At startup, `Enclosure::seed_dev` (`services/http-gateway/src/enclosure.rs`) registers a small aviation ontology and seeds its objects into the real object fabric. Markings are enforced per object, and gated actions really mutate the fabric. The platform read views (identities, keys, compute, observability, resilience) are still fixed data in `data.rs`. |
+| **Illustrative data, real enforcement** | At startup, `Enclosure::seed_dev` (`services/http-gateway/src/enclosure.rs`) registers a small aviation ontology and seeds its objects into the real object fabric. Markings are enforced per object, and gated actions really mutate the fabric. The platform read views (identities, keys, compute, observability, resilience) are fixed examples in `data.rs`, served in this mode only; the console labels them SAMPLE DATA. |
 | **Two credentials** | `operator` / `midgard-demo` and `approver` / `midgard-approve`, hard-coded. No sign-up, no user management, no rotation. Approvals are held in memory and lost on restart. |
 | **Ephemeral identity** | The IdP keypair is generated fresh on every start, so all tokens are invalidated by a restart. |
 | **Reduced work factor** | PBKDF2 runs at 4 096 iterations for a fast dev login, far below a production figure. |
@@ -334,7 +334,7 @@ An `IAM-Admin` may grant roles within the subsystems their own binding covers, o
 | **Most administration is offline** | Enrolment works while the gateway runs, but `init`, `user add`, `import` and `admin add` need `midgard.lock`, which the gateway holds, so stop it first. A gateway killed outright leaves the lock behind. On Linux the next start detects that its holder is gone and takes it over; elsewhere you remove it after confirming nothing is running. |
 | **No administration console to act from** | Online enrolment, role grants and break-glass are command-line only (`mg-admin`). An admin console built with `VITE_GATEWAY=http` shows break-glass windows and alerts, read-only. A browser cannot produce the post-quantum passkey assertions administrators sign with. |
 | **Software key custody** | The keystores are files, their custody roots wrapped under an operator passphrase (PBKDF2-HMAC-SHA256, 600,000 iterations, AES-256-GCM). The keystore format also takes a root sealed to an external trust root (`RootWrap::External` over `kms::TrustRoot`), tested against the SoftHSM stand-in, but no HSM or TPM driver is wired in: hardware custody remains the GA target. |
-| **Platform views are still fixed data** | Identities, keys, compute, observability and resilience views come from `data.rs`. |
+| **Platform views are empty** | Identities, keys, compute, observability, resilience and the SDK surface are not wired to their subsystems yet: the gateway answers each with an empty list, and the console says the page is not connected. |
 
 ---
 

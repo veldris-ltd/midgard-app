@@ -60,6 +60,14 @@ CONTRIBUTING.md for the version policy.
 - **Renewing a mesh certificate keeps its clearance and compartments.** Without
   `--clearance`, `mg-admin mesh renew` used to set them to `open` with none, saying so only
   in its output. [MG-SEC-04]
+- **The console shows no invented data on a real enclosure.** The gateway answered
+  identities, keys, compute, observability, resilience and the SDK surface with fixed
+  examples whatever it served. Now only the development gateway (`--dev`) does; a
+  gateway serving a state directory answers each with an empty list, and the console
+  says the page is not connected yet instead of drawing figures. The console also drops
+  its fixed claims ("ALL SYSTEMS NOMINAL", "restore tested 6d ago", "0 UNGOVERNED
+  TYPES", and the PQ-SEALED and AIR-GAP pills), Search-around starts with no object
+  chosen, and the SDK page's examples are calls the gateway answers. [AC-M-4]
 - **The wizard's service logs and full host report work from a signed release.** Run
   through `get.sh`, it asked `mg-install --release` for both, which refused them. [RC-33]
 - **`mg-install backup` and `add-user` fail when they fail.** Both said what went wrong
