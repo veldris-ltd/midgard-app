@@ -37,6 +37,9 @@ kms = { path = "../kms" }
 governance = { path = "../governance" }
 # Liveness, readiness and metrics — zero-dependency, cannot egress. [NFR-PRV-1]
 telemetry = { path = "../telemetry" }
+# The space left on a volume and a stop request from the orchestrator, which std does not
+# expose. Already in the build through pqc-agility. [RC-33]
+libc = "0.2"
 
 [dev-dependencies]
 # Tests certify service identities with a real issuer, as `mg-admin mesh issue` does.
