@@ -23,7 +23,7 @@ Counted from tracked files. `vendor/` is other people's code and is not counted.
 | Shipped binaries | **21** | binaries the workspace builds, each of which the release gates | `bash tools/ci/release-artefacts.sh --rows \| wc -l` |
 | …of which services | **8** | those `supply-chain/release-artefacts.txt` marks `service`; the rest ship as tools | `bash tools/ci/release-artefacts.sh --rows \| awk '$3 == "service"' \| wc -l` |
 | Service images | **7** | verify-before-run images those binaries are packed into | `bash tools/ci/release-artefacts.sh --images \| wc -l` |
-| Console UI bundles | **8** | pnpm workspace packages that build a UI bundle | `bash tools/ci/js-artefacts.sh --rows \| grep -c '^ui-bundle'` |
+| Console UI bundles | **10** | UI bundles built from the pnpm workspace (a console served in the browser ships two) | `bash tools/ci/js-artefacts.sh --rows \| grep -c '^ui-bundle'` |
 | npm packages | **1** | pnpm workspace packages published as a package | `bash tools/ci/js-artefacts.sh --rows \| grep -c '^npm-package'` |
 | SAD documents | **12** | `docs/dev/markdown/SAD_*.md` | `git ls-files 'docs/dev/markdown/SAD_*.md' \| wc -l` |
 | Diagrams | **73** | Mermaid sources in `docs/dev/diagrams/`; each is also kept as draw.io and PNG | `git ls-files 'docs/dev/diagrams/*.mmd' \| wc -l` |

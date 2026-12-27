@@ -145,7 +145,7 @@ Counted from tracked files. \`vendor/\` is other people's code and is not counte
 | Shipped binaries | **$(group "$binaries")** | binaries the workspace builds, each of which the release gates | \`bash tools/ci/release-artefacts.sh --rows \\| wc -l\` |
 | …of which services | **$(group "$services")** | those \`supply-chain/release-artefacts.txt\` marks \`service\`; the rest ship as tools | \`bash tools/ci/release-artefacts.sh --rows \\| awk '\$3 == "service"' \\| wc -l\` |
 | Service images | **$(group "$images")** | verify-before-run images those binaries are packed into | \`bash tools/ci/release-artefacts.sh --images \\| wc -l\` |
-| Console UI bundles | **$(group "$consoles")** | pnpm workspace packages that build a UI bundle | \`bash tools/ci/js-artefacts.sh --rows \\| grep -c '^ui-bundle'\` |
+| Console UI bundles | **$(group "$consoles")** | UI bundles built from the pnpm workspace (a console served in the browser ships two) | \`bash tools/ci/js-artefacts.sh --rows \\| grep -c '^ui-bundle'\` |
 | npm packages | **$(group "$npm_packages")** | pnpm workspace packages published as a package | \`bash tools/ci/js-artefacts.sh --rows \\| grep -c '^npm-package'\` |
 | SAD documents | **$(group "$sad_documents")** | \`docs/dev/markdown/SAD_*.md\` | \`git ls-files 'docs/dev/markdown/SAD_*.md' \\| wc -l\` |
 | Diagrams | **$(group "$diagrams")** | Mermaid sources in \`docs/dev/diagrams/\`; each is also kept as draw.io and PNG | \`git ls-files 'docs/dev/diagrams/*.mmd' \\| wc -l\` |
