@@ -160,6 +160,7 @@ fn a_served_enclosure_never_shows_the_development_examples() {
                 authorization: token.map(|t| format!("Bearer {t}")),
                 origin: None,
                 forwarded_for: None,
+                cookie: None,
             },
             NOW,
         )
