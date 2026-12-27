@@ -17,9 +17,9 @@ export { createMimirHttpGateway } from './http/MimirHttp';
 export type { MimirHttpOptions } from './http/MimirHttp';
 export { createAdminHttpGateway } from './http/AdminHttp';
 export type { AdminHttpOptions } from './http/AdminHttp';
-export { login, logout, whoami, sessionPolicy } from './http/login';
+export { activate, health, login, logout, networkState, whoami, sessionPolicy } from './http/login';
 export { assertSafeBaseUrl, gatewayBaseUrl, DEFAULT_GATEWAY_URL } from './http/baseUrl';
-export type { LoginCredentials, LoginResult, Session } from './http/login';
+export type { ActivationDetails, NetworkState, LoginCredentials, LoginResult, Session } from './http/login';
 
 // Per-product gateway slices (one interface and its domain types each; the mocks are
 // in @midgard/sdk/mock). All symbols are product-prefixed to avoid collisions across
