@@ -21,6 +21,24 @@ CONTRIBUTING.md for the version policy.
   resets. All are served under `/api/v1/admin/users` and recorded in the audit ledger. An
   earlier build does not open an enclosure in which a user has been removed or reset.
   [FR-AD-5] [VLD-ANB-MIDGARD-0021]
+- **A new sign-in page, on every console that signs in.** An animated front door that is
+  built from the console's own files, holds still when the person asks for less motion,
+  and works on a phone and by keyboard. The code has its own step, which always appears,
+  so the page does not show which accounts have one. A refusal, a lockout, an ended
+  session, a wrong clock and an unreachable gateway each say what to do next. [RC-37] [AC-C-11]
+- **Activating an account in the browser.** A person approved by two administrators types
+  their activation code, chooses a password and scans their authenticator's square code
+  on the page, which until now needed a command. The page checks the first code against
+  the account before sending it, so a wrong scan is caught while the square is still
+  shown. The square is drawn in the page: the key goes to no library or service.
+  [RC-29] [VLD-ANB-MIDGARD-0002]
+- **An air-gap light that is true.** A connected console shows `AIR-GAP` only when the
+  server's own check, made each minute by a service the installer adds, found no route
+  out, and no client has come from a public address in the last day. With a way out it
+  shows `NOT AIR-GAPPED`, and with no recent check `NETWORK NOT CHECKED`. The gateway
+  answers it at `GET /api/v1/network` from `--network-file`; nothing probes the internet.
+  A proxy on the local network is not a route, so the check cannot see one. Kubernetes
+  installs have no such check yet and never show the green light. [NFR-PRV-1]
 - **The installer can be started by a Midgard app**, the first step towards setting up a
   server from the Mac and Windows clients (`docs/plans/2026-12-23-desktop-server-design.md`):
   `wizard --embedded`, a hosted mode for Midgard's own Linux on a user's computer,
