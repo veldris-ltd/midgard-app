@@ -52,7 +52,7 @@ impl<R: TrustRoot> DurableDatasetStore<R> {
         // 1. Load every immutable version blob.
         for entry in fs::read_dir(&objects_dir).map_err(io)? {
             let path = entry.map_err(io)?.path();
-            if !path.is_file() {
+            if !path.is_file() || discard_unfinished(&path)? {
                 continue;
             }
             let bytes = fs::read(&path).map_err(io)?;
@@ -70,7 +70,7 @@ impl<R: TrustRoot> DurableDatasetStore<R> {
         // 2. Rehydrate branch refs; a ref to an absent version fails closed.
         for entry in fs::read_dir(&refs_dir).map_err(io)? {
             let path = entry.map_err(io)?.path();
-            if !path.is_file() {
+            if !path.is_file() || discard_unfinished(&path)? {
                 continue;
             }
             let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
@@ -147,9 +147,34 @@ impl<R: TrustRoot> DurableDatasetStore<R> {
     }
 }
 
-/// Write `bytes` to `path` atomically: a sibling temp file, `fsync`, then rename.
+/// The extension of a file [`atomic_write`] has not finished. No blob or ref has one:
+/// their names are hex.
+const UNFINISHED: &str = "tmp";
+
+/// Remove `path` if it is a write that never finished, and say whether it was. A crash
+/// or a full disk leaves one behind; it was never renamed into place, so nothing
+/// refers to it and the version it would have held was never committed. Anything else
+/// that does not belong in the store still fails the open. [RC-11]
+fn discard_unfinished(path: &Path) -> Result<bool, StoreError> {
+    if path.extension().and_then(|e| e.to_str()) != Some(UNFINISHED) {
+        return Ok(false);
+    }
+    fs::remove_file(path).map_err(io)?;
+    Ok(true)
+}
+
+/// Write `bytes` to `path` atomically: a sibling temp file, `fsync`, then rename. A
+/// write that fails removes its temp file, so a full disk is not left fuller.
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
-    let tmp = path.with_extension("tmp");
+    let tmp = path.with_extension(UNFINISHED);
+    let written = write_and_rename(&tmp, path, bytes);
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp); // best effort: the next open removes it too
+    }
+    written
+}
+
+fn write_and_rename(tmp: &Path, path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     {
         let mut opts = OpenOptions::new();
         opts.create(true).write(true).truncate(true);
@@ -158,11 +183,11 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        let mut f: File = opts.open(&tmp).map_err(io)?;
+        let mut f: File = opts.open(tmp).map_err(io)?;
         f.write_all(bytes).map_err(io)?;
         f.sync_all().map_err(io)?;
     }
-    fs::rename(&tmp, path).map_err(io)?; // atomic replace on POSIX
+    fs::rename(tmp, path).map_err(io)?; // atomic replace on POSIX
     Ok(())
 }
 
