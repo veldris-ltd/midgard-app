@@ -595,8 +595,8 @@ Seven console interfaces: Midgard core, Forge, Mimir, Bifrost, Heimdall, Admin a
 **Milestone.** Each console has a backend route and a test that drives it (RF-UID-1, RF-TST-2).
 
 - Source:
-  - [`products/admin/ui/src/main.tsx:59:new AdminMock`](../../products/admin/ui/src/main.tsx)
-  - [`products/admin/ui/src/main.tsx:26`](../../products/admin/ui/src/main.tsx)
+  - [`products/admin/ui/src/main.tsx:62:new AdminMock`](../../products/admin/ui/src/main.tsx)
+  - [`products/admin/ui/src/main.tsx:29`](../../products/admin/ui/src/main.tsx)
   - [`products/admin/ui/src/app/routes.tsx:1`](../../products/admin/ui/src/app/routes.tsx)
   - [`tools/ci/tests/js-toolchain.test.sh`](../../tools/ci/tests/js-toolchain.test.sh)
 - Tests:

@@ -7,8 +7,11 @@ import {
   assertSafeBaseUrl,
   createHeimdallHttpGateway,
   gatewayBaseUrl,
+  activate,
+  health,
   login,
   logout,
+  networkState,
   sessionPolicy,
   whoami,
   type HeimdallGateway,
@@ -81,6 +84,9 @@ async function bootstrap() {
           login={login}
           whoami={whoami}
           logout={logout}
+          activate={activate}
+          health={health}
+          network={networkState}
         >
           <RouterProvider router={router} />
         </AuthGate>
