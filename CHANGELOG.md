@@ -10,6 +10,24 @@ CONTRIBUTING.md for the version policy.
 ## [Unreleased]
 
 ### Added
+- **A new sign-in page, on every console that signs in.** An animated front door that is
+  built from the console's own files, holds still when the person asks for less motion,
+  and works on a phone and by keyboard. The code has its own step, which always appears,
+  so the page does not show which accounts have one. A refusal, a lockout, an ended
+  session, a wrong clock and an unreachable gateway each say what to do next. [RC-37] [AC-C-11]
+- **Activating an account in the browser.** A person approved by two administrators types
+  their activation code, chooses a password and scans their authenticator's square code
+  on the page, which until now needed a command. The page checks the first code against
+  the account before sending it, so a wrong scan is caught while the square is still
+  shown. The square is drawn in the page: the key goes to no library or service.
+  [RC-29] [VLD-ANB-MIDGARD-0002]
+- **An air-gap light that is true.** A connected console shows `AIR-GAP` only when the
+  server's own check, made each minute by a service the installer adds, found no route
+  out, and no client has come from a public address in the last day. With a way out it
+  shows `NOT AIR-GAPPED`, and with no recent check `NETWORK NOT CHECKED`. The gateway
+  answers it at `GET /api/v1/network` from `--network-file`; nothing probes the internet.
+  A proxy on the local network is not a route, so the check cannot see one. Kubernetes
+  installs have no such check yet and never show the green light. [NFR-PRV-1]
 - **The installer can be started by a Midgard app**, the first step towards setting up a
   server from the Mac and Windows clients (`docs/plans/2026-12-23-desktop-server-design.md`):
   `wizard --embedded`, a hosted mode for Midgard's own Linux on a user's computer,
@@ -44,8 +62,21 @@ CONTRIBUTING.md for the version policy.
 - **The admin console shows real break-glass data.** Built with `VITE_GATEWAY=http` it
   signs in to an enclosure and shows windows, reviews due and alerts, read-only, with
   none of the demonstration's fixtures in the build.
+- **A warning before a state volume fills.** Every service measures the volume its state
+  is on once a minute, as `state_volume_size_bytes` and `state_volume_available_bytes` in
+  `/metrics`, and logs a warning when less than a fifth is left and once a day while that
+  lasts. `docs/ops/RUNBOOKS.md` (RB-12) says how to enlarge a volume on a running
+  install.
 
 ### Fixed
+- **The console shows no invented data on a real enclosure.** The gateway answered
+  identities, keys, compute, observability, resilience and the SDK surface with fixed
+  examples whatever it served. Now only the development gateway (`--dev`) does; a
+  gateway serving a state directory answers each with an empty list, and the console
+  says the page is not connected yet instead of drawing figures. The console also drops
+  its fixed claims ("ALL SYSTEMS NOMINAL", "restore tested 6d ago", "0 UNGOVERNED
+  TYPES", and the PQ-SEALED and AIR-GAP pills), Search-around starts with no object
+  chosen, and the SDK page's examples are calls the gateway answers. [AC-M-4]
 - **The wizard's service logs and full host report work from a signed release.** Run
   through `get.sh`, it asked `mg-install --release` for both, which refused them. [RC-33]
 - **`mg-install backup` and `add-user` fail when they fail.** Both said what went wrong
@@ -55,11 +86,38 @@ CONTRIBUTING.md for the version policy.
   the log holds no secrets. Each administrator's key is now shown once, as the first
   user's is. After an earlier install, once each administrator has their key, delete the
   `otpauth://` lines from `/opt/midgard/install.log`.
+- **A write cut short no longer stops the Forge worker starting.** A crash or a full disk
+  while a dataset version was being saved left an unfinished file that the next start
+  read as a version or a branch, so the worker could not start again, even with space
+  given back. It is now cleared away: it was never committed.
 
 ### Changed
 - `admin-breakglass`: an alert is recorded before the window exists, in a sealed store
   that replaces the retrying in-memory alert bus; windows and the capability they lend
   survive a restart.
+- **The Forge worker's ledger no longer grows with every run.** Each run wrote a signed
+  entry of about 5 KB, so the sample jobs wrote 16 MB a day, nearly all of it for runs
+  that found nothing new, and would have filled the chart's 128 MiB volume in about a
+  week. Every sync is still an entry, and so is the first of any other result; the same
+  result again is counted, and the count is written once a day with the first and last
+  time. A sync closes a failure, so the next failure is an entry at once. A year of the
+  sample jobs is under 4 MB, or 12 MB if the worker is restarted daily. Every run is still
+  in the worker's log. A worker that is killed loses the counts since its last summary.
+- **The Forge worker stops when it is told to.** It ignored the orchestrator's stop
+  request and was killed after the grace period, 30 seconds on Kubernetes. It now
+  finishes the run it is on, writes its counts and exits.
+
+### Security
+- **The installer's web console runs nginx 1.30.9, not 1.30.6.** nginx published
+  sixteen advisories for the stable line after the pinned image was built, fixed in 1.30.7,
+  1.30.8 and 1.30.9. The console's configuration reaches none of the affected features: it
+  serves static files over plain HTTP/1.1, with no TLS, HTTP/2, HTTP/3, proxying,
+  resolver, `alias`, mail, stream, mp4 or subrequests. The
+  `nginxinc/nginx-unprivileged` image had no fixed build, so the console now uses the
+  official `nginx:1.30.9-alpine-slim`, run as the same unprivileged user with a main
+  configuration of its own that writes under `/tmp` only. The pin names the exact
+  version, so an old one can be seen. Upgrading an install to a later release rebuilds its
+  console. [RC-37] [NFR-SEC-1]
 
 ## [0.1.0-rc.6] — release candidate
 

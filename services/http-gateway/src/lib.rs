@@ -8,8 +8,9 @@
 //!
 //! In production this edge terminates the browser session and forwards to the
 //! enclosure over PQ-mTLS. Its object-fabric and governance reads and writes go
-//! through the real `fabric` and `governance` crates (see `enclosure.rs`); only the
-//! static platform read models in `data.rs` remain fixed data. CORS is locked to an
+//! through the real `fabric` and `governance` crates (see `enclosure.rs`). The platform
+//! reads in `data.rs` are not wired to their subsystems yet: they are empty, except on
+//! the development gateway, which answers them with examples. CORS is locked to an
 //! origin allowlist. `[DD-6] [NFR-SEC-1]`
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +32,7 @@ pub mod heimdall_relay;
 pub mod http;
 pub mod login_throttle;
 pub mod mesh_sync;
+mod network;
 pub mod revocations;
 pub mod state_dir;
 pub mod webauthn_client_data;
@@ -255,6 +257,8 @@ pub struct SecuredGateway<S: ObjectStore = InMemoryStore, L: LedgerStore = InMem
     /// any other peer the header is ignored. Empty unless configured.
     /// [VLD-ANB-MIDGARD-0005]
     trusted_proxies: BTreeSet<IpAddr>,
+    /// What is known of the server's own connection to outside networks. [NFR-PRV-1]
+    network: network::Network,
     /// Token ids signed out before their expiry, refused on every request. In memory
     /// unless a state directory journals them. Locks are taken revocations, then
     /// directory, then enclosure. [VLD-ANB-MIDGARD-0021]
@@ -387,6 +391,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 login_throttle::LOGIN_SOURCE_PER_SEC,
             )),
             trusted_proxies: BTreeSet::new(),
+            network: network::Network::default(),
             revocations: Mutex::new(Revocations::default()),
             admin: None,
             ontology: None,
@@ -459,6 +464,13 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// allowance. From any other peer the header is ignored. [VLD-ANB-MIDGARD-0005]
     pub fn with_trusted_proxies(mut self, proxies: impl IntoIterator<Item = IpAddr>) -> Self {
         self.trusted_proxies = proxies.into_iter().map(|ip| ip.to_canonical()).collect();
+        self
+    }
+
+    /// Answer `/api/v1/network` from the check of the server's own routes that its host
+    /// keeps in `file`; without one the answer is never "isolated". [NFR-PRV-1]
+    pub fn with_network_check(mut self, file: Option<std::path::PathBuf>) -> Self {
+        self.network = network::Network::new(file);
         self
     }
 
@@ -2066,6 +2078,8 @@ impl SecuredGateway {
         gw.lock()
             .seed_dev(LOGIN_PURPOSE, now_secs())
             .expect("dev enclosure seeds");
+        // The one gateway whose platform reads answer with invented examples. [AC-M-4]
+        gw.state = State::with_examples();
         // The deterministic reference agent, which acts only on an intent the turn
         // names: the development gateway's stand-in for Mimir. [RF-MI-4]
         gw.with_agent(Box::new(agent_runtime::ReferenceAgent), true)
@@ -2182,6 +2196,9 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         rc: &mut RequestContext,
         now: u64,
     ) -> Response {
+        if let Some(peer) = peer {
+            self.network.saw(self.client_source(req, peer), now);
+        }
         // CORS preflight.
         if req.method == "OPTIONS" {
             return Response::json(204, String::new());
@@ -2245,7 +2262,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
 
     /// Serve a request that has passed authentication and edge admission. Fabric and
     /// governance routes are answered by the enclosure, scoped to the caller; anything
-    /// else falls through to the static platform read models. [AC-M-4]
+    /// else falls through to the platform reads. [AC-M-4]
     fn serve(&self, req: &Request, claims: &TokenClaims, audit_seq: u64, now: u64) -> Response {
         if req.path.starts_with("/api/v1/agent/") {
             return self.serve_agent(req, claims, now);
@@ -2270,6 +2287,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                         .apply_action(&ctx, &action, params, token.as_deref(), now)
                 }),
             ("GET", "/api/v1/whoami") => Ok(whoami_json(claims)),
+            ("GET", "/api/v1/network") => Ok(self.network.to_json(now)),
             ("GET", "/api/v1/approvals") => Ok(self.lock().approvals(&ctx, now)),
             ("POST", "/api/v1/approvals") => parse(&req.body)
                 .map_err(|e| EdgeError::bad_request(&e))
@@ -3083,6 +3101,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/query"),
     ("POST", "/api/v1/actions"),
     ("GET", "/api/v1/whoami"),
+    ("GET", "/api/v1/network"),
     ("GET", "/api/v1/approvals"),
     ("POST", "/api/v1/approvals"),
     ("POST", "/api/v1/search-around"),
@@ -3330,14 +3349,11 @@ pub fn route(req: &Request, state: &State) -> Response {
         // Object fabric, governance and audit routes are NOT served here: they are
         // caller-scoped (marking-filtered and audited against an authenticated
         // identity), so they exist only behind `SecuredGateway`.
-        ("GET", "/api/v1/identities") => ok(state.identities()),
-        ("GET", "/api/v1/keys") => ok(state.keys()),
-        ("GET", "/api/v1/compute") => ok(state.compute()),
-        ("GET", "/api/v1/observability") => ok(state.observability()),
-        ("GET", "/api/v1/resilience") => ok(state.resilience()),
-        ("GET", "/api/v1/sdk-surface") => ok(state.contract_surface()),
-
-        ("GET", _) | ("POST", _) => Response::json(404, error_json("not found").encode()),
+        ("GET", path) => match state.read(path) {
+            Some(json) => ok(json),
+            None => Response::json(404, error_json("not found").encode()),
+        },
+        ("POST", _) => Response::json(404, error_json("not found").encode()),
         _ => Response::json(405, error_json("method not allowed").encode()),
     }
 }
@@ -3484,6 +3500,7 @@ mod tests {
             ("POST", "/api/v1/query", "/api/v1/query"),
             ("POST", "/api/v1/actions", "/api/v1/actions"),
             ("GET", "/api/v1/whoami", "/api/v1/whoami"),
+            ("GET", "/api/v1/network", "/api/v1/network"),
             ("GET", "/api/v1/approvals", "/api/v1/approvals"),
             ("POST", "/api/v1/approvals", "/api/v1/approvals"),
             (
