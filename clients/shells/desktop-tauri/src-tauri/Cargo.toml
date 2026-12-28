@@ -19,13 +19,17 @@ tauri = { version = "2", features = [] }
 # The shared core, through the same façade the Apple apps use (MidgardClient), called
 # as plain Rust: no UniFFI binding is generated or loaded here. [FR-C-1] [DD-6]
 midgard-client-ffi = { path = "../../../ffi" }
+# The release signature on Midgard's own Linux (server_image.rs): the verifier mg-verify
+# is, already in the graph through the core. Verifying only, no key custody. [RC-33]
+attest = { path = "../../../../crypto/attest", default-features = false, features = ["backend-fips"] }
 serde = { version = "1", features = ["derive"] }
 # The live gateway connection (W4), made by the host, never the webview: Windows' own
 # TLS (Schannel, through native-tls) with the system's trust store, as the Mac app's
 # URLSession uses the Mac's. No redirects, cookies or caches (live.rs). [FR-C-1]
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
-# The feeds' poll interval (userdata.rs); Tauri's runtime is tokio already.
-tokio = { version = "1", default-features = false, features = ["time"] }
+# The feeds' poll interval (userdata.rs) and the server image's file (server_image.rs);
+# Tauri's runtime is tokio already.
+tokio = { version = "1", default-features = false, features = ["fs", "io-util", "sync", "time"] }
 serde_json = { version = "1", features = ["raw_value"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -48,5 +52,9 @@ windows = { version = "0.61", features = ["Foundation", "Security_Credentials_UI
 windows-future = "0.2"
 
 [dev-dependencies]
+# server_image.rs's tests sign releases of their own, with throwaway keys. [RC-33]
+attest = { path = "../../../../crypto/attest", default-features = false, features = ["backend-fips", "custody"] }
+kms = { path = "../../../../services/kms", default-features = false, features = ["backend-fips"] }
+pqc-agility = { path = "../../../../crypto/pqc-agility", default-features = false, features = ["backend-fips"] }
 # live.rs's async tests. [RF-CL-5]
 tokio = { version = "1", features = ["macros", "rt"] }

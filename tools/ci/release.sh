@@ -290,7 +290,7 @@ for id in $host_images; do
         || fail "$id did not build reproducibly (its files come from the host-packages job)"
     image="$out/$id.tar.gz"
     cargo run -q --release -p mg-sbom -- --deb-lock deploy/host-image/host-image.lock \
-        --deb-licences deploy/host-image/licences.txt --arch "$debarch" \
+        --deb-licences deploy/host-image/licences.txt --arch "$debarch" --artefact-version "$version" \
         --out "$image.sbom.cdx.json" "$image" </dev/null || fail "$id: no SBOM"
     cargo run -q --release -p mg-scan -- "$image.sbom.cdx.json" --policy-dir supply-chain/host-image \
         --out "$out/$id.scan-findings.json" </dev/null || fail "$id did not pass the scan"

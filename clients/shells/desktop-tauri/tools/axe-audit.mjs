@@ -126,6 +126,13 @@ try {
   if (await click('Set up a server on this computer')) {
     await sleep(1500);
     await audit('set up a server');
+    // Only a computer that can run a server is offered the next step.
+    if (await click('Continue')) {
+      await sleep(500);
+      await audit('prepare this computer');
+      await click('Back');
+      await sleep(500);
+    }
     await click('Back to sign in');
     await sleep(500);
   }
