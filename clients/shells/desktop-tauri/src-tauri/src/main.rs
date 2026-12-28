@@ -23,6 +23,7 @@ mod live;
 mod presence;
 mod server_check;
 mod server_image;
+mod server_plan;
 mod session;
 mod store;
 mod userdata;
@@ -200,6 +201,7 @@ fn main() {
             commands::touch,
             commands::reset_device,
             commands::server_check,
+            commands::server_plan,
             commands::server_image,
             commands::server_image_fetch,
             commands::server_image_cancel,

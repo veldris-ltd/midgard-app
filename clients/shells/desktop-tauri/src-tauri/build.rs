@@ -34,6 +34,7 @@ const COMMANDS: &[&str] = &[
     "touch",
     "reset_device",
     "server_check",
+    "server_plan",
     "server_image",
     "server_image_fetch",
     "server_image_cancel",

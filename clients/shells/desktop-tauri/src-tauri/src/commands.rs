@@ -17,6 +17,7 @@ use crate::idle::Idle;
 use crate::live::{self, LiveAnswer, LiveError, LiveInfo, LiveState};
 use crate::server_check;
 use crate::server_image::{self, Phase, ServerImage};
+use crate::server_plan::{self, ServerPlan};
 use crate::session::{RestoreOutcome, Session};
 use crate::userdata::{self, DroppedFile, FeedView, MapLayer, UserData};
 
@@ -54,6 +55,7 @@ pub const COMMANDS: &[&str] = &[
     "touch",
     "reset_device",
     "server_check",
+    "server_plan",
     "server_image",
     "server_image_fetch",
     "server_image_cancel",
@@ -795,6 +797,16 @@ pub fn server_check(app: tauri::AppHandle) -> Answer<Option<server_check::Server
     }
     let data = app.path().app_local_data_dir()?;
     Ok(Some(server_check::check(&data)))
+}
+
+/// What the server needs of this computer's settings, or nothing where this build does
+/// not offer to set one up. It only looks. `[RC-33]`
+#[tauri::command(async)]
+pub fn server_plan(app: tauri::AppHandle) -> Answer<Option<ServerPlan>> {
+    if !server_check::offered() {
+        return Ok(None);
+    }
+    Ok(Some(server_plan::look(&app.path().app_local_data_dir()?)))
 }
 
 /// Where getting Midgard's own Linux has got to, or nothing where this build does not
