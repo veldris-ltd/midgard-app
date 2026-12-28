@@ -303,6 +303,15 @@ fn facts(_data: &Path) -> Facts {
 #[cfg(windows)]
 use platform::facts;
 
+/// This computer's processor, as Midgard's Linux images are named for it, whichever
+/// build of the app is running. `None` where there is no image for it.
+pub fn linux_arch() -> Option<&'static str> {
+    #[cfg(windows)]
+    return platform::linux_arch();
+    #[cfg(not(windows))]
+    None
+}
+
 #[cfg(windows)]
 mod platform {
     use std::os::windows::ffi::OsStrExt;
@@ -321,6 +330,15 @@ mod platform {
     };
 
     use super::{Facts, Virtualisation, Wsl};
+
+    /// This computer's processor, as Midgard's Linux images are named for it.
+    pub(super) fn linux_arch() -> Option<&'static str> {
+        match native_machine()? {
+            IMAGE_FILE_MACHINE_AMD64 => Some("x86_64"),
+            IMAGE_FILE_MACHINE_ARM64 => Some("aarch64"),
+            _ => None,
+        }
+    }
 
     /// Every processor group (winnt.h's ALL_PROCESSOR_GROUPS).
     const ALL_GROUPS: u16 = 0xffff;
