@@ -47,7 +47,8 @@ windows-sys = { version = "0.61", features = [
 ] }
 # Windows Hello before every unseal (presence.rs): the WinRT consent verifier and its
 # window-parented interop, from the same `windows` crate Tauri already uses. [FR-C-9]
-windows = { version = "0.61", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_WinRT"] }
+# And the shell's word on the disk's encryption (server_plan.rs). [RC-33]
+windows = { version = "0.61", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_System_Com", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem"] }
 # Its async results (`IAsyncOperation`), already in the graph through `windows`.
 windows-future = "0.2"
 

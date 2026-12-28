@@ -34,6 +34,7 @@
     "allow-touch",
     "allow-reset-device",
     "allow-server-check",
+    "allow-server-plan",
     "allow-server-image",
     "allow-server-image-fetch",
     "allow-server-image-cancel"

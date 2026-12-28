@@ -2,7 +2,7 @@
 
 **Status:** approved by the owner on 23 December 2026. Built so far: D1's `mg-install`
 additions (section 5, "As built") and Windows image (section 2), and D2's check of the
-computer (section 3) and verified download (section 4), which release builds do not show.
+computer (section 3) and Prepare step (section 4), which release builds do not show.
 Base: `dev` at `71a214ae`, release v0.1.0-rc.6. Builds on the
 [server installer](2026-12-09-server-installer-design.md) and the
 [Windows client](2026-12-09-windows-client-design.md). [RC-33] [RF-CL-5] [FR-C-1]
@@ -139,8 +139,8 @@ offers the Linux server route instead.
   put right. What Windows does not say is shown as not known, never as fine.
 - **Not offered in release builds.** The sign-in choice shows in debug builds only, until
   the rest is there (section 10).
-- **Not yet:** the WSL memory limit and disk encryption, which belong to the Prepare step,
-  and any step after the check.
+- **The other two,** the WSL memory limit and disk encryption, are the Prepare step's
+  (section 4).
 
 ## 4. What the user sees
 
@@ -171,9 +171,23 @@ offers the Linux server route instead.
   now states the version (`mg-sbom --artefact-version`, used by `release.sh`).
 - **Where it goes:** `server-image\<version>` in the app's data. An older version's image is
   deleted when a newer one is fetched. A good one is verified again, not downloaded again.
-- **Not yet:** the rest of Prepare (what will be installed, disk space for it, how to remove
-  it) and everything after it. No published release holds an image, so today the download
-  says the release has no server for Windows PCs.
+- No published release holds an image yet, so today the download says the release has no
+  server for Windows PCs.
+
+*As built (the third part of D2, Windows): the rest of what Prepare shows.*
+
+- **What setup will do:** installs or updates WSL if the check found it missing or old, adds
+  Midgard's Linux on the app's drive, and opens the installer; the space to keep free; and
+  that Remove comes before uninstalling the app.
+- **Two settings, only looked at** (`server_plan.rs`): how much memory WSL may use, from
+  `.wslconfig` or WSL's default of half, and whether the disk is encrypted, as Explorer
+  knows it, without an administrator. Neither stops the download.
+- **Too little memory** shows the exact change to make, that it applies to every Linux
+  distribution, and that restarting WSL stops those running. The app does not make it.
+- **Not yet:** offering to make that change, the choice to start at sign-in (it belongs to
+  the agent, D3), and everything that touches WSL.
+- **For D0:** Windows may redirect a Store app's data folder. `wsl.exe` must be given a path
+  it can see, for the image and for the distribution.
 
 ## 5. The same installer, function for function
 

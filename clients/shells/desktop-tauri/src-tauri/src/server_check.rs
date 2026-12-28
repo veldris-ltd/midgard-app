@@ -77,6 +77,8 @@ pub enum State {
     Setup,
     /// The user can put it right, then check again.
     Fix,
+    /// It works without, and is safer with: the user's choice.
+    Advise,
     /// This computer does not have it.
     Short,
     /// Windows did not say.
