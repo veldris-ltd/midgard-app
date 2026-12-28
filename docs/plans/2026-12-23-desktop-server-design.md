@@ -2,7 +2,7 @@
 
 **Status:** approved by the owner on 23 December 2026. Built so far: D1's `mg-install`
 additions (section 5, "As built") and Windows image (section 2), and D2's check of the
-computer (section 3), which release builds do not show.
+computer (section 3) and verified download (section 4), which release builds do not show.
 Base: `dev` at `71a214ae`, release v0.1.0-rc.6. Builds on the
 [server installer](2026-12-09-server-installer-design.md) and the
 [Windows client](2026-12-09-windows-client-design.md). [RC-33] [RF-CL-5] [FR-C-1]
@@ -158,6 +158,22 @@ offers the Linux server route instead.
    window has no access to the client's own commands. The authenticator QR code is shown
    once, at the end, as now.
 5. **Signed in.** The client fills in the server's address and username.
+
+*As built (the second part of D2, Windows): the download in Prepare.*
+
+- **What it does:** `server_image.rs` in the Windows client downloads this computer's image
+  from the app's own release on GitHub, then verifies it with the servers' verifier
+  (`crypto/attest`) under the release key compiled into the app. It installs nothing and
+  does not use WSL.
+- **What is refused, and deleted:** a file altered in any way, another key, a key that a
+  trust bundle seen here revokes, the image for the other processor, and any release but
+  the app's own. The signature covers the image's name and version; its bill of materials
+  now states the version (`mg-sbom --artefact-version`, used by `release.sh`).
+- **Where it goes:** `server-image\<version>` in the app's data. An older version's image is
+  deleted when a newer one is fetched. A good one is verified again, not downloaded again.
+- **Not yet:** the rest of Prepare (what will be installed, disk space for it, how to remove
+  it) and everything after it. No published release holds an image, so today the download
+  says the release has no server for Windows PCs.
 
 ## 5. The same installer, function for function
 

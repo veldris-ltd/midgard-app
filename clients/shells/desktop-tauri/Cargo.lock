@@ -2028,7 +2028,10 @@ version = "0.1.0-rc.6"
 name = "midgard-desktop"
 version = "0.1.0"
 dependencies = [
+ "attest",
+ "kms",
  "midgard-client-ffi",
+ "pqc-agility",
  "reqwest",
  "serde",
  "serde_json",

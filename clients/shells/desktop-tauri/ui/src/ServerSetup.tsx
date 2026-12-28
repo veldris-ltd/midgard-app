@@ -1,7 +1,8 @@
-/* "Set up a server on this computer", its first step: can this computer run it?
- * (docs/plans/2026-12-23-desktop-server-design.md, sections 3 and 4). The host looks and
- * judges (src-tauri/src/server_check.rs); this page shows its words. Nothing is
- * installed or changed here. [RC-33] [RF-CL-5] */
+/* "Set up a server on this computer": can this computer run it, then getting Midgard's
+ * own Linux (docs/plans/2026-12-23-desktop-server-design.md, sections 3 and 4). The host
+ * looks and judges (src-tauri/src/server_check.rs), downloads and verifies
+ * (server_image.rs); this page shows its words. Nothing is installed here.
+ * [RC-33] [RF-CL-5] */
 
 import * as React from 'react';
 import { Button, Card } from '@midgard/design-system';
@@ -27,6 +28,12 @@ const STATE: Record<LineState, { word: string; colour: string }> = {
 };
 
 const faint: React.CSSProperties = { margin: 0, fontSize: 13, color: 'var(--text-muted)' };
+const section: React.CSSProperties = { display: 'grid', gap: 12, width: 'min(620px, 100%)' };
+const title: React.CSSProperties = { margin: 0, fontSize: 22, outline: 'none' };
+
+function message(e: unknown): string {
+  return String((e as { message?: string })?.message ?? e);
+}
 
 function headline(c: ServerCheck): string {
   if (c.verdict === 'short') return 'This computer cannot run a Midgard server.';
@@ -36,9 +43,114 @@ function headline(c: ServerCheck): string {
   return 'This computer can run a Midgard server.';
 }
 
+type ImagePhase =
+  | { phase: 'idle' | 'verifying' }
+  | { phase: 'downloading'; done: number; total: number | null }
+  | { phase: 'ready'; version: string; bytes: number }
+  | { phase: 'failed'; message: string };
+
+const megabytes = (n: number) => Math.round(n / 1e6);
+
+/** The Prepare step, as far as it goes today: the download, and its verdict. */
+function Prepare({ invoke, onBack }: { invoke: CoreInvoke; onBack: () => void }): React.ReactElement {
+  const [image, setImage] = React.useState<ImagePhase>({ phase: 'idle' });
+  const [problem, setProblem] = React.useState<string | null>(null);
+  const heading = React.useRef<HTMLHeadingElement>(null);
+  const busy = image.phase === 'downloading' || image.phase === 'verifying';
+
+  const look = React.useCallback(
+    () =>
+      invoke<ImagePhase | null>('server_image').then(
+        (p) => p && setImage(p),
+        (e) => setProblem(message(e)),
+      ),
+    [invoke],
+  );
+  React.useEffect(() => {
+    heading.current?.focus();
+    void look();
+  }, [look]);
+  React.useEffect(() => {
+    if (!busy) return undefined;
+    const timer = setInterval(() => void look(), 500);
+    return () => clearInterval(timer);
+  }, [busy, look]);
+
+  // A button that goes away takes the keyboard's place with it: put it back at the top.
+  React.useEffect(() => {
+    if (document.activeElement === document.body) heading.current?.focus();
+  }, [image.phase]);
+
+  const ask = (command: string) => {
+    setProblem(null);
+    invoke(command).then(look, (e) => setProblem(message(e)));
+  };
+
+  // Said once per stage: a screen reader is not read every percent.
+  const said = {
+    idle: '',
+    downloading: 'Downloading…',
+    verifying: 'Checking the signature…',
+    ready: 'Downloaded, and signed by Veldris.',
+    failed: '',
+  }[image.phase];
+
+  return (
+    <section aria-labelledby="mg-prepare-title" style={section}>
+      <h1 id="mg-prepare-title" ref={heading} tabIndex={-1} style={title}>
+        Prepare this computer
+      </h1>
+      <p style={faint}>
+        Midgard runs in a small Linux of its own. This downloads it from Veldris&apos;s release on GitHub (about 160 MB)
+        and checks Veldris&apos;s signature. It is kept with this app&apos;s data, and nothing is installed yet.
+      </p>
+      <p role="status" style={{ margin: 0 }}>
+        {said}
+      </p>
+      {image.phase === 'downloading' && (
+        <div style={{ display: 'grid', gap: 6 }}>
+          <progress
+            aria-label="Download"
+            style={{ width: '100%', accentColor: 'var(--info)' }}
+            {...(image.total ? { value: image.done, max: image.total } : {})}
+          />
+          <span style={faint}>
+            {megabytes(image.done)} MB{image.total ? ` of ${megabytes(image.total)} MB` : ''}
+          </span>
+        </div>
+      )}
+      {image.phase === 'ready' && (
+        <p style={faint}>
+          Release {image.version}, {megabytes(image.bytes)} MB. This version of the app goes no further: installing the
+          server comes next.
+        </p>
+      )}
+      {(problem ?? (image.phase === 'failed' ? image.message : null)) && (
+        <p role="alert" style={{ margin: 0 }}>
+          {problem ?? (image.phase === 'failed' ? image.message : null)}
+        </p>
+      )}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        {(image.phase === 'idle' || image.phase === 'failed') && (
+          <Button onClick={() => ask('server_image_fetch')}>{image.phase === 'failed' ? 'Try again' : 'Download'}</Button>
+        )}
+        {image.phase === 'downloading' && (
+          <Button variant="secondary" onClick={() => ask('server_image_cancel')}>
+            Cancel
+          </Button>
+        )}
+        <Button variant="ghost" onClick={onBack}>
+          Back
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 export function ServerSetup({ invoke, onBack }: { invoke: CoreInvoke; onBack: () => void }): React.ReactElement {
   const [check, setCheck] = React.useState<ServerCheck | null>(null);
   const [busy, setBusy] = React.useState(true);
+  const [preparing, setPreparing] = React.useState(false);
   const [problem, setProblem] = React.useState<string | null>(null);
   const heading = React.useRef<HTMLHeadingElement>(null);
 
@@ -50,19 +162,23 @@ export function ServerSetup({ invoke, onBack }: { invoke: CoreInvoke; onBack: ()
         (c) => setCheck(c),
         (e) => {
           setCheck(null);
-          setProblem(String((e as { message?: string })?.message ?? e));
+          setProblem(message(e));
         },
       )
       .finally(() => setBusy(false));
   }, [invoke]);
   React.useEffect(() => {
-    heading.current?.focus();
     look();
   }, [look]);
+  // On arriving, and on coming back from the next step.
+  React.useEffect(() => {
+    if (!preparing) heading.current?.focus();
+  }, [preparing]);
 
+  if (preparing) return <Prepare invoke={invoke} onBack={() => setPreparing(false)} />;
   return (
-    <section aria-labelledby="mg-server-title" style={{ display: 'grid', gap: 12, width: 'min(620px, 100%)' }}>
-      <h1 id="mg-server-title" ref={heading} tabIndex={-1} style={{ margin: 0, fontSize: 22, outline: 'none' }}>
+    <section aria-labelledby="mg-server-title" style={section}>
+      <h1 id="mg-server-title" ref={heading} tabIndex={-1} style={title}>
         Set up a server on this computer
       </h1>
       <p style={faint}>
@@ -106,6 +222,11 @@ export function ServerSetup({ invoke, onBack }: { invoke: CoreInvoke; onBack: ()
         </p>
       )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        {check?.verdict === 'ready' && (
+          <Button disabled={busy} onClick={() => setPreparing(true)}>
+            Continue
+          </Button>
+        )}
         <Button variant="secondary" disabled={busy} onClick={look}>
           Check again
         </Button>

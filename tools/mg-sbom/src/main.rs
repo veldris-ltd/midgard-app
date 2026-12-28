@@ -9,6 +9,10 @@
 //!         [--out <path>] <artefact>                       a Debian-package image (see [`debs`])
 //! ```
 //!
+//! `--artefact-version <version>` states the artefact's own version in the document
+//! (`0.0.0` without it). The signature covers it, so whoever verifies the artefact can
+//! refuse an older one: the Windows client does, of Midgard's Linux. [RC-33]
+//!
 //! Renders a CycloneDX 1.5 document listing every resolved component with its
 //! purl — `pkg:cargo/…` from `Cargo.lock`, or `pkg:npm/…` for the production
 //! closure of one pnpm importer (see [`pnpm`]). Output is **sorted and
@@ -38,6 +42,7 @@ fn main() -> ExitCode {
     let mut deb_lock: Option<String> = None;
     let mut deb_licences: Option<String> = None;
     let mut arch: Option<String> = None;
+    let mut artefact_version: Option<String> = None;
     let mut list_packages = false;
     let mut member_workspaces: Vec<PathBuf> = Vec::new();
     let mut i = 0;
@@ -70,25 +75,25 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             },
-            flag @ ("--pnpm-lock" | "--importer" | "--deb-lock" | "--deb-licences" | "--arch") => {
-                match args.get(i + 1) {
-                    Some(v) if !v.starts_with("--") => {
-                        let slot = match flag {
-                            "--pnpm-lock" => &mut pnpm_lock,
-                            "--importer" => &mut importer,
-                            "--deb-lock" => &mut deb_lock,
-                            "--deb-licences" => &mut deb_licences,
-                            _ => &mut arch,
-                        };
-                        *slot = Some(v.clone());
-                        i += 2;
-                    }
-                    _ => {
-                        eprintln!("mg-sbom: {flag} requires a value");
-                        return ExitCode::from(2);
-                    }
+            flag @ ("--pnpm-lock" | "--importer" | "--deb-lock" | "--deb-licences" | "--arch"
+            | "--artefact-version") => match args.get(i + 1) {
+                Some(v) if !v.starts_with("--") => {
+                    let slot = match flag {
+                        "--pnpm-lock" => &mut pnpm_lock,
+                        "--importer" => &mut importer,
+                        "--deb-lock" => &mut deb_lock,
+                        "--deb-licences" => &mut deb_licences,
+                        "--artefact-version" => &mut artefact_version,
+                        _ => &mut arch,
+                    };
+                    *slot = Some(v.clone());
+                    i += 2;
                 }
-            }
+                _ => {
+                    eprintln!("mg-sbom: {flag} requires a value");
+                    return ExitCode::from(2);
+                }
+            },
             other if other.starts_with("--") => {
                 eprintln!("mg-sbom: unknown flag {other}");
                 return ExitCode::from(2);
@@ -247,7 +252,12 @@ fn main() -> ExitCode {
         .iter()
         .filter(|c| c.checksum.is_some() || c.sha512.is_some())
         .count();
-    let sbom = render_cyclonedx(&artefact, &components, artefact_hash.as_ref());
+    let sbom = render_cyclonedx(
+        &artefact,
+        artefact_version.as_deref().unwrap_or(NO_VERSION),
+        &components,
+        artefact_hash.as_ref(),
+    );
     let out = out_override.unwrap_or_else(|| format!("{}.sbom.cdx.json", sanitize(&artefact)));
     match std::fs::write(&out, &sbom) {
         Ok(()) => {
@@ -549,10 +559,14 @@ fn sanitize(s: &str) -> String {
         .collect()
 }
 
+/// The artefact's version where the caller states none.
+const NO_VERSION: &str = "0.0.0";
+
 /// Render a deterministic CycloneDX 1.5 document. No `metadata.timestamp` (it
 /// would break reproducibility); components are pre-sorted by the caller.
 fn render_cyclonedx(
     artefact: &str,
+    version: &str,
     components: &[Component],
     artefact_hash: Option<&[u8; 32]>,
 ) -> String {
@@ -568,13 +582,15 @@ fn render_cyclonedx(
     // [RT-41]
     match artefact_hash {
         Some(h) => s.push_str(&format!(
-            "    \"component\": {{ \"type\": \"application\", \"name\": \"{}\", \"version\": \"0.0.0\", \"hashes\": [ {{ \"alg\": \"SHA-256\", \"content\": \"{}\" }} ] }}\n",
+            "    \"component\": {{ \"type\": \"application\", \"name\": \"{}\", \"version\": \"{}\", \"hashes\": [ {{ \"alg\": \"SHA-256\", \"content\": \"{}\" }} ] }}\n",
             json_escape(artefact),
+            json_escape(version),
             hex(h)
         )),
         None => s.push_str(&format!(
-            "    \"component\": {{ \"type\": \"application\", \"name\": \"{}\", \"version\": \"0.0.0\" }}\n",
-            json_escape(artefact)
+            "    \"component\": {{ \"type\": \"application\", \"name\": \"{}\", \"version\": \"{}\" }}\n",
+            json_escape(artefact),
+            json_escape(version)
         )),
     }
     s.push_str("  },\n");
@@ -703,6 +719,7 @@ dependencies = [
     fn every_component_states_its_origin() {
         let sbom = render_cyclonedx(
             "x",
+            NO_VERSION,
             &[
                 comp_ck("aes-gcm", "0.10.3", Some("MIT"), CK),
                 comp("fabric", "0.0.0", Some("Apache-2.0")),
@@ -752,7 +769,7 @@ dependencies = [
             comp_ck("aes-gcm", "0.10.3", Some("Apache-2.0 OR MIT"), CK),
             comp("fabric", "0.0.0", Some("Apache-2.0")), // path member: no hash
         ];
-        let sbom = render_cyclonedx("midgard-core", &comps, None);
+        let sbom = render_cyclonedx("midgard-core", NO_VERSION, &comps, None);
         assert!(sbom.contains("\"bomFormat\": \"CycloneDX\""));
         assert!(sbom.contains("\"purl\": \"pkg:cargo/aes-gcm@0.10.3\""));
         // Registry component carries its SHA-256 integrity hash; path member does not.
@@ -761,14 +778,22 @@ dependencies = [
         )));
         assert!(!sbom.contains("timestamp"), "no timestamp → reproducible");
         // Rendering is a pure function of the inputs → identical twice.
-        assert_eq!(sbom, render_cyclonedx("midgard-core", &comps, None));
+        assert_eq!(
+            sbom,
+            render_cyclonedx("midgard-core", NO_VERSION, &comps, None)
+        );
     }
 
     #[test]
     fn self_hash_binds_the_artefact_when_hashed() {
         let content = b"the concrete artefact bytes";
         let h = sha256(content);
-        let sbom = render_cyclonedx("midgard-core", &[comp("fabric", "0.0.0", None)], Some(&h));
+        let sbom = render_cyclonedx(
+            "midgard-core",
+            NO_VERSION,
+            &[comp("fabric", "0.0.0", None)],
+            Some(&h),
+        );
         // metadata.component carries the artefact self-hash.
         assert!(sbom
             .split("\"components\"")
@@ -777,14 +802,29 @@ dependencies = [
             .contains(&format!("\"content\": \"{}\"", hex(&h))));
         assert_eq!(
             sbom,
-            render_cyclonedx("midgard-core", &[comp("fabric", "0.0.0", None)], Some(&h))
+            render_cyclonedx(
+                "midgard-core",
+                NO_VERSION,
+                &[comp("fabric", "0.0.0", None)],
+                Some(&h)
+            )
         );
+    }
+
+    #[test]
+    fn states_the_artefacts_own_version_when_given_one() {
+        let one = |v| render_cyclonedx("image.tar.gz", v, &[comp("fabric", "0.0.0", None)], None);
+        assert!(
+            one("1.2.3-rc.4").contains("\"name\": \"image.tar.gz\", \"version\": \"1.2.3-rc.4\" }")
+        );
+        assert!(one(NO_VERSION).contains("\"name\": \"image.tar.gz\", \"version\": \"0.0.0\" }"));
     }
 
     #[test]
     fn emits_licences_as_spdx_expressions() {
         let sbom = render_cyclonedx(
             "x",
+            NO_VERSION,
             &[comp("aes-gcm", "0.10.3", Some("Apache-2.0 OR MIT"))],
             None,
         );
@@ -795,7 +835,7 @@ dependencies = [
     fn an_unresolvable_licence_is_an_empty_array_not_a_guess() {
         // "we looked and found nothing" must be distinguishable from "nobody
         // looked" — mg-scan refuses the former. [AC-RF-SC-4c]
-        let sbom = render_cyclonedx("x", &[comp("mystery", "1.0.0", None)], None);
+        let sbom = render_cyclonedx("x", NO_VERSION, &[comp("mystery", "1.0.0", None)], None);
         assert!(sbom.contains("\"licenses\": []"));
         assert!(!sbom.contains("NOASSERTION"));
         assert!(!sbom.contains("Apache"));
