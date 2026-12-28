@@ -9,12 +9,13 @@
 //! (`JsonRow::json`), so the consoles render it exactly as they render their mocks.
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Manager, State};
 
 use midgard_client_ffi as ffi;
 
 use crate::idle::Idle;
 use crate::live::{self, LiveAnswer, LiveError, LiveInfo, LiveState};
+use crate::server_check;
 use crate::session::{RestoreOutcome, Session};
 use crate::userdata::{self, DroppedFile, FeedView, MapLayer, UserData};
 
@@ -51,6 +52,7 @@ pub const COMMANDS: &[&str] = &[
     "dismiss_invite",
     "touch",
     "reset_device",
+    "server_check",
 ];
 
 /// An error as the window shows it.
@@ -778,4 +780,15 @@ pub async fn reset_device(
     data.stop(&app);
     gateway.set_feed_origins(Vec::new());
     Ok(session.reset()?)
+}
+
+/// Whether this computer can run a Midgard server, or nothing where this build does not
+/// offer to set one up. It only looks (`server_check`). `[RC-33]`
+#[tauri::command(async)]
+pub fn server_check(app: tauri::AppHandle) -> Answer<Option<server_check::ServerCheck>> {
+    if !server_check::offered() {
+        return Ok(None);
+    }
+    let data = app.path().app_local_data_dir()?;
+    Ok(Some(server_check::check(&data)))
 }
