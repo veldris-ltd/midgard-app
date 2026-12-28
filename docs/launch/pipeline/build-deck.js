@@ -328,7 +328,7 @@ async function productSlide({ num, product, label, heading, points, shot, side =
     points: [
       'Objects, properties and links: aircraft, facilities, crew, sensor feeds as real things, not rows in a table.',
       'Markings (clearance band plus compartment) and purposes are enforced per object at query time. What you cannot read never appears.',
-      'Actions are typed and policy-authorised, and gated by default: refused without a second person's approval for that requester, action and object, bound in the signed ledger.',
+      'Actions are typed and policy-authorised, and gated by default: refused without a second person\'s approval for that requester, action and object, bound in the signed ledger.',
       'Every response carries the audit id of the signed ledger entry that authorised it.',
       'Schema comes from an ontology file; data is imported offline and validated against it, all or nothing.',
     ],
@@ -489,7 +489,7 @@ async function productSlide({ num, product, label, heading, points, shot, side =
       'These are measurements, each with its run. ' +
       (GATE_RAN
         ? `The gate was run at commit ${GATE_AT}, in the pinned toolchain container with networking disabled: ${figure('Acceptance criteria passed')} acceptance criteria passed, and ${figure('Tests passed, `just test`')} tests passed on both crypto backends. The record and its logs are in the repository. `
-        : `The ${criteria} acceptance criteria each map to a test, and the tree holds ${figure('Test functions')} test functions. The gate has not been run at this commit; the run that is recorded comes before the tag. `) +
+        : `The ${criteria} acceptance criteria each map to a test, and the workspace is ${figure('Workspace crates')} crates. The gate has not been run at this commit; the run that is recorded comes before the tag. `) +
       `Every one of the ${binaries} binaries the workspace builds passes the per-artefact gate, and a missing one fails the build. The release pipeline produced a fifty-four-artefact signed bundle that installed on a three-node cluster, and the deployment tier passed its restart and cross-node handshake checks there. The GPU and HSM checks skipped because we have no such hardware yet, and the record says so. (≈1.5 min)`);
     eyebrow(s, 15, 'PROOF', M, 0.55);
     title(s, 'Measured, not promised', M, 0.9, 8);
@@ -502,7 +502,7 @@ async function productSlide({ num, product, label, heading, points, shot, side =
         : [criteria, 'ACCEPTANCE CRITERIA, EACH MAPPED TO A TEST', 'One script runs them all under docker --network none. No run is recorded for this commit yet.'],
       GATE_RAN
         ? [figure('Tests passed, `just test`'), 'TESTS PASSED · just test', `In the same run, both crypto backends, no network. ${figure('Test functions')} test functions in the tree.`]
-        : [figure('Test functions'), 'TEST FUNCTIONS IN THE TREE', 'Counted from the source. How many ran and passed is recorded with the gate run, before the tag.'],
+        : [figure('Workspace crates'), 'CRATES IN THE WORKSPACE', 'Counted from the source. How many tests ran and passed is recorded with the gate run, before the tag.'],
       ['0', 'NETWORK CALLS', 'Vendored dependencies; builds, tests and the gate need no network at all.'],
       [`${binaries} / ${binaries}`, 'BINARIES GATED', 'Reproduced, SBOM, scanned, signed, attested. A new binary without a gate entry fails CI.'],
       ['54', 'ARTEFACTS IN ONE SIGNED BUNDLE', 'Packed by the rehearsed release pipeline and installed offline on a 3-node kind cluster.'],

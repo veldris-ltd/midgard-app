@@ -106,6 +106,12 @@ CONTRIBUTING.md for the version policy.
 - **The Forge worker stops when it is told to.** It ignored the orchestrator's stop
   request and was killed after the grace period, 30 seconds on Kubernetes. It now
   finishes the run it is on, writes its counts and exits.
+- **The numbers sheet no longer makes unrelated branches conflict.** It committed exact
+  Rust file, line and test function totals, which almost every change moves, so merging
+  one branch put every other in conflict. It now states them only on the commit the gate
+  was run at, which every release tag is, and `not stated at this commit` elsewhere.
+  `numbers.sh --figures` counts them for any tree, and a document that quotes a different
+  figure still fails. [AC-RF-CA-2a] [AC-RF-CA-2b] [AC-RF-CA-2d]
 
 ### Security
 - **The installer's web console runs nginx 1.30.9, not 1.30.6.** nginx published

@@ -7857,7 +7857,7 @@ Generate every headline number from the tree, once, and use it everywhere.
 >   the last recorded run and its commit beside it. The sheet cannot hold the id of the
 >   commit that contains it, so it names the version and the gate run's commit instead;
 >   `--check` ties it to whichever checkout it runs on. `docs/compliance/NUMBERS.md` is
->   checked out with LF line ends, so a clone on any platform reproduces it byte for byte.
+>   checked out with LF line ends, so a clone on any platform reproduces it byte for byte. Since 2026-12-28 the Rust file, line and test function totals are stated on the same terms as the run figures: exactly on the gated tree, which every tag is, and "not stated at this commit" elsewhere (`docs/dev/CI.md`, "The gate record").
 > - *Step 3:* `numbers.sh --check` runs in the hygiene job of both pipelines and in the
 >   release preflight. It fails when the sheet is not the tree's, and on any crate, Rust
 >   line, test-function, tests-passed or criteria figure in the swept documents that

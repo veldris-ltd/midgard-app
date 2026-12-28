@@ -7,7 +7,8 @@
 # The claims under test: the sheet is a function of the tree and reproduces byte for
 # byte; a document that quotes a different figure fails the check, named by file and
 # line; a run's figures come only from a gate record that covers the tree, and are
-# otherwise "not run at this commit".
+# otherwise "not run at this commit"; the totals every change moves are stated on the same
+# terms, so two branches that change Rust merge without a conflict in the sheet.
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -83,16 +84,45 @@ cmp -s "$work/cloned" "$work/clone/docs/compliance/NUMBERS.md" && pass "a clean 
 numbers --check >/dev/null 2>&1 && pass "the committed sheet checks" || fail "the committed sheet checks: $(numbers --check 2>&1)"
 grep -q '| Tests passed, `just test` | not run at this commit |' "$repo/docs/compliance/NUMBERS.md" \
     && pass "with no gate record, a run's figure is \"not run at this commit\"" || fail "with no gate record, a run's figure is \"not run at this commit\""
-grep -q 'Test functions | \*\*2\*\* |.*A count of functions written, not of tests run' "$repo/docs/compliance/NUMBERS.md" \
+grep -q 'Test functions | not stated at this commit |.*A count of functions written, not of tests run' "$repo/docs/compliance/NUMBERS.md" \
     && pass "test functions are labelled as functions, not tests run" || fail "test functions are labelled as functions, not tests run"
 
-printf '#[test]\nfn t3() {}\n' >> "$repo/b/src/lib.rs"
+for row in 'Rust source files' 'Rust lines, raw' 'Rust lines, code' 'Test functions' '…of which ignored'; do
+    grep -qF "| $row | not stated at this commit |" "$repo/docs/compliance/NUMBERS.md" ||
+        fail "with no gate record, '$row' is not stated"
+done
+grep -qF '| Workspace crates | **2** |' "$repo/docs/compliance/NUMBERS.md" \
+    && pass "with no gate record, the totals every change moves are not stated, and the crate count is" \
+    || fail "with no gate record, the crate count is still stated"
+
+echo graph > "$repo/docs/dev/diagrams/four.mmd"
+g add -A
 if out="$(numbers --check 2>&1)"; then
     fail "a sheet the tree has moved past fails the check"
 else
     grep -q 'not what the tree gives' <<<"$out" && pass "a sheet the tree has moved past fails the check" || fail "it says why: $out"
 fi
-g checkout -q -- .
+g reset -q --hard
+
+# --- two branches that change Rust do not conflict here -----------------------------------------------
+# Each writes the sheet and commits it, as a contributor does. The amounts differ, so a
+# sheet that held the totals would conflict; the files added are equal in number, so one
+# that held the file count would merge to a count that is wrong.
+trunk="$(g symbolic-ref --short HEAD)"
+g checkout -q -b left
+printf '#[test]\nfn left() {}\n' > "$repo/a/src/left.rs"
+g add -A && numbers --write >/dev/null 2>&1 && g add -A && g commit -q -m left
+g checkout -q -b right "$trunk"
+printf 'fn r1() {}\nfn r2() {}\n#[test]\nfn right() {}\n#[test]\nfn right2() {}\n' > "$repo/b/src/right.rs"
+g add -A && numbers --write >/dev/null 2>&1 && g add -A && g commit -q -m right
+if out="$(g merge -q --no-edit left 2>&1)" && out="$(numbers --check 2>&1)"; then
+    pass "two branches that each add Rust lines and tests merge cleanly, and the merged sheet checks"
+else
+    fail "two branches that each add Rust lines and tests merge cleanly: $out"
+fi
+[ "$(numbers --figures 2>/dev/null | grep -E '^(rust_files|test_functions)=' | tr '\n' ' ')" = "rust_files=4 test_functions=5 " ] \
+    && pass "and --figures still counts the merged tree" || fail "and --figures still counts the merged tree: $(numbers --figures 2>&1)"
+g reset -q --hard && g checkout -q "$trunk"
 
 # --- drift fails (AC-RF-CA-2b) -------------------------------------------------------------------
 sed_i 's/A 2-crate workspace/A 3-crate workspace/' "$repo/README.md"
@@ -151,6 +181,13 @@ if grep -q '| Tests passed, `just test` | \*\*123\*\* |' "$repo/docs/compliance/
    grep -q "gate was run at commit \[\`$gated\`\]" "$repo/docs/compliance/NUMBERS.md" &&
    grep -q '| Acceptance criteria passed | \*\*2 / 2\*\* |' "$repo/docs/compliance/NUMBERS.md"; then
     pass "with a record that covers the tree, the run's figures are on the sheet with its commit"
+    grep -qF '| Rust source files | **2** |' "$repo/docs/compliance/NUMBERS.md" &&
+        grep -qF '| Rust lines, raw | **10** |' "$repo/docs/compliance/NUMBERS.md" &&
+        grep -qF '| Rust lines, code | **7** |' "$repo/docs/compliance/NUMBERS.md" &&
+        grep -qF '| Test functions | **2** |' "$repo/docs/compliance/NUMBERS.md" &&
+        grep -qF '| …of which ignored | **1** |' "$repo/docs/compliance/NUMBERS.md" \
+        && pass "and so are the exact file, line and test function totals, as at a release tag" \
+        || fail "and so are the exact totals: $(grep -E 'Rust|Test functions|ignored' "$repo/docs/compliance/NUMBERS.md" | cut -c1-60)"
 else
     fail "with a record that covers the tree, the run's figures are on the sheet: $(sed -n '/Shown by a run/,$p' "$repo/docs/compliance/NUMBERS.md")"
 fi
@@ -159,7 +196,11 @@ g add -A && g commit -q -m "record and sheet"
 numbers --check >/dev/null 2>&1 && pass "a document quoting the recorded run's figure passes" || fail "a document quoting the recorded run's figure passes: $(numbers --check 2>&1)"
 
 echo "fn changed() {}" >> "$repo/b/src/lib.rs"
+out="$(numbers --check 2>&1)" && fail "exact totals left on a tree the gate did not cover fail the check" \
+    || { grep -q 'not what the tree gives' <<<"$out" && pass "exact totals left on a tree the gate did not cover fail the check" || fail "it says why: $out"; }
 numbers --write >/dev/null 2>&1
+grep -qF '| Rust lines, raw | not stated at this commit |' "$repo/docs/compliance/NUMBERS.md" \
+    && pass "and writing the sheet again takes them out" || fail "and writing the sheet again takes them out"
 if grep -q '| Tests passed, `just test` | not run at this commit | at `'"$gated"'`: 123 |' "$repo/docs/compliance/NUMBERS.md"; then
     pass "once the gated sources change, the run's figures are \"not run at this commit\", the last run named with its commit"
 else
