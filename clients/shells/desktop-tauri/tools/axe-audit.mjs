@@ -1,8 +1,8 @@
 // The Windows client's accessibility audit (RT-49 / RC-49): axe-core in the running
 // app's own WebView2, over its DevTools port, on every page a user reaches: set-up (on a
-// fresh runner), sign-in, the sample personas, each of the six consoles, Heimdall's MAP
-// and 3D views, and Your Data. As the web audit does, every page renders at 200% text
-// with reduced motion. [FR-C-3] [AC-C-11] [RC-49]
+// fresh runner), sign-in, setting up a server (where the build offers it), the sample
+// personas, each of the six consoles, Heimdall's MAP and 3D views, and Your Data. As the
+// web audit does, every page renders at 200% text with reduced motion. [FR-C-3] [AC-C-11] [RC-49]
 //
 // Usage (tauri-webview-axe.sh starts the app first, with MIDGARD_NO_PROMPT=1 in a debug
 // build, so no Windows Hello prompt waits on a runner that has none):
@@ -123,6 +123,12 @@ try {
     await sleep(2500);
   }
   await audit('sign in');
+  if (await click('Set up a server on this computer')) {
+    await sleep(1500);
+    await audit('set up a server');
+    await click('Back to sign in');
+    await sleep(500);
+  }
   await click('Explore the sample workspace');
   await sleep(1500);
   await audit('sample personas');
