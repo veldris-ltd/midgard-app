@@ -21,6 +21,7 @@ mod idle;
 mod key_root;
 mod live;
 mod presence;
+mod server_check;
 mod session;
 mod store;
 mod userdata;
@@ -196,6 +197,7 @@ fn main() {
             commands::dismiss_invite,
             commands::touch,
             commands::reset_device,
+            commands::server_check,
         ])
         .on_page_load(move |webview, payload| {
             if smoke
