@@ -16,6 +16,7 @@ use midgard_client_ffi as ffi;
 use crate::idle::Idle;
 use crate::live::{self, LiveAnswer, LiveError, LiveInfo, LiveState};
 use crate::server_check;
+use crate::server_image::{self, Phase, ServerImage};
 use crate::session::{RestoreOutcome, Session};
 use crate::userdata::{self, DroppedFile, FeedView, MapLayer, UserData};
 
@@ -53,6 +54,9 @@ pub const COMMANDS: &[&str] = &[
     "touch",
     "reset_device",
     "server_check",
+    "server_image",
+    "server_image_fetch",
+    "server_image_cancel",
 ];
 
 /// An error as the window shows it.
@@ -791,4 +795,31 @@ pub fn server_check(app: tauri::AppHandle) -> Answer<Option<server_check::Server
     }
     let data = app.path().app_local_data_dir()?;
     Ok(Some(server_check::check(&data)))
+}
+
+/// Where getting Midgard's own Linux has got to, or nothing where this build does not
+/// offer to set a server up. `[RC-33]`
+#[tauri::command(async)]
+pub fn server_image(image: State<'_, ServerImage>) -> Option<Phase> {
+    server_check::offered().then(|| image.phase())
+}
+
+/// Download Midgard's own Linux for this computer and verify it. It returns at once;
+/// `server_image` tells the rest. Nothing is installed. `[RC-33]`
+#[tauri::command(async)]
+pub fn server_image_fetch(app: tauri::AppHandle, image: State<'_, ServerImage>) -> Answer<()> {
+    if !server_check::offered() {
+        return Err("this build does not set servers up".into());
+    }
+    let arch = server_check::linux_arch()
+        .ok_or("there is no Midgard server for this computer's processor")?;
+    let dir = app.path().app_local_data_dir()?.join(server_image::FOLDER);
+    image.start(server_image::Source::release(), dir, arch);
+    Ok(())
+}
+
+/// Stop the download, and keep nothing of it. `[RC-33]`
+#[tauri::command(async)]
+pub fn server_image_cancel(image: State<'_, ServerImage>) {
+    image.cancel();
 }

@@ -22,6 +22,7 @@ mod key_root;
 mod live;
 mod presence;
 mod server_check;
+mod server_image;
 mod session;
 mod store;
 mod userdata;
@@ -144,6 +145,7 @@ fn main() {
             app.manage(live::LiveState::new());
             app.manage(userdata::UserData::new());
             app.manage(idle::Idle::new());
+            app.manage(server_image::ServerImage::new());
             // The idle lock: five minutes without input, and the app signs out of the
             // gateway and locks; each page then finds the client locked and returns to
             // sign-in. [FR-C-9]
@@ -198,6 +200,9 @@ fn main() {
             commands::touch,
             commands::reset_device,
             commands::server_check,
+            commands::server_image,
+            commands::server_image_fetch,
+            commands::server_image_cancel,
         ])
         .on_page_load(move |webview, payload| {
             if smoke

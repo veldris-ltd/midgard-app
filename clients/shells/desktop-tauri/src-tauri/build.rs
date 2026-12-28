@@ -34,9 +34,30 @@ const COMMANDS: &[&str] = &[
     "touch",
     "reset_device",
     "server_check",
+    "server_image",
+    "server_image_fetch",
+    "server_image_cancel",
 ];
 
+/// The version of the release this app belongs to: the main workspace's. The server it
+/// sets up is that release's (server_image.rs). [RC-33]
+fn release_version() -> String {
+    let manifest = "../../../../Cargo.toml";
+    println!("cargo:rerun-if-changed={manifest}");
+    let text = std::fs::read_to_string(manifest).expect("the main workspace's Cargo.toml");
+    text.lines()
+        .map(str::trim)
+        .skip_while(|l| *l != "[workspace.package]")
+        .find_map(|l| l.strip_prefix("version = \"")?.strip_suffix('"'))
+        .expect("the main workspace has a version")
+        .to_string()
+}
+
 fn main() {
+    println!(
+        "cargo:rustc-env=MIDGARD_RELEASE_VERSION={}",
+        release_version()
+    );
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
