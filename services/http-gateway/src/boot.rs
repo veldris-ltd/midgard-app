@@ -305,6 +305,20 @@ pub fn open_state_dir_mirrored(
         .as_ref()
         .map_or((0, 0), |o| (o.object_types.len(), o.actions.len()));
 
+    // A removal stopped between the directory and the approvals is finished here, before
+    // the name can be enrolled again. [FR-AD-5]
+    enclosure
+        .cancel_orphaned_approvals(
+            &|subject| directory.get(subject).is_some(),
+            crate::now_secs(),
+        )
+        .map_err(|e| {
+            format!(
+                "cannot cancel the approvals of removed users: {}",
+                e.detail.unwrap_or_default()
+            )
+        })?;
+
     let issuer_vk = idp.verifying_key().clone();
     let gateway =
         SecuredGateway::with_enclosure(fips_provider(), issuer_vk, enclosure, allowed_origins)

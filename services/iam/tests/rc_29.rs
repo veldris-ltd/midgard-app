@@ -818,3 +818,50 @@ fn a_passkey_login_through_the_authenticator_records_the_counter() {
     let next = attempt(&dir, policy, 4).expect("a later counter logs in");
     assert_eq!(next.passkey_count, Some((b"grace-key".to_vec(), 4)));
 }
+
+/// A removal, a hold and its end are records like any other: they survive a restart, a
+/// held or removed principal has nothing to authenticate against, and a session issued
+/// up to either moment never counts again, even once the name is enrolled anew.
+/// [FR-AD-5] [VLD-ANB-MIDGARD-0021]
+#[test]
+fn removals_and_holds_survive_a_restart() {
+    let dir_path = std::env::temp_dir().join(format!("iam-rc29-removal-{NOW}.log"));
+    let _ = std::fs::remove_file(&dir_path);
+    let open = || DurableDirectory::open(&dir_path, sealer(7)).unwrap();
+    let enrollment = || Enrollment {
+        user: analyst_user(),
+        credentials: Credentials::default(),
+    };
+    {
+        let mut dir = open();
+        dir.enroll("alice", enrollment()).unwrap();
+        dir.enroll("bob", enrollment()).unwrap();
+        assert!(dir.accepts_session("alice", 1));
+        assert!(dir.remove("alice", 100).unwrap());
+        assert!(!dir.remove("alice", 101).unwrap(), "removed once");
+        assert!(dir.hold("bob", "reset-bob-100", 100).unwrap());
+        assert!(!dir.hold("carol", "reset-carol-100", 100).unwrap());
+    }
+    {
+        let mut dir = open();
+        assert!(dir.get("alice").is_none());
+        assert!(dir.get("bob").is_some(), "still enrolled");
+        assert!(
+            dir.enrollment("bob").is_none(),
+            "with nothing to sign in to"
+        );
+        assert_eq!(dir.holds()["bob"].id, "reset-bob-100");
+        assert!(!dir.accepts_session("bob", 101));
+        assert!(dir.release("bob").unwrap());
+        assert!(!dir.release("bob").unwrap());
+        dir.enroll("alice", enrollment()).unwrap();
+    }
+    let dir = open();
+    assert!(dir.holds().is_empty());
+    for name in ["alice", "bob"] {
+        assert!(!dir.accepts_session(name, 100), "{name}: from before");
+        assert!(dir.accepts_session(name, 101), "{name}: from after");
+    }
+    assert!(!dir.accepts_session("carol", 101));
+    let _ = std::fs::remove_file(&dir_path);
+}

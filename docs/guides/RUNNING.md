@@ -251,7 +251,7 @@ At startup the gateway re-verifies every recovered audit entry and refuses to st
 
 To make it detectable when the ledger and its checkpoint are rolled back together, give the gateway a checkpoint mirror on another mount: seed it once with `mg-admin audit checkpoint --state-dir ./enclosure --audit-pin /etc/midgard/audit.pin --checkpoint-mirror /mnt/audit-mirror`, then add `--checkpoint-mirror /mnt/audit-mirror` to the command above. Every checkpoint is then written there too, and a ledger behind its mirror refuses to start ([docs/ops/BACKUP_RESTORE.md](../ops/BACKUP_RESTORE.md)).
 
-Log in from the Midgard console ([step 4 above](#4-start-the-midgard-console)) with the user you enrolled. From the command line, add `"totp":"123456"` to the login body when the user has a second factor:
+Log in from the Midgard console ([step 4 above](#4-start-the-midgard-console)) with the user you enrolled. From the command line, add `"totp":"123456"` to the login body when the user has a second factor (a code typed with the space the app shows, `123 456`, is accepted too):
 
 ```bash
 curl -s -X POST http://127.0.0.1:7710/api/v1/login -H 'content-type: application/json' \
@@ -306,6 +306,43 @@ The reply's `otpauth` URI goes into her authenticator app; she logs in with her 
 - Requests, approvals and refusals all appear in the audit ledger.
 - `--gateway` must be a loopback address, because administration runs over plain HTTP.
 
+#### Removing and resetting users
+
+`user list` shows every user of a running enclosure, who has not activated yet, and each waiting reset:
+
+```bash
+./target/release/mg-admin user list --gateway http://127.0.0.1:7710 --admin alice --keystore ./alice.passkey
+```
+
+**Remove a user.** One `IAM-Admin` does it, at once, so that a stolen account does not stay open while a second is found:
+
+```bash
+./target/release/mg-admin user remove --gateway http://127.0.0.1:7710 --admin alice --keystore ./alice.passkey \
+  --subject olivia --reason "left the team"
+```
+
+- olivia cannot sign in, and every session she holds is refused from its next request.
+- Approvals she had asked for and that still wait, or were approved and not yet used, are cancelled. A colleague can ask again. An action she proposed in Heimdall is kept by Heimdall and is not cancelled: deny it there.
+- What she did, and her name in the ledger, stay.
+- Her name can be enrolled again with `enrol request` and `enrol approve`. No session from before the removal ever works again.
+
+**Reset a user** who lost their password or authenticator, or whose activation code was lost or has expired. Whoever holds new credentials can act as that user, so it takes two administrators:
+
+```bash
+./target/release/mg-admin user reset request --gateway http://127.0.0.1:7710 --admin alice --keystore ./alice.passkey \
+  --subject olivia --reason "lost her phone"
+./target/release/mg-admin user reset approve --gateway http://127.0.0.1:7710 --admin bob --keystore ./bob.passkey \
+  --id <reset id> --subject olivia
+```
+
+- **From the request on, olivia cannot sign in** and her sessions have ended, in case the phone was stolen.
+- The approval prints a new activation code. bob hands it to olivia out of band and she activates as she did the first time, with a new password and a new authenticator entry. Her roles, clearance, purposes and waiting requests are unchanged.
+- `user reset reject --id <reset id> --reason <text>`, by an administrator other than the one who asked, lets the old password and authenticator work again. She signs in afresh.
+- A waiting reset survives a gateway restart. If the approval's output was lost, request another reset.
+- A break-glass window unlocks neither: it is for enrolments only.
+- Every step is in the audit ledger, with the administrator's name.
+- Once a user has been removed or reset, an earlier build refuses to open the enclosure (see [Rolling back](../ops/UPGRADING.md#rolling-back)).
+
 #### Granting administrator roles
 
 An `IAM-Admin` may grant roles within the subsystems their own binding covers, online and under the same dual control. With alice and bob added with `--scope iam,bifrost`, alice asks that bob also manage releases, and bob approves:
@@ -331,8 +368,8 @@ An `IAM-Admin` may grant roles within the subsystems their own binding covers, o
 | **TLS to sources only through the egress broker** | Data arrives through `mg-admin import` files, with the gateway stopped, or through the Forge worker while it runs (see [Run the services with docker compose](#run-the-services-with-docker-compose)). The worker's connectors speak plaintext themselves. Sources outside the enclosure's network are reached through the egress broker, which originates TLS 1.3 (see [Reach sources outside the enclosure](#reach-sources-outside-the-enclosure)). PostgreSQL cannot go through it, because PostgreSQL before 17 negotiates TLS inside its own protocol. |
 | **Imports only add** | An import never replaces or deletes an object. Declared actions change properties of objects that exist. |
 | **Schema and policy changes need a restart** | The gateway reads `ontology.json` and `policy.json` at startup. |
-| **Most administration is offline** | Enrolment works while the gateway runs, but `init`, `user add`, `import` and `admin add` need `midgard.lock`, which the gateway holds, so stop it first. A gateway killed outright leaves the lock behind. On Linux the next start detects that its holder is gone and takes it over; elsewhere you remove it after confirming nothing is running. |
-| **No administration console to act from** | Online enrolment, role grants and break-glass are command-line only (`mg-admin`). An admin console built with `VITE_GATEWAY=http` shows break-glass windows and alerts, read-only. A browser cannot produce the post-quantum passkey assertions administrators sign with. |
+| **Most administration is offline** | Enrolling, removing and resetting users work while the gateway runs, but `init`, `user add`, `import` and `admin add` need `midgard.lock`, which the gateway holds, so stop it first. A gateway killed outright leaves the lock behind. On Linux the next start detects that its holder is gone and takes it over; elsewhere you remove it after confirming nothing is running. |
+| **No administration console to act from** | Enrolling, removing and resetting users, role grants and break-glass are command-line only (`mg-admin`). An admin console built with `VITE_GATEWAY=http` shows break-glass windows and alerts, read-only. A browser cannot produce the post-quantum passkey assertions administrators sign with. |
 | **Software key custody** | The keystores are files, their custody roots wrapped under an operator passphrase (PBKDF2-HMAC-SHA256, 600,000 iterations, AES-256-GCM). The keystore format also takes a root sealed to an external trust root (`RootWrap::External` over `kms::TrustRoot`), tested against the SoftHSM stand-in, but no HSM or TPM driver is wired in: hardware custody remains the GA target. |
 | **Platform views are empty** | Identities, keys, compute, observability, resilience and the SDK surface are not wired to their subsystems yet: the gateway answers each with an empty list, and the console says the page is not connected. |
 

@@ -178,6 +178,12 @@ impl AgentHost {
         self.proposals.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// Forget what was proposed to `requester`, who has been removed, so that whoever is
+    /// given the name next never sees or runs it. [FR-AD-5]
+    pub(crate) fn forget(&self, requester: &str) {
+        self.proposals().retain(|p| p.requester != requester);
+    }
+
     /// Keep `proposal`, making room among the requester's settled ones if needed.
     pub(crate) fn keep(&self, mut proposal: Proposal) -> Proposal {
         let mut next = self.next.lock().unwrap_or_else(|p| p.into_inner());
