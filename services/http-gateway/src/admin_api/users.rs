@@ -47,7 +47,7 @@ use crate::strict_json::{object, only_keys, text};
 /// A response, who acted, and the user acted on, for the gateway's own audit record.
 type Done = Result<(Json, AdminActor, String), AdminError>;
 
-/// The longest reason a removal or a reset may give, in characters.
+/// The longest reason a removal, a rejection or a reset may give, in characters.
 const MAX_REASON_CHARS: usize = 512;
 
 impl ParkedEnrolment {
@@ -81,7 +81,7 @@ fn shape(body: &Json, at: &str, fields: &[&str]) -> Result<(), AdminError> {
 }
 
 /// The trimmed `"reason"` of `body`, which must say something.
-fn reason(body: &Json, at: &str) -> Result<String, AdminError> {
+pub(super) fn reason(body: &Json, at: &str) -> Result<String, AdminError> {
     let reason = text(body, at, "reason").map_err(bad)?.trim().to_string();
     if reason.is_empty() || reason.chars().count() > MAX_REASON_CHARS {
         return Err(refuse(

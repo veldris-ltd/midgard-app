@@ -93,7 +93,9 @@ Then delete the secret's file. Midgard keeps the secret sealed and never shows i
 | `--no-requests` | refuse people nobody has approved, without listing them as asking |
 
 To change a setting, run the same command again and have it approved. Leave `--secret-file`
-out to keep the present secret.
+out to keep the present secret. Lowering the ceiling, or asking for a second factor that was
+not asked for, ends the sessions of everyone from that organisation when it is approved: they
+sign in again under the new settings.
 
 ## 4. Let people in
 
@@ -111,6 +113,9 @@ in place of `person`, and they can sign in either way.
 
 A person is recognised by the identifiers Microsoft gives their account, never by their
 email address, which can be given to someone else.
+
+To turn someone away, `mg-admin microsoft remove --asking ID --reason "..."`. A change already
+waiting to let them in is dropped with the request.
 
 The purpose `operations` is needed to sign in. Someone who will approve human-gated actions
 also needs Midgard's one-time code, so add their organisation with `--midgard-code`.
@@ -130,6 +135,9 @@ remove the person here too. Someone with a Midgard password as well keeps that w
 `mg-admin user remove` takes away both, and the account itself. So does an approved
 `mg-admin user reset`, except that the person then gets a new password and code; link
 their Microsoft account again if they should have it.
+
+The reason is required. It is kept, sealed, with the record of the action in the state
+directory's administration journal; the audit ledger says who removed what, and when.
 
 ## Looking after it
 

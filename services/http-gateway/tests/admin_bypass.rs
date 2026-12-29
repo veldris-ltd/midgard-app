@@ -106,10 +106,10 @@ fn administration_reaches_dual_control_only_through_the_orchestrator() {
         "no field reaches it directly"
     );
     for (call, times) in [
-        ("self.orchestrator.submit(", 5),
+        ("self.orchestrator.submit(", 6),
         // One for grants, one for Microsoft, and one enrolments and resets share.
         ("self.orchestrator.approve(", 3),
-        ("self.orchestrator.commit_with(", 5),
+        ("self.orchestrator.commit_with(", 6),
     ] {
         assert_eq!(admin.matches(call).count(), times, "{call}");
     }

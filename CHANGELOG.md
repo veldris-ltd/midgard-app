@@ -13,8 +13,9 @@ CONTRIBUTING.md for the version policy.
 - **Moving between a server's apps.** The product's name in the top bar opens the server's
   other apps, and a click moves to one without signing in again. An app is offered only
   when its screens are on the server and the gateway is connected to it
-  (`GET /api/v1/apps`). The session goes along through the tab's own storage, once, and is
-  erased as the next page opens; nowhere else is it put in web storage. [RC-37]
+  (`GET /api/v1/apps`). What goes through the tab's storage is a code the gateway gives for
+  the session (`POST /api/v1/session/leave` and `arrive`), good for that app, once, within
+  15 seconds; the session's token is never put in web storage. [RC-37] [AC-RF-IAM-2d]
 - **Heimdall and Mimir in the browser.** The installer and the release serve their consoles
   beside Midgard's when they are installed, and the screens show only what the server
   says. Heimdall has the picture, on a map area fitted to its tracks, with feeds, entities,
@@ -28,8 +29,9 @@ CONTRIBUTING.md for the version policy.
   given here, by two administrators, and capped by the organisation's ceiling. Someone
   new is listed as asking for access. Midgard insists that Microsoft confirms multi-factor
   authentication, unless told not to, and can ask for its own one-time code too. One
-  administrator can take access away, at once, sessions included. `mg-admin microsoft`
-  manages it, and `docs/ops/MICROSOFT_SIGN_IN.md` has the steps. [RF-IAM-4]
+  administrator can take access away, at once, sessions included, giving a reason, which
+  is kept. Lowering an organisation's ceiling, or asking for a second factor, ends the
+  sessions its people have open. `mg-admin microsoft` manages it, and `docs/ops/MICROSOFT_SIGN_IN.md` has the steps. [RF-IAM-4]
 - **One narrow way out, only for that.** `sudo mg-install microsoft on` (or
   `PUBLISH_MICROSOFT=yes`, the installer's screens, or `microsoft.enabled` in the chart)
   starts a broker that reaches `login.microsoftonline.com` and nothing else, for two calls.

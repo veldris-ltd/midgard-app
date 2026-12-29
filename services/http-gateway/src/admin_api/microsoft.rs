@@ -8,7 +8,9 @@
 //!   enrolled, is a principal enrolment. Each is parked until a second, qualified
 //!   administrator approves it, exactly as an enrolment is;
 //! - removing an organisation or a person, or dismissing a request for access, is done
-//!   by one administrator with a reason, ends the sessions it covers, and is recorded.
+//!   by one administrator with a reason, ends the sessions it covers, and is recorded,
+//!   reason and all, with the other administration actions. Dismissing a request also
+//!   drops any change waiting to grant it.
 //!
 //! An organisation's secret is written and never read back: a listing says only that
 //! there is one, and when it stops working.
@@ -19,6 +21,7 @@ use admin_privilege::{ActionClass, ActionState, AdminActionRequest, Disposition}
 use iam::{Directory, PasswordHasher};
 use policy::{ClassificationLevel, PolicySet};
 
+use super::users::reason;
 use super::{
     orchestrator_refusal, parse_principal, refuse, require_enrolment_capability, within_catalogue,
     AdminActor, AdminControl, AdminError, AdminPurpose, RoleCatalogue, IAM_SCOPE, REAUTH_MAX_AGE,
@@ -26,7 +29,7 @@ use super::{
 };
 use crate::enclosure::{band, level_of};
 use crate::json::Json;
-use crate::microsoft::store::{Asking, Change, Organisation, Store};
+use crate::microsoft::store::{asking_id, Asking, Change, Organisation, Store};
 use crate::microsoft::token::is_guid;
 use crate::strict_json::{identifier, object, only_keys, optional_bool, text};
 use crate::Logins;
@@ -296,7 +299,7 @@ impl AdminControl {
         )
         .map_err(bad)?;
         let id = text(body, at, "id").map_err(bad)?.to_string();
-        let reason = text(body, at, "reason").map_err(bad)?.trim().to_string();
+        let reason = reason(body, at)?;
         let (admin, session) = self.reauthenticated(body, AdminPurpose::MicrosoftReject, now)?;
         require_enrolment_capability(self.roles.directory(), &admin, now)?;
         let change = waiting(store, &id)?;
@@ -325,8 +328,15 @@ impl AdminControl {
 
     /// `POST /api/v1/admin/microsoft/remove` — one qualified administrator takes access
     /// away, at once: from an `organisation` and everyone in it, from the `person` who
-    /// signs in as that principal, or from someone `asking`.
-    pub(crate) fn remove_microsoft(&mut self, body: &Json, store: &mut Store, now: u64) -> Done {
+    /// signs in as that principal, or from someone `asking`. The reason is kept with the
+    /// action's sealed record, as a user's removal keeps its own.
+    pub(crate) fn remove_microsoft(
+        &mut self,
+        body: &Json,
+        store: &mut Store,
+        policies: &PolicySet,
+        now: u64,
+    ) -> Done {
         let at = "the removal";
         only_keys(
             object(body, at).map_err(bad)?,
@@ -343,30 +353,27 @@ impl AdminControl {
             ],
         )
         .map_err(bad)?;
-        let reason = text(body, at, "reason").map_err(bad)?.trim().to_string();
-        let (admin, session) = self.reauthenticated(body, AdminPurpose::MicrosoftRemove, now)?;
+        let reason = reason(body, at)?;
+        let (admin, session) = self.stepped_up(body, AdminPurpose::MicrosoftRemove, now)?;
         require_enrolment_capability(self.roles.directory(), &admin, now)?;
         let named = |key: &str| body.str_field(key).map(str::to_string);
         let none = |what: &str| refuse(404, format!("no such {what}"));
-        let what = match (named("organisation"), named("person"), named("asking")) {
+        let (what, gone) = match (named("organisation"), named("person"), named("asking")) {
             (Some(id), None, None) => {
                 store
                     .organisation(&id)
                     .ok_or_else(|| none("organisation"))?;
-                store.remove_organisation(&id, now).map_err(not_kept)?;
-                format!("organisation:{id}")
+                (format!("organisation:{id}"), Gone::Organisation(id))
             }
             (None, Some(subject), None) => {
                 if !store.is_linked(&subject) {
                     return Err(none("person"));
                 }
-                store.unlink(&subject, now).map_err(not_kept)?;
-                format!("person:{subject}")
+                (format!("person:{subject}"), Gone::Person(subject))
             }
             (None, None, Some(id)) => {
                 store.asking().get(&id).ok_or_else(|| none("request"))?;
-                store.dismiss(&id).map_err(not_kept)?;
-                format!("asking:{id}")
+                (format!("asking:{id}"), Gone::Asking(id))
             }
             _ => {
                 return Err(refuse(
@@ -375,6 +382,42 @@ impl AdminControl {
                 ))
             }
         };
+        let action = self.unused_id(&format!("microsoft-remove-{now}"));
+        let token = self
+            .orchestrator
+            .submit(
+                self.roles.directory(),
+                &session,
+                AdminActionRequest {
+                    id: action,
+                    requester: admin.clone(),
+                    action_class: ActionClass::PrincipalRemove,
+                    scope: ResourceScope::all(IAM_SCOPE),
+                    justification: reason.clone(),
+                },
+                policies,
+                policies,
+                &[],
+                now,
+                STEP_UP_MAX_AGE,
+                &now.to_string(),
+            )
+            .map_err(orchestrator_refusal)?
+            .token
+            .ok_or_else(|| refuse(500, "the removal was not authorised"))?;
+        self.orchestrator
+            .commit_with(
+                &token,
+                &format!("microsoft:remove {what}"),
+                || match &gone {
+                    Gone::Organisation(id) => store.remove_organisation(id, now),
+                    Gone::Person(subject) => store.unlink(subject, now),
+                    Gone::Asking(id) => store.dismiss(id),
+                },
+                now,
+                &now.to_string(),
+            )
+            .map_err(orchestrator_refusal)?;
         Ok((
             Json::obj(vec![
                 ("removed", Json::s(&what)),
@@ -503,6 +546,12 @@ impl AdminControl {
         if store.person(&asking.tenant, &asking.object).is_some() {
             return conflict("they already have access".into());
         }
+        if !store
+            .asking()
+            .contains_key(&asking_id(&asking.tenant, &asking.object))
+        {
+            return conflict("they are no longer asking for access".into());
+        }
         if store.is_linked(subject) {
             return conflict(format!(
                 "someone already signs in as {subject} with Microsoft"
@@ -538,6 +587,13 @@ impl AdminControl {
             _ => Ok(()),
         }
     }
+}
+
+/// What one administrator takes away.
+enum Gone {
+    Organisation(String),
+    Person(String),
+    Asking(String),
 }
 
 /// Write an approved change.

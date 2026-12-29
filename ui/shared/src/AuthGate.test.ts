@@ -60,11 +60,11 @@ test('without a logout only the local session ends', async () => {
 
 test('AuthGate keeps the token out of web storage and signs out at the server', () => {
   const source = readFileSync(new URL('./AuthGate.tsx', import.meta.url), 'utf8');
-  // The one exception: leaving for another app of the same server hands the session over,
-  // through these calls and no others. apps.test.ts holds them to once, and to seconds.
+  // Leaving for another app of the same server puts a code there, through these calls and
+  // no others. apps.test.ts holds them to once, and to seconds.
   const handover = [
     'takeOver(window.sessionStorage, app, Date.now())',
-    'handOver(window.sessionStorage, token, id, Date.now())',
+    'handOver(window.sessionStorage, code, id, Date.now())',
     'withdraw(window.sessionStorage)',
   ];
   let rest = source;
@@ -72,6 +72,10 @@ test('AuthGate keeps the token out of web storage and signs out at the server', 
     assert.equal(rest.split(call).length, 2, call);
     rest = rest.replace(call, '');
   }
+  // What is kept is the code the edge gave for the session.
+  assert.match(source, /\.leave\(baseUrl, token, id\)\s*\.then\(\(code\) => \{\s*handOver\(/);
+  // Whatever page opens, and in whatever mode, it erases what was left before anything else.
+  assert.match(source, /React\.useState\(\(\) => \{\s*const code = sessionLeft\(app\);/);
   assert.doesNotMatch(rest, /sessionStorage|localStorage|midgard\.session\.token/);
   // The token starts empty on every load, so a reload returns to sign-in.
   assert.match(source, /useState<string \| null>\(null\)/);

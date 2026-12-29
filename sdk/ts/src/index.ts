@@ -19,7 +19,9 @@ export { createAdminHttpGateway } from './http/AdminHttp';
 export type { AdminHttpOptions } from './http/AdminHttp';
 export {
   activate,
+  arriveAt,
   health,
+  leaveFor,
   login,
   logout,
   microsoftFinish,

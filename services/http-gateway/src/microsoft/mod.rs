@@ -79,7 +79,12 @@ enum Stage {
     /// Back, and being checked.
     Checking,
     /// Microsoft vouched for them, and they are known here.
-    Known { tenant: String, object: String },
+    Known {
+        tenant: String,
+        object: String,
+        /// Whether Microsoft said multi-factor authentication was passed.
+        mfa: bool,
+    },
     /// They are asking for access.
     Asking,
     /// It ended, and why.
@@ -425,6 +430,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 return Stage::Known {
                     tenant: person.tenant.clone(),
                     object: person.object.clone(),
+                    mfa: person.mfa,
                 };
             }
             if may_ask {
@@ -499,7 +505,11 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             let mut attempts = self.recover(&m.attempts, "microsoft-attempts");
             attempts.retain(|_, a| a.expires > now);
             match attempts.get(cookie).map(|a| a.stage.clone()) {
-                Some(Stage::Known { tenant, object }) => Ok((tenant, object)),
+                Some(Stage::Known {
+                    tenant,
+                    object,
+                    mfa,
+                }) => Ok((tenant, object, mfa)),
                 Some(Stage::Started | Stage::Checking) | None => Err(refused("expired")),
                 Some(Stage::Asking) => Err(state("asking", vec![])),
                 Some(Stage::Refused(reason)) => Err(refused(reason)),
@@ -513,7 +523,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 &format!("{COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"),
             )
         };
-        let (tenant, object) = match stage {
+        let (tenant, object, mfa) = match stage {
             Ok(known) => known,
             Err(answer) => return end(answer),
         };
@@ -539,6 +549,12 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             return end(refused("unknown"));
         };
 
+        // It may have become required since Microsoft answered.
+        if org.require_mfa && !mfa {
+            self.count_login("refused");
+            self.noted(subject, "MICROSOFT refused, no MFA", "session", now, "mfa");
+            return end(refused("mfa"));
+        }
         if org.midgard_code {
             match self.microsoft_code(m, cookie, &entry, &person, code.as_deref(), now) {
                 Ok(()) => {}

@@ -45,6 +45,16 @@ pub struct Organisation {
     pub requests: bool,
 }
 
+impl Organisation {
+    /// Whether these settings lower the ceiling `old` had, or ask for a second factor it
+    /// did not.
+    fn is_stricter_than(&self, old: &Self) -> bool {
+        self.ceiling < old.ceiling
+            || (self.require_mfa && !old.require_mfa)
+            || (self.midgard_code && !old.midgard_code)
+    }
+}
+
 /// The secret never reaches a log.
 impl std::fmt::Debug for Organisation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -98,6 +108,14 @@ impl Change {
             Self::Organisation(o) => &o.id,
             Self::Enrol(_, p) => &p.subject,
             Self::Link(_, subject) => subject,
+        }
+    }
+
+    /// Who it would give access to: nobody in particular, for an organisation.
+    pub fn person(&self) -> Option<&Asking> {
+        match self {
+            Self::Organisation(_) => None,
+            Self::Enrol(a, _) | Self::Link(a, _) => Some(a),
         }
     }
 
@@ -210,7 +228,8 @@ impl Store {
         Ok(Some(true))
     }
 
-    /// Drop a request for access.
+    /// Drop a request for access, and any change waiting to grant it, even one approved
+    /// but not written.
     pub fn dismiss(&mut self, id: &str) -> Result<(), String> {
         self.write("dismiss", vec![("id", Json::s(id))])
     }
@@ -238,7 +257,9 @@ impl Store {
     }
 
     /// Add `organisation`, or replace the one of that name. One that now names another
-    /// tenant leaves its earlier people, and their sessions up to `now`, behind.
+    /// tenant leaves its earlier people, and their sessions up to `now`, behind. One that
+    /// now asks more of its people, or lets them hold less, ends their sessions up to
+    /// `now`, which were begun on the earlier terms.
     pub fn set_organisation(&mut self, o: &Organisation, now: u64) -> Result<(), String> {
         self.write(
             "organisation",
@@ -327,7 +348,13 @@ impl Store {
                 self.asking.insert(asking_id(&a.tenant, &a.object), a);
             }
             "dismiss" => {
-                self.asking.remove(&text("id")?);
+                let id = text("id")?;
+                self.asking.remove(&id);
+                self.parked.retain(|_, change| {
+                    change
+                        .person()
+                        .is_none_or(|a| asking_id(&a.tenant, &a.object) != id)
+                });
             }
             "park" => {
                 let change = if let Some(o) = record.get("organisation") {
@@ -346,9 +373,11 @@ impl Store {
                 let o = read_organisation(record.get("organisation")?)?;
                 let at = at()?;
                 if let Some(old) = self.organisations.get(&o.id) {
-                    if old.tenant != o.tenant {
-                        let gone = old.tenant.clone();
-                        self.forget_tenant(&gone, at);
+                    let was = old.tenant.clone();
+                    if was != o.tenant {
+                        self.forget_tenant(&was, at);
+                    } else if o.is_stricter_than(old) {
+                        self.end_sessions(&was, at);
                     }
                 }
                 self.organisations.insert(o.id.clone(), o);
@@ -388,15 +417,24 @@ impl Store {
         Some(())
     }
 
-    fn forget_tenant(&mut self, tenant: &str, at: u64) {
+    /// End the sessions of everyone from `tenant` begun up to `at`.
+    fn end_sessions(&mut self, tenant: &str, at: u64) {
         for ((of, _), p) in &self.people {
             if of == tenant {
                 let ended = self.ended.entry(p.subject.clone()).or_default();
                 *ended = at.max(*ended);
             }
         }
+    }
+
+    /// End their sessions, and forget everyone from `tenant`: who has access, who is
+    /// asking, and what waits to give them access.
+    fn forget_tenant(&mut self, tenant: &str, at: u64) {
+        self.end_sessions(tenant, at);
         self.people.retain(|(of, _), _| of != tenant);
         self.asking.retain(|_, a| a.tenant != tenant);
+        self.parked
+            .retain(|_, change| change.person().is_none_or(|a| a.tenant != tenant));
     }
 }
 

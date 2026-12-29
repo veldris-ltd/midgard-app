@@ -246,6 +246,41 @@ export async function installedApps(baseUrl: string, token: string, site: string
   }
 }
 
+/**
+ * A code for this session, for the page of `app` to open with (`POST /session/leave`):
+ * good for that app, once, and for a few seconds. It is what goes through the browser's
+ * storage; the token never does. [AC-RF-IAM-2d]
+ */
+export function leaveFor(baseUrl: string, token: string, app: string): Promise<string> {
+  return handoff(baseUrl, 'leave', { app }, 'code', { Authorization: `Bearer ${token}` });
+}
+
+/** The session `code` was given for `app` (`POST /session/arrive`): its token. */
+export function arriveAt(baseUrl: string, code: string, app: string): Promise<string> {
+  return handoff(baseUrl, 'arrive', { app, code }, 'token');
+}
+
+async function handoff(
+  baseUrl: string,
+  step: 'leave' | 'arrive',
+  body: Record<string, string>,
+  gives: 'code' | 'token',
+  headers: Record<string, string> = {},
+): Promise<string> {
+  const base = assertSafeBaseUrl(baseUrl).replace(/\/$/, '');
+  const res = await fetch(`${base}/session/${step}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
+  const j = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const given = j[gives];
+  if (!res.ok || typeof given !== 'string' || given === '') {
+    throw new GatewayError(res.status, typeof j.error === 'string' ? j.error : `session ${step} failed: ${res.status}`);
+  }
+  return given;
+}
+
 /** The policy context a session acts under. */
 export function sessionPolicy(s: Session): PolicyContext {
   return { subject: s.subject, purpose: s.purpose, clearance: s.clearance, roles: s.roles };

@@ -28,6 +28,7 @@ pub mod boot;
 pub mod cli;
 pub mod data;
 pub mod enclosure;
+mod handoff;
 pub mod heimdall_relay;
 pub mod http;
 pub mod login_throttle;
@@ -298,6 +299,8 @@ pub struct SecuredGateway<S: ObjectStore = InMemoryStore, L: LedgerStore = InMem
     network: network::Network,
     /// Sign in with Microsoft 365. [RF-IAM-4]
     microsoft: Option<microsoft::Microsoft>,
+    /// Sessions on their way to another app of this server. [AC-RF-IAM-2d]
+    handoffs: Mutex<handoff::Handoffs>,
     /// Token ids signed out before their expiry, refused on every request. In memory
     /// unless a state directory journals them. Locks are taken revocations, then
     /// directory, then enclosure. [VLD-ANB-MIDGARD-0021]
@@ -432,6 +435,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             trusted_proxies: BTreeSet::new(),
             network: network::Network::default(),
             microsoft: None,
+            handoffs: Mutex::default(),
             revocations: Mutex::new(Revocations::default()),
             admin: None,
             ontology: None,
@@ -1134,6 +1138,48 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         )
     }
 
+    /// `POST /api/v1/session/leave {app}` with the bearer → `{code}`: what the page of
+    /// that app gives [`Self::handle_arrive`] for this session, once and within seconds.
+    /// The token itself is never put in the browser's storage. [RC-37] [AC-RF-IAM-2d]
+    fn handle_leave(&self, req: &Request, rc: &RequestContext, now: u64) -> Response {
+        let claims = match self.authenticate(req, rc, now) {
+            Ok(claims) => claims,
+            Err(resp) => return resp,
+        };
+        let app = parse(&req.body)
+            .ok()
+            .and_then(|body| body.str_field("app").map(str::to_string))
+            .unwrap_or_default();
+        let code = self.recover(&self.handoffs, "handoffs").leave(
+            &app,
+            req.bearer().unwrap_or_default(),
+            claims.token_id,
+            now,
+        );
+        match code {
+            Some(code) => Response::ok(Json::obj(vec![("code", Json::s(&code))]).encode()),
+            None => Response::json(400, error_json("no such app").encode()),
+        }
+    }
+
+    /// `POST /api/v1/session/arrive {app, code}` → `{token}`: the session left for that
+    /// app. Any code that is wrong, spent, late or for another app is one 401. The token
+    /// is checked on every use as before, so one signed out meanwhile opens nothing.
+    /// [RC-37] [AC-RF-IAM-2d]
+    fn handle_arrive(&self, req: &Request, now: u64) -> Response {
+        let body = parse(&req.body).ok();
+        let field = |key: &str| body.as_ref().and_then(|b| b.str_field(key));
+        let token = self.recover(&self.handoffs, "handoffs").take(
+            field("app").unwrap_or_default(),
+            field("code").unwrap_or_default(),
+            now,
+        );
+        match token {
+            Some(token) => Response::ok(Json::obj(vec![("token", Json::s(&token))]).encode()),
+            None => Response::json(401, error_json("no session was left here").encode()),
+        }
+    }
+
     /// The revocation list, recovering from poisoning like [`Self::lock`].
     fn revocations(&self) -> std::sync::MutexGuard<'_, Revocations> {
         self.revocations
@@ -1522,7 +1568,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 "MICROSOFT change rejected",
             ),
             "/api/v1/admin/microsoft/remove" => (
-                admin.remove_microsoft(body, &mut store, now),
+                admin.remove_microsoft(body, &mut store, policies, now),
                 "MICROSOFT access removed",
             ),
             "/api/v1/admin/microsoft/list" => {
@@ -2463,6 +2509,13 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         if req.method == "POST" && req.path == "/api/v1/logout" {
             return self.handle_logout(req, rc, now);
         }
+        // Moving to another app: authenticated by the token it moves, then by the code.
+        if req.method == "POST" && req.path == "/api/v1/session/leave" {
+            return self.handle_leave(req, rc, now);
+        }
+        if req.method == "POST" && req.path == "/api/v1/session/arrive" {
+            return self.handle_arrive(req, now);
+        }
         // Public: the ways to sign in, and Microsoft's. [RF-IAM-4]
         if req.method == "GET" && req.path == "/api/v1/auth/options" {
             return self.sign_in_options();
@@ -3324,6 +3377,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/v1/ready"),
     ("GET", "/metrics"),
     ("POST", "/api/v1/login"),
+    ("POST", "/api/v1/session/leave"),
+    ("POST", "/api/v1/session/arrive"),
     ("POST", "/api/v1/admin/challenge"),
     ("POST", "/api/v1/admin/enrolments"),
     ("POST", "/api/v1/admin/enrolments/approve"),
@@ -3830,6 +3885,8 @@ mod tests {
                 "/api/v1/auth/microsoft/finish",
             ),
             ("GET", "/api/v1/apps", "/api/v1/apps"),
+            ("POST", "/api/v1/session/leave", "/api/v1/session/leave"),
+            ("POST", "/api/v1/session/arrive", "/api/v1/session/arrive"),
             ("GET", "/api/v1/network", "/api/v1/network"),
             ("GET", "/api/v1/approvals", "/api/v1/approvals"),
             ("POST", "/api/v1/approvals", "/api/v1/approvals"),

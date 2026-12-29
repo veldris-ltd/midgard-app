@@ -23,7 +23,7 @@ use http_gateway::boot::{open_state_dir, DurableGateway};
 use http_gateway::http::{Request, Response};
 use http_gateway::json::{parse, Json};
 use http_gateway::policy_file::render_policy;
-use http_gateway::state_dir::{StateDir, AUDIT_KEY_ID, IDP_KEY_ID};
+use http_gateway::state_dir::{StateDir, AUDIT_KEY_ID, IDP_KEY_ID, PRIVILEGE_LEDGER_ID};
 use iam::enc::b64url;
 use iam::TotpSecret;
 use kms::{Kms, KmsSealer};
@@ -959,6 +959,153 @@ fn one_administrator_takes_access_away_at_once() {
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(whoami(&gw, &session).status, 401);
     assert!(rows(&listing(&gw, &e.devices), "people").is_empty());
+}
+
+/// The reasons the sealed administration record keeps, by action.
+fn reasons(state: &StateDir) -> Vec<String> {
+    let read = || {
+        Keystore::read(
+            &state.audit_keystore(),
+            &RootWrap::Passphrase(&test_passphrase()),
+        )
+        .unwrap()
+    };
+    let sealer = || {
+        Box::new(KmsSealer::new(Kms::new(
+            fips_provider(),
+            read().trust_root(),
+        )))
+    };
+    let (verifying_key, alg) = (read().verifying_key, read().alg);
+    let root = read().into_signing_root().unwrap();
+    let signing_key = pqc_agility::SigningKey::new(
+        alg,
+        pqc_agility::SecretBytes::new(root.expose_signing_key().expose().to_vec()),
+    );
+    let privilege = admin_privilege::DurablePrivilege::open(
+        state.admin_privilege(),
+        sealer(),
+        sealer(),
+        Box::new(pqc_agility::backend::fips::FipsSig::new(alg)),
+        signing_key,
+        verifying_key,
+        audit_writer::LedgerId(PRIVILEGE_LEDGER_ID.into()),
+    )
+    .unwrap();
+    let records = privilege.service().records().values();
+    records.map(|r| r.request.justification.clone()).collect()
+}
+
+#[test]
+fn a_removal_needs_a_reason_and_keeps_it() {
+    // [RF-IAM-4] [FR-AD-5]
+    let (e, gw) = with_olivia("reason");
+    let remove = |reason: &str| {
+        let fields = format!(r#""person":"olivia","reason":"{reason}""#);
+        act(&gw, &e.devices, "alice", "remove", &fields)
+    };
+    let long = "x".repeat(513);
+    for reason in ["", "   ", long.as_str()] {
+        assert_eq!(remove(reason).status, 400, "{reason:?}");
+    }
+    let session = sign_in(&gw, &e.ms, olivia);
+    assert_eq!(whoami(&gw, &session).status, 200, "nothing was removed");
+    assert_eq!(remove(" left for a rival ").status, 200);
+    assert_eq!(whoami(&gw, &session).status, 401);
+    drop(gw);
+    assert!(reasons(&e.state).contains(&"left for a rival".to_string()));
+}
+
+#[test]
+fn someone_dismissed_is_not_let_in_by_a_change_already_waiting() {
+    // [RF-IAM-4]
+    let (e, gw) = enclosure("dismissed");
+    both(&gw, &e.devices, &with_secret(), "acme");
+    sign_in(&gw, &e.ms, olivia);
+    let id = asking(&gw, &e.devices);
+    let r = ask(&gw, &e.devices, &person(&id, "internal"));
+    assert_eq!(r.status, 200, "{}", r.body);
+    let waiting = field(&r, "id");
+    let r = act(
+        &gw,
+        &e.devices,
+        "alice",
+        "remove",
+        &format!(r#""asking":"{id}","reason":"nobody knows them""#),
+    );
+    assert_eq!(r.status, 200, "{} {:?}", r.body, r.detail);
+    let now_held = listing(&gw, &e.devices);
+    assert!(rows(&now_held, "waiting").is_empty());
+    assert!(rows(&now_held, "asking").is_empty());
+
+    let approve = |gw: &DurableGateway| {
+        let fields = format!(r#""id":"{waiting}","subject":"olivia""#);
+        act(gw, &e.devices, "bob", "approve", &fields)
+    };
+    assert_eq!(approve(&gw).status, 404);
+    // Asking again does not bring it back, nor does a restart.
+    let answer = sign_in(&gw, &e.ms, olivia);
+    assert_eq!(answer.str_field("state"), Some("asking"));
+    assert_eq!(approve(&gw).status, 404);
+    drop(gw);
+    let gw = open(&e);
+    assert_eq!(approve(&gw).status, 404);
+    assert!(rows(&listing(&gw, &e.devices), "people").is_empty());
+}
+
+#[test]
+fn stricter_settings_end_the_sessions_begun_before_them() {
+    // [RF-IAM-4]
+    let (e, gw) = with_olivia("stricter");
+    let begin = || {
+        next_step();
+        let session = sign_in(&gw, &e.ms, olivia);
+        assert_eq!(whoami(&gw, &session).status, 200);
+        session
+    };
+    let settings = |ceiling: &str, more: &str| {
+        acme(more).replace(
+            r#""ceiling":"restricted""#,
+            &format!(r#""ceiling":"{ceiling}""#),
+        )
+    };
+    // The same settings, or looser ones, disturb nobody.
+    let session = begin();
+    both(&gw, &e.devices, &settings("restricted", ""), "acme");
+    both(&gw, &e.devices, &settings("confidential", ""), "acme");
+    assert_eq!(whoami(&gw, &session).status, 200);
+
+    // A lower ceiling ends them; signing in again gives no more than it allows.
+    both(&gw, &e.devices, &settings("open", ""), "acme");
+    assert_eq!(whoami(&gw, &session).status, 401);
+    let session = begin();
+    let r = whoami(&gw, &session);
+    assert!(r.body.contains(r#""clearance":"open""#), "{}", r.body);
+
+    // So does asking for a second factor that was not asked for, Microsoft's...
+    let loose = settings("open", r#","requireMfa":false"#);
+    both(&gw, &e.devices, &loose, "acme");
+    assert_eq!(whoami(&gw, &session).status, 200);
+    let without = |nonce: &str| olivia(nonce).replace(r#""amr":["pwd","mfa"]"#, r#""amr":["pwd"]"#);
+    next_step();
+    let session = sign_in(&gw, &e.ms, without);
+    assert_eq!(whoami(&gw, &session).status, 200);
+    // Someone between Microsoft's answer and their session is asked for it too.
+    let trip = start(&gw, &e.ms);
+    e.ms.says.lock().unwrap().claims = without(&trip.nonce);
+    come_back(&gw, &trip);
+    both(&gw, &e.devices, &settings("open", ""), "acme");
+    assert_eq!(whoami(&gw, &session).status, 401);
+    refused(&finish(&gw, &trip, ""), "mfa");
+
+    // ...or Midgard's.
+    let session = begin();
+    let coded = settings("open", r#","midgardCode":true"#);
+    both(&gw, &e.devices, &coded, "acme");
+    assert_eq!(whoami(&gw, &session).status, 401);
+    let ended = session;
+    drop(gw);
+    assert_eq!(whoami(&open(&e), &ended).status, 401);
 }
 
 /// `admin` asks for `path`, outside the Microsoft routes, proving themselves for `purpose`.

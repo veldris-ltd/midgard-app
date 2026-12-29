@@ -23,27 +23,31 @@ test('each app is found from the others, wherever the site is served', () => {
   assert.equal(appHref('heimdall', 'midgard', 'http://localhost:5174/'), null);
 });
 
-test('a session is handed over once, to the app it was left for [VLD-ANB-MIDGARD-0021]', () => {
+test('a code is handed over once, to the app it was left for [AC-RF-IAM-2d] [VLD-ANB-MIDGARD-0021]', () => {
   const s = store();
   assert.equal(takeOver(s, 'mimir', 1000), null);
-  handOver(s, 'secret', 'mimir', 1000);
-  assert.equal(takeOver(s, 'mimir', 1500), 'secret');
+  handOver(s, 'code', 'mimir', 1000);
+  assert.equal(takeOver(s, 'mimir', 1500), 'code');
   assert.equal(s.kept.size, 0);
   assert.equal(takeOver(s, 'mimir', 1500), null);
 
   // For another app, too late, from the future, or not ours: erased, not used.
-  handOver(s, 'secret', 'mimir', 1000);
+  handOver(s, 'code', 'mimir', 1000);
   assert.equal(takeOver(s, 'heimdall', 1500), null);
   assert.equal(s.kept.size, 0);
-  handOver(s, 'secret', 'mimir', 1000);
+  handOver(s, 'code', 'mimir', 1000);
   assert.equal(takeOver(s, 'mimir', 1001 + HANDOVER_MS), null);
-  handOver(s, 'secret', 'mimir', 1000);
+  handOver(s, 'code', 'mimir', 1000);
   assert.equal(takeOver(s, 'mimir', 999), null);
+  // A page that is none of them erases it too.
+  handOver(s, 'code', 'mimir', 1000);
+  assert.equal(takeOver(s, undefined, 1500), null);
+  assert.equal(s.kept.size, 0);
   s.setItem('mg-handover', 'not json');
   assert.equal(takeOver(s, 'mimir', 1500), null);
   assert.equal(s.kept.size, 0);
 
-  handOver(s, 'secret', 'mimir', 1000);
+  handOver(s, 'code', 'mimir', 1000);
   withdraw(s);
   assert.equal(s.kept.size, 0);
 });

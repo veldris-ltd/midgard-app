@@ -15,6 +15,8 @@ import {
   microsoftOrganisations,
   microsoftStart,
   installedApps,
+  leaveFor,
+  arriveAt,
   networkState,
   sessionPolicy,
   whoami,
@@ -48,6 +50,7 @@ if (mode === 'http') {
 }
 
 const MICROSOFT = { organisations: microsoftOrganisations, start: microsoftStart, finish: microsoftFinish };
+const MOVE = { leave: leaveFor, arrive: arriveAt };
 
 async function bootstrap() {
   let mockClient: HeimdallGateway | undefined;
@@ -96,6 +99,7 @@ async function bootstrap() {
           network={networkState}
           app="heimdall"
           apps={installedApps}
+          move={MOVE}
         >
           <RouterProvider router={router} />
         </AuthGate>

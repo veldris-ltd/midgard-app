@@ -19,9 +19,8 @@ import { signOutAtServer, type Logout } from './signOut';
  *
  * The token is held in React state only, never in web storage, so no script on the
  * origin can read it back from there. A reload therefore returns to sign-in, by
- * design. The one exception is a move to another app of the same server, which takes
- * the session along through this tab's storage for as long as the page takes to open
- * (`apps.ts`). Signing out tells the edge first (`logout`), which revokes the token so a
+ * design. A move to another app of the same server takes the session along by a code
+ * the edge gives for it, which works once and for seconds (`apps.ts`). Signing out tells the edge first (`logout`), which revokes the token so a
  * copy of it is refused too, and only then clears the session here.
  * [RC-37] [RC-29] [VLD-ANB-MIDGARD-0021]
  *
@@ -84,10 +83,17 @@ export interface AuthGateProps<C, S extends SessionIdentity = SessionIdentity> {
   /** What the edge knows of its server's connection (the SDK `networkState`), for the
    *  frame's status light. Without it the light says it was not checked. */
   network?: (baseUrl: string, token: string) => Promise<NetworkState>;
-  /** Which app this is, and which its server runs (the SDK `installedApps`). With both,
-   *  the frame offers the others, and moving to one keeps the session. */
+  /** Which app this is, which its server runs (the SDK `installedApps`), and how a
+   *  session moves between them (the SDK `leaveFor` and `arriveAt`). With all three, the
+   *  frame offers the others, and moving to one keeps the session. */
   app?: WebApp;
   apps?: (baseUrl: string, token: string, site: string) => Promise<string[]>;
+  move?: {
+    /** A code for this session, for the page of `app`. */
+    leave: (baseUrl: string, token: string, app: string) => Promise<string>;
+    /** The session a code was given for: its token. */
+    arrive: (baseUrl: string, code: string, app: string) => Promise<string>;
+  };
   children: React.ReactNode;
 }
 
@@ -113,11 +119,11 @@ export interface InstalledApp {
 const NONE: SessionState = { session: null, signOut: null, network: null, apps: [] };
 const SessionContext = React.createContext<SessionState>(NONE);
 
-/** The session another app left for this page, read once however often React asks. */
-let left: { token: string | null } | null = null;
+/** The code another app left for this page, read once however often React asks. */
+let left: { code: string | null } | null = null;
 function sessionLeft(app: WebApp | undefined): string | null {
-  left ??= { token: app ? takeOver(window.sessionStorage, app, Date.now()) : null };
-  return left.token;
+  left ??= { code: takeOver(window.sessionStorage, app, Date.now()) };
+  return left.code;
 }
 
 /** The signed-in session and a way to end it, for the console frame (the Account
@@ -129,7 +135,7 @@ export function useSession(): SessionState {
 export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
   props: AuthGateProps<C, S>,
 ): React.ReactElement {
-  const { mode, baseUrl, mockClient, makeClient, login, whoami, logout, activate, microsoft, health, network, app, apps, children } = props;
+  const { mode, baseUrl, mockClient, makeClient, login, whoami, logout, activate, microsoft, health, network, app, apps, move, children } = props;
   if (mode === 'mock' && mockClient === undefined) {
     throw new Error(
       "AuthGate: mode 'mock' needs a mockClient; load one with await import('@midgard/sdk/mock')",
@@ -144,7 +150,10 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
   // The front door stays over the console while its wall opens, then goes.
   const [atDoor, setAtDoor] = React.useState(true);
   // Coming from another app, there is no door unless its session is refused.
-  const [arriving, setArriving] = React.useState(() => mode === 'http' && sessionLeft(app) !== null);
+  const [arriving, setArriving] = React.useState(() => {
+    const code = sessionLeft(app); // whatever this page is, nothing stays in storage
+    return mode === 'http' && move !== undefined && code !== null;
+  });
   const [ids, setIds] = React.useState<WebApp[]>([]);
 
   const end = React.useCallback((message: string | null) => {
@@ -201,19 +210,25 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
     };
   }, [apps, app, baseUrl, token]);
   const installed = React.useMemo<InstalledApp[]>(() => {
-    if (!app || !token || !isWebApp(app)) return [];
+    if (!app || !token || !move || !isWebApp(app)) return [];
     return ids.flatMap((id) => {
       const href = appHref(app, id, window.location.href);
       if (href === null) return [];
       const open = () => {
-        handOver(window.sessionStorage, token, id, Date.now());
-        // If this page is still here, the move did not happen.
-        setTimeout(() => withdraw(window.sessionStorage), HANDOVER_MS);
-        window.location.assign(href);
+        void move
+          .leave(baseUrl, token, id)
+          .then((code) => {
+            handOver(window.sessionStorage, code, id, Date.now());
+            // If this page is still here, the move did not happen.
+            setTimeout(() => withdraw(window.sessionStorage), HANDOVER_MS);
+          })
+          // Without a code the app still opens, and asks for a sign-in.
+          .catch(() => undefined)
+          .then(() => window.location.assign(href));
       };
       return [{ id, href, open }];
     });
-  }, [app, token, ids]);
+  }, [app, token, ids, move, baseUrl]);
 
   const client = React.useMemo<C | undefined>(
     () => (mode === 'mock' || !token || !session ? mockClient : makeClient(token, session, expire)),
@@ -242,13 +257,15 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
   React.useEffect(() => {
     if (!arriving) return;
     const brought = sessionLeft(app);
-    left = { token: null };
-    if (brought === null) return;
-    begin(brought)
+    left = { code: null };
+    if (brought === null || !app || !move) return;
+    move
+      .arrive(baseUrl, brought, app)
+      .then(begin)
       .then(() => setAtDoor(false))
       .catch(() => setNotice(EXPIRED))
       .finally(() => setArriving(false));
-  }, [arriving, app, begin]);
+  }, [arriving, app, move, baseUrl, begin]);
   const signIn = React.useCallback(
     async (creds: Credentials) => {
       const res = await login(baseUrl, creds);
