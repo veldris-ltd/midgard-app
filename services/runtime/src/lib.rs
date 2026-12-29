@@ -32,6 +32,7 @@ pub mod identity;
 pub mod lock;
 pub mod mesh;
 pub mod policy_file;
+pub mod policy_updates;
 pub mod relay;
 pub mod serve;
 pub mod sync;

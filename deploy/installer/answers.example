@@ -45,6 +45,10 @@ ADMIN_2=b.patel
 # Default: the profile's recommendation (yes for military, no for the others).
 # TWO_PERSON_APPROVALS=no
 
+# Whether an upgrade adds the access rules its release brings to the enclosure's own
+# policy files: each once, audited, and never changing a rule of yours. Default yes.
+# POLICY_UPDATES=no
+
 # The full Midgard sample datasets, for data and feeds not in the repository. Leave it
 # out to use the openly licensed set in samples/.
 # SAMPLES_ZIP=/root/midgard-sample-datasets.zip

@@ -668,7 +668,7 @@ spec:
                 fieldRef: { fieldPath: status.podIP }
             - name: MIDGARD_KEYSTORE_PASSPHRASE_FILE
               value: /keystore-passphrase/passphrase
-          args: ["--state-dir","/state","--bind","0.0.0.0:7710","--allow-non-loopback","--mesh-bind","0.0.0.0:7711","--mesh-identity-dir","/identity","--heimdall-addr","heimdall-feed:7730","--mimir-addr","mimir-server:7720","--bifrost-addr","bifrost-fleet:7740"]
+          args: ["--state-dir","/state","--bind","0.0.0.0:7710","--allow-non-loopback","--mesh-bind","0.0.0.0:7711","--mesh-identity-dir","/identity","--heimdall-addr","heimdall-feed:7730","--mimir-addr","mimir-server:7720","--bifrost-addr","bifrost-fleet:7740","--policy-updates","breakglass-alerts,bifrost-console"]
           ports:
             - name: http
               containerPort: 7710
@@ -988,7 +988,7 @@ spec:
                 fieldRef: { fieldPath: status.podIP }
             - name: MIDGARD_KEYSTORE_PASSPHRASE_FILE
               value: /keystore-passphrase/passphrase
-          args: ["--identity-dir","/identity","--state-dir","/state","--bind","0.0.0.0:7740","--health-bind","$(POD_IP):9090"]
+          args: ["--identity-dir","/identity","--state-dir","/state","--bind","0.0.0.0:7740","--health-bind","$(POD_IP):9090","--policy-updates","breakglass-alerts,bifrost-console"]
           ports:
             - name: mesh
               containerPort: 7740

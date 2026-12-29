@@ -57,6 +57,9 @@ does not render without every digest. [VLD-ANB-MIDGARD-0012] */ -}}
 {{- if and (eq .name "http-gateway") $.Values.microsoft.enabled }}
 {{- $args = concat $args (list "--microsoft-via" "microsoft-egress:7750" "--microsoft-origin" $.Values.microsoft.origin) }}
 {{- end }}
+{{- if has .name (list "http-gateway" "bifrost-fleet") }}
+{{- $args = concat $args (list "--policy-updates" (join "," $.Values.policyUpdates | default "none")) }}
+{{- end }}
 {{- if .sourcesSecret }}
 {{- $args = concat $args (list "--secrets-dir" "/secrets") }}
 {{- end }}

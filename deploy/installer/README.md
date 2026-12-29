@@ -334,6 +334,7 @@ The installer sees that Midgard was installed from another release or commit and
 1. Stops the services, archives every volume to `/var/backups/midgard/pre-upgrade-<time>/` (or `BACKUP_DIR` in an answers file), and checks the backup: every archive matches its `SHA256SUMS` and reads back whole. Nothing goes further on a backup that fails its check.
 2. Keeps the running release beside the new one: its images tagged `:rollback`, and its files in `src.rollback` and `site.rollback`.
 3. Runs the same steps as an install, with the same choices and the same data. They carry out every step of [UPGRADING.md](../../docs/ops/UPGRADING.md), then every check at the end.
+   Each service adds the access rules the release brings to its own `policy.json`, once, and the installer lists what was added. Rules you changed or removed stay as you left them; `POLICY_UPDATES=no` in an answers file adds none ([UPGRADING.md, step 8](../../docs/ops/UPGRADING.md#8--afterwards)).
 4. If any step or check fails, offers to put the previous release back: the volumes from the backup, its images, files and choices, then starts it and checks the gateway answers. In an answers file, `RESTORE_ON_FAILURE=yes` is the default.
 
 A backup is the only way back: the new release rewrites the audit ledgers and keystores in a form an earlier one cannot open ([UPGRADING.md, Rolling back](../../docs/ops/UPGRADING.md#rolling-back)). Anything recorded after the backup is lost with a restore.

@@ -110,42 +110,60 @@ pub fn parse_policy(text: &str) -> Result<PolicySet, PolicyFileError> {
 /// Refuses a rule selecting a resource whose id is literally `*`: written out, it
 /// would load back as "any resource" and silently broaden what the rule covers.
 pub fn render_policy(policies: &PolicySet) -> Result<String, PolicyFileError> {
-    let mut rules = Vec::with_capacity(policies.rules().len());
-    for r in policies.rules() {
-        let resource = match &r.selector {
-            Selector::Any => ANY_RESOURCE,
-            Selector::Resource(id) if id.0 == ANY_RESOURCE => {
-                return Err(shape(format!(
-                    "rule \"{}\" selects a resource named \"{ANY_RESOURCE}\", which a policy \
-                     file cannot tell apart from any resource",
-                    r.id.0
-                )))
-            }
-            Selector::Resource(id) => id.0.as_str(),
-        };
-        let mut pairs = vec![
-            ("id", Json::s(&r.id.0)),
-            ("role", Json::s(&r.role.0)),
-            ("action", Json::s(&r.action.0)),
-        ];
-        if let Some(purpose) = &r.purpose {
-            pairs.push(("purpose", Json::s(&purpose.0)));
-        }
-        pairs.push(("resource", Json::s(resource)));
-        pairs.push((
-            "effect",
-            Json::s(match r.effect {
-                Effect::Permit => "permit",
-                Effect::Deny => "deny",
-            }),
-        ));
-        rules.push(Json::obj(pairs));
-    }
+    let rules = policies
+        .rules()
+        .iter()
+        .map(rule_json)
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(Json::obj(vec![
         ("version", Json::Int(POLICY_FILE_VERSION)),
         ("rules", Json::Arr(rules)),
     ])
     .encode())
+}
+
+/// [`render_policy`], one rule a line, for a file a person edits.
+pub fn render_policy_lines(policies: &PolicySet) -> Result<String, PolicyFileError> {
+    let rules = policies
+        .rules()
+        .iter()
+        .map(|r| rule_json(r).map(|json| format!("    {}", json.encode())))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(format!(
+        "{{\n  \"version\": {POLICY_FILE_VERSION},\n  \"rules\": [\n{}\n  ]\n}}\n",
+        rules.join(",\n")
+    ))
+}
+
+fn rule_json(r: &Rule) -> Result<Json, PolicyFileError> {
+    let resource = match &r.selector {
+        Selector::Any => ANY_RESOURCE,
+        Selector::Resource(id) if id.0 == ANY_RESOURCE => {
+            return Err(shape(format!(
+                "rule \"{}\" selects a resource named \"{ANY_RESOURCE}\", which a policy \
+                 file cannot tell apart from any resource",
+                r.id.0
+            )))
+        }
+        Selector::Resource(id) => id.0.as_str(),
+    };
+    let mut pairs = vec![
+        ("id", Json::s(&r.id.0)),
+        ("role", Json::s(&r.role.0)),
+        ("action", Json::s(&r.action.0)),
+    ];
+    if let Some(purpose) = &r.purpose {
+        pairs.push(("purpose", Json::s(&purpose.0)));
+    }
+    pairs.push(("resource", Json::s(resource)));
+    pairs.push((
+        "effect",
+        Json::s(match r.effect {
+            Effect::Permit => "permit",
+            Effect::Deny => "deny",
+        }),
+    ));
+    Ok(Json::obj(pairs))
 }
 
 fn rule(index: usize, item: &Json) -> Result<Rule, PolicyFileError> {

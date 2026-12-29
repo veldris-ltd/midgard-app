@@ -191,7 +191,7 @@ def validate(catalogue: dict, answers: Dict[str, str], password: Optional[str]) 
     if answers.get("FEEDS", "").split() and "heimdall" not in chosen:
         problems.append("Feeds are replayed into Heimdall: add Heimdall, or choose no feeds.")
     for key in ("CONSOLE", "OPERATOR_TOTP", "INSTALL_DOCKER", "INSTALL_PYTHON", "HOST_CHECKS_REVIEWED", "RESTORE_ON_FAILURE",
-                "TWO_PERSON_APPROVALS", "PUBLISH_MICROSOFT"):
+                "TWO_PERSON_APPROVALS", "POLICY_UPDATES", "PUBLISH_MICROSOFT"):
         if answers.get(key, "no") not in YES_NO:
             problems.append(f"{key} must be yes or no.")
     if answers.get("MODEL", "granite") not in ("granite", "reference"):

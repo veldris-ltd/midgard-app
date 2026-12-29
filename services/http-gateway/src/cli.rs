@@ -48,6 +48,7 @@ usage:
                 [--mesh-sync-clearance BAND[:COMPARTMENT,...]]
                 [--heimdall-addr HOST:PORT [--heimdall-server NAME] [--heimdall-purpose P]]
                 [--bifrost-addr HOST:PORT [--bifrost-server NAME] [--bifrost-purpose P]]
+                [--policy-updates NAME[,NAME...]|none]
                 [--mimir-addr HOST:PORT [--mimir-server NAME] [--agent-purpose P]
                  [--agent-max-tokens N]]]
                [--max-connections N] [--idle-timeout SECONDS] [--edge-rate-per-sec N]
@@ -63,6 +64,8 @@ usage:
       --bifrost-addr: relay the Bifrost console's reads to bifrost-fleet there, as the
       mesh identity, which must hold --bifrost-server (default bifrost-fleet); calls
       declare --bifrost-purpose (default fleet-management). Without it they answer 503
+      --policy-updates NAME[,NAME...]: add the rules a release brings to DIR/policy.json,
+      once each and audited, before serving; none makes none
       --mimir-addr: host the governed agent loop on /api/v1/agent/..., its model served
       by mimir-server there over PQ-mTLS, as the mesh identity (--mimir-server, default
       mimir-server); calls declare --agent-purpose (default investigation) and allow
@@ -171,6 +174,8 @@ pub struct ServeArgs {
     pub bifrost_server: String,
     /// The purpose those calls declare: the one the fleet's channel opens for.
     pub bifrost_purpose: String,
+    /// The policy updates to make before serving. See [`service_runtime::policy_updates`].
+    pub policy_updates: Option<String>,
     /// Where mimir-server is, if this gateway hosts the agent loop. [RF-MI-4]
     pub mimir_addr: Option<String>,
     /// The mesh identity mimir-server must hold.
@@ -258,6 +263,7 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
         bifrost_addr: None,
         bifrost_server: "bifrost-fleet".to_string(),
         bifrost_purpose: "fleet-management".to_string(),
+        policy_updates: None,
         mimir_addr: None,
         mimir_server: "mimir-server".to_string(),
         agent_purpose: "investigation".to_string(),
@@ -305,6 +311,10 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
             "--bifrost-addr" => serve.bifrost_addr = Some(value.clone()),
             "--bifrost-server" => serve.bifrost_server = value.clone(),
             "--bifrost-purpose" => serve.bifrost_purpose = value.clone(),
+            "--policy-updates" => {
+                service_runtime::policy_updates::check_updates(value)?;
+                serve.policy_updates = Some(value.clone());
+            }
             "--mimir-addr" => serve.mimir_addr = Some(value.clone()),
             "--mimir-server" => serve.mimir_server = value.clone(),
             "--agent-purpose" => serve.agent_purpose = value.clone(),
@@ -473,6 +483,17 @@ mod tests {
     }
 
     /// Bifrost is relayed only when it is given, as the gateway's mesh identity. [RC-37]
+    #[test]
+    fn policy_updates_are_made_only_when_named_and_must_exist() {
+        assert_eq!(serve(&[]).policy_updates, None);
+        for named in ["breakglass-alerts,bifrost-console", "none"] {
+            let args = serve(&["--policy-updates", named]);
+            assert_eq!(args.policy_updates.as_deref(), Some(named));
+        }
+        let argv = ["--state-dir", "/state", "--policy-updates", "nonsense"].map(String::from);
+        assert!(parse(&argv).unwrap_err().contains("'nonsense'"));
+    }
+
     #[test]
     fn bifrost_is_relayed_when_its_address_is_given_and_needs_the_mesh_identity() {
         assert_eq!(serve(&[]).bifrost_addr, None);

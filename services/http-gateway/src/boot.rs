@@ -55,6 +55,7 @@ use crate::state_dir::{
     StateDir, StateLock, BREAKGLASS_LEDGER_ID, IDP_KEY_ID, LEDGER_ID, PRIVILEGE_LEDGER_ID, STORE_ID,
 };
 use crate::SecuredGateway;
+use service_runtime::policy_updates::read_updated;
 
 /// The gateway a state directory serves.
 pub type DurableGateway = SecuredGateway<DurableObjectStore, FileLedger>;
@@ -96,19 +97,23 @@ pub fn open_state_dir(
     audit_pin: &PinnedKey,
     wrap: &RootWrap,
 ) -> Result<ServedEnclosure, String> {
-    open_state_dir_mirrored(state, allowed_origins, audit_pin, None, wrap)
+    open_state_dir_mirrored(state, allowed_origins, audit_pin, None, wrap, None)
 }
 
 /// [`open_state_dir`], with the governance ledger's checkpoints also kept in the
 /// checkpoint mirror `checkpoint_mirror`, a directory outside the state directory:
 /// a ledger behind the mirror refuses to boot, and every later checkpoint is written
 /// there too. `None` is exactly [`open_state_dir`]. [MG-SEC-05]
+///
+/// `policy_updates` names the updates made to the policy file first: see
+/// [`service_runtime::policy_updates`].
 pub fn open_state_dir_mirrored(
     state: &StateDir,
     allowed_origins: Vec<String>,
     audit_pin: &PinnedKey,
     checkpoint_mirror: Option<&Path>,
     wrap: &RootWrap,
+    policy_updates: Option<&str>,
 ) -> Result<ServedEnclosure, String> {
     let lock = StateLock::acquire(state, "http-gateway")?;
 
@@ -195,11 +200,16 @@ pub fn open_state_dir_mirrored(
             state.ledger().display()
         );
     }
-    let audit_entries = writer.entries().len();
-
     let policy_path = state.policy();
-    let policy_text = std::fs::read_to_string(&policy_path)
-        .map_err(|e| format!("cannot read {}: {e}", policy_path.display()))?;
+    let policy_text = read_updated(
+        &policy_path,
+        "http-gateway",
+        policy_updates,
+        &mut writer,
+        crate::now_secs(),
+        &mut |line| eprintln!("http-gateway: {line}"),
+    )?;
+    let audit_entries = writer.entries().len();
     let policy =
         parse_policy(&policy_text).map_err(|e| format!("{}: {e}", policy_path.display()))?;
     let governance = Governance::with_audit(DefaultPdp::new(policy), writer);

@@ -243,6 +243,11 @@ PY
         env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; TWO_PERSON=no; gateway_extra_args' t "$installer"
     expect "two people adds --two-person-approvals" ", --two-person-approvals" \
         env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; TWO_PERSON=yes; gateway_extra_args' t "$installer"
+    # The rules a release brings: named by default, none when the answers say no. [NFR-SEC-2]
+    expect "an upgrade adds the access rules its release brings" "unset" \
+        bash -c '. "$1"; docker() { echo "${MIDGARD_POLICY_UPDATES:-unset}"; }; COMPONENTS=""; dc up' t "$installer"
+    expect "POLICY_UPDATES=no leaves them to the owner" "none" \
+        bash -c '. "$1"; docker() { echo "${MIDGARD_POLICY_UPDATES:-unset}"; }; COMPONENTS=""; POLICY_UPDATES=no; dc up' t "$installer"
     # Microsoft sign-in: off unless chosen and published, and then through the broker, on
     # networks only the gateway and it share. [RF-IAM-4] [NFR-PRV-1]
     mspub="$(mktemp)"

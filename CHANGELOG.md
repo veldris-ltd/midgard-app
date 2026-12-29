@@ -27,9 +27,14 @@ CONTRIBUTING.md for the version policy.
   last run ended or why it failed (`GET /api/v1/forge/jobs`): its worker reports them to
   the gateway through the door it already syncs by, with no address, user, query or secret,
   and a person sees the jobs whose records they are cleared for. A worker that has stopped
-  reporting is said to have. Neither console changes anything. **An existing fleet needs
-  four rules added to its `policy.json`** before Bifrost's screens can read it: see
-  `docs/ops/UPGRADING.md`, step 8. Forge needs none. [RC-37] [FR-B-3] [FR-F-2] [AC-M-4]
+  reporting is said to have. Neither console changes anything. [RC-37] [FR-B-3] [FR-F-2] [AC-M-4]
+- **An upgrade adds the access rules it needs.** An enclosure's `policy.json` files are its
+  own and no upgrade replaces them, so new rules had to be added by hand. Now each service
+  adds the ones its release brings as it starts, when `--policy-updates` names them, as
+  the installer and the chart do: once each, on its signed ledger, with the old file kept,
+  and never changing, overriding or bringing back a rule of yours. `POLICY_UPDATES=no`
+  or `policyUpdates: []` turns it off. See `docs/ops/UPGRADING.md`, step 8.
+  [NFR-SEC-1] [NFR-SEC-2] [RC-33]
 - **Heimdall and Mimir in the browser.** The installer and the release serve their consoles
   beside Midgard's when they are installed, and the screens show only what the server
   says. Heimdall has the picture, on a map area fitted to its tracks, with feeds, entities,
@@ -111,7 +116,7 @@ CONTRIBUTING.md for the version policy.
 - **Break-glass alerts, read by policy.** `GET /api/v1/admin/alerts` serves requests,
   windows and alerts to a user whose policy grants `ReadAlerts` on `breakglass-alerts`;
   the shipped policies give it to new login roles `security-officer` and `auditor`. An
-  existing `policy.json` needs the two rules added. Each alert is also a warning in the
+  upgrade adds the two rules to an existing `policy.json`. Each alert is also a warning in the
   gateway's log and a count in `breakglass_alerts_total`; the gateway pages nobody.
 - **The admin console shows real break-glass data.** Built with `VITE_GATEWAY=http` it
   signs in to an enclosure and shows windows, reviews due and alerts, read-only, with

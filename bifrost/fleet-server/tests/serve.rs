@@ -123,6 +123,10 @@ impl Drop for Running {
 }
 
 fn start(identity: &Path, state: &Path) -> Running {
+    start_with(identity, state, &[])
+}
+
+fn start_with(identity: &Path, state: &Path, more: &[&str]) -> Running {
     let mut child = Command::new(env!("CARGO_BIN_EXE_bifrost-fleet"))
         .env(
             "MIDGARD_KEYSTORE_PASSPHRASE_FILE",
@@ -138,6 +142,7 @@ fn start(identity: &Path, state: &Path) -> Running {
             "--health-bind",
             "127.0.0.1:0",
         ])
+        .args(more)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -564,5 +569,80 @@ fn the_gateway_relays_a_users_read_of_the_fleet_and_nothing_else() {
             row("host-a", "DENY Relay", None),
         ]
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A fleet whose policy file an earlier release wrote. Started with the update named, the
+/// service adds the console's rules to the file itself and serves them, with a row in its
+/// ledger. A rule removed afterwards is not brought back. [NFR-SEC-2] [RC-37]
+#[test]
+fn a_named_policy_update_lets_the_console_read_an_older_fleet() {
+    const OLD: &str = r#"{ "version": 1, "rules": [
+        { "id": "agent-channel", "role": "fleet-agent", "action": "OpenChannel",
+          "resource": "*", "effect": "permit" } ] }"#;
+    let root = scratch("policy-update");
+    let idp = Idp::generate("midgard-idp", &mut OsRng).unwrap();
+    let (server_identity, clients, state) = (
+        root.join("server"),
+        root.join("clients"),
+        root.join("state"),
+    );
+    issue(&idp, &server_identity, "bifrost-fleet", &["fleet-manager"]);
+    issue(&idp, &clients, "http-gateway", &["fabric-gateway"]);
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("policy.json"), OLD).unwrap();
+    std::fs::write(state.join("channels.json"), CHANNELS).unwrap();
+    let passphrase = test_passphrase();
+    let wrap = RootWrap::Passphrase(&passphrase);
+    let gateway = ServiceIdentity::load(&clients, "http-gateway", &wrap).unwrap();
+    // The outcome byte of a relayed read, or none when the channel does not open.
+    let read = |server: &Running| {
+        service_runtime::client::call_cleared(
+            &gateway,
+            &server.mesh,
+            "bifrost-fleet",
+            "fleet-management",
+            "Relay",
+            br#"{"user":{"subject":"olive","roles":["operator"],"clearance":"open"},"method":"FleetStatus","payload":""}"#,
+        )
+        .ok()
+        .map(|answer| answer[0])
+    };
+    let update = ["--policy-updates", "breakglass-alerts,bifrost-console"];
+
+    assert_eq!(read(&start(&server_identity, &state)), None, "not named");
+    assert_eq!(
+        std::fs::read_to_string(state.join("policy.json")).unwrap(),
+        OLD
+    );
+
+    assert_eq!(
+        read(&start_with(&server_identity, &state, &update)),
+        Some(0)
+    );
+    let updated = std::fs::read_to_string(state.join("policy.json")).unwrap();
+    assert!(updated.contains("console-operator-read"), "{updated}");
+
+    let without: Vec<&str> = updated
+        .lines()
+        .filter(|l| !l.contains("console-operator-read"))
+        .collect();
+    std::fs::write(state.join("policy.json"), without.join("\n")).unwrap();
+    assert_eq!(
+        read(&start_with(&server_identity, &state, &update)),
+        Some(1),
+        "removed, and it stays removed"
+    );
+
+    let ledger = ServiceIdentity::load(&server_identity, "bifrost-fleet", &wrap)
+        .unwrap()
+        .audit_writer(state.join("fleet.ledger"), "bifrost-fleet-audit")
+        .unwrap();
+    let made = ledger
+        .entries()
+        .iter()
+        .filter(|e| e.record.action.0 == "UPDATE policy: bifrost-console")
+        .count();
+    assert_eq!(made, 1);
     let _ = std::fs::remove_dir_all(&root);
 }
