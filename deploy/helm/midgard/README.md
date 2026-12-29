@@ -157,6 +157,10 @@ at rest here too; the store remains the source of truth for rotation and revocat
 
 ## Renewal and revocation
 
+With the `kubernetes` provider, `bash deploy/helm/mesh-renew.sh` renews every identity and
+restarts the services
+([docs/ops/MESH_RENEWAL_KUBERNETES.md](../../../docs/ops/MESH_RENEWAL_KUBERNETES.md)).
+
 Certificates are renewed with `mg-admin mesh renew` and revoked with
 `mg-admin mesh revoke`, which writes a newer signed `mesh.crl`
 ([docs/ops/PKI.md](../../../docs/ops/PKI.md), "Renewal" and "Revocation"). Update

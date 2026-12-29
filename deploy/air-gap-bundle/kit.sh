@@ -4,7 +4,8 @@
 #
 #   bash deploy/air-gap-bundle/kit.sh OUT.tar
 #
-# It holds, at their paths in this repository: install.sh; set-digests.sh; externals.sh
+# It holds, at their paths in this repository: install.sh; set-digests.sh; mesh-renew.sh,
+# for the operator (docs/ops/MESH_RENEWAL_KUBERNETES.md); externals.sh
 # and externals.lock; build.sh and service.Dockerfile with release-artefacts.sh, the
 # annotation list and the release's rows (supply-chain/release-rows.txt, the output of
 # `release-artefacts.sh --rows` here), which install.sh --rebuild needs where there is no
@@ -24,7 +25,7 @@ set -euo pipefail
 out="$1"
 cd "$(dirname "$0")/../.."
 
-files=(deploy/air-gap-bundle/install.sh deploy/helm/set-digests.sh
+files=(deploy/air-gap-bundle/install.sh deploy/helm/set-digests.sh deploy/helm/mesh-renew.sh
        deploy/images/externals.sh deploy/images/build.sh deploy/images/start.sh
        deploy/images/service.Dockerfile
        tools/ci/release-artefacts.sh supply-chain/release-artefacts.txt)
