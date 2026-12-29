@@ -16,6 +16,8 @@ CONTRIBUTING.md for the version policy.
   (`GET /api/v1/apps`). What goes through the tab's storage is a code the gateway gives for
   the session (`POST /api/v1/session/leave` and `arrive`), good for that app, once, within
   15 seconds; the session's token is never put in web storage. [RC-37] [AC-RF-IAM-2d]
+  Below them the menu names the rest of the suite, which cannot be opened there: Forge and
+  Bifrost have no browser screens yet, and Gungnir and Forseti are planned.
 - **Heimdall and Mimir in the browser.** The installer and the release serve their consoles
   beside Midgard's when they are installed, and the screens show only what the server
   says. Heimdall has the picture, on a map area fitted to its tracks, with feeds, entities,

@@ -2,7 +2,7 @@ import * as React from 'react';
 
 /** Typographic product identity: initial tile + wordmark. Plain type by design; no logos were provided or invented. */
 export interface ProductMarkProps extends React.HTMLAttributes<HTMLSpanElement> {
-  product?: 'midgard' | 'forge' | 'mimir' | 'bifrost' | 'heimdall' | 'admin';
+  product?: 'midgard' | 'forge' | 'mimir' | 'bifrost' | 'heimdall' | 'admin' | 'gungnir' | 'forseti';
   /** Show the mono descriptor line under the wordmark */
   showDescriptor?: boolean;
   size?: 'sm' | 'md' | 'lg';
@@ -21,6 +21,9 @@ export function ProductMark({ product = 'midgard', showDescriptor = true, size =
     mimir:    { name: 'MIMIR', desc: 'LOCAL AGENTIC AI', c: 'var(--mimir-300)', tint: 'var(--mimir-tint)' },
     bifrost:  { name: 'BIFROST', desc: 'CONTINUOUS DELIVERY', c: 'var(--bifrost-300)', tint: 'var(--bifrost-tint)' },
     heimdall: { name: 'HEIMDALL', desc: 'OPERATIONAL FUSION', c: 'var(--heimdall-300)', tint: 'var(--heimdall-tint)' },
+    // Designed, not built (SAD_08, SAD_08b), so neither has a colour of its own yet.
+    gungnir:  { name: 'GUNGNIR', desc: 'CONSEQUENCE PROJECTION', c: 'var(--grey-100)', tint: 'rgba(127,127,127,0.16)' },
+    forseti:  { name: 'FORSETI', desc: 'FORECAST ASSURANCE', c: 'var(--grey-100)', tint: 'rgba(127,127,127,0.16)' },
     admin:    { name: 'ADMIN', desc: 'SUITE CONTROL PANEL', c: 'var(--grey-100)', tint: 'rgba(127,127,127,0.16)' },
   };
   const p = products[product] || products.midgard;

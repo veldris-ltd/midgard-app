@@ -20,6 +20,17 @@ export const WEB_APPS = Object.keys(FOLDERS) as WebApp[];
 
 export const isWebApp = (id: string): id is WebApp => id in FOLDERS;
 
+/** The rest of the suite, which the switcher names and cannot open. Forge and Bifrost
+ *  are services with no connected screens for the browser; Gungnir and Forseti are
+ *  designed and not built. It says nothing of what this server runs. An app moves to
+ *  `WebApp` when its screens can sign in to a server. */
+export const NOT_YET = [
+  { id: 'forge', why: 'No browser screens yet' },
+  { id: 'bifrost', why: 'No browser screens yet' },
+  { id: 'gungnir', why: 'Planned' },
+  { id: 'forseti', why: 'Planned' },
+] as const;
+
 /** The address of `to`, from the page of `from` at `here`: `null` when the page is not
  *  where this site would serve it (a console run by itself, from its own folder). */
 export function appHref(from: WebApp, to: WebApp, here: string): string | null {

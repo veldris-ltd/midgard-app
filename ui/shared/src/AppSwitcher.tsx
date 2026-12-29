@@ -1,12 +1,14 @@
 import * as React from 'react';
 import { Icon, ProductMark } from '@midgard/design-system';
+import { NOT_YET } from './apps';
 import { useSession } from './AuthGate';
 import type { ConsoleProduct } from './nav';
 
 /* AppSwitcher — the product's name in the top bar, which opens the server's other apps.
  * They are links, so they can be reached by keyboard and opened in a tab of their own; a
- * plain click keeps the session. Where there is nothing to switch to, or no saying, it is
- * the name alone. [RC-37] */
+ * plain click keeps the session. Below them are the suite's apps that cannot be opened
+ * here, each saying why, as plain text: there is nothing to press. Until the server has
+ * said what it runs, and in a demonstration, it is the name alone. [RC-37] */
 export function AppSwitcher({ product }: { product: ConsoleProduct }): React.ReactElement {
   const { apps } = useSession();
   const [open, setOpen] = React.useState(false);
@@ -15,7 +17,8 @@ export function AppSwitcher({ product }: { product: ConsoleProduct }): React.Rea
 
   React.useEffect(() => {
     if (!open) return undefined;
-    root.current?.querySelector<HTMLAnchorElement>('a:not([aria-current])')?.focus();
+    const links = root.current;
+    (links?.querySelector<HTMLElement>('a:not([aria-current])') ?? links?.querySelector('a'))?.focus();
     const onDown = (e: MouseEvent) => {
       if (root.current && !root.current.contains(e.target as Node)) setOpen(false);
     };
@@ -33,7 +36,7 @@ export function AppSwitcher({ product }: { product: ConsoleProduct }): React.Rea
   }, [open]);
 
   const mark = <ProductMark product={product} size="sm" showDescriptor={false} />;
-  if (!apps.some((a) => a.id !== product)) return mark;
+  if (apps.length === 0) return mark;
   return (
     <div ref={root} style={{ position: 'relative' }}>
       <button
@@ -41,7 +44,7 @@ export function AppSwitcher({ product }: { product: ConsoleProduct }): React.Rea
         type="button"
         aria-expanded={open}
         aria-controls="mg-apps"
-        title="Switch app"
+        title="Apps"
         onClick={() => setOpen((o) => !o)}
         style={{
           display: 'inline-flex', alignItems: 'center', gap: 8, padding: '3px 8px 3px 3px', margin: '-3px 0 -3px -3px',
@@ -57,7 +60,8 @@ export function AppSwitcher({ product }: { product: ConsoleProduct }): React.Rea
           id="mg-apps"
           aria-label="Apps on this server"
           style={{
-            position: 'absolute', left: 0, top: 'calc(100% + 8px)', zIndex: 200, width: 'min(280px, calc(100vw - 24px))',
+            position: 'absolute', left: 0, top: 'calc(100% + 8px)', zIndex: 200, width: 'min(320px, calc(100vw - 24px))',
+            maxHeight: 'calc(100vh - 80px)', overflowY: 'auto',
             padding: 6, display: 'flex', flexDirection: 'column', gap: 2,
             background: 'var(--surface-raised, var(--bg-raised))', border: '1px solid var(--border)',
             borderRadius: 'var(--radius-md)', boxShadow: 'var(--shadow-lg)',
@@ -88,6 +92,20 @@ export function AppSwitcher({ product }: { product: ConsoleProduct }): React.Rea
               </a>
             );
           })}
+          <ul
+            aria-label="Not available here yet"
+            style={{ listStyle: 'none', margin: '4px 0 0', padding: '4px 0 0', borderTop: '1px solid var(--border)' }}
+          >
+            {NOT_YET.map(({ id, why }) => (
+              <li
+                key={id}
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '7px 10px' }}
+              >
+                <ProductMark product={id} size="sm" style={{ opacity: 0.55 }} />
+                <span style={{ fontSize: 11, lineHeight: 1.3, textAlign: 'right', color: 'var(--text-muted)' }}>{why}</span>
+              </li>
+            ))}
+          </ul>
         </nav>
       )}
     </div>
