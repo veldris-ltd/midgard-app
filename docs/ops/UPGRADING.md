@@ -307,6 +307,9 @@ its log says which file and why. Then:
 - **Break-glass windows are kept from this release on**, in `admin/breakglass.journal`,
   `admin/alerts.journal` and `admin/breakglass.ledger` in the gateway's state directory.
   Back them up with the rest of it.
+- **Administrators can remove and reset users** ([RUNNING.md](../guides/RUNNING.md#removing-and-resetting-users)).
+  The first removal or reset writes records an earlier release does not open, `v0.1.0-rc.6`
+  included: it refuses to start rather than let a removed user back in.
 
 ## Rolling back
 

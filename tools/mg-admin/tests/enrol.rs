@@ -461,6 +461,92 @@ fn enrol_reject_removes_a_parked_enrolment() {
     }
 }
 
+/// Resetting and removing a user from the command line, against a running gateway: two
+/// administrators for the reset, one for the removal, and a one-time code typed with the
+/// space authenticator apps show. [FR-AD-5]
+#[test]
+fn administrators_reset_and_remove_a_user() {
+    let (dir, keystore, codes) = two_administrators("users");
+    let gateway = serve(&dir);
+    let run = |command: &[&str], admin: &str, extra: &[&str]| {
+        let code = codes.code(admin);
+        let mut args: Vec<String> = command.iter().map(|s| s.to_string()).collect();
+        args.extend([
+            "--gateway".to_string(),
+            gateway.clone(),
+            "--admin".to_string(),
+            admin.to_string(),
+            "--keystore".to_string(),
+            keystore(admin).display().to_string(),
+            "--totp".to_string(),
+            format!("{} {}", &code[..3], &code[3..]),
+        ]);
+        args.extend(extra.iter().map(|s| s.to_string()));
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let done = mg_admin(&refs, "");
+        assert!(done.status.success(), "{command:?}: {}", stderr(&done));
+        stdout(&done)
+    };
+    let word = |text: &str, wanted: &dyn Fn(&str) -> bool| {
+        text.split_whitespace()
+            .find(|w| wanted(w))
+            .unwrap_or_else(|| panic!("not found in: {text}"))
+            .to_string()
+    };
+    let is_code = |w: &str| w.len() == 32 && w.chars().all(|c| c.is_ascii_hexdigit());
+    let activate = |code: &str| {
+        let body =
+            format!(r#"{{"username":"olivia","activationCode":"{code}","password":"{PASSWORD}"}}"#);
+        post(&gateway, "/api/v1/activate", &body)
+    };
+
+    let requested = run(&["enrol", "request"], "alice", REQUEST_OLIVIA);
+    let id = word(&requested, &|w| w.starts_with("enrol-olivia-"));
+    let approve = ["--id", &id, "--subject", "olivia"];
+    let first = word(&run(&["enrol", "approve"], "bob", &approve), &is_code);
+
+    // olivia lost the code before using it: the reset replaces it.
+    let why = ["--subject", "olivia", "--reason", "lost the code"];
+    let requested = run(&["user", "reset", "request"], "alice", &why);
+    assert!(requested.contains("cannot sign in"), "{requested}");
+    let id = word(&requested, &|w| w.starts_with("reset-olivia-"));
+    let listed = run(&["user", "list"], "bob", &[]);
+    assert!(
+        listed.starts_with("1 user(s)")
+            && listed.contains(&id)
+            && listed.contains("requested-by=alice"),
+        "{listed}"
+    );
+    let approve = ["--id", &id, "--subject", "olivia"];
+    let second = word(
+        &run(&["user", "reset", "approve"], "bob", &approve),
+        &is_code,
+    );
+    assert_eq!(activate(&first).0, 401, "the first code is gone");
+    let (status, body) = activate(&second);
+    assert_eq!(status, 200, "{body}");
+    let code = totp_of(&body).code_at(now());
+    assert_eq!(login_status(&gateway, Some(&code)), 200);
+
+    let requested = run(&["user", "reset", "request"], "bob", &why);
+    let id = word(&requested, &|w| w.starts_with("reset-olivia-"));
+    let reject = ["--id", &id, "--reason", "found it"];
+    let rejected = run(&["user", "reset", "reject"], "alice", &reject);
+    assert!(
+        rejected.contains("'olivia' signs in as before"),
+        "{rejected}"
+    );
+
+    let removed = run(&["user", "remove"], "alice", &why);
+    assert!(removed.contains("'olivia' is removed"), "{removed}");
+    assert!(run(&["user", "list"], "bob", &[]).starts_with("0 user(s)"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+    for admin in ["alice", "bob"] {
+        let _ = std::fs::remove_file(keystore(admin));
+    }
+}
+
 /// GET the audit trail with `token`: the response body.
 fn audit_trail(gateway: &str, token: &str) -> String {
     let addr = gateway.trim_start_matches("http://");
