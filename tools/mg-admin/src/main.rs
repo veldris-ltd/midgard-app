@@ -249,9 +249,11 @@ COMMANDS:
              declared for any other is refused; without, it binds none. Never
              overwrites an existing service's identity.
   mesh renew give a service a fresh key and certificate in --out, keeping its roles
-             and, unless --clearance or --purposes says otherwise, the clearance its
-             certificate grants and the purposes it binds. An expired certificate is
-             renewed the same way.
+             and, unless told otherwise, the clearance and compartments its certificate
+             grants and the purposes it binds. --clearance replaces both the clearance
+             and the compartments; --compartments alone keeps the clearance. The old
+             certificate must be one this enclosure signed; an expired one is renewed
+             the same way.
              With --within, does nothing until the certificate expires within that many
              days, so it can run from a timer. Restart the service afterwards.
   mesh show  print what the certificate in --cert says: its service, roles, clearance,

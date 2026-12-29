@@ -501,9 +501,11 @@ pub(crate) fn mesh_upgrade(o: &Options) -> Result<String, Failure> {
 /// Reissue a service's certificate with a fresh identity key, replacing its keystore
 /// and certificate in `--out`. With `--within <days>` nothing happens until the current
 /// certificate expires within that many days, so it can run on a timer. The service
-/// keeps its roles and, without `--clearance` or `--compartments`, its clearance; `--days`
-/// applies to the new certificate. The old certificate is not revoked: it simply expires,
-/// and one that already has is renewed the same way. [MG-SEC-02] [MG-SEC-04]
+/// keeps its roles and, without `--clearance`, its level and any compartments
+/// `--compartments` does not replace; `--days` applies to the new certificate. Only a
+/// certificate this enclosure signed is renewed, since its terms carry over. The old
+/// certificate is not revoked: it simply expires, and one that already has is renewed
+/// the same way. [MG-SEC-02] [MG-SEC-04]
 pub(crate) fn mesh_renew(o: &Options) -> Result<String, Failure> {
     let state = StateDir::new(o.require("state-dir")?);
     let service = o.require("service")?;
@@ -546,16 +548,36 @@ pub(crate) fn mesh_renew(o: &Options) -> Result<String, Failure> {
 
     let _lock = StateLock::acquire(&state, "mg-admin mesh renew").map_err(Failure::Run)?;
     let idp = issuer(&state, &wrap)?;
+    // Roles, clearance and purposes carry over from the old certificate, so it must be
+    // one this enclosure signed: an edited file would otherwise come back genuine. It is
+    // checked at its own start, so an expired one still counts. [MG-SEC-04]
+    pq_mtls::verify_cert(
+        &old,
+        &idp.trust_anchor(),
+        idp.provider(),
+        old.terms.not_before,
+    )
+    .map_err(|e| {
+        Failure::Run(format!(
+            "{} is not a certificate this enclosure signed ({e}), so it is not renewed: \
+             put the genuine one back, or give the service a new identity with mesh issue",
+            cert_path.display()
+        ))
+    })?;
     let identity_key = Keystore::generate(service, IDP_SIG_ALG, &mut OsRng)
         .map_err(|e| Failure::Run(format!("cannot generate the identity key: {e}")))?;
     // A renewal keeps the purposes the old certificate bound unless told otherwise, so
     // a timer never widens what a service may declare. [VLD-ANB-MIDGARD-0063]
     let purposes = purposes.or(old.terms.purposes.clone());
     // Nor does a renewal change the clearance unless told to. [MG-SEC-04]
-    let clearance = if o.get("clearance").is_none() && o.get("compartments").is_none() {
-        old.terms.clearance.clone()
-    } else {
-        asked
+    let clearance = match (o.get("clearance"), o.get("compartments")) {
+        (None, None) => old.terms.clearance.clone(),
+        // New compartments at the level it has.
+        (None, Some(_)) => Posture {
+            level: old.terms.clearance.level,
+            compartments: asked.compartments,
+        },
+        (Some(_), _) => asked,
     };
     let grant = describe_grant(&clearance, &purposes);
     let cert = certify_service(

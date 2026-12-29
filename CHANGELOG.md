@@ -88,7 +88,8 @@ CONTRIBUTING.md for the version policy.
 ### Fixed
 - **Renewing a mesh certificate keeps its clearance and compartments.** Without
   `--clearance`, `mg-admin mesh renew` used to set them to `open` with none, saying so only
-  in its output. [MG-SEC-04]
+  in its output. A certificate this enclosure did not sign, or that was changed since, is
+  refused, so an edited file cannot be renewed into a genuine one. [MG-SEC-04]
 - **A one-time code typed with the space the authenticator app shows (`123 456`) is
   accepted**, at sign-in, for an approval and by `mg-admin`. It was refused as
   `invalid credentials`. [VLD-ANB-MIDGARD-0026]
