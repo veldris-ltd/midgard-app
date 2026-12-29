@@ -20,8 +20,9 @@ use governance::Governance;
 use iam::IDP_SIG_ALG;
 use model_server::{
     BackendDescriptor, HwProfile, InferError, InferenceHandler, InferenceLimits, InferenceRequest,
-    InferenceResponse, Locality, LogicalClock, ModelBackend, NodeProfile, PreparedRequest, Quant,
-    RawCompletion, Server, ServingState, WorkloadClass, MODEL_REVOKED, SERVING_STOPPED,
+    InferenceResponse, Locality, LogicalClock, ModelBackend, ModelStatus, NodeProfile,
+    PreparedRequest, Quant, RawCompletion, ServedModel, Server, ServingState, StatusCheck,
+    StatusRequest, WorkloadClass, MODEL_REVOKED, SERVING_STOPPED,
 };
 use policy::{
     Action, ClassificationLevel, DefaultPdp, Effect, Marking, PolicySet, Purpose, Resource,
@@ -450,4 +451,49 @@ fn a_stop_lets_calls_in_flight_finish_and_counts_them() {
         );
     }
     assert_eq!(state.in_flight(), 0, "drained");
+}
+
+#[test]
+fn a_status_is_audited_reaches_no_engine_and_says_when_serving_is_stopped() {
+    // [AC-MI-7] [NFR-SEC-1]
+    let backend = Arc::new(Recording {
+        descriptor: descriptor(),
+        seen: Mutex::new(Vec::new()),
+    });
+    let state = Arc::new(ServingState::new());
+    let served = ServedModel {
+        id: "granite".into(),
+        version: "3.3.0".into(),
+        family: "Granite".into(),
+        sha256: "ab".repeat(32),
+    };
+    let h = unshared(handler(backend.clone(), InferenceLimits::default()))
+        .with_serving_state(state.clone())
+        .with_status(
+            Some(served.clone()),
+            Arc::new(|| {
+                vec![StatusCheck {
+                    name: "model-sidecar".into(),
+                    healthy: true,
+                }]
+            }),
+        );
+    let peer = consumer("http-gateway");
+    let ask = StatusRequest {
+        purpose: "investigation".into(),
+    };
+    let ask = || ModelStatus::decode(&h.handle(&peer, &channel(), &ask.encode())).unwrap();
+
+    let status = ask();
+    assert_eq!(status.model, Some(served));
+    assert_eq!(status.stopped, None);
+    assert_eq!(status.checks.len(), 1);
+    assert_eq!(status.max_tokens, InferenceLimits::default().max_tokens);
+    let recorded = h.audit_actions();
+    assert_eq!(recorded[recorded.len() - 2], "PERMIT Infer");
+    assert!(recorded[recorded.len() - 1].starts_with("Infer:STATUS decision_seq="));
+
+    state.stop(SERVING_STOPPED);
+    assert_eq!(ask().stopped.as_deref(), Some(SERVING_STOPPED));
+    assert!(backend.seen.lock().unwrap().is_empty(), "nothing inferred");
 }

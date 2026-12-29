@@ -15,6 +15,18 @@ export { createHeimdallHttpGateway } from './http/HeimdallHttp';
 export type { HeimdallHttpOptions } from './http/HeimdallHttp';
 export { createMimirHttpGateway } from './http/MimirHttp';
 export type { MimirHttpOptions } from './http/MimirHttp';
+export type {
+  MimirCheckResult,
+  MimirChecksView,
+  MimirEvalsRun,
+  MimirModelStatus,
+  MimirModelView,
+  MimirReads,
+  MimirStop,
+  MimirTurnRecord,
+  MimirTurnsView,
+  MimirVerdict,
+} from './http/MimirReads';
 export { createBifrostHttpGateway } from './http/BifrostHttp';
 export type {
   FleetChannel,

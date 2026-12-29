@@ -332,6 +332,7 @@ impl AgentModel for ProposesTriage {
             }],
             inferences: Vec::new(),
             refusal: None,
+            served: None,
         }
     }
 }

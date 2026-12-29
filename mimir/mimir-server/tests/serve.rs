@@ -624,6 +624,13 @@ fn a_signed_model_is_served_through_its_sidecar_and_a_tampered_one_never_starts(
             .unwrap_or_else(|| panic!("no user turn: {}", requests[0]));
         assert!(system < user, "{}", requests[0]);
     }
+    // It says so itself, by its signed manifest, and asks the engine nothing. [AC-MI-7]
+    let status = probe_with(&consumers, "forge-worker", &server.mesh, &["--status"]);
+    assert!(status.status.success(), "{}", text(&status.stderr));
+    let out = text(&status.stdout);
+    assert!(out.contains("engine=llama-cpp/granite-test"), "{out}");
+    assert!(out.contains("model=granite-test version="), "{out}");
+    assert_eq!(requests.lock().unwrap().len(), 1);
     drop(server);
 
     // With no sidecar answering, the service is not ready and refuses to infer.

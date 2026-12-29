@@ -25,6 +25,9 @@
 //! executed action that only replaced existing objects can be put back with `/undo`
 //! for [`UNDO_WINDOW`] seconds, unless the object has changed since.
 //!
+//! What the loop did, and what the model server says of itself, is read at the routes in
+//! [`crate::agent_record`].
+//!
 //! The model is Mimir's, over PQ-mTLS (`http-gateway --mimir-addr`); its answer is
 //! read as the A.1 output contract, and anything else is a refusal. The development
 //! gateway uses the deterministic reference agent instead, which acts only on an
@@ -40,6 +43,7 @@ use agent_runtime::{
 };
 use fabric::{LedgerStore, ObjectStore, PolicyContext, UndoRecord};
 
+use crate::agent_record::AgentRecord;
 use crate::enclosure::{EdgeError, Enclosure};
 use crate::json::Json;
 
@@ -153,7 +157,12 @@ impl Proposal {
 
 /// The loop and the proposals it has made, per user.
 pub struct AgentHost {
-    pub(crate) governed: Mutex<GovernedLoop>,
+    pub(crate) governed: GovernedLoop,
+    /// Held while the model answers, so it is asked one question at a time; nothing else
+    /// waits for it.
+    pub(crate) thinking: Mutex<()>,
+    /// What the agent did.
+    pub(crate) record: AgentRecord,
     proposals: Mutex<Vec<Proposal>>,
     next: Mutex<u64>,
     /// Whether a turn may name the action to take (the reference agent, on the
@@ -167,7 +176,9 @@ impl AgentHost {
     /// development gateway turns it on.
     pub fn new(governed: GovernedLoop, intents: bool) -> Self {
         Self {
-            governed: Mutex::new(governed),
+            governed,
+            thinking: Mutex::new(()),
+            record: AgentRecord::default(),
             proposals: Mutex::new(Vec::new()),
             next: Mutex::new(1),
             intents,
@@ -178,10 +189,11 @@ impl AgentHost {
         self.proposals.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Forget what was proposed to `requester`, who has been removed, so that whoever is
-    /// given the name next never sees or runs it. [FR-AD-5]
+    /// Forget `requester`'s turns and what was proposed to them, who has been removed, so
+    /// that whoever is given the name next never sees or runs it. [FR-AD-5]
     pub(crate) fn forget(&self, requester: &str) {
         self.proposals().retain(|p| p.requester != requester);
+        self.record.forget(requester);
     }
 
     /// Keep `proposal`, making room among the requester's settled ones if needed.

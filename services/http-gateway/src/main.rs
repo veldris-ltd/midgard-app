@@ -273,20 +273,31 @@ fn main() {
     // The agent loop's model is Mimir's, called as the gateway's mesh identity, loaded
     // again so the client owns its key. [RF-MI-4]
     if let (Some(addr), Some(identity_dir)) = (&mimir_addr, &mesh_identity_dir) {
-        match agent_model(
-            identity_dir,
-            &mesh_service,
-            &wrap,
-            addr,
-            &mimir_server,
-            &agent_purpose,
-            agent_max_tokens,
-        ) {
-            Ok(model) => {
+        let client = |seconds| {
+            mimir_client(
+                identity_dir,
+                &mesh_service,
+                &wrap,
+                addr,
+                &mimir_server,
+                &agent_purpose,
+                std::time::Duration::from_secs(seconds),
+            )
+        };
+        // One client waits for an answer, the other only for the server's status.
+        match client(60).and_then(|(model, _)| Ok((model, client(5)?))) {
+            Ok((model, (status, carries))) => {
                 eprintln!(
                     "http-gateway: hosting the agent loop, its model {mimir_server} at {addr}"
                 );
-                gateway = gateway.with_agent(model, false);
+                let model = agent_runtime::MimirAgentModel::new(
+                    model,
+                    agent_purpose.clone(),
+                    agent_max_tokens,
+                );
+                gateway = gateway
+                    .with_agent(Box::new(model), false)
+                    .with_model_status(std::sync::Arc::new(move || status.status()), carries);
             }
             Err(e) => {
                 eprintln!("http-gateway: cannot host the agent loop: {e}");
@@ -434,22 +445,25 @@ fn mesh_certificate(
     Ok((&cert).into())
 }
 
-/// The agent model: Mimir at `addr`, over PQ-mTLS as the mesh identity in
+/// A client of Mimir at `addr`, giving up on a call after `timeout`, over PQ-mTLS as the mesh identity in
 /// `identity_dir`, at the clearance its certificate grants. [RF-MI-4]
-#[allow(clippy::too_many_arguments)]
-fn agent_model(
+fn mimir_client(
     identity_dir: &str,
     service: &str,
     wrap: &RootWrap,
     addr: &str,
     server: &str,
     purpose: &str,
-    max_tokens: u32,
-) -> Result<Box<dyn agent_runtime::AgentModel>, String> {
+    timeout: std::time::Duration,
+) -> Result<(mimir_bridge::PqMtlsClient, policy::Clearance), String> {
     let identity = ServiceIdentity::load(identity_dir, service, wrap)?;
     let signing_key = std::sync::Arc::try_unwrap(identity.signing_key)
         .map_err(|_| "the identity key is shared".to_string())?;
     let posture = identity.cert.terms.clearance.clone();
+    let carries = policy::Clearance {
+        level: posture.level,
+        compartments: posture.compartments.clone(),
+    };
     let client = mimir_bridge::PqMtlsClient::new(mimir_bridge::MimirEndpoint {
         addr: addr.to_string(),
         server: pq_mtls::ServiceId(server.to_string()),
@@ -459,10 +473,8 @@ fn agent_model(
         purpose: purpose.to_string(),
         posture,
     })
-    .with_timeout(std::time::Duration::from_secs(60));
-    Ok(Box::new(agent_runtime::MimirAgentModel::new(
-        client, purpose, max_tokens,
-    )))
+    .with_timeout(timeout);
+    Ok((client, carries))
 }
 
 fn fail_usage(message: &str) -> ! {

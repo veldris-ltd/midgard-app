@@ -120,6 +120,7 @@ fn ev_a1_schema_holds_and_contract_serialises() {
         proposed_actions: vec![pa("triage")],
         inferences: vec!["an inference".into()],
         refusal: None,
+        served: None,
     };
     assert!(ev_a1_schema(&out).passed());
     let j = out.to_contract_json();

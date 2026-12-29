@@ -1,8 +1,8 @@
 /* The Mimir console against the enclosure: Agent Studio's turns and proposals go to
  * the gateway's governed agent loop (`/api/v1/agent/...`), and a proposal's approval
- * to `/api/v1/approvals`. The gateway hosts nothing else of Mimir's yet: the agent
- * catalogue, sessions, evals, guardrails, feedback and the model plane read as empty
- * here, and running an eval or a guardrail check refuses (501), rather than showing
+ * to `/api/v1/approvals`. What the agent did, its checks and its model are in `reads`.
+ * The demonstration's agent catalogue, Logic, feedback, and its shapes of sessions,
+ * evals, guardrails and models read as empty or refuse (501) here, rather than showing
  * fixtures as if they were the enclosure's. [RF-MI-4] [NFR-AI-1] */
 
 import type { AuditRecord, PolicyContext } from '../types';
@@ -22,6 +22,7 @@ import type {
 } from '../products/mimir';
 import { GatewayError, HumanGateRequiredError } from '../errors';
 import { assertSafeBaseUrl } from './baseUrl';
+import { createMimirReads, type MimirReads } from './MimirReads';
 
 export interface MimirHttpOptions {
   /** Base URL of the HTTP/JSON edge: https://, or http:// on loopback.
@@ -45,12 +46,14 @@ class MimirHttp implements MimirGateway {
   private readonly token?: string;
   private readonly ctx: PolicyContext;
   private readonly onUnauthorized?: () => void;
+  readonly reads: MimirReads;
 
   constructor(opts: MimirHttpOptions) {
     this.base = assertSafeBaseUrl(opts.baseUrl).replace(/\/$/, '');
     this.token = opts.token;
     this.ctx = opts.policy ?? NO_SESSION;
     this.onUnauthorized = opts.onUnauthorized;
+    this.reads = createMimirReads(opts, (path, body) => this.send('POST', path, body));
   }
 
   policy(): PolicyContext {
@@ -76,8 +79,14 @@ class MimirHttp implements MimirGateway {
   }
 
   // Act ------------------------------------------------------------------------
-  agentTurn(message: string): Promise<MimirAgentTurn> {
-    return this.send<MimirAgentTurn>('POST', '/agent/turn', { message });
+  async agentTurn(message: string): Promise<MimirAgentTurn> {
+    try {
+      return await this.send<MimirAgentTurn>('POST', '/agent/turn', { message });
+    } finally {
+      // It is one more turn, for the screens that list and count them.
+      this.reads.turns.forget();
+      this.reads.checks.forget();
+    }
   }
 
   listAgentActions(): Promise<MimirAgentProposal[]> {

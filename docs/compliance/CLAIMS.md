@@ -96,15 +96,15 @@ Services talk to each other over PQ-mTLS: a mutually authenticated handshake wit
   - [`deploy/kind/smoke.sh:115`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:140`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:640`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:651`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:17`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:33`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:33`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:33`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:44`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:470`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:644`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:731`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:655`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:742`](../../CHANGELOG.md)
 
 ### `mesh-certificate-lifecycle` (reference)
 
@@ -141,10 +141,10 @@ The five running services keep their state in sealed, append-only journals: AES-
   - [`deploy/kind/smoke.sh:80`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:105`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:688`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:699`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:471`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:692`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:779`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:703`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:790`](../../CHANGELOG.md)
 
 ### `hardware-key-custody` (reference)
 
@@ -162,15 +162,15 @@ A hardware trust root (HSM or TPM) in which the root secret never enters process
   - [`services/kms/tests/rc_28.rs::root_attestation_verifies_and_fails_closed_on_tamper`](../../services/kms/tests/rc_28.rs)
   - [`crypto/attest/tests/keystore_v2.rs::external_root_wrap_round_trips`](../../crypto/attest/tests/keystore_v2.rs)
 - Stated at:
-  - [`CHANGELOG.md:675`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:686`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:112`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:128`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:128`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:128`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:210`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:483`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:679`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:766`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:690`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:777`](../../CHANGELOG.md)
 
 ## Core: fabric, identity and governance
 
@@ -185,10 +185,10 @@ Edge admission and every object-fabric call are written to one append-only ledge
   - [`crypto/audit-writer/src/checkpoint.rs:1`](../../crypto/audit-writer/src/checkpoint.rs)
   - [`services/http-gateway/src/enclosure.rs:1025`](../../services/http-gateway/src/enclosure.rs)
   - [`crypto/audit-writer/src/record.rs:114`](../../crypto/audit-writer/src/record.rs)
-  - [`services/http-gateway/src/lib.rs:658`](../../services/http-gateway/src/lib.rs)
-  - [`services/http-gateway/src/lib.rs:2235`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:659`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:2285`](../../services/http-gateway/src/lib.rs)
   - [`crypto/audit-writer/src/file.rs:23`](../../crypto/audit-writer/src/file.rs)
-  - [`mimir/model-server/src/handler.rs:91`](../../mimir/model-server/src/handler.rs)
+  - [`mimir/model-server/src/handler.rs:92`](../../mimir/model-server/src/handler.rs)
 - Tests:
   - [`crypto/audit-writer/tests/tamper.rs::compromised_signer_cannot_rewrite_history`](../../crypto/audit-writer/tests/tamper.rs)
   - [`crypto/audit-writer/tests/truncation.rs::cutting_entries_off_the_end_is_detected`](../../crypto/audit-writer/tests/truncation.rs)
@@ -218,10 +218,10 @@ Edge admission and every object-fabric call are written to one append-only ledge
   - [`services/http-gateway/tests/http.rs::real_socket_round_trip`](../../services/http-gateway/tests/http.rs)
   - [`deploy/compose/smoke.sh:24`](../../deploy/compose/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:631`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:642`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:334`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:635`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:722`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:646`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:733`](../../CHANGELOG.md)
   - [`README.md:24`](../../README.md)
 
 ### `object-fabric` (operable)
@@ -418,7 +418,7 @@ Access is denied unless a written rule grants it: role, marking and purpose must
   - [`services/fabric/src/resource.rs:1`](../../services/fabric/src/resource.rs)
   - [`crypto/pq-mtls/src/handshake.rs:594`](../../crypto/pq-mtls/src/handshake.rs)
   - [`services/runtime/src/mesh.rs:18`](../../services/runtime/src/mesh.rs)
-  - [`mimir/model-server/src/handler.rs:159`](../../mimir/model-server/src/handler.rs)
+  - [`mimir/model-server/src/handler.rs:160`](../../mimir/model-server/src/handler.rs)
 - Tests:
   - [`services/http-gateway/tests/policy_file.rs::an_empty_rule_set_is_valid_and_grants_nothing`](../../services/http-gateway/tests/policy_file.rs)
   - [`crypto/pq-mtls/tests/authz.rs::deny_by_default_pdp_blocks_channel`](../../crypto/pq-mtls/tests/authz.rs)
@@ -470,11 +470,11 @@ Enrolling a principal online needs two different administrators, each proving po
   - [`tools/mg-admin/tests/enrol.rs::administration_needs_the_passphrase_and_a_one_time_code`](../../tools/mg-admin/tests/enrol.rs)
   - [`tools/mg-admin/tests/enrol.rs::a_wrong_passkey_passphrase_stops_before_the_gateway`](../../tools/mg-admin/tests/enrol.rs)
 - Stated at:
-  - [`CHANGELOG.md:638`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:623`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:705`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:642`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:729`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:649`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:634`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:716`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:653`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:740`](../../CHANGELOG.md)
 
 ## Admin
 
@@ -540,7 +540,7 @@ An administrator grants roles online only within their own scope, under dual con
 - Service tests:
   - [`tools/mg-admin/tests/enrol.rs::two_administrators_grant_a_role_within_their_scope_through_a_running_gateway`](../../tools/mg-admin/tests/enrol.rs)
 - Stated at:
-  - [`CHANGELOG.md:286`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:297`](../../CHANGELOG.md)
 
 ### `break-glass` (operable)
 
@@ -607,16 +607,16 @@ Seven console interfaces: Midgard core, Forge, Mimir, Bifrost, Heimdall, Admin a
 - Tests:
   - [`services/http-gateway/tests/rc_37.rs::login_issues_a_pq_token_that_authorises_data_requests`](../../services/http-gateway/tests/rc_37.rs)
 - Stated at:
-  - [`CHANGELOG.md:664`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:675`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:118`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:134`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:134`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:134`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:216`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:544`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:679`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:683`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:770`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:690`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:694`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:781`](../../CHANGELOG.md)
   - [`README.md:144`](../../README.md)
   - [`docs/guides/RUNNING.md:141`](../../docs/guides/RUNNING.md)
   - [`docs/guides/RUNNING.md:118`](../../docs/guides/RUNNING.md)
@@ -631,8 +631,8 @@ mimir-server answers inference requests from a real model inside the enclosure: 
 
 - Source:
   - [`mimir/model-server/src/backends/openai_compat.rs:60`](../../mimir/model-server/src/backends/openai_compat.rs)
-  - [`mimir/model-server/src/handler.rs:447`](../../mimir/model-server/src/handler.rs)
-  - [`mimir/mimir-server/src/main.rs:301`](../../mimir/mimir-server/src/main.rs)
+  - [`mimir/model-server/src/handler.rs:519`](../../mimir/model-server/src/handler.rs)
+  - [`mimir/mimir-server/src/main.rs:306`](../../mimir/mimir-server/src/main.rs)
   - [`mimir/model-server/src/backends/openai_compat.rs:203`](../../mimir/model-server/src/backends/openai_compat.rs)
   - [`mimir/model-server/src/marking.rs:1`](../../mimir/model-server/src/marking.rs)
 - Tests:
@@ -654,16 +654,16 @@ mimir-server answers inference requests from a real model inside the enclosure: 
   - [`deploy/kind/smoke.sh:73`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:98`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:639`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:650`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:22`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:38`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:38`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:38`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:49`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:381`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:654`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:658`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:745`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:665`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:669`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:756`](../../CHANGELOG.md)
 
 ### `mimir-inference-gpu` (reference)
 
@@ -679,15 +679,15 @@ GPU serving through vLLM, with a first token in under 800 ms.
 - Tests:
   - [`mimir/mimir-server/tests/serve.rs::a_signed_model_is_served_through_its_sidecar_and_a_tampered_one_never_starts`](../../mimir/mimir-server/tests/serve.rs)
 - Stated at:
-  - [`CHANGELOG.md:676`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:687`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:114`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:130`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:130`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:130`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:212`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:541`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:680`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:767`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:691`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:778`](../../CHANGELOG.md)
 
 ### `signed-model-manifest` (operable)
 
@@ -700,7 +700,7 @@ A model loads only from a manifest signed with ML-DSA, and its weights are check
   - [`tools/mg-model/src/main.rs:1`](../../tools/mg-model/src/main.rs)
   - [`mimir/model-server/src/artifact.rs:427`](../../mimir/model-server/src/artifact.rs)
   - [`tools/mg-model/src/main.rs:225`](../../tools/mg-model/src/main.rs)
-  - [`mimir/mimir-server/src/main.rs:162`](../../mimir/mimir-server/src/main.rs)
+  - [`mimir/mimir-server/src/main.rs:167`](../../mimir/mimir-server/src/main.rs)
   - [`deploy/trust/README.md`](../../deploy/trust/README.md)
   - [`deploy/compose/stage-model.sh`](../../deploy/compose/stage-model.sh)
 - Tests:
@@ -718,10 +718,10 @@ A model loads only from a manifest signed with ML-DSA, and its weights are check
   - [`mimir/mimir-server/tests/serve.rs::a_trust_anchor_inside_the_model_dir_is_refused_at_start`](../../mimir/mimir-server/tests/serve.rs)
   - [`deploy/compose/granite-smoke.sh:40`](../../deploy/compose/granite-smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:656`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:667`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:380`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:660`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:747`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:671`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:758`](../../CHANGELOG.md)
 
 ### `model-family-routing` (reference)
 
@@ -763,24 +763,24 @@ Grounding an answer in the object fabric: a retrieval plan over declared types, 
 
 A governed agent loop: plan, ground, assemble (untrusted grounding, memory, history and user text as delimited, provenance-tagged data that cannot forge a layer header), guard the answer and every proposed action, refuse an action the catalogue does not declare or whose parameters fall outside its declared keys and bounds, evaluate, check reversibility, pass a human gate for consequential or irreversible actions, audit, then execute. The gateway hosts it: a signed-in user's turn is grounded in the fabric under their own clearance and purpose, with the tools policy gives them; the model is Mimir's over PQ-mTLS, its answer read as the output contract and anything else a refusal; nothing it proposes runs in the turn: each action is suspended in the enclosure's ledger, a human-gated one opening an approval decided with a one-time code, and runs only after that decision (or, for an ungated action, the user's confirmation), through the same path as any gated action, its approval redeemed; an executed action that only replaced objects can be undone once, unless they changed since.
 
-**Limit.** The loop acts only through the object fabric's catalog actions; Forge and Bifrost executors are not wired, so the agent cannot act on them at all. Proposals are held in the gateway's memory: after a restart an approved one is redeemable through POST /actions, not the agent routes. Undo covers actions that only replaced existing objects. A served model is only as useful as its adherence to the output contract, and no recorded run with the Granite model exists yet; the development gateway uses the deterministic reference agent. The Mimir console reaches only Agent Studio when built with VITE_GATEWAY=http; its other screens are not served.
+**Limit.** The loop acts only through the object fabric's catalog actions; Forge and Bifrost executors are not wired, so the agent cannot act on them at all. Proposals are held in the gateway's memory: after a restart an approved one is redeemable through POST /actions, not the agent routes. Undo covers actions that only replaced existing objects. A served model is only as useful as its adherence to the output contract, and no recorded run with the Granite model exists yet; the development gateway uses the deterministic reference agent. A question carries its asker's clearance, so with the default accreditation and gateway certificate anyone cleared above open is refused. The Mimir console built with VITE_GATEWAY=http has the agent, the user's turns, the checks and the model; Logic and governed feedback are not served.
 
 - Criteria: AC-MI-3
 - Source:
   - [`mimir/agent-runtime/src/govloop.rs:368`](../../mimir/agent-runtime/src/govloop.rs)
   - [`mimir/agent-runtime/src/govloop.rs:190`](../../mimir/agent-runtime/src/govloop.rs)
-  - [`mimir/agent-runtime/src/assembly.rs:346`](../../mimir/agent-runtime/src/assembly.rs)
+  - [`mimir/agent-runtime/src/assembly.rs:348`](../../mimir/agent-runtime/src/assembly.rs)
   - [`mimir/agent-runtime/src/govloop.rs:585`](../../mimir/agent-runtime/src/govloop.rs)
-  - [`mimir/agent-runtime/src/govloop.rs:716`](../../mimir/agent-runtime/src/govloop.rs)
-  - [`mimir/agent-runtime/src/govloop.rs:854`](../../mimir/agent-runtime/src/govloop.rs)
-  - [`mimir/agent-runtime/src/govloop.rs:923`](../../mimir/agent-runtime/src/govloop.rs)
+  - [`mimir/agent-runtime/src/govloop.rs:739`](../../mimir/agent-runtime/src/govloop.rs)
+  - [`mimir/agent-runtime/src/govloop.rs:878`](../../mimir/agent-runtime/src/govloop.rs)
+  - [`mimir/agent-runtime/src/govloop.rs:947`](../../mimir/agent-runtime/src/govloop.rs)
   - [`mimir/agent-runtime/src/mimir_model.rs:42`](../../mimir/agent-runtime/src/mimir_model.rs)
-  - [`mimir/agent-runtime/src/mimir_model.rs:81`](../../mimir/agent-runtime/src/mimir_model.rs)
+  - [`mimir/agent-runtime/src/mimir_model.rs:106`](../../mimir/agent-runtime/src/mimir_model.rs)
   - [`services/fabric/src/fabric.rs:283`](../../services/fabric/src/fabric.rs)
   - [`services/fabric/src/fabric.rs:306`](../../services/fabric/src/fabric.rs)
-  - [`services/http-gateway/src/lib.rs:1946`](../../services/http-gateway/src/lib.rs)
-  - [`services/http-gateway/src/lib.rs:2072`](../../services/http-gateway/src/lib.rs)
-  - [`services/http-gateway/src/agent.rs:217`](../../services/http-gateway/src/agent.rs)
+  - [`services/http-gateway/src/lib.rs:1963`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:2112`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/agent.rs:229`](../../services/http-gateway/src/agent.rs)
   - [`services/http-gateway/src/enclosure.rs:700`](../../services/http-gateway/src/enclosure.rs)
   - [`services/http-gateway/src/enclosure.rs:749`](../../services/http-gateway/src/enclosure.rs)
   - [`services/http-gateway/src/enclosure.rs:771`](../../services/http-gateway/src/enclosure.rs)
@@ -814,8 +814,8 @@ Input guardrails against prompt injection, applied to each untrusted item (groun
 **Milestone.** A classifier served by the model plane, a corpus with a stated block rate, and a service that applies them (RF-MI-7).
 
 - Source:
-  - [`mimir/agent-runtime/src/assembly.rs:300`](../../mimir/agent-runtime/src/assembly.rs)
-  - [`mimir/agent-runtime/src/defend.rs:607`](../../mimir/agent-runtime/src/defend.rs)
+  - [`mimir/agent-runtime/src/assembly.rs:302`](../../mimir/agent-runtime/src/assembly.rs)
+  - [`mimir/agent-runtime/src/defend.rs:620`](../../mimir/agent-runtime/src/defend.rs)
   - [`mimir/prompts/src/delimit.rs:245`](../../mimir/prompts/src/delimit.rs)
 - Tests:
   - [`mimir/agent-runtime/tests/guardrail_scope.rs::sanitise_rewrites_only_the_offending_item`](../../mimir/agent-runtime/tests/guardrail_scope.rs)
@@ -874,16 +874,16 @@ forge-worker syncs delimited files, PostgreSQL and S3-compatible stores into sea
   - [`deploy/kind/smoke.sh:105`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:130`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:634`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:645`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:20`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:36`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:36`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:36`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:47`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:367`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:649`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:653`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:740`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:660`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:664`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:751`](../../CHANGELOG.md)
 
 ### `forge-compute-engine` (reference)
 
@@ -899,10 +899,10 @@ A partitioned compute engine in Rust: filter, derive, join, aggregate, sort and 
   - [`forge/engine/tests/partitioned.rs::partitioned_matches_reference_with_shuffle_and_spill`](../../forge/engine/tests/partitioned.rs)
   - [`forge/engine/tests/relational.rs::inner_join_then_aggregate`](../../forge/engine/tests/relational.rs)
 - Stated at:
-  - [`CHANGELOG.md:695`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:706`](../../CHANGELOG.md)
   - [`docs/launch/pipeline/build-deck.js:371`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:699`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:786`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:710`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:797`](../../CHANGELOG.md)
 
 ### `forge-data-expectations` (reference)
 
@@ -1033,14 +1033,14 @@ mg-bundle packs gate-verified artefacts into one signed bundle and imports it of
   - [`tools/mg-bundle/tests/cli.rs::a_bundle_from_a_sealed_keystore_imports_offline_and_refuses_everything_else`](../../tools/mg-bundle/tests/cli.rs)
   - [`tools/mg-bundle/tests/cli.rs::image_archives_and_deploy_files_pack_and_import_byte_for_byte`](../../tools/mg-bundle/tests/cli.rs)
 - Stated at:
-  - [`CHANGELOG.md:397`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:408`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:25`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:41`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:41`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:41`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:52`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/compliance/GA_READINESS.md:77`](../../docs/compliance/GA_READINESS.md)
-  - [`CHANGELOG.md:225`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:236`](../../CHANGELOG.md)
 
 ## Heimdall
 
@@ -1156,10 +1156,10 @@ heimdall-feed serves decision support and the human-gated workflow. RequestOptio
   - [`heimdall/workflow/src/engine.rs:420`](../../heimdall/workflow/src/engine.rs)
   - [`heimdall/workflow/src/catalog.rs:122`](../../heimdall/workflow/src/catalog.rs)
   - [`services/http-gateway/src/relay.rs:87`](../../services/http-gateway/src/relay.rs)
-  - [`services/http-gateway/src/lib.rs:2165`](../../services/http-gateway/src/lib.rs)
-  - [`services/http-gateway/src/lib.rs:1864`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:2215`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1881`](../../services/http-gateway/src/lib.rs)
   - [`crypto/policy/src/lattice.rs:27`](../../crypto/policy/src/lattice.rs)
-  - [`mimir/bridge/src/lib.rs:153`](../../mimir/bridge/src/lib.rs)
+  - [`mimir/bridge/src/lib.rs:159`](../../mimir/bridge/src/lib.rs)
   - [`heimdall/feed-server/src/main.rs:503`](../../heimdall/feed-server/src/main.rs)
 - Tests:
   - [`heimdall/decision-support/tests/ac_h_3.rs::ac_h_3_options_are_ranked_and_cite_evidence`](../../heimdall/decision-support/tests/ac_h_3.rs)
@@ -1230,7 +1230,7 @@ An authorised Heimdall action is carried out only through the connector its depl
   - [`heimdall/connector/tests/orders.rs::the_binary_drives_a_command_once_and_reports_what_came_of_it`](../../heimdall/connector/tests/orders.rs)
   - [`heimdall/connector/tests/orders.rs::stopping_a_command_stops_all_it_started_before_the_next_order`](../../heimdall/connector/tests/orders.rs)
 - Stated at:
-  - [`CHANGELOG.md:267`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:278`](../../CHANGELOG.md)
 
 ## Clients
 
@@ -1390,10 +1390,10 @@ Each service image re-verifies the ML-DSA signature, SBOM and provenance of its 
   - [`docs/releases/v0.1.0-rc.4.md:40`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:51`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/compliance/GA_READINESS.md:114`](../../docs/compliance/GA_READINESS.md)
-  - [`CHANGELOG.md:650`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:665`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:669`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:756`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:661`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:676`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:680`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:767`](../../CHANGELOG.md)
   - [`docs/guides/VERIFYING.md:80`](../../docs/guides/VERIFYING.md)
   - [`docs/guides/VERIFYING.md:72`](../../docs/guides/VERIFYING.md)
   - [`README.md:208`](../../README.md)
@@ -1436,16 +1436,16 @@ Five services (http-gateway, mimir-server, bifrost-fleet, heimdall-feed, forge-w
   - [`deploy/kind/smoke.sh:73`](../../deploy/kind/smoke.sh)
   - [`deploy/kind/smoke.sh:98`](../../deploy/kind/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:630`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:641`](../../CHANGELOG.md)
   - [`docs/releases/v0.1.0-rc.1.md:18`](../../docs/releases/v0.1.0-rc.1.md)
   - [`docs/releases/v0.1.0-rc.2.md:34`](../../docs/releases/v0.1.0-rc.2.md)
   - [`docs/releases/v0.1.0-rc.3.md:34`](../../docs/releases/v0.1.0-rc.3.md)
   - [`docs/releases/v0.1.0-rc.4.md:34`](../../docs/releases/v0.1.0-rc.4.md)
   - [`docs/releases/v0.1.0-rc.5.md:45`](../../docs/releases/v0.1.0-rc.5.md)
   - [`docs/launch/pipeline/build-deck.js:323`](../../docs/launch/pipeline/build-deck.js)
-  - [`CHANGELOG.md:645`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:649`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:736`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:656`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:660`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:747`](../../CHANGELOG.md)
 
 ### `kubernetes-custody` (operable)
 
@@ -1518,9 +1518,9 @@ Each service exposes liveness, readiness and Prometheus metrics, and writes stru
 - Service tests:
   - [`deploy/compose/smoke.sh:15`](../../deploy/compose/smoke.sh)
 - Stated at:
-  - [`CHANGELOG.md:707`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:711`](../../CHANGELOG.md)
-  - [`CHANGELOG.md:798`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:718`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:722`](../../CHANGELOG.md)
+  - [`CHANGELOG.md:809`](../../CHANGELOG.md)
 
 ### `compliance-mapping` (spec)
 

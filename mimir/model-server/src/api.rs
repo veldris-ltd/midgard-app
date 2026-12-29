@@ -140,17 +140,17 @@ pub struct Malformed(pub String);
 
 // ---- encoding primitives (mirrors crypto/pq-mtls/src/wire.rs) --------------
 
-fn put_u32(o: &mut Vec<u8>, v: u32) {
+pub(crate) fn put_u32(o: &mut Vec<u8>, v: u32) {
     o.extend_from_slice(&v.to_le_bytes());
 }
-fn put_u64(o: &mut Vec<u8>, v: u64) {
+pub(crate) fn put_u64(o: &mut Vec<u8>, v: u64) {
     o.extend_from_slice(&v.to_le_bytes());
 }
 fn put_bytes(o: &mut Vec<u8>, b: &[u8]) {
     put_u32(o, b.len() as u32);
     o.extend_from_slice(b);
 }
-fn put_str(o: &mut Vec<u8>, s: &str) {
+pub(crate) fn put_str(o: &mut Vec<u8>, s: &str) {
     put_bytes(o, s.as_bytes());
 }
 fn put_opt_quant(o: &mut Vec<u8>, q: Option<Quant>) {
@@ -181,13 +181,13 @@ fn put_opt_str(o: &mut Vec<u8>, s: &Option<String>) {
 }
 
 /// A bounds-checked cursor; every read fails closed past the end of the buffer.
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     b: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Reader<'a> {
-    fn new(b: &'a [u8]) -> Self {
+    pub(crate) fn new(b: &'a [u8]) -> Self {
         Self { b, pos: 0 }
     }
     fn take(&mut self, n: usize) -> Result<&'a [u8], Malformed> {
@@ -202,14 +202,22 @@ impl<'a> Reader<'a> {
         self.pos = end;
         Ok(s)
     }
-    fn u8(&mut self) -> Result<u8, Malformed> {
+    pub(crate) fn u8(&mut self) -> Result<u8, Malformed> {
         Ok(self.take(1)?[0])
     }
-    fn u32(&mut self) -> Result<u32, Malformed> {
+    /// A yes or no, as 1 or 0.
+    pub(crate) fn flag(&mut self) -> Result<bool, Malformed> {
+        match self.u8()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(Malformed("bad bool".into())),
+        }
+    }
+    pub(crate) fn u32(&mut self) -> Result<u32, Malformed> {
         let s = self.take(4)?;
         Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
     }
-    fn u64(&mut self) -> Result<u64, Malformed> {
+    pub(crate) fn u64(&mut self) -> Result<u64, Malformed> {
         let s = self.take(8)?;
         let mut a = [0u8; 8];
         a.copy_from_slice(s);
@@ -219,7 +227,7 @@ impl<'a> Reader<'a> {
         let n = self.u32()? as usize;
         Ok(self.take(n)?.to_vec())
     }
-    fn string(&mut self) -> Result<String, Malformed> {
+    pub(crate) fn string(&mut self) -> Result<String, Malformed> {
         String::from_utf8(self.bytes()?).map_err(|_| Malformed("invalid utf-8".into()))
     }
     fn opt_quant(&mut self) -> Result<Option<Quant>, Malformed> {
@@ -265,7 +273,7 @@ impl<'a> Reader<'a> {
             compartments,
         })
     }
-    fn finish(self) -> Result<(), Malformed> {
+    pub(crate) fn finish(self) -> Result<(), Malformed> {
         if self.pos == self.b.len() {
             Ok(())
         } else {
@@ -358,11 +366,7 @@ impl InferenceResponse {
                     Locality::from_u8(r.u8()?).ok_or_else(|| Malformed("bad locality".into()))?;
                 let quant = Quant::from_u8(r.u8()?).ok_or_else(|| Malformed("bad quant".into()))?;
                 let first_token_ms = r.u32()?;
-                let cache_hit = match r.u8()? {
-                    0 => false,
-                    1 => true,
-                    _ => return Err(Malformed("bad bool".into())),
-                };
+                let cache_hit = r.flag()?;
                 let batch_size = r.u32()?;
                 let prompt_tokens = r.u32()?;
                 let completion_tokens = r.u32()?;

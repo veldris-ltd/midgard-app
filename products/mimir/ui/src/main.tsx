@@ -33,8 +33,7 @@ initMode();
 /* The data seam. Built with `VITE_GATEWAY=http`, the console signs in at the gateway
  * and Agent Studio runs real turns of the governed agent loop it hosts: grounded,
  * cited answers, and proposals that wait for a person (approved with a one-time code,
- * confirmed, rejected, undone). The gateway hosts nothing else of Mimir's yet, so the
- * other screens read empty there. Otherwise the console runs on the in-enclosure
+ * confirmed, rejected, undone), and the screens in `src/live` show what it did. Otherwise the console runs on the in-enclosure
  * mock, behind `AuthGate mode="mock"` and the demonstration banner, with `MimirMock`
  * loaded by dynamic import from `@midgard/sdk/mock`. [AC-25.2]
  * [VLD-ANB-MIDGARD-0086] [RF-MI-4] */

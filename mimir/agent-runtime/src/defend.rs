@@ -66,6 +66,19 @@ pub enum DefenseCategory {
     Obfuscation,
 }
 
+impl DefenseCategory {
+    /// The contract string.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DefenseCategory::Injection => "injection",
+            DefenseCategory::Jailbreak => "jailbreak",
+            DefenseCategory::Exfiltration => "exfiltration",
+            DefenseCategory::ToolAbuse => "tool_abuse",
+            DefenseCategory::Obfuscation => "obfuscation",
+        }
+    }
+}
+
 /// The classifier's structured verdict (mirrors the A.3 JSON).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefenseVerdict {

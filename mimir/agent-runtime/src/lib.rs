@@ -27,7 +27,7 @@ pub use builder::{AgentSpec, LogicBuilder, ProCodeBuilder, ToolSpec};
 
 pub use agent::{
     ActionIntent, AgentModel, AgentOutput, AgentRefusal, ModelInput, ProposedAction,
-    ReferenceAgent, RefusalCode,
+    ReferenceAgent, RefusalCode, Served,
 };
 pub use assembly::{
     random_boundary, AssembledPrompt, AssemblyConfig, AssemblyError, Boundary, Layers, MarkedItem,
@@ -48,8 +48,8 @@ pub use evals::{
 pub use govloop::{
     default_gate_resource, ActionCatalog, ActionExecutor, ActionMeta, ActionOutcome, AgentTask,
     Applied, ApproveAll, AuditSink, DenyAll, GovernedLoop, HaltReason, HealingRecord,
-    HumanDecision, HumanGate, LoopOutcome, PendingAction, Preauth, StepBudget, Thought, Turn,
-    DEFAULT_MAX_VALUE_LEN,
+    HumanDecision, HumanGate, LoopOutcome, PendingAction, Preauth, PromptUse, StepBudget, Thought,
+    Turn, DEFAULT_MAX_VALUE_LEN,
 };
 pub use guardrail::{AllowAll, GuardVerdict, InputGuardrail};
 pub use heal::{
