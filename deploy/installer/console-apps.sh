@@ -10,7 +10,7 @@ set -eu
 site="$1"
 [ -s "$site/index.html" ] || { echo "console-apps: $site holds no console" >&2; exit 1; }
 apps='"midgard"'
-for app in heimdall mimir; do
+for app in heimdall forge mimir bifrost; do
     [ -s "$site/$app/index.html" ] && apps="$apps, \"$app\""
 done
 printf '{ "apps": [%s] }\n' "$apps" > "$site/apps.json"

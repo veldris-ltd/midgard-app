@@ -16,6 +16,14 @@
     { "id": "operator-start-rollout", "role": "fleet-operator", "action": "StartRollout",
       "resource": "*", "effect": "permit" },
     { "id": "operator-kill-switch", "role": "fleet-operator", "action": "KillSwitch",
+      "resource": "*", "effect": "permit" },
+    { "id": "gateway-channel", "role": "fabric-gateway", "action": "OpenChannel",
+      "resource": "*", "effect": "permit" },
+    { "id": "gateway-relay", "role": "fabric-gateway", "action": "Relay",
+      "resource": "*", "effect": "permit" },
+    { "id": "console-operator-read", "role": "operator", "action": "ReadFleet",
+      "resource": "*", "effect": "permit" },
+    { "id": "console-approver-read", "role": "approver", "action": "ReadFleet",
       "resource": "*", "effect": "permit" }
   ]
 }

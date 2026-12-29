@@ -220,6 +220,12 @@ spec:
               app.kubernetes.io/name: mimir-server
       ports:
         - { protocol: TCP, port: 7720 }
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bifrost-fleet
+      ports:
+        - { protocol: TCP, port: 7740 }
 ---
 # Source: midgard/templates/workload.yaml
 # Who may reach mimir-server, port by port.
@@ -271,7 +277,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/name
                 operator: In
-                values: ["fleet-agent","fleet-operator"]
+                values: ["fleet-agent","fleet-operator","http-gateway"]
     - ports:
         - { protocol: TCP, port: 9090 }
       from:
@@ -662,7 +668,7 @@ spec:
                 fieldRef: { fieldPath: status.podIP }
             - name: MIDGARD_KEYSTORE_PASSPHRASE_FILE
               value: /keystore-passphrase/passphrase
-          args: ["--state-dir","/state","--bind","0.0.0.0:7710","--allow-non-loopback","--mesh-bind","0.0.0.0:7711","--mesh-identity-dir","/identity","--heimdall-addr","heimdall-feed:7730","--mimir-addr","mimir-server:7720"]
+          args: ["--state-dir","/state","--bind","0.0.0.0:7710","--allow-non-loopback","--mesh-bind","0.0.0.0:7711","--mesh-identity-dir","/identity","--heimdall-addr","heimdall-feed:7730","--mimir-addr","mimir-server:7720","--bifrost-addr","bifrost-fleet:7740"]
           ports:
             - name: http
               containerPort: 7710

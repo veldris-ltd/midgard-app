@@ -11,22 +11,25 @@
 
 /** An app with screens in the browser. The administration console is not one: it is in
  *  the desktop apps only. */
-export type WebApp = 'midgard' | 'heimdall' | 'mimir';
+export type WebApp = 'midgard' | 'heimdall' | 'forge' | 'mimir' | 'bifrost';
 
 /** Where each is served, from the site's root. Midgard is the root itself. */
-const FOLDERS: Record<WebApp, string> = { midgard: '', heimdall: 'heimdall/', mimir: 'mimir/' };
+const FOLDERS: Record<WebApp, string> = {
+  midgard: '',
+  heimdall: 'heimdall/',
+  forge: 'forge/',
+  mimir: 'mimir/',
+  bifrost: 'bifrost/',
+};
 
 export const WEB_APPS = Object.keys(FOLDERS) as WebApp[];
 
 export const isWebApp = (id: string): id is WebApp => id in FOLDERS;
 
-/** The rest of the suite, which the switcher names and cannot open. Forge and Bifrost
- *  are services with no connected screens for the browser; Gungnir and Forseti are
- *  designed and not built. It says nothing of what this server runs. An app moves to
- *  `WebApp` when its screens can sign in to a server. */
+/** The rest of the suite, which the switcher names and cannot open: designed and not
+ *  built. It says nothing of what this server runs. An app moves to `WebApp` when its
+ *  screens can sign in to a server. */
 export const NOT_YET = [
-  { id: 'forge', why: 'No browser screens yet' },
-  { id: 'bifrost', why: 'No browser screens yet' },
   { id: 'gungnir', why: 'Planned' },
   { id: 'forseti', why: 'Planned' },
 ] as const;

@@ -458,6 +458,7 @@ pub struct Gateway {
     resource: Resource,
     handler: Arc<dyn RequestHandler>,
     rate_limiter: Option<Arc<RateLimiter>>,
+    method_limiters: HashMap<String, Arc<RateLimiter>>,
     on_throttle: Option<ThrottleHook>,
     max_requests_per_conn: usize,
     ticket: Option<Arc<Mutex<TicketKeys>>>,
@@ -566,6 +567,7 @@ impl Gateway {
             resource,
             handler,
             rate_limiter: None,
+            method_limiters: HashMap::new(),
             on_throttle: None,
             max_requests_per_conn: 0,
             ticket: None,
@@ -618,6 +620,14 @@ impl Gateway {
     /// Enforce a per-identity token-bucket rate limit.
     pub fn with_rate_limiter(mut self, limiter: RateLimiter) -> Self {
         self.rate_limiter = Some(Arc::new(limiter));
+        self
+    }
+
+    /// Hold requests for `method` to `limiter`, per identity, instead of the gateway's own
+    /// rate limit: for one a single peer sends on behalf of many.
+    pub fn with_method_rate_limiter(mut self, method: &str, limiter: RateLimiter) -> Self {
+        self.method_limiters
+            .insert(method.to_string(), Arc::new(limiter));
         self
     }
 
@@ -837,8 +847,9 @@ impl Gateway {
                 Record::Data(request) => request,
                 Record::Close => break,
             };
-            // Per-identity rate limit.
-            if let Some(rl) = &self.rate_limiter {
+            // Per-identity rate limit, the method's own if it has one.
+            let own = parse_request(&request).and_then(|(m, _)| self.method_limiters.get(m));
+            if let Some(rl) = own.or(self.rate_limiter.as_ref()) {
                 if !rl.allow(&peer.id.0) {
                     if let Some(hook) = &self.on_throttle {
                         hook(peer);

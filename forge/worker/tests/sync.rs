@@ -3,7 +3,8 @@
 //! mesh door, into the enclosure's fabric — facilities first, then aircraft linked to
 //! them. Running again leaves the fabric as it was; a changed source reaches the
 //! fabric; every version is kept; and a workload policy does not permit to sync is
-//! refused. [FR-F-2] [FR-F-3] [FR-F-4] [RC-11] [NFR-SEC-1]
+//! refused. Someone signed in at the gateway sees the jobs the worker reported, with how
+//! each last run ended. [FR-F-2] [FR-F-3] [FR-F-4] [RC-11] [NFR-SEC-1]
 #![cfg(feature = "backend-fips")]
 
 use std::path::{Path, PathBuf};
@@ -25,6 +26,7 @@ use policy::{Action, DefaultPdp, Effect, PolicySet, Role, Rule, RuleId, Selector
 use pq_mtls::{encode_anchor, encode_cert, ServiceId, WorkloadIdentity};
 use pqc_agility::backend::fips::provider as fips_provider;
 use pqc_agility::OsRng;
+use service_runtime::json::{parse, Json};
 use service_runtime::{MeshLimits, ServiceIdentity};
 
 const PURPOSE: &str = "data-integration";
@@ -117,6 +119,7 @@ fn policy() -> PolicySet {
         rule("worker-channel", "forge-worker", "OpenChannel"),
         rule("worker-sync", "forge-worker", "SyncRecords"),
         rule("analyst-channel", "analyst", "OpenChannel"),
+        rule("operator-read", "operator", "Read"),
     ])
     .unwrap()
 }
@@ -209,6 +212,56 @@ fn store(state: &StateDir) -> DurableObjectStore {
     DurableObjectStore::open(state.store(), Box::new(sealer), STORE_ID).unwrap()
 }
 
+const PASSWORD: &str = "a long test password";
+
+/// The Forge console's read, by someone signed in: each job, and its last run. [RC-37]
+fn the_console_sees_the_jobs<S: ObjectStore + Send, L: audit_writer::LedgerStore + Send>(
+    gateway: &http_gateway::SecuredGateway<S, L>,
+) {
+    let now = service_runtime::unix_seconds();
+    let ask = |method: &str, path: &str, body: String, token: Option<&str>| {
+        let answer = gateway.handle(
+            &http_gateway::http::Request {
+                method: method.into(),
+                path: path.into(),
+                query: String::new(),
+                body,
+                authorization: token.map(|t| format!("Bearer {t}")),
+                origin: None,
+                forwarded_for: None,
+                cookie: None,
+            },
+            now,
+        );
+        assert_eq!(answer.status, 200, "{path}: {}", answer.body);
+        parse(&answer.body).unwrap()
+    };
+    let login = format!(r#"{{"username":"olive","password":"{PASSWORD}"}}"#);
+    let session = ask("POST", "/api/v1/login", login, None);
+    let token = session.str_field("token");
+    let apps = ask("GET", "/api/v1/apps", String::new(), token).encode();
+    assert!(apps.contains("\"forge\""), "{apps}");
+    let forge = ask("GET", "/api/v1/forge/jobs", String::new(), token);
+    let said = forge.encode();
+    let Some(Json::Arr(workers)) = forge.get("workers") else {
+        panic!("{said}");
+    };
+    assert_eq!(workers[0].str_field("name"), Some("forge-worker"));
+    let Some(Json::Arr(jobs)) = workers[0].get("jobs") else {
+        panic!("{said}");
+    };
+    assert_eq!(jobs.len(), 2, "{said}");
+    let last = jobs[1].get("last").unwrap();
+    assert_eq!(jobs[1].str_field("id"), Some("aircraft"));
+    assert_eq!(last.str_field("outcome"), Some("synced"));
+    assert_eq!(last.get("rows"), Some(&Json::Int(2)));
+    assert_eq!(last.get("links"), Some(&Json::Int(2)));
+    assert!(
+        said.contains(r#"{"kind":"file","name":"aircraft.csv"}"#),
+        "{said}"
+    );
+}
+
 #[test]
 fn the_worker_syncs_versioned_datasets_into_the_enclosure_over_the_mesh() {
     let root = scratch("e2e");
@@ -234,7 +287,7 @@ fn the_worker_syncs_versioned_datasets_into_the_enclosure_over_the_mesh() {
     let jobs = data.join("jobs.json");
     std::fs::write(&jobs, JOBS).unwrap();
 
-    let (gateway, _lock) = open_state_dir(
+    let (mut gateway, _lock) = open_state_dir(
         &state,
         Vec::new(),
         &pin(&state),
@@ -242,8 +295,12 @@ fn the_worker_syncs_versioned_datasets_into_the_enclosure_over_the_mesh() {
     )
     .unwrap()
     .into_parts();
+    gateway
+        .provision_login("olive", PASSWORD, http_gateway::demo_operator())
+        .unwrap();
+    let gateway = Arc::new(gateway);
     let mesh = spawn_mesh_listener(
-        Arc::new(gateway),
+        gateway.clone(),
         &ServiceIdentity::load(
             &identities,
             "http-gateway",
@@ -277,6 +334,7 @@ fn the_worker_syncs_versioned_datasets_into_the_enclosure_over_the_mesh() {
         "{aircraft}"
     );
     assert!(aircraft.contains("\"changed\":\"true\""), "{aircraft}");
+    the_console_sees_the_jobs(&gateway);
 
     let again = worker(&identities, "forge-worker", &worker_state, &jobs, &mesh);
     assert!(again.status.success(), "{}", text(&again.stderr));

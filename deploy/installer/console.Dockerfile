@@ -28,7 +28,9 @@ COPY sdk/ts sdk/ts
 COPY ui ui
 COPY products/midgard/ui products/midgard/ui
 COPY products/heimdall/ui products/heimdall/ui
+COPY products/forge/ui products/forge/ui
 COPY products/mimir/ui products/mimir/ui
+COPY products/bifrost/ui products/bifrost/ui
 # The other apps to serve beside Midgard's console, of those with screens in the browser:
 # mg-install names the ones it installs. Their map draws no tiles from anywhere.
 ARG APPS=""
@@ -40,7 +42,7 @@ RUN if ! printf '%s\n' "$GATEWAY_URL" | grep -Eq '^(https://|http://(127\.0\.0\.
 COPY deploy/installer/console-apps.sh /src/console-apps.sh
 RUN set -eu; \
     for app in midgard $APPS; do \
-        case "$app" in midgard | heimdall | mimir) ;; *) echo "no screens for $app" >&2; exit 1 ;; esac; \
+        case "$app" in midgard | heimdall | forge | mimir | bifrost) ;; *) echo "no screens for $app" >&2; exit 1 ;; esac; \
         pnpm install --frozen-lockfile --filter "@midgard/console-$app..."; \
         VITE_GATEWAY=http VITE_GATEWAY_URL="$GATEWAY_URL" VITE_HEIMDALL_TILE_SOURCE=none \
             pnpm --filter "@midgard/console-$app" build; \

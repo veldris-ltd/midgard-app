@@ -15,6 +15,18 @@ export { createHeimdallHttpGateway } from './http/HeimdallHttp';
 export type { HeimdallHttpOptions } from './http/HeimdallHttp';
 export { createMimirHttpGateway } from './http/MimirHttp';
 export type { MimirHttpOptions } from './http/MimirHttp';
+export { createBifrostHttpGateway } from './http/BifrostHttp';
+export type {
+  FleetChannel,
+  FleetDrift,
+  FleetInstallation,
+  FleetKillSwitch,
+  FleetRollout,
+  FleetView,
+} from './http/BifrostHttp';
+export { createForgeHttpGateway } from './http/ForgeHttp';
+export type { ForgeJobReport, ForgeRun, ForgeView } from './http/ForgeHttp';
+export type { SharedRead, SharedReadOptions } from './http/sharedRead';
 export { createAdminHttpGateway } from './http/AdminHttp';
 export type { AdminHttpOptions } from './http/AdminHttp';
 export {

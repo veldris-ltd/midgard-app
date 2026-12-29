@@ -47,6 +47,7 @@ usage:
                [--mesh-bind ADDR --mesh-identity-dir DIR [--mesh-service NAME] [--mesh-purpose P]
                 [--mesh-sync-clearance BAND[:COMPARTMENT,...]]
                 [--heimdall-addr HOST:PORT [--heimdall-server NAME] [--heimdall-purpose P]]
+                [--bifrost-addr HOST:PORT [--bifrost-server NAME] [--bifrost-purpose P]]
                 [--mimir-addr HOST:PORT [--mimir-server NAME] [--agent-purpose P]
                  [--agent-max-tokens N]]]
                [--max-connections N] [--idle-timeout SECONDS] [--edge-rate-per-sec N]
@@ -59,6 +60,9 @@ usage:
       --heimdall-addr: relay the Heimdall routes to heimdall-feed there, as the mesh
       identity, which must hold --heimdall-server (default heimdall-feed); calls declare
       --heimdall-purpose (default situational-awareness). Without it they answer 503
+      --bifrost-addr: relay the Bifrost console's reads to bifrost-fleet there, as the
+      mesh identity, which must hold --bifrost-server (default bifrost-fleet); calls
+      declare --bifrost-purpose (default fleet-management). Without it they answer 503
       --mimir-addr: host the governed agent loop on /api/v1/agent/..., its model served
       by mimir-server there over PQ-mTLS, as the mesh identity (--mimir-server, default
       mimir-server); calls declare --agent-purpose (default investigation) and allow
@@ -161,6 +165,12 @@ pub struct ServeArgs {
     pub heimdall_server: String,
     /// The purpose relayed calls declare.
     pub heimdall_purpose: String,
+    /// Where `bifrost-fleet` is, if the Bifrost console's reads are relayed. [RC-37]
+    pub bifrost_addr: Option<String>,
+    /// The mesh identity `bifrost-fleet` must hold.
+    pub bifrost_server: String,
+    /// The purpose those calls declare: the one the fleet's channel opens for.
+    pub bifrost_purpose: String,
     /// Where mimir-server is, if this gateway hosts the agent loop. [RF-MI-4]
     pub mimir_addr: Option<String>,
     /// The mesh identity mimir-server must hold.
@@ -245,6 +255,9 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
         heimdall_addr: None,
         heimdall_server: "heimdall-feed".to_string(),
         heimdall_purpose: "situational-awareness".to_string(),
+        bifrost_addr: None,
+        bifrost_server: "bifrost-fleet".to_string(),
+        bifrost_purpose: "fleet-management".to_string(),
         mimir_addr: None,
         mimir_server: "mimir-server".to_string(),
         agent_purpose: "investigation".to_string(),
@@ -289,6 +302,9 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
             "--heimdall-addr" => serve.heimdall_addr = Some(value.clone()),
             "--heimdall-server" => serve.heimdall_server = value.clone(),
             "--heimdall-purpose" => serve.heimdall_purpose = value.clone(),
+            "--bifrost-addr" => serve.bifrost_addr = Some(value.clone()),
+            "--bifrost-server" => serve.bifrost_server = value.clone(),
+            "--bifrost-purpose" => serve.bifrost_purpose = value.clone(),
             "--mimir-addr" => serve.mimir_addr = Some(value.clone()),
             "--mimir-server" => serve.mimir_server = value.clone(),
             "--agent-purpose" => serve.agent_purpose = value.clone(),
@@ -330,6 +346,9 @@ pub fn parse(argv: &[String]) -> Result<Command, String> {
     }
     if serve.heimdall_addr.is_some() && serve.mesh_identity_dir.is_none() {
         return Err("--heimdall-addr needs the mesh identity (--mesh-identity-dir)".into());
+    }
+    if serve.bifrost_addr.is_some() && serve.mesh_identity_dir.is_none() {
+        return Err("--bifrost-addr needs the mesh identity (--mesh-identity-dir)".into());
     }
     if microsoft_via.is_some() != microsoft_origin.is_some() {
         return Err("--microsoft-via and --microsoft-origin go together".into());
@@ -451,5 +470,27 @@ mod tests {
         assert!(
             serve(&["--two-person-approvals", "--bind", "127.0.0.1:7710"]).two_person_approvals
         );
+    }
+
+    /// Bifrost is relayed only when it is given, as the gateway's mesh identity. [RC-37]
+    #[test]
+    fn bifrost_is_relayed_when_its_address_is_given_and_needs_the_mesh_identity() {
+        assert_eq!(serve(&[]).bifrost_addr, None);
+        let mesh = [
+            "--mesh-bind",
+            "0.0.0.0:7711",
+            "--mesh-identity-dir",
+            "/identity",
+        ];
+        let at = ["--bifrost-addr", "bifrost-fleet:7740"];
+        let args = serve(&[&mesh[..], &at[..]].concat());
+        assert_eq!(args.bifrost_addr.as_deref(), Some(at[1]));
+        assert_eq!(args.bifrost_server, "bifrost-fleet");
+        assert_eq!(args.bifrost_purpose, "fleet-management");
+        let argv: Vec<String> = ["--state-dir", "/state", at[0], at[1]]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(parse(&argv).is_err());
     }
 }

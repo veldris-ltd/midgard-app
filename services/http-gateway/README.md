@@ -111,7 +111,9 @@ VITE_GATEWAY=http pnpm --filter @midgard/console-midgard dev
 | GET | `/network` | whether the server is cut off from outside networks: `state` (`isolated`, `open` or `unknown`) and `reason`. `isolated` only while a check its host keeps (`--network-file`) found no route out and no client has come from a public address in the last day |
 | GET | `/auth/options` | `microsoftOrganisations` — how people can sign in here: `password`, and with Microsoft sign-in on, `microsoft` (`{id, name}` each) and the `origin` it works at |
 | GET | `/auth/microsoft/start?organisation=ID` · `/auth/microsoft/callback` | the browser's way to Microsoft and back. The callback leads to `/?microsoft`; no token or code is ever in an address of ours |
-| GET | `/apps` | `installedApps` — the apps served here: `midgard`, `heimdall` with `--heimdall-addr`, `mimir` with `--mimir-addr` |
+| GET | `/apps` | `installedApps` — the apps served here: `midgard`, `heimdall` with `--heimdall-addr`, `mimir` with `--mimir-addr`, `bifrost` with `--bifrost-addr`, `forge` once its worker has reported |
+| GET | `/bifrost/fleet` | `createBifrostHttpGateway` — the fleet: channels, installations, drift, rollouts and the kill switch, relayed to `bifrost-fleet` for the signed-in user, whom its policy must let `ReadFleet`. **503** when not connected |
+| GET | `/forge/jobs` | `createForgeHttpGateway` — the jobs the Forge worker last reported, and when, of those whose objects' marking the caller's clearance dominates. **503** until it has reported since the gateway started |
 | POST | `/auth/microsoft/finish` | `microsoftFinish` — collects the sign-in, once, from the browser that began it: `signed-in`, `code`, `set-code`, `asking` or `refused` with a `reason` |
 | POST | `/logout` | `logout` — revokes the bearer token until its expiry: **204**, and from then on that token is **401** `token revoked`. Recorded in the ledger as `LOGOUT` |
 | GET | `/approvals` | `listApprovals` — approvals whose object the caller can read |

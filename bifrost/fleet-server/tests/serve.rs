@@ -6,6 +6,8 @@
 //! A check-in on an unconfigured channel, or on another channel than the
 //! installation registered on, is refused and audited until an operator moves it; and
 //! one identity checking in in a burst is throttled while others are served.
+//! The gateway relays a signed-in user's read of the fleet, and nothing else, by that
+//! user's own permission; a peer policy does not permit to relay is refused.
 //! [FR-B-3] [RC-12] [RC-17] [NFR-SEC-1] [VLD-ANB-MIDGARD-0042]
 #![cfg(feature = "backend-fips")]
 
@@ -22,6 +24,7 @@ use policy::Role;
 use pq_mtls::{encode_anchor, encode_cert, ServiceId, WorkloadIdentity};
 use pqc_agility::OsRng;
 use service_runtime::json::{parse, Json};
+use service_runtime::ServiceIdentity;
 
 const POLICY: &str = r#"{
   "version": 1,
@@ -35,6 +38,12 @@ const POLICY: &str = r#"{
     { "id": "operator-read", "role": "fleet-operator", "action": "ReadFleet",
       "resource": "*", "effect": "permit" },
     { "id": "operator-set-channel", "role": "fleet-operator", "action": "SetChannel",
+      "resource": "*", "effect": "permit" },
+    { "id": "gateway-channel", "role": "fabric-gateway", "action": "OpenChannel",
+      "resource": "*", "effect": "permit" },
+    { "id": "gateway-relay", "role": "fabric-gateway", "action": "Relay",
+      "resource": "*", "effect": "permit" },
+    { "id": "console-read", "role": "operator", "action": "ReadFleet",
       "resource": "*", "effect": "permit" }
   ]
 }"#;
@@ -441,5 +450,119 @@ fn agents_check_in_operators_read_the_fleet_and_it_survives_a_restart() {
     assert_eq!(fleet.get("converged"), Some(&Json::Bool(true)));
 
     drop(server);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The Bifrost console's read: relayed by the gateway for a user, decided by that user's
+/// roles, and on the ledger as theirs. A peer that may not relay cannot, nor can anything
+/// but a read be relayed. The gateway reads for many people, so it is not held to one
+/// installation's rate. [RC-37] [NFR-SEC-1] [AC-M-4]
+#[test]
+fn the_gateway_relays_a_users_read_of_the_fleet_and_nothing_else() {
+    const FLEET: &str = "fleet-management";
+    let root = scratch("relay");
+    let idp = Idp::generate("midgard-idp", &mut OsRng).unwrap();
+    let server_identity = root.join("server");
+    let clients = root.join("clients");
+    let state = root.join("state");
+    issue(&idp, &server_identity, "bifrost-fleet", &["fleet-manager"]);
+    issue(&idp, &clients, "http-gateway", &["fabric-gateway"]);
+    issue(&idp, &clients, "host-a", &["fleet-agent"]);
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("policy.json"), POLICY).unwrap();
+    std::fs::write(state.join("channels.json"), CHANNELS).unwrap();
+    let server = start(&server_identity, &state);
+
+    let checked_in = agent(
+        &clients,
+        "host-a",
+        &server.mesh,
+        &["--channel", "stable", "--version", "1.4.0"],
+    );
+    assert!(checked_in.status.success(), "{}", text(&checked_in.stderr));
+
+    let passphrase = test_passphrase();
+    let wrap = RootWrap::Passphrase(&passphrase);
+    let peer = |name| ServiceIdentity::load(&clients, name, &wrap).unwrap();
+    let relay = |peer: &ServiceIdentity, role: &str, method: &str| {
+        let envelope = format!(
+            r#"{{"user":{{"subject":"olive","roles":["{role}"],"clearance":"open"}},"method":"{method}","payload":""}}"#
+        );
+        let answer = service_runtime::client::call_cleared(
+            peer,
+            &server.mesh,
+            "bifrost-fleet",
+            FLEET,
+            "Relay",
+            envelope.as_bytes(),
+        )
+        .unwrap();
+        (answer[0], text(&answer[1..]))
+    };
+    let gateway = peer("http-gateway");
+
+    let (code, body) = relay(&gateway, "operator", "FleetStatus");
+    assert_eq!(code, 0, "{body}");
+    let fleet = parse(&body).unwrap();
+    assert_eq!(
+        installation(&fleet, "host-a").str_field("version"),
+        Some("1.4.0")
+    );
+    assert!(matches!(fleet.get("now"), Some(Json::Int(n)) if *n > 1_700_000_000));
+    assert!(matches!(fleet.get("staleAfter"), Some(Json::Int(n)) if *n > 0));
+
+    assert_eq!(
+        relay(&gateway, "approver", "FleetStatus").0,
+        1,
+        "the user may not"
+    );
+    assert_eq!(relay(&gateway, "fleet-operator", "KillSwitch").0, 2);
+    assert_eq!(relay(&gateway, "fleet-operator", "SetChannel").0, 2);
+    assert_eq!(
+        relay(&peer("host-a"), "operator", "FleetStatus").0,
+        1,
+        "no relay"
+    );
+
+    // More, at once, than one installation is allowed.
+    for _ in 0..15 {
+        assert_eq!(relay(&gateway, "operator", "FleetStatus").0, 0);
+    }
+
+    drop(server);
+    let ledger = ServiceIdentity::load(&server_identity, "bifrost-fleet", &wrap)
+        .unwrap()
+        .audit_writer(state.join("fleet.ledger"), "bifrost-fleet-audit")
+        .unwrap();
+    let rows: Vec<(String, String, Option<String>)> = ledger
+        .entries()
+        .iter()
+        .map(|e| {
+            let r = &e.record;
+            (
+                r.actor.0.clone(),
+                r.action.0.clone(),
+                r.context.source.clone(),
+            )
+        })
+        .collect();
+    let row = |actor: &str, action: &str, source: Option<&str>| {
+        (
+            actor.to_string(),
+            action.to_string(),
+            source.map(String::from),
+        )
+    };
+    let by = Some("relay:http-gateway");
+    assert_eq!(
+        rows[1..6],
+        [
+            row("user:olive", "PERMIT ReadFleet", by),
+            row("user:olive", "DENY ReadFleet", by),
+            row("http-gateway", "Relay: MALFORMED", None),
+            row("http-gateway", "Relay: MALFORMED", None),
+            row("host-a", "DENY Relay", None),
+        ]
+    );
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -158,11 +158,12 @@ services:
   - name: http-gateway
     enabled: true
     binary: http-gateway
-    # --heimdall-addr relays the Heimdall console's routes to heimdall-feed for the
-    # signed-in user. [RF-H-4]
+    # --heimdall-addr and --bifrost-addr relay the Heimdall and Bifrost consoles' routes
+    # to heimdall-feed and bifrost-fleet for the signed-in user. [RF-H-4] [RC-37]
     args: ["--state-dir", "/state", "--bind", "0.0.0.0:7710", "--allow-non-loopback",
            "--mesh-bind", "0.0.0.0:7711", "--mesh-identity-dir", "/identity",
-           "--heimdall-addr", "heimdall-feed:7730", "--mimir-addr", "mimir-server:7720"]
+           "--heimdall-addr", "heimdall-feed:7730", "--mimir-addr", "mimir-server:7720",
+           "--bifrost-addr", "bifrost-fleet:7740"]
     ports:
       - { name: http, port: 7710, from: [console-edge] }
       - { name: mesh, port: 7711, from: [forge-worker] }
@@ -173,6 +174,7 @@ services:
     talksTo:
       - { name: heimdall-feed, port: 7730 }
       - { name: mimir-server, port: 7720 }
+      - { name: bifrost-fleet, port: 7740 }
 
   # Inference admission control, at its defaults: max_tokens is clamped to
   # --max-tokens; a prompt over --max-prompt-bytes is refused PROMPT_TOO_LARGE; more
@@ -207,7 +209,7 @@ services:
     args: ["--identity-dir", "/identity", "--state-dir", "/state",
            "--bind", "0.0.0.0:7740", "--health-bind", "$(POD_IP):9090"]
     ports:
-      - { name: mesh, port: 7740, from: [fleet-agent, fleet-operator] }
+      - { name: mesh, port: 7740, from: [fleet-agent, fleet-operator, http-gateway] }
       - { name: health, port: 9090, from: [metrics-scraper] }
     probe: { port: 9090, path: /readyz }
     identity: true

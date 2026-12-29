@@ -755,3 +755,37 @@ fn a_sync_never_touches_a_human_gated_target() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A workload that may sync may say what its jobs are; one that may not is refused, and
+/// told nothing more. The first report and every refusal are in the ledger, and the
+/// reports that follow the first are not. [FR-F-2] [AC-M-4] [NFR-SEC-1]
+#[test]
+fn a_workload_that_may_sync_reports_its_jobs() {
+    let dir = scratch("report");
+    let state = provision(&dir);
+    let worker = workload("forge-worker", "forge-worker");
+    let analyst = workload("analyst-tool", "analyst");
+    let empty = r#"{"version":1,"jobs":[]}"#;
+    {
+        let (gateway, _lock) = open_state_dir(
+            &state,
+            Vec::new(),
+            &pin(&state),
+            &RootWrap::Passphrase(&test_passphrase()),
+        )
+        .unwrap()
+        .into_parts();
+        let report = |peer: &WorkloadIdentity, body: &str| {
+            split(&gateway.report_jobs(peer, &legacy(), PURPOSE, body.as_bytes(), NOW)).0
+        };
+        assert_eq!(report(&analyst, "not a report"), outcome::DENIED);
+        assert_eq!(report(&worker, "not a report"), outcome::MALFORMED);
+        for _ in 0..5 {
+            assert_eq!(report(&worker, empty), outcome::ACCEPTED);
+        }
+    }
+    let after = audit_entries(&state);
+    let per_boot = audit_entries(&state) - after;
+    assert_eq!(after - per_boot, 2, "one refusal and the first report");
+    let _ = std::fs::remove_dir_all(&dir);
+}

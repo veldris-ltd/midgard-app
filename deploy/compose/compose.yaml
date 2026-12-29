@@ -119,6 +119,9 @@ services:
       # The governed agent loop, its model Mimir's. [RF-MI-4]
       - --mimir-addr
       - mimir-server:7720
+      # The Bifrost console's reads, relayed for the signed-in user. [RC-37]
+      - --bifrost-addr
+      - bifrost-fleet:7740
     depends_on:
       init:
         condition: service_completed_successfully

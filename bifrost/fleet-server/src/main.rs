@@ -40,6 +40,11 @@
 //! so after a restart a node's last-seen time is known to within that interval.
 //! [VLD-ANB-MIDGARD-0042]
 //!
+//! The gateway is one peer reading for every user of the Bifrost console, so what it
+//! relays has an allowance of its own: a burst of 30 and one request every 2 s, or the
+//! limits above where those are higher. Neither applies when they are off, and a burst
+//! with no refill stays the hard quota it is for everything.
+//!
 //! The service's resources are marked `--resource-marking` (a band, optionally with
 //! compartments; default `open`): a peer is authorised against it at the clearance its
 //! certificate grants. [VLD-ANB-MIDGARD-0063]
@@ -53,9 +58,9 @@ use std::sync::Arc;
 
 use bifrost_fleet::DurableFleet;
 use bifrost_fleet_server::{
-    parse_channels, Assigner, FleetService, DEFAULT_ASSIGNMENT_TTL, FLEET_ID,
+    parse_channels, Assigner, FleetService, DEFAULT_ASSIGNMENT_TTL, FLEET_ID, RELAY,
 };
-use gateway::Gateway;
+use gateway::{Gateway, RateLimiter};
 use governance::Governance;
 use policy::{DefaultPdp, PolicyDecisionPoint, Purpose, Resource, ResourceId};
 use pqc_agility::backend::fips::provider as fips_provider;
@@ -89,6 +94,10 @@ fn fleet_limits() -> MeshLimits {
         ..MeshLimits::default()
     }
 }
+
+/// How fast one peer may relay users' reads, unless the fleet's own limits are higher.
+const RELAY_BURST: f64 = 30.0;
+const RELAY_PER_SEC: f64 = 0.5;
 
 fn main() {
     service_runtime::harden_process("bifrost-fleet");
@@ -269,6 +278,18 @@ fn run(args: &Args, limits: &MeshLimits) -> Result<(), String> {
         ),
         limits,
     );
+
+    let gateway = if limits.rate_per_sec > 0.0 {
+        gateway.with_method_rate_limiter(
+            RELAY,
+            RateLimiter::new(
+                limits.rate_burst.max(RELAY_BURST),
+                limits.rate_per_sec.max(RELAY_PER_SEC),
+            ),
+        )
+    } else {
+        gateway
+    };
 
     let listener = TcpListener::bind(args.get("bind").unwrap_or("0.0.0.0:7740"))
         .map_err(|e| format!("cannot bind the mesh port: {e}"))?;

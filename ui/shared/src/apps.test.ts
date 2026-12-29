@@ -19,12 +19,13 @@ test('each app is found from the others, wherever the site is served', () => {
   assert.equal(appHref('heimdall', 'mimir', `${site}/heimdall/#/workflows`), `${site}/mimir/`);
   assert.equal(appHref('mimir', 'midgard', `${site}/mimir/index.html`), `${site}/`);
   assert.equal(appHref('heimdall', 'midgard', `${site}/under/heimdall/`), `${site}/under/`);
+  assert.equal(appHref('forge', 'bifrost', `${site}/forge/#/schedules`), `${site}/bifrost/`);
   // Run by itself, Heimdall has no site around it.
   assert.equal(appHref('heimdall', 'midgard', 'http://localhost:5174/'), null);
 });
 
 test('the apps that cannot be opened are named, with why, and are never links [RC-37]', () => {
-  assert.deepEqual(NOT_YET.map((a) => a.id), ['forge', 'bifrost', 'gungnir', 'forseti']);
+  assert.deepEqual(NOT_YET.map((a) => a.id), ['gungnir', 'forseti']);
   for (const { id, why } of NOT_YET) {
     assert.ok(!isWebApp(id), id);
     assert.ok(why);

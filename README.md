@@ -141,7 +141,7 @@ just gateway-http
 just console-midgard-http
 ```
 
-Then open http://localhost:5173 (it must be that port). The other six consoles run on built-in sample data only. Serving your own users from a state directory, enrolling administrators, a real model (Granite on llama.cpp), the limits of each mode and troubleshooting are in [docs/guides/RUNNING.md](docs/guides/RUNNING.md).
+Then open http://localhost:5173 (it must be that port). Heimdall, Mimir, Bifrost and Forge can be pointed at a server the same way; the other consoles, and any built without one, run on built-in sample data only. Serving your own users from a state directory, enrolling administrators, a real model (Granite on llama.cpp), the limits of each mode and troubleshooting are in [docs/guides/RUNNING.md](docs/guides/RUNNING.md).
 
 ## Ingesting data
 
