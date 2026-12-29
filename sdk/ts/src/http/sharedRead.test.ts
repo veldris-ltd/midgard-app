@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 
 import { createBifrostHttpGateway } from './BifrostHttp.ts';
 import { createForgeHttpGateway } from './ForgeHttp.ts';
+import { createHttpGateway } from './HttpGateway.ts';
 import { KEEP_MS } from './sharedRead.ts';
 import { GatewayError } from '../errors.ts';
 
@@ -33,6 +34,13 @@ test('each console asks its own route, as the session', async () => {
   asked = answering([200, { now: 1, workers: [] }]);
   await createForgeHttpGateway({ baseUrl: `${BASE}/`, token: 't' }).read();
   assert.equal(asked[0]!.url, `${BASE}/forge/jobs`);
+  // The Midgard console's platform pages: one client, a read for each source.
+  const { server, fleet, forge } = createHttpGateway({ baseUrl: BASE, token: 't' }).reads!;
+  asked = answering([200, { now: 1, checks: [], keys: [], calls: [] }], [200, FLEET], [200, { now: 1, workers: [] }]);
+  await server.read();
+  await fleet.read();
+  await forge.read();
+  assert.deepEqual(asked.map((a) => a.url), [`${BASE}/server`, `${BASE}/bifrost/fleet`, `${BASE}/forge/jobs`]);
 });
 
 test('screens share an answer for seconds, and forget asks again', async () => {

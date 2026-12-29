@@ -20,6 +20,9 @@ import type {
 } from '../types';
 import { GatewayError, HumanGateRequiredError } from '../errors';
 import { assertSafeBaseUrl } from './baseUrl';
+import { createBifrostHttpGateway } from './BifrostHttp';
+import { createForgeHttpGateway } from './ForgeHttp';
+import { createServerHttpGateway, type ServerReads } from './ServerHttp';
 
 /**
  * The real transport: talks HTTP/JSON to the `http-gateway` Rust service
@@ -58,6 +61,7 @@ const NO_SESSION: PolicyContext = {
 };
 
 class HttpGateway implements GatewayClient {
+  readonly reads: ServerReads;
   private readonly base: string;
   private readonly token?: string;
   private readonly ctx: PolicyContext;
@@ -68,6 +72,11 @@ class HttpGateway implements GatewayClient {
     this.token = opts.token;
     this.ctx = opts.policy ?? NO_SESSION;
     this.onUnauthorized = opts.onUnauthorized;
+    this.reads = {
+      server: createServerHttpGateway(opts),
+      fleet: createBifrostHttpGateway(opts),
+      forge: createForgeHttpGateway(opts),
+    };
   }
 
   policy(): PolicyContext {

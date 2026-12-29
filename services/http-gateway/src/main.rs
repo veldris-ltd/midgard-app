@@ -335,6 +335,16 @@ fn main() {
             }
         }
     }
+    // The console says when the gateway's own certificate ends. [AC-M-4]
+    if let Some(identity_dir) = &mesh_identity_dir {
+        match mesh_certificate(identity_dir, &mesh_service) {
+            Ok(certificate) => gateway = gateway.with_mesh_certificate(certificate),
+            Err(e) => {
+                eprintln!("http-gateway: {e}");
+                exit(1);
+            }
+        }
+    }
     let gateway = match microsoft {
         Some((via, origin)) => gateway.with_microsoft_way(via, origin),
         None => gateway,
@@ -409,6 +419,19 @@ fn start_mesh(
         limits,
     )
     .map_err(|e| format!("cannot bind {bind}: {e}"))
+}
+
+/// The terms of `service`'s certificate in `identity_dir`. Only read here: whatever uses
+/// the identity verifies it as it loads.
+fn mesh_certificate(
+    identity_dir: &str,
+    service: &str,
+) -> Result<http_gateway::server_facts::MeshCertificate, String> {
+    let path = std::path::Path::new(identity_dir).join(format!("{service}.cert"));
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let cert = pq_mtls::decode_cert(&bytes)
+        .map_err(|e| format!("{} is not a certificate: {e:?}", path.display()))?;
+    Ok((&cert).into())
 }
 
 /// The agent model: Mimir at `addr`, over PQ-mTLS as the mesh identity in

@@ -26,6 +26,8 @@ export type {
 } from './http/BifrostHttp';
 export { createForgeHttpGateway } from './http/ForgeHttp';
 export type { ForgeJobReport, ForgeRun, ForgeView } from './http/ForgeHttp';
+export { createServerHttpGateway } from './http/ServerHttp';
+export type { ServerCall, ServerReads, ServerView } from './http/ServerHttp';
 export type { SharedRead, SharedReadOptions } from './http/sharedRead';
 export { createAdminHttpGateway } from './http/AdminHttp';
 export type { AdminHttpOptions } from './http/AdminHttp';

@@ -28,6 +28,14 @@ CONTRIBUTING.md for the version policy.
   the gateway through the door it already syncs by, with no address, user, query or secret,
   and a person sees the jobs whose records they are cleared for. A worker that has stopped
   reporting is said to have. Neither console changes anything. [RC-37] [FR-B-3] [FR-F-2] [AC-M-4]
+- **Midgard's platform pages show the server's own facts.** Identity, Keys, Compute, SDK &
+  APIs, Observability and Resilience said "Not connected yet" on a real enclosure. In the
+  browser they now show the signed-in user's access and the rules that name their roles; the
+  fingerprints of the public keys the gateway signs under, and when its mesh certificate
+  ends; Forge's jobs; the calls the server answers; its readiness, requests and room left;
+  and Bifrost's rollouts. The gateway's part is one new read, `GET /api/v1/server`. Where a
+  product is not connected the page says so. The desktop and mobile clients do not have
+  these pages yet. [AC-M-4] [RC-33] [NFR-SEC-2]
 - **An upgrade adds the access rules it needs.** An enclosure's `policy.json` files are its
   own and no upgrade replaces them, so new rules had to be added by hand. Now each service
   adds the ones its release brings as it starts, when `--policy-updates` names them, as

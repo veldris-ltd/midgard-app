@@ -112,6 +112,7 @@ VITE_GATEWAY=http pnpm --filter @midgard/console-midgard dev
 | GET | `/auth/options` | `microsoftOrganisations` — how people can sign in here: `password`, and with Microsoft sign-in on, `microsoft` (`{id, name}` each) and the `origin` it works at |
 | GET | `/auth/microsoft/start?organisation=ID` · `/auth/microsoft/callback` | the browser's way to Microsoft and back. The callback leads to `/?microsoft`; no token or code is ever in an address of ours |
 | GET | `/apps` | `installedApps` — the apps served here: `midgard`, `heimdall` with `--heimdall-addr`, `mimir` with `--mimir-addr`, `bifrost` with `--bifrost-addr`, `forge` once its worker has reported |
+| GET | `/server` | `createServerHttpGateway` — what the gateway knows of itself: when it started, its readiness checks, requests answered and failed, room on its state volume, the fingerprints of the public keys it signs under, when its mesh certificate ends, and the calls it answers. No user, private key or other service's state |
 | GET | `/bifrost/fleet` | `createBifrostHttpGateway` — the fleet: channels, installations, drift, rollouts and the kill switch, relayed to `bifrost-fleet` for the signed-in user, whom its policy must let `ReadFleet`. **503** when not connected |
 | GET | `/forge/jobs` | `createForgeHttpGateway` — the jobs the Forge worker last reported, and when, of those whose objects' marking the caller's clearance dominates. **503** until it has reported since the gateway started |
 | POST | `/auth/microsoft/finish` | `microsoftFinish` — collects the sign-in, once, from the browser that began it: `signed-in`, `code`, `set-code`, `asking` or `refused` with a `reason` |
@@ -123,7 +124,7 @@ VITE_GATEWAY=http pnpm --filter @midgard/console-midgard dev
 | GET | `/audit?limit=` | `getAudit` (polled for `auditStream`) |
 | GET | `/policies` | `listPolicies` |
 | POST | `/policy/simulate` | `simulatePolicy` (deny-by-default PDP) |
-| GET | `/identities` `/keys` `/compute` `/observability` `/resilience` `/sdk-surface` | the platform reads: `[]` until each subsystem is wired, or fixed examples in `--dev` |
+| GET | `/identities` `/keys` `/compute` `/observability` `/resilience` `/sdk-surface` | older platform reads: always `[]` on an enclosure, or fixed examples in `--dev`. The browser console reads `/server`, `/bifrost/fleet` and `/forge/jobs` instead; the desktop and mobile clients still read these |
 
 Every route except `/health`, `/ready`, `/metrics`, `/login`, `/activate`, `/auth/…` and
 `/admin/…` (an administrator's passkey) needs a bearer

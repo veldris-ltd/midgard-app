@@ -1519,6 +1519,11 @@ impl<S: ObjectStore, L: LedgerStore> Enclosure<S, L> {
         true
     }
 
+    /// The public key the audit ledger's rows are signed under.
+    pub fn audit_key(&self) -> VerifyingKey {
+        self.fabric.audit_verifying_key().clone()
+    }
+
     /// `GET /policies`: the rule set the PDP enforces.
     ///
     /// A role rule places no marking ceiling of its own — mandatory access control is
