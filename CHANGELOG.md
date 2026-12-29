@@ -126,6 +126,12 @@ CONTRIBUTING.md for the version policy.
   was run at, which every release tag is, and `not stated at this commit` elsewhere.
   `numbers.sh --figures` counts them for any tree, and a document that quotes a different
   figure still fails. [AC-RF-CA-2a] [AC-RF-CA-2b] [AC-RF-CA-2d]
+- **The claims ledger cites this file by its words, not its line numbers.** Each entry
+  added here moved the lines below it, so the ledger's links pointed at the wrong
+  entries, and two branches with an entry each conflicted in the ledger. A link now
+  quotes a phrase that exactly one line holds, and the check fails when it goes or is
+  repeated. The 53 links are now the 19 that were meant; the rest were copies left by
+  merges. [AC-RF-CA-1b]
 
 ### Security
 - **The installer's web console runs nginx 1.30.9, not 1.30.6.** nginx published

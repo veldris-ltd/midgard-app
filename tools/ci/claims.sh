@@ -12,7 +12,11 @@
 # row to what it cites:
 #
 #   - every evidence path exists, and a line anchor is inside its file; an anchor written
-#     path:line:token also requires that line to contain token;
+#     path:line:token also requires that line to contain token, and path::text requires
+#     exactly one line of the file to contain text, wherever it is;
+#   - the changelog is cited by text, never by line: each entry is added near its top, so
+#     a line number there points at something else after the next one, and rewriting the
+#     numbers made any two branches with an entry each conflict in the ledger;
 #   - every named test is a #[test] function in the file it names;
 #   - every acceptance criterion id is one the specification or the gate knows;
 #   - a row at `operable` or `production` names a service test: a step of a script that
@@ -117,8 +121,11 @@ lines_in() { wc -l < "$1" | tr -d ' '; }
 # exists and the line is inside it. With a token, the cited line must contain it (a plain
 # substring), so the anchor fails when the code it names moves away from that line.
 # (VLD-ANB-MIDGARD-0087) [AC-25.3]
+# It may also be `path::text`: exactly one line of the file contains text. That anchor
+# follows its line when others are added above it, and fails when the text goes or is no
+# longer the only one. CHANGELOG.md takes no other anchor. [AC-RF-CA-1b]
 anchored() {
-    local who="$1" what="$2" value="$3" path line token="" has_token=0
+    local who="$1" what="$2" value="$3" path line token="" has_token=0 found
     path="${value%%:*}"
     line=""
     [ "$path" = "$value" ] || line="${value#*:}"
@@ -132,6 +139,15 @@ anchored() {
         return
     fi
     [ -z "$line" ] && [ "$has_token" -eq 0 ] && return
+    if [ -z "$line" ] && [ -n "$token" ]; then
+        found="$(tr -d '\r' < "$path" | grep -cF -- "$token")"
+        [ "$found" -eq 1 ] || problem "$who: $what $value: '$token' is on $found lines of $path, not one"
+        return
+    fi
+    if [ "$path" = CHANGELOG.md ]; then
+        problem "$who: $what $value cites the changelog by line, which the next entry moves; write CHANGELOG.md::text"
+        return
+    fi
     case "$line" in
         ''|*[!0-9]*|0) problem "$who: $what $value has a line anchor that is not a line number" ;;
         *) if [ "$line" -gt "$(lines_in "$path")" ]; then
