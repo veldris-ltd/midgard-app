@@ -5,7 +5,7 @@ import type { ForgeView } from '@midgard/sdk';
 import { LivePage } from './LivePage';
 import { JobsState, Quiet, RunState, jobs, type Job } from './jobs';
 
-/** A screen that lists the jobs, one a row, with the chosen one beside them. */
+/** A screen that lists the jobs, one a row, with the chosen one beside them. [FR-F-2] */
 export function JobTable({ active, title, icon, columns, minWidth, detail }: {
   active: string;
   title: string;

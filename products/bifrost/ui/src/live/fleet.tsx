@@ -3,6 +3,7 @@ import type { FleetInstallation, FleetRollout, FleetView } from '@midgard/sdk';
 
 type Tone = NonNullable<StatusPillProps['status']>;
 
+/** What the console calls each state the server reports. [FR-B-3] */
 const INSTALLATION: Record<FleetInstallation['status'], [Tone, string]> = {
   live: ['healthy', 'LIVE'],
   unhealthy: ['danger', 'UNHEALTHY'],

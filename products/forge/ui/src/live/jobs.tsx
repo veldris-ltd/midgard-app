@@ -2,7 +2,7 @@ import { Card, Icon, StatusPill, type StatusPillProps } from '@midgard/design-sy
 import { ReadState, ago, span, type AsyncState } from '@midgard/ui-shared';
 import type { ForgeJobReport, ForgeRun, ForgeView } from '@midgard/sdk';
 
-/** The worker reports at least once a minute; after three missed it has gone quiet. */
+/** The worker reports at least once a minute; after three missed it has gone quiet. [FR-F-2] */
 const QUIET_AFTER = 180;
 
 const OUTCOME: Record<ForgeRun['outcome'], [NonNullable<StatusPillProps['status']>, string]> = {
