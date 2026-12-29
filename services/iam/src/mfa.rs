@@ -83,13 +83,15 @@ impl TotpSecret {
     /// next time makes every code single use (RFC 6238 section 5.2). Every candidate is
     /// compared, in constant time, before anything is returned, so the timing does not
     /// reveal which step matched; if the code matches more than one usable step the
-    /// earliest is taken. [VLD-ANB-MIDGARD-0026] [RC-29]
+    /// earliest is taken. Spaces in `code` are ignored: authenticator apps show
+    /// `123 456`, and people type what they see. [VLD-ANB-MIDGARD-0026] [RC-29]
     pub fn verify_step(
         &self,
         code: &str,
         unix_time: u64,
         last_accepted: Option<u64>,
     ) -> Option<u64> {
+        let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
         let counter = unix_time / TIME_STEP;
         let mut found = 0u64;
         let mut matched = 0u64;

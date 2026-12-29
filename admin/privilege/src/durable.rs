@@ -185,6 +185,8 @@ fn action_class_u8(a: ActionClass) -> u8 {
         ActionClass::BreakGlass => 8,
         ActionClass::PanelPrivilegeChange => 9,
         ActionClass::PrincipalEnroll => 10,
+        ActionClass::PrincipalRemove => 11,
+        ActionClass::PrincipalReset => 12,
     }
 }
 
@@ -201,6 +203,8 @@ fn action_class_from_u8(v: u8) -> Result<ActionClass, PrivError> {
         8 => ActionClass::BreakGlass,
         9 => ActionClass::PanelPrivilegeChange,
         10 => ActionClass::PrincipalEnroll,
+        11 => ActionClass::PrincipalRemove,
+        12 => ActionClass::PrincipalReset,
         _ => return Err(PrivError::Io("unknown action class".into())),
     })
 }
