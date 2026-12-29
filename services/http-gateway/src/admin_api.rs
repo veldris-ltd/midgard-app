@@ -61,6 +61,7 @@
 pub mod breakglass;
 pub mod grants;
 mod microsoft;
+pub mod users;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -70,7 +71,7 @@ use admin_identity::{
     AdminChallenge, AdminId, AdminSession, AuthFactor, DurableAdminPasskeys,
     DurableIdentityDirectory, IdentityDirectory, ResourceScope, WebAuthnAssertion, PASSKEY_SIG_ALG,
 };
-use admin_orchestrator::{GuardedActionOrchestrator, OrchestratorError};
+use admin_orchestrator::{CommitToken, GuardedActionOrchestrator, OrchestratorError};
 use admin_privilege::{
     ActionClass, ActionState, AdminActionRequest, Disposition, DurablePrivilege,
 };
@@ -172,11 +173,21 @@ pub enum AdminPurpose {
     MicrosoftRemove,
     /// `POST /api/v1/admin/microsoft/list`.
     MicrosoftList,
+    /// `POST /api/v1/admin/users/remove`. [FR-AD-5]
+    UserRemove,
+    /// `POST /api/v1/admin/users/reset`.
+    UserReset,
+    /// `POST /api/v1/admin/users/reset/approve`.
+    UserResetApprove,
+    /// `POST /api/v1/admin/users/reset/reject`.
+    UserResetReject,
+    /// `POST /api/v1/admin/users/list`.
+    UserList,
 }
 
 impl AdminPurpose {
     /// Every purpose, in the order the refusal names them.
-    pub const ALL: [AdminPurpose; 19] = [
+    pub const ALL: [AdminPurpose; 24] = [
         Self::Request,
         Self::Approve,
         Self::Reject,
@@ -196,6 +207,11 @@ impl AdminPurpose {
         Self::MicrosoftReject,
         Self::MicrosoftRemove,
         Self::MicrosoftList,
+        Self::UserRemove,
+        Self::UserReset,
+        Self::UserResetApprove,
+        Self::UserResetReject,
+        Self::UserList,
     ];
 
     /// The name a challenge request gives, and the passkey signs.
@@ -220,6 +236,11 @@ impl AdminPurpose {
             Self::MicrosoftReject => "microsoft-reject",
             Self::MicrosoftRemove => "microsoft-remove",
             Self::MicrosoftList => "microsoft-list",
+            Self::UserRemove => "user-remove",
+            Self::UserReset => "user-reset",
+            Self::UserResetApprove => "user-reset-approve",
+            Self::UserResetReject => "user-reset-reject",
+            Self::UserList => "user-list",
         }
     }
 
@@ -521,9 +542,10 @@ impl AdminControl {
     /// the administrator and the operation the body `{"admin": ..., "purpose": ...}`
     /// names: `request`, `approve`, `reject` or `list` for enrolments, `grant`,
     /// `grant-approve`, `grant-reject` or `grant-list` for delegated grants
-    /// ([`grants`]), and `break-glass` and its fellows for break-glass windows
-    /// ([`breakglass`]), and `microsoft` and its fellows for
-    /// Microsoft sign-in. The purpose is signed with the
+    /// ([`grants`]), `break-glass` and its fellows for break-glass windows
+    /// ([`breakglass`]), `user-remove`, `user-reset` and theirs for users
+    /// ([`users`]), and `microsoft` and its fellows for Microsoft sign-in. The purpose
+    /// is signed with the
     /// nonce, and the challenge answers that operation only. [VLD-ANB-MIDGARD-0020]
     pub fn challenge(&mut self, body: &Json, now: u64) -> Result<Json, AdminError> {
         let at = "the challenge request";
@@ -639,12 +661,7 @@ impl AdminControl {
             .to_string();
 
         let scope = ResourceScope::all(IAM_SCOPE);
-        let (admin, challenge, assertion) = self.proof(body, AdminPurpose::Request, now)?;
-        let mut session = self.sign_in(body, &admin, &challenge, &assertion, now)?;
-        self.passkeys
-            .authenticator()
-            .step_up(&mut session, scope.clone(), &challenge, &assertion, now)
-            .map_err(|e| refuse(401, e.to_string()))?;
+        let (admin, session) = self.stepped_up(body, AdminPurpose::Request, now)?;
 
         within_catalogue(&principal, catalogue)?;
         if enrolled(&principal.subject) {
@@ -663,16 +680,7 @@ impl AdminControl {
             ));
         }
 
-        // A subject rejected and requested again within the second still gets an id the
-        // privilege service has not seen.
-        let base = format!("enrol-{}-{now}", principal.subject);
-        let id = (1..)
-            .map(|n| match n {
-                1 => base.clone(),
-                n => format!("{base}-{n}"),
-            })
-            .find(|id| self.orchestrator.privilege().service().record(id).is_none())
-            .expect("an unused id");
+        let id = self.unused_id(&format!("enrol-{}-{now}", principal.subject));
         let probes = principal.probes(policies);
         // With any break-glass window the requester holds. [RF-AD-2]
         let directory = self.enrolment_directory(&admin, None, now);
@@ -765,45 +773,9 @@ impl AdminControl {
             return Err(refuse(409, format!("{id} enrols {subject}, not {named}")));
         }
 
-        // A restart keeps the action but not its dry-run: simulate it again, so it
-        // is never committed unsimulated. [RF-AD-1]
-        if self.orchestrator.simulation(&id).is_none() {
-            self.orchestrator
-                .resimulate(&id, policies, policies, &enrolment.probes(policies))
-                .map_err(orchestrator_refusal)?;
-        }
-        let token = match self.orchestrator.privilege().service().state_of(&id) {
-            // Approved before, but the directory write failed: only the administrator
-            // who approved it may complete it, still qualified, with the fresh
-            // re-authentication just checked. [VLD-ANB-MIDGARD-0066]
-            Some(ActionState::Authorised {
-                approver: Some(original),
-            }) => {
-                if *original != admin {
-                    return Err(refuse(
-                        403,
-                        format!(
-                            "{id} was approved by {}; only they may complete it",
-                            original.0
-                        ),
-                    ));
-                }
-                self.orchestrator
-                    .reissue(&id, now)
-                    .map_err(orchestrator_refusal)?
-            }
-            _ => self
-                .orchestrator
-                .approve(
-                    &directory,
-                    &session,
-                    &id,
-                    now,
-                    REAUTH_MAX_AGE,
-                    &now.to_string(),
-                )
-                .map_err(orchestrator_refusal)?,
-        };
+        let probes = enrolment.probes(policies);
+        let token =
+            self.approval_token(&directory, &admin, &session, &id, policies, &probes, now)?;
 
         // The directory write is the commit: it runs only under the token, and is
         // sealed in the same chain as the request and the approval. [RF-AD-1]
@@ -955,6 +927,97 @@ impl AdminControl {
             })
             .collect();
         Ok(Json::obj(vec![("enrolments", Json::Arr(rows))]))
+    }
+
+    /// The commit token for action `id`, which `admin` approves in `session`: the
+    /// privilege service's approval, after simulating the action again if a restart lost
+    /// its dry-run. An action approved before but not written is completed by its
+    /// original approver alone. [RF-AD-1] [VLD-ANB-MIDGARD-0066]
+    #[allow(clippy::too_many_arguments)]
+    fn approval_token(
+        &mut self,
+        directory: &IdentityDirectory,
+        admin: &AdminId,
+        session: &AdminSession,
+        id: &str,
+        policies: &PolicySet,
+        probes: &[AccessProbe],
+        now: u64,
+    ) -> Result<CommitToken, AdminError> {
+        // A restart keeps the action but not its dry-run: simulate it again, so it
+        // is never committed unsimulated. [RF-AD-1]
+        if self.orchestrator.simulation(id).is_none() {
+            self.orchestrator
+                .resimulate(id, policies, policies, probes)
+                .map_err(orchestrator_refusal)?;
+        }
+        match self.orchestrator.privilege().service().state_of(id) {
+            // Approved before, but the directory write failed: only the administrator
+            // who approved it may complete it, still qualified, with the fresh
+            // re-authentication just checked. [VLD-ANB-MIDGARD-0066]
+            Some(ActionState::Authorised {
+                approver: Some(original),
+            }) => {
+                if original != admin {
+                    return Err(refuse(
+                        403,
+                        format!(
+                            "{id} was approved by {}; only they may complete it",
+                            original.0
+                        ),
+                    ));
+                }
+                self.orchestrator
+                    .reissue(id, now)
+                    .map_err(orchestrator_refusal)
+            }
+            _ => self
+                .orchestrator
+                .approve(
+                    directory,
+                    session,
+                    id,
+                    now,
+                    REAUTH_MAX_AGE,
+                    &now.to_string(),
+                )
+                .map_err(orchestrator_refusal),
+        }
+    }
+
+    /// Sign in the presenting administrator and step them up into the `iam` scope, with a
+    /// challenge issued for `purpose`: what a request needs.
+    fn stepped_up(
+        &mut self,
+        body: &Json,
+        purpose: AdminPurpose,
+        now: u64,
+    ) -> Result<(AdminId, AdminSession), AdminError> {
+        let (admin, challenge, assertion) = self.proof(body, purpose, now)?;
+        let mut session = self.sign_in(body, &admin, &challenge, &assertion, now)?;
+        self.passkeys
+            .authenticator()
+            .step_up(
+                &mut session,
+                ResourceScope::all(IAM_SCOPE),
+                &challenge,
+                &assertion,
+                now,
+            )
+            .map_err(|e| refuse(401, e.to_string()))?;
+        Ok((admin, session))
+    }
+
+    /// `base`, or `base-2`, `base-3`, ...: the first action id the privilege service has
+    /// not seen, so a request repeated within the second still gets its own.
+    fn unused_id(&self, base: &str) -> String {
+        (1..)
+            .map(|n| match n {
+                1 => base.to_string(),
+                n => format!("{base}-{n}"),
+            })
+            .find(|id| self.orchestrator.privilege().service().record(id).is_none())
+            .expect("an unused id")
     }
 
     /// Sign in the presenting administrator and re-authenticate them freshly, with a

@@ -505,6 +505,8 @@ fn one_time_code(o: &Options, admin: &str) -> Result<String, Failure> {
             line.trim().to_string()
         }
     };
+    // Authenticator apps show the code as `123 456`.
+    let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     if code.len() != TOTP_DIGITS || !code.chars().all(|c| c.is_ascii_digit()) {
         return Err(Failure::Usage(format!(
             "a {TOTP_DIGITS}-digit one-time code from the administrator's authenticator app \
@@ -516,7 +518,7 @@ fn one_time_code(o: &Options, admin: &str) -> Result<String, Failure> {
 
 /// A fresh challenge from `gateway`, issued to `signer`'s administrator for `purpose`
 /// (`request`, `approve`, `reject` or `list`, or `grant`, `grant-approve`,
-/// `grant-reject` or `grant-list`, or one of the `break-glass` ones) and answered by `signer`: the fields every
+/// `grant-reject` or `grant-list`, or one of the `break-glass` or `user` ones) and answered by `signer`: the fields every
 /// administration request starts with, the one-time code among them. The gateway binds
 /// the challenge to the administrator named and to that one operation, and the passkey
 /// signs the purpose with the nonce, so the answer serves nothing else.
@@ -675,17 +677,7 @@ pub(crate) fn enrol_list(o: &Options) -> Result<String, Failure> {
     let mut message = format!("{} enrolment(s) waiting for approval", rows.len());
     for row in rows {
         let field = |key: &str| row.str_field(key).unwrap_or_default().to_string();
-        let names = |key: &str| match row.get(key) {
-            Some(Json::Arr(items)) => items
-                .iter()
-                .filter_map(|item| match item {
-                    Json::Str(s) => Some(s.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join(","),
-            _ => String::new(),
-        };
+        let names = |key: &str| joined(row, key);
         let _ = write!(
             message,
             "\n  {}  subject={}  roles={}  clearance={}  compartments={}  purposes={}  \
@@ -703,6 +695,168 @@ pub(crate) fn enrol_list(o: &Options) -> Result<String, Failure> {
         );
     }
     Ok(message)
+}
+
+// ---- user remove|reset|list (online) -----------------------------------------------------
+
+/// `user remove`: remove `--subject` at once, saying why. One administrator is enough.
+/// [FR-AD-5]
+pub(crate) fn user_remove(o: &Options) -> Result<String, Failure> {
+    let gateway = o.require("gateway")?;
+    let subject = o.require("subject")?;
+    let reason = o.require("reason")?;
+    let signer = device(o)?;
+    let mut body = signed(gateway, &signer, "user-remove")?;
+    body.push(("subject", Json::s(subject)));
+    body.push(("reason", Json::s(reason)));
+    let reply = post_json(
+        gateway,
+        "/api/v1/admin/users/remove",
+        &Json::obj(body).encode(),
+    )?;
+    let requests = match (reply.get("requestsCancelled"), reply.str_field("warning")) {
+        (_, Some(warning)) => format!("warning: {warning}"),
+        (Some(Json::Int(n)), _) => format!("{n} waiting approval request(s) of theirs cancelled"),
+        _ => String::new(),
+    };
+    Ok(format!(
+        "'{subject}' is removed: they cannot sign in and their sessions have ended\n{requests}\n\
+         to enrol '{subject}' again takes two administrators, as for anyone new"
+    ))
+}
+
+/// `user reset request`: ask that `--subject` be given new credentials. [FR-AD-5]
+pub(crate) fn user_reset_request(o: &Options) -> Result<String, Failure> {
+    let gateway = o.require("gateway")?;
+    let subject = o.require("subject")?;
+    let reason = o.require("reason")?;
+    let signer = device(o)?;
+    let mut body = signed(gateway, &signer, "user-reset")?;
+    body.push(("subject", Json::s(subject)));
+    body.push(("reason", Json::s(reason)));
+    let reply = post_json(
+        gateway,
+        "/api/v1/admin/users/reset",
+        &Json::obj(body).encode(),
+    )?;
+    Ok(format!(
+        "reset {} of '{subject}' is waiting for a second administrator to approve it\n\
+         until it is approved or rejected '{subject}' cannot sign in, and their sessions \
+         have ended",
+        reply.str_field("id").unwrap_or_default()
+    ))
+}
+
+/// `user reset approve`: a second administrator approves, and is given the new
+/// activation code once. [FR-AD-5]
+pub(crate) fn user_reset_approve(o: &Options) -> Result<String, Failure> {
+    let gateway = o.require("gateway")?;
+    let id = o.require("id")?;
+    let subject = o.require("subject")?;
+    let signer = device(o)?;
+    let mut body = signed(gateway, &signer, "user-reset-approve")?;
+    body.push(("id", Json::s(id)));
+    body.push(("subject", Json::s(subject)));
+    let reply = post_json(
+        gateway,
+        "/api/v1/admin/users/reset/approve",
+        &Json::obj(body).encode(),
+    )?;
+    let code = reply
+        .str_field("activationCode")
+        .ok_or_else(|| Failure::Run("the gateway sent no activation code".into()))?;
+    let microsoft = match reply.get("microsoftRemoved") {
+        Some(Json::Bool(true)) => format!(
+            "\n '{subject}' no longer signs in with Microsoft: once activated, two \
+             administrators may link their account again (microsoft link)"
+        ),
+        _ => String::new(),
+    };
+    Ok(format!(
+        "approved {id}: the old password and authenticator of '{subject}' no longer work\n\
+         activation code — hand it to '{subject}' yourself, out of band, then discard it; \
+         it is shown once, works once and expires in 72 hours:\n  {code}\n\
+         '{subject}' activates with it as they did the first time, choosing a new password \
+         and adding the new code to their authenticator app.{microsoft}"
+    ))
+}
+
+/// `user reset reject`: refuse a waiting reset, so the old sign-in works again.
+/// [FR-AD-5]
+pub(crate) fn user_reset_reject(o: &Options) -> Result<String, Failure> {
+    let gateway = o.require("gateway")?;
+    let id = o.require("id")?;
+    let reason = o.require("reason")?;
+    let signer = device(o)?;
+    let mut body = signed(gateway, &signer, "user-reset-reject")?;
+    body.push(("id", Json::s(id)));
+    body.push(("reason", Json::s(reason)));
+    let reply = post_json(
+        gateway,
+        "/api/v1/admin/users/reset/reject",
+        &Json::obj(body).encode(),
+    )?;
+    Ok(format!(
+        "rejected {id}: '{}' signs in as before, with the password and authenticator they had",
+        reply.str_field("rejected").unwrap_or_default()
+    ))
+}
+
+/// `user list --gateway`: every user of a running enclosure, and the resets waiting.
+/// [FR-AD-5]
+pub(crate) fn user_list_online(o: &Options) -> Result<String, Failure> {
+    let gateway = o.require("gateway")?;
+    let signer = device(o)?;
+    let body = signed(gateway, &signer, "user-list")?;
+    let reply = post_json(
+        gateway,
+        "/api/v1/admin/users/list",
+        &Json::obj(body).encode(),
+    )?;
+    let rows = match reply.get("users") {
+        Some(Json::Arr(rows)) => rows.as_slice(),
+        _ => &[],
+    };
+    let mut message = format!("{} user(s)", rows.len());
+    for row in rows {
+        let field = |key: &str| row.str_field(key).unwrap_or_default().to_string();
+        let _ = write!(
+            message,
+            "\n  {}  roles={}  clearance={}  compartments={}  purposes={}  state={}",
+            field("subject"),
+            joined(row, "roles"),
+            field("clearance"),
+            joined(row, "compartments"),
+            joined(row, "purposes"),
+            field("state"),
+        );
+        if let Some(reset) = row.get("reset") {
+            let of = |key: &str| reset.str_field(key).unwrap_or_default().to_string();
+            let _ = write!(
+                message,
+                "\n    reset {}  requested-by={}  reason={:?}",
+                of("id"),
+                of("requestedBy"),
+                of("reason"),
+            );
+        }
+    }
+    Ok(message)
+}
+
+/// The strings listed under `key`, separated by commas.
+fn joined(row: &Json, key: &str) -> String {
+    match row.get(key) {
+        Some(Json::Arr(items)) => items
+            .iter()
+            .filter_map(|item| match item {
+                Json::Str(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        _ => String::new(),
+    }
 }
 
 // ---- grant request|approve|reject|list (online, dual control) -------------------------

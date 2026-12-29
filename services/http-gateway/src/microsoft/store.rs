@@ -283,6 +283,30 @@ impl Store {
         )
     }
 
+    /// Forget everything here that lets a Microsoft person be `subject`, who has been
+    /// removed or is getting new credentials: a change waiting to enrol or link them,
+    /// even one approved but not written, and the link itself, with the sessions begun
+    /// up to `now`. Whoever is given the name next is not joined to whoever had it.
+    /// Whether there was a link. [FR-AD-5]
+    pub fn forget_subject(&mut self, subject: &str, now: u64) -> Result<bool, String> {
+        let waiting: Vec<String> = self
+            .parked
+            .iter()
+            .filter(|(_, change)| {
+                !matches!(change, Change::Organisation(_)) && change.subject() == subject
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in waiting {
+            self.settle(&id)?;
+        }
+        let linked = self.is_linked(subject);
+        if linked {
+            self.unlink(subject, now)?;
+        }
+        Ok(linked)
+    }
+
     /// Seal the record, then act on it: nothing counts that would not survive a restart.
     fn write(&mut self, op: &str, mut fields: Vec<(&str, Json)>) -> Result<(), String> {
         fields.insert(0, ("op", Json::s(op)));

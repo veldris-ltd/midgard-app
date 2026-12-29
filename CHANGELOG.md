@@ -35,6 +35,19 @@ CONTRIBUTING.md for the version policy.
   starts a broker that reaches `login.microsoftonline.com` and nothing else, for two calls.
   The gateway still has no route out, and the console says `NOT AIR-GAPPED` while it is
   on. [NFR-PRV-1] [NFR-SEC-1]
+- **Administrators can remove a user, and reset one who lost their password or
+  authenticator**, while the gateway runs. `mg-admin user remove` takes one IAM
+  administrator and works at once: the user cannot sign in, their sessions end, and the
+  approvals they had asked for are cancelled. The name can be enrolled again under dual
+  control, and no earlier session comes back. A Microsoft account that signed in as the
+  user no longer does, after a removal or an approved reset, so it is never joined to
+  whoever has the name next. `mg-admin user reset request`, `approve`
+  and `reject` take two: the user is held from the request on, and the approval replaces
+  every credential with a single-use activation code, which also serves someone whose
+  first code was lost or expired. `mg-admin user list --gateway` lists users and waiting
+  resets. All are served under `/api/v1/admin/users` and recorded in the audit ledger. An
+  earlier build does not open an enclosure in which a user has been removed or reset.
+  [FR-AD-5] [VLD-ANB-MIDGARD-0021]
 - **A new sign-in page, on every console that signs in.** An animated front door that is
   built from the console's own files, holds still when the person asks for less motion,
   and works on a phone and by keyboard. The code has its own step, which always appears,
@@ -99,6 +112,9 @@ CONTRIBUTING.md for the version policy.
   unavailable. Each is now connected when it is installed. [RF-H-4] [RF-MI-4]
 - **Connected consoles show no made-up counts in their menus**, and Heimdall's and Mimir's
   have an account menu with Sign out. [AC-M-4]
+- **A one-time code typed with the space the authenticator app shows (`123 456`) is
+  accepted**, at sign-in, for an approval and by `mg-admin`. It was refused as
+  `invalid credentials`. [VLD-ANB-MIDGARD-0026]
 - **The console shows no invented data on a real enclosure.** The gateway answered
   identities, keys, compute, observability, resilience and the SDK surface with fixed
   examples whatever it served. Now only the development gateway (`--dev`) does; a

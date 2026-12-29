@@ -961,6 +961,209 @@ fn one_administrator_takes_access_away_at_once() {
     assert!(rows(&listing(&gw, &e.devices), "people").is_empty());
 }
 
+/// `admin` asks for `path`, outside the Microsoft routes, proving themselves for `purpose`.
+fn administer(
+    gw: &DurableGateway,
+    devices: &Devices,
+    admin: &str,
+    purpose: &str,
+    path: &str,
+    fields: &str,
+) -> Response {
+    let (challenge, assertion, totp) = proof(gw, admin, device(devices, admin), purpose);
+    post(
+        gw,
+        &format!("/api/v1/admin/{path}"),
+        &format!(
+            r#"{{"admin":"{admin}","challenge":"{challenge}","assertion":{assertion}{totp},{fields}}}"#
+        ),
+        None,
+    )
+}
+
+fn remove_user(gw: &DurableGateway, devices: &Devices) -> Response {
+    administer(
+        gw,
+        devices,
+        "alice",
+        "user-remove",
+        "users/remove",
+        r#""subject":"olivia","reason":"left""#,
+    )
+}
+
+/// Another olivia is given the name, by alice and bob.
+fn enrol_another_olivia(gw: &DurableGateway, devices: &Devices) {
+    let r = administer(
+        gw,
+        devices,
+        "alice",
+        "request",
+        "enrolments",
+        r#""justification":"new","principal":{"subject":"olivia","roles":["operator"],"clearance":"internal","purposes":["operations"]}"#,
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let id = field(&r, "id");
+    let r = administer(
+        gw,
+        devices,
+        "bob",
+        "approve",
+        "enrolments/approve",
+        &format!(r#""id":"{id}","subject":"olivia""#),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+}
+
+#[test]
+fn a_removed_users_microsoft_account_is_never_joined_to_the_next_holder_of_the_name() {
+    // [RF-IAM-4] [FR-AD-5]
+    let (e, gw) = with_olivia("removed");
+    let session = sign_in(&gw, &e.ms, olivia);
+    assert_eq!(whoami(&gw, &session).status, 200);
+    let r = remove_user(&gw, &e.devices);
+    assert_eq!(r.status, 200, "{} {:?}", r.body, r.detail);
+    assert_eq!(whoami(&gw, &session).status, 401);
+    assert!(rows(&listing(&gw, &e.devices), "people").is_empty());
+
+    enrol_another_olivia(&gw, &e.devices);
+    // Whoever had the name is a stranger, who may ask like any other.
+    let answer = sign_in(&gw, &e.ms, olivia);
+    assert_eq!(
+        answer.str_field("state"),
+        Some("asking"),
+        "{}",
+        answer.encode()
+    );
+    assert_eq!(whoami(&gw, &session).status, 401);
+    drop(gw);
+    let gw = open(&e);
+    assert!(rows(&listing(&gw, &e.devices), "people").is_empty());
+    assert_eq!(
+        sign_in(&gw, &e.ms, olivia).str_field("state"),
+        Some("asking")
+    );
+}
+
+#[test]
+fn a_link_waiting_when_a_user_is_removed_is_dropped_with_them() {
+    // [RF-IAM-4] [FR-AD-5]
+    let (e, gw) = with_olivia("waiting");
+    let r = act(
+        &gw,
+        &e.devices,
+        "bob",
+        "remove",
+        r#""person":"olivia","reason":"wrong account""#,
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    sign_in(&gw, &e.ms, olivia);
+    let id = asking(&gw, &e.devices);
+    let r = ask(
+        &gw,
+        &e.devices,
+        &format!(r#""link":{{"asking":"{id}","subject":"olivia"}}"#),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let waiting = field(&r, "id");
+
+    assert_eq!(remove_user(&gw, &e.devices).status, 200);
+    assert!(rows(&listing(&gw, &e.devices), "waiting").is_empty());
+    enrol_another_olivia(&gw, &e.devices);
+    let r = act(
+        &gw,
+        &e.devices,
+        "bob",
+        "approve",
+        &format!(r#""id":"{waiting}","subject":"olivia""#),
+    );
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert!(rows(&listing(&gw, &e.devices), "people").is_empty());
+}
+
+#[test]
+fn a_reset_holds_a_microsoft_user_and_its_approval_takes_the_account_away() {
+    // [RF-IAM-4] [FR-AD-5]
+    let (e, gw) = with_olivia("reset");
+    let session = sign_in(&gw, &e.ms, olivia);
+    let request = || {
+        let r = administer(
+            &gw,
+            &e.devices,
+            "alice",
+            "user-reset",
+            "users/reset",
+            r#""subject":"olivia","reason":"stolen""#,
+        );
+        assert_eq!(r.status, 200, "{} {:?}", r.body, r.detail);
+        field(&r, "id")
+    };
+    let id = request();
+    assert_eq!(whoami(&gw, &session).status, 401);
+    refused(&sign_in(&gw, &e.ms, olivia), "unknown");
+
+    // Rejected, she signs in as before.
+    let r = administer(
+        &gw,
+        &e.devices,
+        "bob",
+        "user-reset-reject",
+        "users/reset/reject",
+        &format!(r#""id":"{id}","reason":"it was not""#),
+    );
+    assert_eq!(r.status, 200, "{} {:?}", r.body, r.detail);
+    next_step();
+    let session = sign_in(&gw, &e.ms, olivia);
+    assert_eq!(whoami(&gw, &session).status, 200);
+
+    // Held without a Microsoft account, her name is still taken.
+    let r = act(
+        &gw,
+        &e.devices,
+        "bob",
+        "remove",
+        r#""person":"olivia","reason":"stolen""#,
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    sign_in(&gw, &e.ms, olivia);
+    let asker = asking(&gw, &e.devices);
+    let link = format!(r#""link":{{"asking":"{asker}","subject":"olivia"}}"#);
+    both(&gw, &e.devices, &link, "olivia");
+    let id = request();
+    let mallory = |nonce: &str| claims("12345678-1234-1234-1234-123456789012", "Mallory", nonce);
+    assert_eq!(
+        sign_in(&gw, &e.ms, mallory).str_field("state"),
+        Some("asking")
+    );
+    let other = asking(&gw, &e.devices);
+    assert_eq!(
+        ask(&gw, &e.devices, &person(&other, "internal")).status,
+        409
+    );
+
+    let r = administer(
+        &gw,
+        &e.devices,
+        "bob",
+        "user-reset-approve",
+        "users/reset/approve",
+        &format!(r#""id":"{id}","subject":"olivia""#),
+    );
+    assert_eq!(r.status, 200, "{} {:?}", r.body, r.detail);
+    assert!(r.body.contains(r#""microsoftRemoved":true"#), "{}", r.body);
+    assert!(rows(&listing(&gw, &e.devices), "people").is_empty());
+    assert_eq!(
+        sign_in(&gw, &e.ms, olivia).str_field("state"),
+        Some("asking")
+    );
+
+    // A reset waiting for someone with no Microsoft account keeps the name too.
+    request();
+    let r = ask(&gw, &e.devices, &person(&other, "internal"));
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(r.body.contains("reset of olivia is waiting"), "{}", r.body);
+}
+
 #[test]
 fn settings_change_without_the_secret_and_midgards_code_can_be_asked_for() {
     let (e, gw) = with_olivia("settings");

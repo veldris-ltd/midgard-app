@@ -508,6 +508,10 @@ impl AdminControl {
                 "someone already signs in as {subject} with Microsoft"
             ));
         }
+        // Held for a reset is still enrolled: the name is not free. [FR-AD-5]
+        if directory.is_enrolled(subject) && directory.enrollment(subject).is_none() {
+            return conflict(format!("a reset of {subject} is waiting for approval"));
+        }
         match (change, directory.enrollment(subject)) {
             (Change::Enrol(_, p), None) => {
                 if p.level > organisation.ceiling {

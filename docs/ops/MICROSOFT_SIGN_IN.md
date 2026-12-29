@@ -127,6 +127,9 @@ mg-admin microsoft remove --organisation acme --reason "contract ended" ...
 **Disabling an account at Microsoft is not enough on its own.** It stops the next sign-in,
 but a session already open lasts until it expires, an hour at most. To end it at once,
 remove the person here too. Someone with a Midgard password as well keeps that way in.
+`mg-admin user remove` takes away both, and the account itself. So does an approved
+`mg-admin user reset`, except that the person then gets a new password and code; link
+their Microsoft account again if they should have it.
 
 ## Looking after it
 

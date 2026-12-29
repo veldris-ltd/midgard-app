@@ -166,6 +166,42 @@ impl Directory for Logins {
 }
 
 impl Logins {
+    /// Whether `subject` is enrolled, able to sign in or held for a reset: whether the
+    /// name is taken, and whether the ledger names them.
+    fn is_enrolled(&self, subject: &str) -> bool {
+        match self {
+            Logins::InMemory(directory) => directory.enrollment(subject).is_some(),
+            Logins::Durable(directory) => directory.get(subject).is_some(),
+        }
+    }
+
+    /// Why a session issued to `subject` at `issued_at` no longer counts, if it does
+    /// not: they are not enrolled, or an administrator ended it by removing them or
+    /// asking for their reset. [VLD-ANB-MIDGARD-0021] [FR-AD-5]
+    fn session_refusal(&self, subject: &str, issued_at: u64) -> Option<&'static str> {
+        if !self.is_enrolled(subject) {
+            return Some("subject not enrolled");
+        }
+        match self {
+            Logins::Durable(directory) if !directory.accepts_session(subject, issued_at) => {
+                Some("session ended by an administrator")
+            }
+            _ => None,
+        }
+    }
+
+    /// The durable directory, which removing and resetting users needs, or the 501 an
+    /// enrolment gets without one. [VLD-ANB-MIDGARD-0066]
+    fn durable(&mut self) -> Result<&mut DurableDirectory, admin_api::AdminError> {
+        match self {
+            Logins::Durable(directory) => Ok(directory),
+            Logins::InMemory(_) => Err(admin_api::AdminError {
+                status: 501,
+                message: "this gateway serves no durable identity directory".into(),
+            }),
+        }
+    }
+
     /// Replace `subject`'s credentials, keeping their attributes: activation sets the
     /// password and spends the code. `Ok(false)` if `subject` is not enrolled.
     /// [VLD-ANB-MIDGARD-0002]
@@ -666,7 +702,8 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     }
 
     /// Remove a login principal from an in-memory directory, as de-enrolment would.
-    /// For tests: the durable directory has no removal yet. [VLD-ANB-MIDGARD-0021]
+    /// For tests: a served enclosure removes users with
+    /// [`admin_api::AdminControl::remove_user`]. [VLD-ANB-MIDGARD-0021]
     #[doc(hidden)]
     pub fn remove_login(&self, username: &str) -> bool {
         match &mut *self
@@ -1120,8 +1157,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             .directory
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .enrollment(&name)
-            .is_some();
+            .is_enrolled(&name);
         if enrolled {
             name
         } else {
@@ -1216,9 +1252,8 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                                 taken
                             })
                         };
-                        let enrolled = |subject: &str| {
-                            directory.enrollment(subject).is_some() || taken(subject)
-                        };
+                        let enrolled =
+                            |subject: &str| directory.is_enrolled(subject) || taken(subject);
                         let catalogue = catalogue.unwrap_or_default();
                         admin
                             .request_enrolment(&body, &catalogue, &policies, &enrolled, now)
@@ -1240,6 +1275,15 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                     let mut directory = self.recover(&self.directory, "directory");
                     let mut enrol = |subject: &str, enrollment: Enrollment| match &mut *directory {
                         Logins::Durable(d) => {
+                            // Nothing an earlier holder of the name asked for passes to
+                            // the new one. [FR-AD-5]
+                            if d.get(subject).is_none()
+                                && self.cancel_requests_of("(gateway)", subject, now).is_none()
+                            {
+                                return Err("requests an earlier user of that name made could \
+                                            not be cancelled"
+                                    .to_string());
+                            }
                             d.enroll(subject, enrollment).map_err(|e| e.to_string())
                         }
                         Logins::InMemory(_) => {
@@ -1267,6 +1311,58 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 }
                 "/api/v1/admin/enrolments/list" => {
                     admin.list_enrolments(&body, now).map(|json| (json, None))
+                }
+                // Removing and resetting users. [FR-AD-5]
+                "/api/v1/admin/users/remove" => {
+                    let mut directory = self.recover(&self.directory, "directory");
+                    let mut unlink = |subject: &str| self.forget_microsoft(subject, now);
+                    let mut cancel =
+                        |by: &str, subject: &str| self.cancel_requests_of(by, subject, now);
+                    directory.durable().and_then(|directory| {
+                        admin
+                            .remove_user(&body, &policies, directory, &mut unlink, &mut cancel, now)
+                            .map(|done| user_event(done, "USER removed"))
+                    })
+                }
+                "/api/v1/admin/users/reset" => {
+                    let mut directory = self.recover(&self.directory, "directory");
+                    directory.durable().and_then(|directory| {
+                        admin
+                            .request_reset(&body, &policies, directory, now)
+                            .map(|done| user_event(done, "RESET requested"))
+                    })
+                }
+                "/api/v1/admin/users/reset/approve" => {
+                    let mut directory = self.recover(&self.directory, "directory");
+                    let mut unlink = |subject: &str| self.forget_microsoft(subject, now);
+                    directory.durable().and_then(|directory| {
+                        admin
+                            .approve_reset(
+                                &body,
+                                &policies,
+                                &self.hasher,
+                                directory,
+                                &mut unlink,
+                                now,
+                            )
+                            .map(|done| user_event(done, "RESET approved"))
+                    })
+                }
+                "/api/v1/admin/users/reset/reject" => {
+                    let mut directory = self.recover(&self.directory, "directory");
+                    directory.durable().and_then(|directory| {
+                        admin
+                            .reject_reset(&body, directory, now)
+                            .map(|done| user_event(done, "RESET rejected"))
+                    })
+                }
+                "/api/v1/admin/users/list" => {
+                    let mut directory = self.recover(&self.directory, "directory");
+                    directory.durable().and_then(|directory| {
+                        admin
+                            .list_users(&body, directory, now)
+                            .map(|json| (json, None))
+                    })
                 }
                 // Delegated grants of administrator roles, dual-controlled. [RF-IAM-5]
                 "/api/v1/admin/grants" => {
@@ -1437,6 +1533,39 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             _ => return none(404, "no such administration route"),
         };
         done.map(|(json, actor, what)| (json, Some((actor, event, what))))
+    }
+
+    /// Take away the Microsoft sign-in of `subject`, and any change waiting to give them
+    /// one: whether they had it. Called with the directory locked, as the Microsoft
+    /// routes take the two. [RF-IAM-4] [FR-AD-5]
+    fn forget_microsoft(&self, subject: &str, now: u64) -> Result<bool, String> {
+        match &self.microsoft {
+            Some(m) => self
+                .recover(&m.store, "microsoft")
+                .forget_subject(subject, now),
+            None => Ok(false),
+        }
+    }
+
+    /// Cancel what `subject` asked for that still waits, because `by` removed them: their
+    /// open approvals, and what the agent proposed to them. How many approvals, or
+    /// `None`, logged, if they could not all be. Takes the enclosure lock, so call it
+    /// with no lock taken after it held. [FR-AD-5] [NFR-AI-1]
+    fn cancel_requests_of(&self, by: &str, subject: &str, now: u64) -> Option<usize> {
+        if let Some(host) = &self.agent {
+            host.forget(subject);
+        }
+        let cancelled = self.lock().cancel_approvals_of(subject, by, now);
+        match cancelled {
+            Ok(n) => Some(n),
+            Err(e) => {
+                self.logger().error(
+                    "a removed user's approvals were not all cancelled",
+                    &[("user", subject), ("reason", &e.detail.unwrap_or_default())],
+                );
+                None
+            }
+        }
     }
 
     /// End break-glass windows past their time-box, raising each one's alert and
@@ -2455,8 +2584,9 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// The verified claims of the request's bearer token, or a 401. A missing or
     /// unverifiable token is answered by [`Self::reject_token`]. Past the signature and
     /// validity window, a token signed out is refused, and so is one whose subject is
-    /// no longer enrolled on a gateway that issues its own tokens and so holds the
-    /// directory they come from (a verify-only edge has none to consult). Each lock is
+    /// no longer enrolled, or whose session an administrator ended, on a gateway that
+    /// issues its own tokens and so holds the directory they come from (a verify-only
+    /// edge has none to consult). Each lock is
     /// released before the next is taken, and none is held while serving. Neither of
     /// those two refusals writes a ledger row; both are counted in `/metrics`.
     /// [VLD-ANB-MIDGARD-0021] [NFR-SEC-1]
@@ -2480,15 +2610,15 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         if revoked {
             return Err(self.refuse_session("token revoked"));
         }
-        let enrolled = self.idp.is_none()
-            || self
+        if self.idp.is_some() {
+            let refusal = self
                 .directory
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .enrollment(&claims.subject)
-                .is_some();
-        if !enrolled {
-            return Err(self.refuse_session("subject not enrolled"));
+                .session_refusal(&claims.subject, claims.issued_at);
+            if let Some(reason) = refusal {
+                return Err(self.refuse_session(reason));
+            }
         }
         // An administrator took this person's access away since. [RF-IAM-4]
         let ended = self.microsoft.as_ref().is_some_and(|m| {
@@ -3199,6 +3329,11 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/admin/enrolments/approve"),
     ("POST", "/api/v1/admin/enrolments/reject"),
     ("POST", "/api/v1/admin/enrolments/list"),
+    ("POST", "/api/v1/admin/users/remove"),
+    ("POST", "/api/v1/admin/users/reset"),
+    ("POST", "/api/v1/admin/users/reset/approve"),
+    ("POST", "/api/v1/admin/users/reset/reject"),
+    ("POST", "/api/v1/admin/users/list"),
     ("POST", "/api/v1/admin/grants"),
     ("POST", "/api/v1/admin/grants/approve"),
     ("POST", "/api/v1/admin/grants/reject"),
@@ -3249,6 +3384,14 @@ const ROUTES: &[(&str, &str)] = &[
 
 /// What an administration request puts in the ledger: who, the action, and on what.
 type AdminEvent = (admin_api::AdminActor, &'static str, String);
+
+/// A removal's or reset's reply with the ledger event that records it. [FR-AD-5]
+fn user_event(
+    (json, actor, subject): (Json, admin_api::AdminActor, String),
+    action: &'static str,
+) -> (Json, Option<AdminEvent>) {
+    (json, Some((actor, action, format!("principal:{subject}"))))
+}
 
 /// A break-glass outcome as a response and its ledger event, on `<noun>:<id>`.
 fn breakglass_event(
@@ -3572,6 +3715,31 @@ mod tests {
                 "POST",
                 "/api/v1/admin/enrolments/list",
                 "/api/v1/admin/enrolments/list",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/users/remove",
+                "/api/v1/admin/users/remove",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/users/reset",
+                "/api/v1/admin/users/reset",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/users/reset/approve",
+                "/api/v1/admin/users/reset/approve",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/users/reset/reject",
+                "/api/v1/admin/users/reset/reject",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/users/list",
+                "/api/v1/admin/users/list",
             ),
             ("GET", "/api/v1/admin/alerts", "/api/v1/admin/alerts"),
             (
