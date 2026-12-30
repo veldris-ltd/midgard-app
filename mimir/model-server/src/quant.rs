@@ -40,6 +40,17 @@ impl Quant {
         })
     }
 
+    /// Its name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Quant::None => "none",
+            Quant::Int8 => "int8",
+            Quant::Int4 => "int4",
+            Quant::Awq => "awq",
+            Quant::Gguf => "gguf",
+        }
+    }
+
     /// The vLLM `--quantization` argument for this scheme, if it maps to one.
     /// `None` (full precision) and GGUF are not passed as `--quantization`.
     pub fn vllm_arg(self) -> Option<&'static str> {

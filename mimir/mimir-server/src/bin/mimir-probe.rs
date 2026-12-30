@@ -6,6 +6,8 @@
 //! mimir-probe --identity-dir DIR --addr HOST:PORT --purpose P
 //!             [--service NAME] [--server NAME] [--system TEXT] [--prompt TEXT]
 //!             [--max-tokens N] [--marking LEVEL[:COMPARTMENT,...]]
+//! mimir-probe --status --identity-dir DIR --addr HOST:PORT --purpose P
+//!             [--service NAME] [--server NAME]
 //! ```
 //!
 //! `--identity-dir` holds what `mg-admin mesh issue --service NAME` wrote (NAME
@@ -16,6 +18,9 @@
 //! system turn (default: none, so the prompt is rendered alone). `--marking` is the
 //! marking the request declares for its prompt (default `UNCLASSIFIED`); one the
 //! service's model is not accredited for is refused. [VLD-ANB-MIDGARD-0034]
+//!
+//! `--status` asks what the service serves instead, and whether it is ready; nothing is
+//! inferred. It exits non-zero while serving is stopped or a check fails. [AC-MI-7]
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -27,7 +32,7 @@ use policy::ClassificationLevel;
 use pq_mtls::{Posture, ServiceId};
 use service_runtime::{Args, ServiceIdentity};
 
-const USAGE: &str = "usage: mimir-probe --identity-dir DIR [--keystore-passphrase-file PATH]                      --addr HOST:PORT --purpose P                      [--service NAME] [--server NAME] [--system TEXT] [--prompt TEXT]                      [--max-tokens N] [--marking LEVEL[:COMPARTMENT,...]]";
+const USAGE: &str = "usage: mimir-probe --identity-dir DIR [--keystore-passphrase-file PATH]                      --addr HOST:PORT --purpose P                      [--service NAME] [--server NAME] [--system TEXT] [--prompt TEXT]                      [--max-tokens N] [--marking LEVEL[:COMPARTMENT,...]] [--status]";
 
 fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
@@ -45,7 +50,7 @@ fn main() {
             "max-tokens",
             "marking",
         ],
-        &[],
+        &["status"],
     ) {
         Ok(args) => args,
         Err(e) => {
@@ -96,6 +101,9 @@ fn run(args: &Args) -> Result<String, String> {
             compartments: BTreeSet::new(),
         },
     });
+    if args.flag("status") {
+        return status(&client);
+    }
     let completion = client
         .infer(InferenceRequest {
             purpose,
@@ -117,4 +125,27 @@ fn run(args: &Args) -> Result<String, String> {
         completion.completion_tokens,
         completion.text
     ))
+}
+
+/// What the service says it serves, or that it is not serving.
+fn status(client: &PqMtlsClient) -> Result<String, String> {
+    let s = client.status().map_err(|e| e.to_string())?;
+    let model = s.model.as_ref().map_or("none".to_string(), |m| {
+        format!("{} version={} sha256={}", m.id, m.version, m.sha256)
+    });
+    let report = format!(
+        "engine={} model={model} accreditation={}",
+        s.engine, s.accreditation
+    );
+    let unready: Vec<&str> = s
+        .checks
+        .iter()
+        .filter(|c| !c.healthy)
+        .map(|c| c.name.as_str())
+        .collect();
+    match (&s.stopped, unready.is_empty()) {
+        (Some(reason), _) => Err(format!("{report}\nserving is stopped: {reason}")),
+        (None, false) => Err(format!("{report}\nnot ready: {}", unready.join(", "))),
+        (None, true) => Ok(report),
+    }
 }

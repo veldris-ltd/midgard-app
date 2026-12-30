@@ -45,6 +45,7 @@ pub mod registry;
 pub mod router;
 pub mod select;
 pub mod serve;
+pub mod status;
 
 pub use adapter::{
     AdapterSet, FamilyAdapter, GemmaAdapter, GraniteAdapter, MistralAdapter, NemotronAdapter,
@@ -81,3 +82,4 @@ pub use registry::{default_registry, reference_registry, LLAMA_CPP_IMAGE, VLLM_I
 pub use router::{RouteError, RoutedCompletion, Router, RoutingDecision, RoutingPolicy};
 pub use select::{select, Selection};
 pub use serve::{Server, DEFAULT_MAX_BATCH, FIRST_TOKEN_BUDGET_MS};
+pub use status::{ModelStatus, ServedModel, StatusCheck, StatusRequest};

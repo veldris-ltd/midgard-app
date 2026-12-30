@@ -89,6 +89,10 @@ grep -q "\"kind\":\"opened\",\"window\":\"$window\",\"holder\":\"alice\"" <<<"$l
 refused="$(curl -sS -w '\n%{http_code}' "$edge/admin/alerts" -H "Authorization: Bearer $(token olivia)" | tail -n 1)"
 [ "$refused" = 403 ] || { echo "a user without the role got $refused, not 403" >&2; exit 1; }
 
+echo "--- the gateway can say what its model server serves"
+model="$(curl -fsS "$edge/agent/model" -H "Authorization: Bearer $(token olivia)")"
+grep -q '"status":{"engine":' <<<"$model" || { echo "$model" >&2; exit 1; }
+
 echo "--- the gateway restarts: the window is open and the alert unacknowledged"
 compose restart gateway
 compose up -d --wait gateway

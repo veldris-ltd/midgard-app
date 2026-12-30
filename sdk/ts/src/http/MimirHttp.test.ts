@@ -65,3 +65,26 @@ test('what the gateway does not host is empty or refused, never fixtures', async
   assert.deepEqual(await g.listModels(), []);
   await assert.rejects(g.runEval('x'), (e: unknown) => e instanceof GatewayError && e.status === 501);
 });
+
+test('what the agent did is read from its own routes, afresh after a turn, and never made up', async () => {
+  const turns = { now: 1, keeps: 50, turns: [] };
+  const calls = fakeFetch({
+    'GET /agent/turns': [200, turns],
+    'GET /agent/checks': [200, { now: 1 }],
+    'POST /agent/turn': [500, { error: 'no' }],
+    'POST /agent/guardrail': [200, { verdict: 'block', categories: ['injection'], rewritten: null }],
+    'POST /agent/evals': [200, {}],
+  });
+  const g = createMimirHttpGateway({ baseUrl: BASE, token: 't' });
+  const reads = g.reads!;
+  await reads.turns.read();
+  assert.deepEqual(await reads.turns.read(), turns);
+  assert.equal(calls.length, 1, 'shared');
+  await assert.rejects(g.agentTurn('q'));
+  await reads.turns.read();
+  assert.equal(calls.filter((c) => c.path === '/agent/turns').length, 2, 'read again after a turn');
+  assert.equal((await reads.judge('x')).verdict, 'block');
+  assert.deepEqual(calls.at(-1)!.body, { text: 'x' });
+  await assert.rejects(reads.checks.read(), (e: unknown) => e instanceof GatewayError && e.status === 502);
+  await assert.rejects(reads.runEvals(), (e: unknown) => e instanceof GatewayError && e.status === 502);
+});

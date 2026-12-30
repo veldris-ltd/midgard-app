@@ -20,8 +20,11 @@
 
 // The single inference contract, re-exported so product adapters depend only on
 // this crate for the request/response types.
+/// Reads a marking as the model server writes one, its accreditation for instance.
+pub use model_server::marking::parse_marking;
 pub use model_server::{
-    Completion, InferenceRequest, InferenceResponse, Locality, Quant, WorkloadClass,
+    Completion, InferenceRequest, InferenceResponse, Locality, ModelStatus, Quant, ServedModel,
+    StatusCheck, StatusRequest, WorkloadClass,
 };
 /// The marking a request declares for the data in its prompt, re-exported with the
 /// contract. [VLD-ANB-MIDGARD-0034]
@@ -93,7 +96,10 @@ mod client {
     use pqc_agility::backend::fips::provider as fips_provider;
     use pqc_agility::{CryptoProvider, OsRng, SigningKey};
 
-    use crate::{BridgeError, Completion, Inference, InferenceRequest, InferenceResponse};
+    use crate::{
+        BridgeError, Completion, Inference, InferenceRequest, InferenceResponse, ModelStatus,
+        StatusRequest,
+    };
 
     /// Everything needed to open an authenticated PQ-mTLS session to the Mimir
     /// inference gateway: its address, the mesh trust anchor, this consumer's
@@ -154,10 +160,27 @@ mod client {
             self.timeout = Some(timeout);
             self
         }
-    }
 
-    impl Inference for PqMtlsClient {
-        fn infer(&self, request: InferenceRequest) -> Result<Completion, BridgeError> {
+        /// Ask the plane what it serves and whether it is ready. A server from before it
+        /// could say refuses the request as malformed. [AC-MI-7]
+        pub fn status(&self) -> Result<ModelStatus, BridgeError> {
+            let request = StatusRequest {
+                purpose: self.endpoint.purpose.clone(),
+            };
+            let raw = self.exchange(&request.encode())?;
+            if ModelStatus::is_one(&raw) {
+                return ModelStatus::decode(&raw).map_err(|m| BridgeError::Malformed(m.0));
+            }
+            match InferenceResponse::decode(&raw).map_err(|m| BridgeError::Malformed(m.0))? {
+                InferenceResponse::Denied { reason, .. } => Err(BridgeError::Denied(reason)),
+                InferenceResponse::Ok(_) => Err(BridgeError::Malformed(
+                    "a completion where a status was asked for".into(),
+                )),
+            }
+        }
+
+        /// One request and its answer, over a channel of its own.
+        fn exchange(&self, request: &[u8]) -> Result<Vec<u8>, BridgeError> {
             let e = &self.endpoint;
             let stream = match self.timeout {
                 Some(t) => connect_within(&e.addr, t)?,
@@ -188,7 +211,7 @@ mod client {
             let (mut seal, mut open) = session.records(RecordRole::Initiator);
 
             let sealed = seal
-                .seal(RECORD_AAD, &request.encode())
+                .seal(RECORD_AAD, request)
                 .map_err(|err| BridgeError::Transport(format!("seal: {err:?}")))?;
             write_frame(&mut stream, &sealed)
                 .map_err(|err| BridgeError::Transport(format!("write: {err:?}")))?;
@@ -205,7 +228,13 @@ mod client {
                 .map_err(|err| BridgeError::Transport(format!("seal: {err:?}")))?;
             write_frame(&mut stream, &close)
                 .map_err(|err| BridgeError::Transport(format!("write: {err:?}")))?;
+            Ok(raw)
+        }
+    }
 
+    impl Inference for PqMtlsClient {
+        fn infer(&self, request: InferenceRequest) -> Result<Completion, BridgeError> {
+            let raw = self.exchange(&request.encode())?;
             match InferenceResponse::decode(&raw).map_err(|m| BridgeError::Malformed(m.0))? {
                 InferenceResponse::Ok(completion) => Ok(completion),
                 InferenceResponse::Denied { reason, .. } => Err(BridgeError::Denied(reason)),

@@ -59,6 +59,20 @@ pub struct ProposedAction {
     pub citations: Vec<String>,
 }
 
+/// How a served model answered, as the inference plane measured it. It is evidence about
+/// the answer, not part of the contract the model writes. [NFR-AI-1]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Served {
+    /// The engine that answered.
+    pub model: String,
+    /// Milliseconds to its first token.
+    pub first_token_ms: u32,
+    /// Tokens in the prompt.
+    pub prompt_tokens: u32,
+    /// Tokens generated.
+    pub completion_tokens: u32,
+}
+
 /// The A.1 core-agent output, typed. Serialises to the default output contract.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentOutput {
@@ -74,6 +88,9 @@ pub struct AgentOutput {
     pub inferences: Vec<String>,
     /// A structured refusal, if any.
     pub refusal: Option<AgentRefusal>,
+    /// How a served model answered; `None` for one that runs in process, or when none
+    /// answered.
+    pub served: Option<Served>,
 }
 
 fn jstr(s: &str) -> String {
@@ -214,6 +231,7 @@ impl AgentModel for ReferenceAgent {
                             code: RefusalCode::MissingTool,
                             detail: format!("tool '{}' not in scope", intent.action_type),
                         }),
+                        served: None,
                     };
                 }
                 AgentOutput {
@@ -228,6 +246,7 @@ impl AgentModel for ReferenceAgent {
                     }],
                     inferences: Vec::new(),
                     refusal: None,
+                    served: None,
                 }
             }
             // Question-answering turn.
@@ -244,6 +263,7 @@ impl AgentModel for ReferenceAgent {
                             code: RefusalCode::Ungrounded,
                             detail: "no grounding supports an answer".to_string(),
                         }),
+                        served: None,
                     }
                 } else {
                     AgentOutput {
@@ -256,6 +276,7 @@ impl AgentModel for ReferenceAgent {
                         proposed_actions: Vec::new(),
                         inferences: Vec::new(),
                         refusal: None,
+                        served: None,
                     }
                 }
             }

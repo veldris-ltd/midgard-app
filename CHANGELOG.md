@@ -10,6 +10,17 @@ CONTRIBUTING.md for the version policy.
 ## [Unreleased]
 
 ### Added
+- **Mimir's console shows what the agent did.** Signed in to a server, it now has four more
+  screens. Session traces lists your own questions and what became of each, step by step
+  (`GET /api/v1/agent/turns`: the last 50, in memory, given only to a session whose
+  clearance still covers them). Guardrails and Evals count what the checks on every turn
+  found (`/agent/checks`), put a text of yours to the guardrail (`/agent/guardrail`) and
+  run the built-in cases for the loop's own parts (`/agent/evals`). Model plane shows what
+  `mimir-server` says it serves, whether it is ready, how quickly it answered, and whether
+  it will refuse you because your clearance is above the model's accreditation or the
+  gateway's certificate (`/agent/model`). `mimir-probe --status` asks the same from a
+  terminal. A question being answered no longer holds up other people's proposals.
+  [FR-MI-3] [FR-MI-7] [NFR-AI-1] [AC-MI-7] [AC-M-4]
 - **Moving between a server's apps.** The product's name in the top bar opens the server's
   other apps, and a click moves to one without signing in again. An app is offered only
   when its screens are on the server and the gateway is connected to it

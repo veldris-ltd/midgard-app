@@ -100,6 +100,11 @@
 //! the completions already admitted have returned (waiting at most `--infer-timeout`)
 //! it says `drained`. When every check passes again, serving resumes (`serving
 //! resumed`). The reference engine honours the stop file only. [VLD-ANB-MIDGARD-0057]
+//!
+//! A caller that may `Infer` may also ask what is served: the engine, the model with its
+//! version and the SHA-256 of its weights, its accreditation, this service's readiness
+//! checks and the inference budget. Each time it is asked is recorded as
+//! `Infer:STATUS`. [AC-MI-7]
 
 use std::collections::BTreeSet;
 use std::net::{SocketAddr, TcpListener};
@@ -115,8 +120,8 @@ use model_server::{
     parse_revocation_list, parse_trust_key, probe, reference_registry, stage_verified_weights,
     withdraw_staged, Clock, FamilyAdapter, GemmaAdapter, GraniteAdapter, InferenceHandler,
     InferenceLimits, LicencePolicy, MistralAdapter, ModelBackend, ModelLoader, NemotronAdapter,
-    NodeProfile, ReleaseFloor, Server, ServingState, SidecarBackend, StagedWeights, MODEL_REVOKED,
-    SERVING_STOPPED,
+    NodeProfile, ReleaseFloor, ServedModel, Server, ServingState, SidecarBackend, StagedWeights,
+    StatusCheck, MODEL_REVOKED, SERVING_STOPPED,
 };
 use policy::{DefaultPdp, PolicyDecisionPoint, Purpose, Resource, ResourceId};
 use pqc_agility::backend::fips::provider as fips_provider;
@@ -536,6 +541,16 @@ fn main() {
     }
 }
 
+/// The engine's sidecar, the staged weights it loads, what is served, by the log and by
+/// the service's status, and what the serving watch re-checks of it.
+struct Sidecar {
+    backend: Arc<SidecarBackend>,
+    weights: StagedWeights,
+    fields: LogFields,
+    served: ServedModel,
+    recheck: ModelRecheck,
+}
+
 /// Verify the model directory, at the release floor kept in `state_dir`, stage the
 /// verified weights into the serve directory for the sidecar, and build the sidecar
 /// backend that serves them, with the staged weights (held open), the log fields that
@@ -546,7 +561,7 @@ fn sidecar_backend(
     engine: EngineChoice,
     state_dir: &Path,
     infer_timeout: Duration,
-) -> Result<(Arc<SidecarBackend>, StagedWeights, LogFields, ModelRecheck), String> {
+) -> Result<Sidecar, String> {
     let dir = Path::new(args.require("model-dir")?);
     let serve = serve_dir(args, dir)?;
     let trust_path = trust_path(args, dir)?;
@@ -593,10 +608,16 @@ fn sidecar_backend(
     // [VLD-ANB-MIDGARD-0016]
     .with_timeouts(Duration::from_millis(500), infer_timeout);
 
+    let served = ServedModel {
+        id: manifest.id.clone(),
+        version: manifest.version.clone(),
+        family: manifest.family.clone(),
+        sha256: hex(&manifest.sha256),
+    };
     let fields = vec![
-        ("model", manifest.id.clone()),
-        ("model_version", manifest.version.clone()),
-        ("model_sha256", hex(&manifest.sha256)),
+        ("model", served.id.clone()),
+        ("model_version", served.version.clone()),
+        ("model_sha256", served.sha256.clone()),
         ("model_staged", staged.path().display().to_string()),
         ("sidecar", addr.to_string()),
     ];
@@ -614,7 +635,13 @@ fn sidecar_backend(
         revocation_list_seen,
         node,
     };
-    Ok((Arc::new(backend), staged, fields, recheck))
+    Ok(Sidecar {
+        backend: Arc::new(backend),
+        weights: staged,
+        fields,
+        served,
+        recheck,
+    })
 }
 
 fn run(args: &Args, limits: &MeshLimits, admission: &Admission) -> Result<(), String> {
@@ -694,7 +721,8 @@ fn run(args: &Args, limits: &MeshLimits, admission: &Admission) -> Result<(), St
              it with NetworkPolicy or a pod address. [VLD-ANB-MIDGARD-0027]"
         );
     }
-    let health_addr = spawn_health_port(health_bind, Arc::new(health), metrics.clone())
+    let health = Arc::new(health);
+    let health_addr = spawn_health_port(health_bind, health.clone(), metrics.clone())
         .map_err(|e| format!("cannot bind the health port: {e}"))?;
 
     let _lock = DirLock::acquire(state_dir, "mimir.lock", service)?;
@@ -722,19 +750,24 @@ fn run(args: &Args, limits: &MeshLimits, admission: &Admission) -> Result<(), St
     let governance = Governance::with_audit(pdp()?, writer);
     ledger_ready.set(true);
 
-    let (registry, model_fields, recheck): (Vec<Arc<dyn ModelBackend>>, LogFields, _) = match engine
-    {
-        EngineChoice::Reference => (reference_registry(), Vec::new(), None),
+    type Engine = (
+        Vec<Arc<dyn ModelBackend>>,
+        LogFields,
+        Option<ServedModel>,
+        Option<ModelRecheck>,
+    );
+    let (registry, model_fields, served, recheck): Engine = match engine {
+        EngineChoice::Reference => (reference_registry(), Vec::new(), None, None),
         _ => {
-            let (sidecar, weights, fields, recheck) =
-                sidecar_backend(args, engine, state_dir, admission.infer_timeout)?;
-            let _ = sidecar_cell.set(sidecar.clone());
-            let _ = weights_cell.set(weights);
+            let sidecar = sidecar_backend(args, engine, state_dir, admission.infer_timeout)?;
+            let _ = sidecar_cell.set(sidecar.backend.clone());
+            let _ = weights_cell.set(sidecar.weights);
             model_ready.set(true);
             (
-                vec![sidecar as Arc<dyn ModelBackend>],
-                fields,
-                Some(recheck),
+                vec![sidecar.backend as Arc<dyn ModelBackend>],
+                sidecar.fields,
+                Some(sidecar.served),
+                Some(sidecar.recheck),
             )
         }
     };
@@ -766,7 +799,19 @@ fn run(args: &Args, limits: &MeshLimits, admission: &Admission) -> Result<(), St
             let reason = reason.to_ascii_lowercase();
             refused.inc("inference_refused_total", &[("reason", &reason)]);
         }))
-        .with_model_clearance(accreditation(&model_marking)),
+        .with_model_clearance(accreditation(&model_marking))
+        .with_status(
+            served,
+            Arc::new(move || {
+                let checks = health.readiness().checks.into_iter();
+                checks
+                    .map(|c| StatusCheck {
+                        name: c.name,
+                        healthy: c.healthy,
+                    })
+                    .collect()
+            }),
+        ),
     );
     let channel_pdp: Arc<dyn PolicyDecisionPoint + Send + Sync> = Arc::new(pdp()?);
     let gateway = apply_mesh_limits(

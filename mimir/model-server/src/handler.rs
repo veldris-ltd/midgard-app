@@ -46,6 +46,7 @@ use crate::api::{Completion, InferenceRequest, InferenceResponse};
 use crate::artifact::hex;
 use crate::marking::{accreditation, marking_label, unclassified};
 use crate::serve::Server;
+use crate::status::{ModelStatus, ServedModel, StatusCheck, StatusRequest};
 
 /// A monotonic source of audit timestamps. Injected so tests are deterministic
 /// and so an operator can bind a real clock. (Mirrors the IdP's injected clock.)
@@ -277,6 +278,9 @@ impl ServingState {
 /// [VLD-ANB-MIDGARD-0016] [VLD-ANB-MIDGARD-0057]
 pub type RefusalHook = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// What the service's readiness rests on, asked each time its status is.
+pub type ReadinessProbe = Arc<dyn Fn() -> Vec<StatusCheck> + Send + Sync>;
+
 /// The name the inference handler's governance lock is logged and audited under.
 const GOVERNANCE_LOCK: &str = "inference-governance";
 
@@ -292,6 +296,8 @@ pub struct InferenceHandler<S: LedgerStore = InMemoryLedger> {
     admission: Arc<Admission>,
     serving: Arc<ServingState>,
     on_refusal: Option<RefusalHook>,
+    model: Option<ServedModel>,
+    readiness: Option<ReadinessProbe>,
 }
 
 /// The SHA-256 (lowercase hex) of a request's prompt as the ledger records it: the
@@ -365,6 +371,8 @@ impl<S: LedgerStore> InferenceHandler<S> {
             admission,
             serving,
             on_refusal: None,
+            model: None,
+            readiness: None,
         }
     }
 
@@ -390,6 +398,70 @@ impl<S: LedgerStore> InferenceHandler<S> {
     pub fn on_refusal(mut self, hook: RefusalHook) -> Self {
         self.on_refusal = Some(hook);
         self
+    }
+
+    /// Say in the plane's status that `model` is what it serves, and that its readiness
+    /// rests on what `readiness` finds. [AC-MI-7]
+    pub fn with_status(mut self, model: Option<ServedModel>, readiness: ReadinessProbe) -> Self {
+        self.model = model;
+        self.readiness = Some(readiness);
+        self
+    }
+
+    /// Answer a [`StatusRequest`]: authorised as an `Infer` is, against the inference
+    /// resource, and recorded as `Infer:STATUS` beside its decision, so the ledger does
+    /// not read as if a completion had been served. Nothing reaches the engine, and it
+    /// is answered while serving is stopped, saying so. [NFR-SEC-1]
+    fn status(
+        &self,
+        peer: &WorkloadIdentity,
+        authorization: &Authorization,
+        asked: StatusRequest,
+        now: u64,
+    ) -> Vec<u8> {
+        let mut ctx = mesh_context(peer, authorization, &Purpose(asked.purpose));
+        ctx.clearance = self.call_clearance(&ctx.clearance);
+        let refused = |reason: &str, audit_seq| {
+            InferenceResponse::Denied {
+                reason: reason.to_string(),
+                audit_seq,
+            }
+            .encode()
+        };
+        {
+            let mut governance = self.governance();
+            let decision = match governance.authorize(&ctx, &self.resource, "Infer", now) {
+                Ok(d) if d.permitted => d,
+                Ok(d) => return refused("POLICY_DENIED", d.audit_seq),
+                Err(_) => return refused("AUDIT_FAILURE", 0),
+            };
+            let recorded = governance.record_event(
+                &ctx.subject,
+                &format!("Infer:STATUS decision_seq={}", decision.audit_seq),
+                &self.resource.id.0,
+                now,
+            );
+            if recorded.is_err() {
+                return refused("AUDIT_FAILURE", decision.audit_seq);
+            }
+        }
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        ModelStatus {
+            engine: self.server.selection().backend_id.clone(),
+            model: self.model.clone(),
+            quant: self.server.default_quant(),
+            accreditation: marking_label(&Marking {
+                level: self.model_clearance.level,
+                compartments: self.model_clearance.compartments.clone(),
+            }),
+            stopped: self.serving.reason(),
+            checks: self.readiness.as_ref().map(|r| r()).unwrap_or_default(),
+            in_flight: count(self.serving.in_flight()),
+            max_concurrent: count(self.limits.max_concurrent),
+            max_tokens: self.limits.max_tokens,
+            max_prompt_bytes: self.limits.max_prompt_bytes as u64,
+        }
+        .encode()
     }
 
     /// The limits calls are admitted against.
@@ -526,6 +598,9 @@ impl<S: LedgerStore + Send> RequestHandler for InferenceHandler<S> {
         request: &[u8],
     ) -> Vec<u8> {
         let now = self.clock.now();
+        if let Some(asked) = StatusRequest::decode(request) {
+            return self.status(peer, authorization, asked, now);
+        }
 
         // Decode first so a declared purpose can flow into the audit; a malformed
         // request is still an authenticated call and is still audited.

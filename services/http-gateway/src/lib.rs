@@ -23,6 +23,7 @@ mod activation;
 pub mod admin_api;
 pub mod admin_totp;
 pub mod agent;
+pub mod agent_record;
 pub mod approval_journal;
 pub mod boot;
 pub mod cli;
@@ -785,6 +786,22 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 .with_model(model)
                 .with_catalog(catalog);
         self.agent = Some(Arc::new(agent::AgentHost::new(governed, intents)));
+        self
+    }
+
+    /// Ask the model server what it serves with `ask`, for the hosted agent's model page;
+    /// `carries` is the clearance this gateway's own certificate gives it there.
+    /// Call it after [`Self::with_agent`]; without it the model is the gateway's own
+    /// reference agent. See [`agent_record`]. [AC-MI-7]
+    pub fn with_model_status(
+        mut self,
+        ask: agent_record::AskModel,
+        carries: policy::Clearance,
+    ) -> Self {
+        if let Some(host) = self.agent.as_mut().and_then(Arc::get_mut) {
+            host.record.ask = Some(ask);
+            host.record.carries = Some(carries);
+        }
         self
     }
 
@@ -1971,6 +1988,23 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                     .map(|p| p.to_json(now))
                     .collect(),
             )),
+            ("GET", "/api/v1/agent/turns") => Ok(host.record.turns_json(&ctx, now)),
+            ("GET", "/api/v1/agent/checks") => Ok(host.record.checks_json(self.started, now)),
+            ("GET", "/api/v1/agent/model") => {
+                let (json, failed) = host.record.model_json(&ctx, now);
+                if let Some(reason) = failed {
+                    self.logger().warn(
+                        "the model server did not say what it serves",
+                        &[("reason", &reason)],
+                    );
+                }
+                Ok(json)
+            }
+            ("POST", "/api/v1/agent/guardrail") => parse(&req.body)
+                .map_err(|e| EdgeError::bad_request(&e))
+                .and_then(|body| agent_text(&body, "text"))
+                .map(|text| agent_record::guardrail_json(&text)),
+            ("POST", "/api/v1/agent/evals") => Ok(agent_record::evals_json(now)),
             ("POST", path) => match agent::proposal_step(path) {
                 Some((id, step)) => self.agent_step(&host, &ctx, id, step, now),
                 None => Err(EdgeError::new(404, "no such agent route")),
@@ -1995,13 +2029,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         now: u64,
     ) -> Result<Json, EdgeError> {
         let body = parse(body).map_err(|e| EdgeError::bad_request(&e))?;
-        let message = body.str_field("message").unwrap_or("").trim().to_string();
-        if message.is_empty() || message.chars().count() > agent::MAX_MESSAGE_CHARS {
-            return Err(EdgeError::bad_request(&format!(
-                "'message' is 1 to {} characters",
-                agent::MAX_MESSAGE_CHARS
-            )));
-        }
+        let message = agent_text(&body, "message")?;
         let intent = match body.get("intent") {
             None | Some(Json::Null) => None,
             Some(i) if host.intents => {
@@ -2020,7 +2048,10 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             }
         };
 
-        let governed = host.governed.lock().unwrap_or_else(|p| p.into_inner());
+        use agent_record::{since, Noted, Took};
+        let governed = &host.governed;
+        let mut took = Took::default();
+        let began = Instant::now();
         let (task, grounding) = {
             let mut enclosure = self.lock();
             let task = agent_runtime::AgentTask {
@@ -2032,15 +2063,24 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             let grounding = governed.ground(&task, ctx, enclosure.fabric_mut(), now);
             (task, grounding)
         };
-        // The model answers with nothing held.
-        let thought = governed.think(&task, ctx, &grounding);
+        took.ground = since(began);
+        // The model answers with nothing held but its own turn. That wait is not counted
+        // as the model's.
+        let thought = {
+            let _turn = host.thinking.lock().unwrap_or_else(|p| p.into_inner());
+            let began = Instant::now();
+            let thought = governed.think(&task, ctx, &grounding);
+            took.think = since(began);
+            thought
+        };
+        let noted = Noted::from(&thought);
         let mut enclosure = self.lock();
+        let began = Instant::now();
         let turn = {
             let held = agent::Held::new(&mut enclosure, None);
             let (mut env, mut sink) = (&held, &held);
             governed.gate(thought, ctx, &mut env, &mut sink, now)
         };
-        drop(governed);
 
         let mut suspended = Vec::new();
         for pending in turn.pending {
@@ -2079,10 +2119,20 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             });
         }
         drop(enclosure);
-        let proposals: Vec<Json> = suspended
-            .into_iter()
-            .map(|p| host.keep(p).to_json(now))
-            .collect();
+        took.gate = since(began);
+        let kept: Vec<agent::Proposal> = suspended.into_iter().map(|p| host.keep(p)).collect();
+        let ids: Vec<String> = kept.iter().map(|p| p.id.clone()).collect();
+        host.record.keep(
+            ctx,
+            &task.message,
+            grounding.len(),
+            noted,
+            took,
+            &ids,
+            &turn.outcome.agent_audit_seqs,
+            now,
+        );
+        let proposals: Vec<Json> = kept.iter().map(|p| p.to_json(now)).collect();
 
         let out = &turn.outcome.output;
         let strings = |v: &[String]| Json::Arr(v.iter().map(|x| Json::s(x)).collect());
@@ -2157,7 +2207,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 ))
             }
         }
-        let governed = host.governed.lock().unwrap_or_else(|p| p.into_inner());
+        let governed = &host.governed;
         let mut enclosure = self.lock();
         // What a person decided: the user's own word on an action that needs no
         // approval, or the approval's decision on one that does.
@@ -3547,6 +3597,11 @@ const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/v1/sdk-surface"),
     ("POST", "/api/v1/agent/turn"),
     ("GET", "/api/v1/agent/actions"),
+    ("GET", "/api/v1/agent/turns"),
+    ("GET", "/api/v1/agent/checks"),
+    ("GET", "/api/v1/agent/model"),
+    ("POST", "/api/v1/agent/guardrail"),
+    ("POST", "/api/v1/agent/evals"),
     ("GET", "/api/v1/heimdall/picture"),
     ("POST", "/api/v1/heimdall/options"),
     ("GET", "/api/v1/heimdall/workflows"),
@@ -3587,6 +3642,18 @@ fn breakglass_event(
     noun: &str,
 ) -> (Json, Option<AdminEvent>) {
     (json, Some((actor, action, format!("{noun}:{id}"))))
+}
+
+/// The text a request for the agent carries as `field`, without the space around it.
+fn agent_text(body: &Json, field: &str) -> Result<String, EdgeError> {
+    let text = body.str_field(field).unwrap_or("").trim();
+    if text.is_empty() || text.chars().count() > agent::MAX_MESSAGE_CHARS {
+        return Err(EdgeError::bad_request(&format!(
+            "'{field}' is 1 to {} characters",
+            agent::MAX_MESSAGE_CHARS
+        )));
+    }
+    Ok(text.to_string())
 }
 
 /// A proposal state's name, for a refusal message.

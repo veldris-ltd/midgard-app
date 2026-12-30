@@ -205,6 +205,8 @@ pub struct AssembledPrompt {
     /// level of the data in the prompt, which the inference request's marking
     /// carries; a trimmed item does not count. [VLD-ANB-MIDGARD-0034]
     pub max_marking_level: u8,
+    /// Untrusted items the guardrail rewrote before they were composed.
+    pub sanitised: usize,
     /// Grounding facts dropped to fit the budget.
     pub dropped_facts: usize,
     /// Memory items dropped to fit the budget.
@@ -362,12 +364,19 @@ impl Pipeline {
         let user_message = self
             .screen("user", &[layers.user_message.to_string()])?
             .remove(0);
-        let fact_lines: Vec<String> = layers.grounding.facts.iter().map(|f| f.line()).collect();
-        let fact_lines = self.screen("grounding", &fact_lines)?;
+        let screened_facts: Vec<String> = layers.grounding.facts.iter().map(|f| f.line()).collect();
+        let fact_lines = self.screen("grounding", &screened_facts)?;
         let memory_text: Vec<String> = layers.memory.iter().map(|m| m.text.clone()).collect();
         let memory = self.screen("memory", &memory_text)?;
         let history_text: Vec<String> = layers.history.iter().map(|h| h.text.clone()).collect();
         let history = self.screen("history", &history_text)?;
+        let rewritten = |before: &[String], after: &[String]| {
+            before.iter().zip(after).filter(|(b, a)| b != a).count()
+        };
+        let sanitised = usize::from(user_message != layers.user_message)
+            + rewritten(&screened_facts, &fact_lines)
+            + rewritten(&memory_text, &memory)
+            + rewritten(&history_text, &history);
 
         // Non-trimmable core. The SYSTEM block is trusted text only; the
         // data-handling rule tells the model what the DATA blocks below are.
@@ -515,6 +524,7 @@ impl Pipeline {
             boundary,
             included_citations,
             max_marking_level,
+            sanitised,
             dropped_facts,
             dropped_memory,
             dropped_history,

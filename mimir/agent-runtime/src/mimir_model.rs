@@ -9,11 +9,11 @@
 
 use std::collections::BTreeMap;
 
-use mimir_bridge::{Inference, InferenceRequest, Marking, WorkloadClass};
+use mimir_bridge::{BridgeError, Inference, InferenceRequest, Marking, WorkloadClass};
 use ontology_import::json::{self, Json};
 
 use crate::agent::{
-    AgentModel, AgentOutput, AgentRefusal, ModelInput, ProposedAction, RefusalCode,
+    AgentModel, AgentOutput, AgentRefusal, ModelInput, ProposedAction, RefusalCode, Served,
 };
 
 /// The most proposed actions, plan steps, citations or inferences read from one
@@ -55,13 +55,38 @@ impl<I: Inference + Send + Sync> AgentModel for MimirAgentModel<I> {
             prompt: input.assembled_prompt.to_string(),
         };
         match self.inference.infer(request) {
-            Ok(completion) => parse_contract(&completion.text).unwrap_or_else(|reason| {
-                refusal(&format!(
-                    "the model's answer was not the output contract: {reason}"
-                ))
-            }),
-            Err(e) => refusal(&format!("the model could not answer: {e}")),
+            Ok(completion) => {
+                let output = parse_contract(&completion.text).unwrap_or_else(|reason| {
+                    refusal(&format!(
+                        "the model's answer was not the output contract: {reason}"
+                    ))
+                });
+                AgentOutput {
+                    served: Some(Served {
+                        model: completion.model_id,
+                        first_token_ms: completion.first_token_ms,
+                        prompt_tokens: completion.prompt_tokens,
+                        completion_tokens: completion.completion_tokens,
+                    }),
+                    ..output
+                }
+            }
+            Err(e) => refusal(&format!("the model could not answer: {}", plainly(&e))),
         }
+    }
+}
+
+/// Why the model gave no answer, for the person who asked: without the address or the
+/// error of the connection, which are the operator's.
+fn plainly(e: &BridgeError) -> String {
+    match e {
+        BridgeError::Transport(_) => "its server did not answer".into(),
+        // The prompt is marked with the asker's clearance. [VLD-ANB-MIDGARD-0034]
+        BridgeError::Denied(code) if code == "POLICY_DENIED" => {
+            "its server's policy refused; your clearance may be above what it may be sent".into()
+        }
+        BridgeError::Denied(code) => format!("its server refused the request ({code})"),
+        BridgeError::Malformed(_) => "its server's reply could not be read".into(),
     }
 }
 
@@ -141,6 +166,7 @@ pub fn parse_contract(text: &str) -> Result<AgentOutput, String> {
         proposed_actions,
         inferences: strings("inferences")?,
         refusal,
+        served: None,
     })
 }
 
@@ -236,6 +262,7 @@ mod tests {
         let (out, seen) = decide(Ok(text_completion(text)));
         assert!(out.refusal.is_none(), "{out:?}");
         assert_eq!(out.proposed_actions.len(), 1);
+        assert_eq!(out.served.unwrap().model, "local-reference");
         assert_eq!(out.proposed_actions[0].params["target"], "aircraft/A1");
         assert_eq!(seen.prompt, "PROMPT");
         assert_eq!(seen.marking.level, ClassificationLevel::SECRET);
@@ -257,6 +284,9 @@ mod tests {
             assert!(out.proposed_actions.is_empty());
         }
         let (out, _) = decide(Err(BridgeError::Transport("down".into())));
-        assert!(out.refusal.unwrap().detail.contains("could not answer"));
+        assert_eq!(out.served, None);
+        let detail = out.refusal.unwrap().detail;
+        assert!(detail.contains("could not answer"));
+        assert!(!detail.contains("transport"), "{detail}");
     }
 }

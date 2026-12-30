@@ -583,6 +583,20 @@ impl GovernedLoop {
     /// the fabric nor the ledger, so a host can run it without holding either while
     /// the model answers; what it decides is recorded by [`GovernedLoop::gate`].
     pub fn think(&self, task: &AgentTask, ctx: &PolicyContext, grounding: &Grounding) -> Thought {
+        let mut prompt = None;
+        let thought = self.think_with(task, ctx, grounding, &mut prompt);
+        Thought { prompt, ..thought }
+    }
+
+    /// [`GovernedLoop::think`], saying in `prompt` what the model was given once there is
+    /// a prompt to give it.
+    fn think_with(
+        &self,
+        task: &AgentTask,
+        ctx: &PolicyContext,
+        grounding: &Grounding,
+        prompt: &mut Option<PromptUse>,
+    ) -> Thought {
         let halt = |output: AgentOutput,
                     evals: Vec<EvalResult>,
                     reason: HaltReason,
@@ -590,6 +604,7 @@ impl GovernedLoop {
             output,
             evals,
             halt: Some((reason, tag)),
+            prompt: None,
         };
 
         // 2. Assemble the 8-layer prompt (INV-7 input guardrail is layer 8).
@@ -627,6 +642,12 @@ impl GovernedLoop {
                 )
             }
         };
+
+        *prompt = Some(PromptUse {
+            facts: assembled.included_citations.len(),
+            dropped_facts: assembled.dropped_facts,
+            sanitised: assembled.sanitised,
+        });
 
         // 3. Model decides (A.1 contract output).
         let input = ModelInput {
@@ -671,6 +692,7 @@ impl GovernedLoop {
                 output,
                 evals,
                 halt: None,
+                prompt: None,
             };
         }
 
@@ -705,6 +727,7 @@ impl GovernedLoop {
             output,
             evals,
             halt: None,
+            prompt: None,
         }
     }
 
@@ -737,6 +760,7 @@ impl GovernedLoop {
             output,
             evals,
             halt,
+            ..
         } = thought;
         let mut audit: Vec<u64> = Vec::new();
         let mut healing: Vec<HealingRecord> = Vec::new();
@@ -953,6 +977,19 @@ pub struct Thought {
     pub evals: Vec<EvalResult>,
     /// Why the turn halts, and the audit tag for it.
     pub halt: Option<(HaltReason, String)>,
+    /// What the model was given; `None` when no prompt was assembled.
+    pub prompt: Option<PromptUse>,
+}
+
+/// What of the evidence and the untrusted text a turn's prompt held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PromptUse {
+    /// Grounding facts the model was given.
+    pub facts: usize,
+    /// Grounding facts left out to fit the budget.
+    pub dropped_facts: usize,
+    /// Untrusted items the guardrail rewrote first.
+    pub sanitised: usize,
 }
 
 /// A proposed action waiting for a human: the proposal, as the catalogue passed it,

@@ -84,15 +84,15 @@ export const NAV: Record<ConsoleProduct, NavConfig> = {
       { title: 'BUILD', items: [
         { id: 'agents', label: 'Agents', icon: 'bot', href: '/', badge: '12' },
         { id: 'logic', label: 'Logic (no-code)', icon: 'workflow', href: '/logic', notConnected: true },
-        { id: 'sessions', label: 'Session traces', icon: 'terminal', href: '/sessions', notConnected: true },
+        { id: 'sessions', label: 'Session traces', icon: 'terminal', href: '/sessions' },
       ] },
       { title: 'GOVERN', items: [
-        { id: 'evals', label: 'Evals', icon: 'gauge', href: '/evals', notConnected: true },
-        { id: 'guardrails', label: 'Guardrails', icon: 'shield-check', href: '/guardrails', notConnected: true },
+        { id: 'evals', label: 'Evals', icon: 'gauge', href: '/evals' },
+        { id: 'guardrails', label: 'Guardrails', icon: 'shield-check', href: '/guardrails' },
         { id: 'feedback', label: 'Governed feedback', icon: 'refresh-cw', href: '/feedback', notConnected: true },
       ] },
       { title: 'SERVE', items: [
-        { id: 'models', label: 'Model plane', icon: 'cpu', href: '/models', badge: '4', notConnected: true },
+        { id: 'models', label: 'Model plane', icon: 'cpu', href: '/models', badge: '4' },
       ] },
     ],
   },

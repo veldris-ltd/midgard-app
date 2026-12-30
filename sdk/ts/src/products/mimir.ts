@@ -25,6 +25,7 @@
  */
 
 import type { AuditRecord, PolicyContext } from '../types';
+import type { MimirReads } from '../http/MimirReads';
 
 // ---- domain model -----------------------------------------------------------
 
@@ -259,6 +260,9 @@ export interface MimirAgentTurn {
 export interface MimirGateway {
   /** The active policy context (subject/purpose/clearance/roles). */
   policy(): PolicyContext;
+
+  /** What a server says of its agent; only a console signed in to one has it. [AC-M-4] */
+  readonly reads?: MimirReads;
 
   // Build --------------------------------------------------------------------
   listAgents(): Promise<MimirAgent[]>;

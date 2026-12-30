@@ -276,3 +276,40 @@ fn unreachable_server_fails_closed_as_transport() {
         "unexpected: {err:?}"
     );
 }
+
+#[test]
+fn the_plane_says_what_it_serves_to_a_caller_that_may_infer() {
+    // [AC-MI-7] [NFR-SEC-1]
+    for (seed, allowed) in [(21, true), (31, false)] {
+        let idp = Idp::generate("idp", &mut SeedRng(seed)).unwrap();
+        let (gw_cert, gw_sk) = workload(&idp, "svc-mimir", &["server"], seed + 1);
+        let (cl_cert, cl_sk) = workload(&idp, "svc-forge", &["inference-consumer"], seed + 2);
+        let anchor = idp.trust_anchor();
+        let infer = if allowed {
+            permit("inference-consumer", "Infer")
+        } else {
+            deny_all()
+        };
+        let gateway = build_gateway(
+            permit("inference-consumer", "OpenChannel"),
+            infer,
+            gw_cert,
+            gw_sk,
+            anchor.clone(),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        thread::scope(|s| {
+            s.spawn(|| gateway.handle_connection(listener.accept().unwrap().0));
+            let status = PqMtlsClient::new(endpoint(addr, cl_cert, cl_sk, anchor.clone())).status();
+            if allowed {
+                let status = status.expect("a status");
+                assert_eq!(status.engine, "local-reference");
+                assert_eq!(status.model, None, "the reference engine has no model");
+                assert_eq!(status.stopped, None);
+            } else {
+                assert_eq!(status, Err(BridgeError::Denied("POLICY_DENIED".into())));
+            }
+        });
+    }
+}
