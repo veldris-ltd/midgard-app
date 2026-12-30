@@ -70,6 +70,13 @@ handshake fails during the swap (verified in `services/iam/tests/rc_35.rs`).
 
 - **Cadence:** renew at about two-thirds of the window — for 30-day certificates, a
   daily `mesh renew --within 10`. Services do not yet renew themselves (RF-IAM-6).
+- **On Kubernetes** the state directory is on the gateway's volume and the identities are
+  Secrets: `deploy/helm/mesh-renew.sh` does all of it
+  ([MESH_RENEWAL_KUBERNETES.md](MESH_RENEWAL_KUBERNETES.md)).
+- **What it keeps:** the roles, the clearance and the purposes, unless told otherwise.
+  They come from the old certificate, so one this enclosure did not sign is refused.
+  Up to v0.1.0-rc.6 a renewal without `--clearance` set the clearance to `open`.
+  `mg-admin mesh show --cert FILE` prints what a certificate grants and how long it has left.
 
 ## Revocation (honoured within seconds)
 
