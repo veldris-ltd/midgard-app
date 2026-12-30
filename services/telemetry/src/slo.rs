@@ -48,6 +48,11 @@ impl AvailabilitySlo {
         }
     }
 
+    /// How many outcomes were recorded, and how many of them succeeded.
+    pub fn counts(&self) -> (u64, u64) {
+        (self.total, self.ok)
+    }
+
     /// Whether the objective is currently breached.
     pub fn is_breaching(&self) -> bool {
         self.availability() < self.objective

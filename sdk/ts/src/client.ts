@@ -17,6 +17,7 @@ import type {
   SearchGraph,
   SloMetric,
 } from './types';
+import type { ServerReads } from './http/ServerHttp';
 
 /**
  * The single transport seam for the Midgard UI.
@@ -77,4 +78,8 @@ export interface GatewayClient {
   getObservability(): Promise<SloMetric[]>;
   getResilience(): Promise<RolloutState[]>;
   getContractSurface(): Promise<RpcSurface[]>;
+
+  /** What the server says of itself, its fleet and its jobs: a client signed in to a
+   *  server over HTTP has these; the demonstration and the desktop clients do not. */
+  readonly reads?: ServerReads;
 }

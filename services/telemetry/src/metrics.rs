@@ -243,6 +243,15 @@ impl MetricsRegistry {
         }
     }
 
+    /// The current value of a gauge; `None` when it was never set.
+    pub fn gauge_value(&self, name: &str, labels: &[(&str, &str)]) -> Option<f64> {
+        let map = self.lock_or_recover();
+        match map.by_name.get(name)?.series.get(&norm(labels)) {
+            Some(Series::Gauge(v)) => Some(*v),
+            _ => None,
+        }
+    }
+
     /// Render the whole registry in Prometheus text exposition format. [RC-33]
     pub fn render(&self) -> String {
         let map = self.lock_or_recover();

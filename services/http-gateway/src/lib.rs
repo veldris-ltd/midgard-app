@@ -38,6 +38,7 @@ mod microsoft;
 mod network;
 pub mod relay;
 pub mod revocations;
+pub mod server_facts;
 pub mod state_dir;
 pub mod webauthn_client_data;
 /// The JSON codec and the policy file, shared with the mesh services.
@@ -324,6 +325,10 @@ pub struct SecuredGateway<S: ObjectStore = InMemoryStore, L: LedgerStore = InMem
     bifrost: Option<Arc<dyn relay::Transport>>,
     /// What the Forge worker last said of its jobs. See [`forge_report`].
     forge: Mutex<forge_report::Reports>,
+    /// When this gateway was started, and its mesh certificate, if it has one: for
+    /// [`server_facts`].
+    started: u64,
+    certificate: Option<server_facts::MeshCertificate>,
     /// The governed agent loop the agent routes run, if this gateway hosts one.
     /// [RF-MI-4]
     agent: Option<Arc<agent::AgentHost>>,
@@ -455,6 +460,8 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             heimdall: None,
             bifrost: None,
             forge: Mutex::default(),
+            started: now_secs(),
+            certificate: None,
             agent: None,
             hasher: Pbkdf2Hasher::production(),
             metrics,
@@ -794,6 +801,73 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     pub fn with_bifrost(mut self, transport: Arc<dyn relay::Transport>) -> Self {
         self.bifrost = Some(transport);
         self
+    }
+
+    /// Say of `certificate` that it is this gateway's on the mesh.
+    pub fn with_mesh_certificate(mut self, certificate: server_facts::MeshCertificate) -> Self {
+        self.certificate = Some(certificate);
+        self
+    }
+
+    /// `GET /api/v1/server` — what this gateway can say of itself. See [`server_facts`].
+    fn server_json(&self, now: u64) -> Json {
+        let checks = self.health.readiness().checks.into_iter().map(|c| {
+            Json::obj(vec![
+                ("name", Json::s(&c.name)),
+                ("healthy", Json::Bool(c.healthy)),
+                ("detail", Json::s(&c.detail)),
+            ])
+        });
+        let (total, ok) = self.availability().counts();
+        let mut keys = vec![server_facts::key("sessions", &self.issuer_vk)];
+        keys.push(server_facts::key("audit ledger", &self.lock().audit_key()));
+        let routes = ROUTES.iter().chain(ROUTES_WITH_ID).copied();
+        Json::obj(vec![
+            ("now", server_facts::seconds(now)),
+            ("started", server_facts::seconds(self.started.min(now))),
+            ("checks", Json::Arr(checks.collect())),
+            (
+                "requests",
+                Json::obj(vec![
+                    ("total", server_facts::seconds(total)),
+                    ("failed", server_facts::seconds(total - ok)),
+                    ("objective", Json::s(&AVAILABILITY_OBJECTIVE.to_string())),
+                ]),
+            ),
+            ("storage", server_facts::storage(&self.metrics)),
+            ("keys", Json::Arr(keys)),
+            (
+                "certificate",
+                self.certificate
+                    .as_ref()
+                    .map_or(Json::Null, |c| c.to_json()),
+            ),
+            (
+                "calls",
+                server_facts::calls(routes, |path| self.has_behind(path)),
+            ),
+        ])
+    }
+
+    /// Whether this gateway has anything behind `path`: a product's routes need the
+    /// product, and the platform reads have only a development gateway's examples.
+    fn has_behind(&self, path: &str) -> bool {
+        let of = |prefix: &str| path.starts_with(prefix);
+        if of("/api/v1/heimdall/") {
+            self.heimdall.is_some()
+        } else if of("/api/v1/bifrost/") {
+            self.bifrost.is_some()
+        } else if of("/api/v1/forge/") {
+            self.recover(&self.forge, "forge reports").any()
+        } else if of("/api/v1/agent/") {
+            self.agent.is_some()
+        } else if of("/api/v1/auth/microsoft/") || of("/api/v1/admin/microsoft") {
+            self.microsoft_is_on()
+        } else if of("/api/v1/admin/") {
+            self.admin.is_some()
+        } else {
+            State::new().read(path).is_none()
+        }
     }
 
     /// `GET /api/v1/apps` — the apps this gateway serves, for the console's switcher:
@@ -2614,6 +2688,7 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 }),
             ("GET", "/api/v1/whoami") => Ok(whoami_json(claims)),
             ("GET", "/api/v1/apps") => Ok(self.apps_json()),
+            ("GET", server_facts::PATH) => Ok(self.server_json(now)),
             ("GET", "/api/v1/network") => Ok(self.network.to_json(now, self.microsoft_is_on())),
             ("GET", "/api/v1/approvals") => Ok(self.lock().approvals(&ctx, now)),
             ("POST", "/api/v1/approvals") => parse(&req.body)
@@ -3417,6 +3492,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/v1/ready"),
     ("GET", "/metrics"),
     ("POST", "/api/v1/login"),
+    ("POST", "/api/v1/logout"),
+    ("POST", "/api/v1/activate"),
     ("POST", "/api/v1/session/leave"),
     ("POST", "/api/v1/session/arrive"),
     ("POST", "/api/v1/admin/challenge"),
@@ -3454,6 +3531,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/actions"),
     ("GET", "/api/v1/whoami"),
     ("GET", "/api/v1/apps"),
+    ("GET", server_facts::PATH),
     ("GET", "/api/v1/network"),
     ("GET", "/api/v1/approvals"),
     ("POST", "/api/v1/approvals"),
@@ -3477,6 +3555,18 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/heimdall/orders/release"),
     ("GET", "/api/v1/bifrost/fleet"),
     ("GET", "/api/v1/forge/jobs"),
+];
+
+/// Those that name one thing in their path, as [`route_label`] says them.
+const ROUTES_WITH_ID: &[(&str, &str)] = &[
+    ("POST", "/api/v1/approvals/{id}/approve"),
+    ("POST", "/api/v1/approvals/{id}/reject"),
+    ("POST", "/api/v1/agent/actions/{id}/execute"),
+    ("POST", "/api/v1/agent/actions/{id}/withdraw"),
+    ("POST", "/api/v1/agent/actions/{id}/undo"),
+    ("POST", "/api/v1/heimdall/workflows/{id}/authorise"),
+    ("POST", "/api/v1/heimdall/workflows/{id}/deny"),
+    ("POST", "/api/v1/heimdall/workflows/{id}/execute"),
 ];
 
 /// What an administration request puts in the ledger: who, the action, and on what.
@@ -3993,6 +4083,9 @@ mod tests {
         // Every entry in the served routes is labelled as its own path.
         for &(method, path) in ROUTES {
             assert_eq!(route_label(method, path), path);
+        }
+        for &(method, path) in ROUTES_WITH_ID {
+            assert_eq!(route_label(method, &path.replace("{id}", "A-1")), path);
         }
     }
 

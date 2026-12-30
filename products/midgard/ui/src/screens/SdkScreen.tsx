@@ -17,30 +17,10 @@ import { ConsolePage } from '../app/ConsolePage';
 import { PlatformNotice } from '../app/PlatformNotice';
 import { platformView } from '../app/platformView';
 import { SampleData } from '../app/SampleData';
+import { SNIPPETS, type Lang } from '../app/snippets';
 import { ConsoleToolbar } from '../app/ConsoleToolbar';
 
 type Rpc = RpcSurface['rpcs'][number];
-type Lang = 'ts' | 'http';
-
-/* Calls this gateway answers, with the names to change in capitals or as `your-type`. */
-const SNIPPETS: Record<Lang, string[]> = {
-  ts: [
-    'import { createHttpGateway, login, sessionPolicy, whoami } from "@midgard/sdk";',
-    '',
-    'const { token } = await login(baseUrl, { username, password, totp });',
-    'const policy = sessionPolicy(await whoami(baseUrl, token));',
-    'const midgard = createHttpGateway({ baseUrl, token, policy });',
-    '',
-    'const page = await midgard.query({ policy, objectType: "your-type", maxResults: 50 });',
-    'const near = await midgard.searchAround("your-type/your-id", 2);',
-  ],
-  http: [
-    'curl "$GATEWAY/api/v1/query" \\',
-    '  -H "Authorization: Bearer $TOKEN" \\',
-    '  -H "Content-Type: application/json" \\',
-    '  -d \'{"objectType": "your-type", "maxResults": 50}\'',
-  ],
-};
 
 /* SDK & API surface. Not wired to the service registry yet: the page says so, and shows a
  * development gateway's examples only under a SAMPLE DATA label. The SDKs ship in the repository, so Download SDKs is disabled
