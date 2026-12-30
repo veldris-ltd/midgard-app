@@ -42,7 +42,7 @@ gap but the operator's two anchors and the tools listed under
 | `chart-values.yaml`, `.sig`, `.att` | `deploy`, `attestation` | the chart's values with every image pinned by digest, signed |
 | `enclosure.yaml`, `.sig`, `.att` | `deploy`, `attestation` | the chart rendered from those values, signed, for review |
 | `helm-chart.tgz` | `deploy` | the release's own chart, from `helm package`; its `appVersion` is the release |
-| `deploy-kit.tar` | `deploy` | `install.sh`, `set-digests.sh`, `externals.sh` and `externals.lock`, and for `--rebuild` `build.sh`, `service.Dockerfile`, `release-artefacts.sh` with the annotation list and the release's rows; and `deploy/trust/` |
+| `deploy-kit.tar` | `deploy` | `install.sh`, `set-digests.sh`, `mesh-renew.sh`, `externals.sh` and `externals.lock`, and for `--rebuild` `build.sh`, `service.Dockerfile`, `release-artefacts.sh` with the annotation list and the release's rows; and `deploy/trust/` |
 | one `.oci.tar` per line of `deploy/images/externals.lock` | `image` | the images Midgard runs but does not build: the seed image (always), the Granite llama.cpp server, the HAProxy egress broker, and the kind node image for rehearsals |
 
 Every image travels as an OCI archive that keeps its digest: the service images as

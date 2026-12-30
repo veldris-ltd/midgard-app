@@ -56,6 +56,12 @@ CONTRIBUTING.md for the version policy.
   starts a broker that reaches `login.microsoftonline.com` and nothing else, for two calls.
   The gateway still has no route out, and the console says `NOT AIR-GAPPED` while it is
   on. [NFR-PRV-1] [NFR-SEC-1]
+- **Mesh certificates can be renewed on a Kubernetes install**: `deploy/helm/mesh-renew.sh`
+  renews every service's and client's identity of a sealed enclosure offline, expired ones
+  included, and can be resumed or undone if it is interrupted. It travels in the air-gap
+  bundle's deploy kit. See `docs/ops/MESH_RENEWAL_KUBERNETES.md`. [MG-SEC-02] [RC-35]
+- **`mg-admin mesh show --cert FILE`** prints what a certificate grants and how long it has
+  left. [MG-SEC-02]
 - **Administrators can remove a user, and reset one who lost their password or
   authenticator**, while the gateway runs. `mg-admin user remove` takes one IAM
   administrator and works at once: the user cannot sign in, their sessions end, and the
@@ -133,6 +139,10 @@ CONTRIBUTING.md for the version policy.
   unavailable. Each is now connected when it is installed. [RF-H-4] [RF-MI-4]
 - **Connected consoles show no made-up counts in their menus**, and Heimdall's and Mimir's
   have an account menu with Sign out. [AC-M-4]
+- **Renewing a mesh certificate keeps its clearance and compartments.** Without
+  `--clearance`, `mg-admin mesh renew` used to set them to `open` with none, saying so only
+  in its output. A certificate this enclosure did not sign, or that was changed since, is
+  refused, so an edited file cannot be renewed into a genuine one. [MG-SEC-04]
 - **A one-time code typed with the space the authenticator app shows (`123 456`) is
   accepted**, at sign-in, for an approval and by `mg-admin`. It was refused as
   `invalid credentials`. [VLD-ANB-MIDGARD-0026]
