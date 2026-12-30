@@ -394,12 +394,52 @@ fn mesh_issue_binds_clearance_and_purposes_into_the_certificate() {
         "feed-source-1",
         "--out",
         &out_arg,
-        "--clearance",
-        "internal",
     ]);
     assert!(renewed.status.success(), "{}", stderr(&renewed));
     let renewed = decode_cert(&std::fs::read(&path).unwrap()).unwrap();
+    assert_ne!(renewed, cert);
     assert_eq!(renewed.terms.purposes, Some(purposes));
+    // It keeps the clearance and compartments too. [MG-SEC-04]
+    assert_eq!(renewed.terms.clearance, cert.terms.clearance);
+
+    // `mesh show` says so, with no key and no state directory.
+    let shown = mg_admin(&["mesh", "show", "--cert", &path.display().to_string()]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    let shown = String::from_utf8_lossy(&shown.stdout).into_owned();
+    for line in [
+        "service: feed-source-1",
+        "roles: feed-source",
+        "clearance: internal",
+        "compartments: OPS-N",
+        "purposes: situational-awareness,training",
+        "left: 29 days",
+    ] {
+        assert!(shown.lines().any(|l| l == line), "{line}: {shown}");
+    }
+    let keystore = out.join("feed-source-1.keystore").display().to_string();
+    let not_a_cert = mg_admin(&["mesh", "show", "--cert", &keystore]);
+    assert!(!not_a_cert.status.success());
+
+    // Told to, a renewal does change the clearance.
+    let lowered = mg_admin(&[
+        "mesh",
+        "renew",
+        "--state-dir",
+        &dir_arg,
+        "--service",
+        "feed-source-1",
+        "--out",
+        &out_arg,
+        "--clearance",
+        "open",
+    ]);
+    assert!(lowered.status.success(), "{}", stderr(&lowered));
+    let lowered = decode_cert(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        lowered.terms.clearance.level,
+        http_gateway::enclosure::level_of("open").unwrap()
+    );
+    assert!(lowered.terms.clearance.compartments.is_empty());
 
     // Without --purposes, nothing is bound and the certificate is version 2.
     let plain = mg_admin(&[
@@ -436,6 +476,117 @@ fn mesh_issue_binds_clearance_and_purposes_into_the_certificate() {
         ",",
     ]);
     assert_eq!(empty.status.code(), Some(2), "{}", stderr(&empty));
+
+    for d in [&dir, &out] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+/// MG-SEC-04: a renewal carries the old certificate's terms forward, so one edited after
+/// it was signed is refused and nothing in the directory changes. New compartments alone
+/// keep the level.
+#[test]
+fn mesh_renew_refuses_a_certificate_edited_after_signing() {
+    // [MG-SEC-04]
+    let dir = scratch("edited");
+    let dir_arg = dir.display().to_string();
+    let out = dir.with_extension("svc");
+    let out_arg = out.display().to_string();
+    assert!(mg_admin(&["init", "--state-dir", &dir_arg])
+        .status
+        .success());
+    let mesh = |command: &str, more: &[&str]| {
+        let mut args = vec!["mesh", command, "--state-dir", &dir_arg];
+        args.extend(["--service", "svc", "--out", &out_arg]);
+        args.extend(more);
+        mg_admin(&args)
+    };
+    let issued = mesh("issue", &["--roles", "r", "--clearance", "internal"]);
+    assert!(issued.status.success(), "{}", stderr(&issued));
+    let cert_path = out.join("svc.cert");
+    let key_path = out.join("svc.keystore");
+    let genuine = std::fs::read(&cert_path).unwrap();
+    let key = std::fs::read(&key_path).unwrap();
+
+    let confidential = http_gateway::enclosure::level_of("confidential").unwrap();
+    let edits: [fn(&mut pq_mtls::IdentityCert); 4] = [
+        |c| c.terms.clearance.level = http_gateway::enclosure::level_of("confidential").unwrap(),
+        |c| {
+            c.terms
+                .clearance
+                .compartments
+                .insert(policy::Compartment("OPS-N".into()));
+        },
+        |c| {
+            c.identity.roles.insert(Role("admin".into()));
+        },
+        |c| c.terms.not_after = c.terms.not_before + 1,
+    ];
+    // On a timer, by hand, and with the clearance or compartments named.
+    let flags: [&[&str]; 4] = [
+        &["--within", "40"],
+        &[],
+        &["--clearance", "open"],
+        &["--compartments", "OPS-N"],
+    ];
+    for (edit, more) in edits.iter().zip(flags) {
+        let mut cert = decode_cert(&genuine).unwrap();
+        edit(&mut cert);
+        let edited = pq_mtls::encode_cert(&cert);
+        assert_ne!(edited, genuine);
+        std::fs::write(&cert_path, &edited).unwrap();
+        let refused = mesh("renew", more);
+        assert_eq!(refused.status.code(), Some(1), "{more:?}");
+        assert!(
+            stderr(&refused).contains("is not a certificate this enclosure signed"),
+            "{}",
+            stderr(&refused)
+        );
+        assert_eq!(std::fs::read(&cert_path).unwrap(), edited);
+        assert_eq!(std::fs::read(&key_path).unwrap(), key);
+    }
+
+    // The genuine one renews, and compartments alone leave the level as it was.
+    std::fs::write(&cert_path, &genuine).unwrap();
+    let renewed = mesh("renew", &["--compartments", "OPS-N"]);
+    assert!(renewed.status.success(), "{}", stderr(&renewed));
+    let renewed = decode_cert(&std::fs::read(&cert_path).unwrap()).unwrap();
+    let before = decode_cert(&genuine).unwrap().terms.clearance;
+    assert_eq!(renewed.terms.clearance.level, before.level);
+    assert_ne!(renewed.terms.clearance.level, confidential);
+    assert_eq!(
+        renewed.terms.clearance.compartments,
+        [policy::Compartment("OPS-N".into())].into_iter().collect()
+    );
+
+    // One this enclosure did sign, long expired, renews with what it granted.
+    let issuer = Keystore::read(
+        &StateDir::new(&dir).idp_keystore(),
+        &RootWrap::Passphrase(&test_passphrase()),
+    )
+    .unwrap();
+    let root = issuer.into_signing_root().unwrap();
+    let signing_key = pqc_agility::SigningKey::new(
+        iam::IDP_SIG_ALG,
+        pqc_agility::SecretBytes::new(root.expose_signing_key().expose().to_vec()),
+    );
+    let mut terms = decode_cert(&genuine).unwrap().terms;
+    terms.not_before -= 90 * 86_400;
+    terms.not_after = terms.not_before + 30 * 86_400;
+    let expired = pq_mtls::certify(
+        &fips_provider(),
+        iam::IDP_SIG_ALG,
+        &signing_key,
+        &decode_cert(&genuine).unwrap().identity,
+        terms,
+    )
+    .unwrap();
+    std::fs::write(&cert_path, pq_mtls::encode_cert(&expired)).unwrap();
+    let renewed = mesh("renew", &["--within", "10"]);
+    assert!(renewed.status.success(), "{}", stderr(&renewed));
+    let renewed = decode_cert(&std::fs::read(&cert_path).unwrap()).unwrap();
+    assert!(renewed.terms.not_after > now());
+    assert_eq!(renewed.terms.clearance, before);
 
     for d in [&dir, &out] {
         let _ = std::fs::remove_dir_all(d);

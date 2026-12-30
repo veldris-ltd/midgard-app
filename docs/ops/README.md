@@ -12,6 +12,7 @@ the sovereign posture: no cloud dependency, no telemetry or data egress (NFR-PRV
 | [KEY_CEREMONY.md](KEY_CEREMONY.md) | The release key ceremony: held with the Dvalin app (veldris-ltd/dvalin-app); what it leaves in this repository. |
 | [PKI.md](PKI.md) | CA/PKI bootstrap, cert issuance/renewal/revocation, HSM key ceremony, rotation, signing runner. |
 | [MICROSOFT_SIGN_IN.md](MICROSOFT_SIGN_IN.md) | Letting people sign in with Microsoft 365: registering Midgard in Entra, opening the one way out, adding an organisation and its people, taking access away. |
+| [MESH_RENEWAL_KUBERNETES.md](MESH_RENEWAL_KUBERNETES.md) | Renewing every mesh certificate of a Helm install, before or after they expire. |
 | [UPGRADING.md](UPGRADING.md) | Moving an enclosure from an earlier build to the security release: identities, ledgers, the gateway's command line, models. |
 
 ## Tested, not just written
