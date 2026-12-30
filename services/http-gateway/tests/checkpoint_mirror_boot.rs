@@ -146,6 +146,7 @@ fn serve_once(d: &Dirs) -> usize {
         &pin(&d.state),
         Some(&d.mirror),
         &RootWrap::Passphrase(&test_passphrase()),
+        None,
     )
     .expect("boots with its mirror");
     login(&served.gateway);
@@ -176,6 +177,7 @@ fn refused(d: &Dirs) -> String {
         &pin(&d.state),
         Some(&d.mirror),
         &RootWrap::Passphrase(&test_passphrase()),
+        None,
     ) {
         Ok(_) => panic!("this enclosure must not boot"),
         Err(e) => e,
@@ -280,6 +282,7 @@ fn a_mirror_must_exist_and_lie_outside_the_state_directory() {
         &pin(&d.state),
         Some(&d.root.join("not-mounted")),
         &RootWrap::Passphrase(&test_passphrase()),
+        None,
     ) {
         Ok(_) => panic!("a missing mirror directory must not boot"),
         Err(e) => e,
@@ -294,6 +297,7 @@ fn a_mirror_must_exist_and_lie_outside_the_state_directory() {
         &pin(&d.state),
         Some(&inside),
         &RootWrap::Passphrase(&test_passphrase()),
+        None,
     ) {
         Ok(_) => panic!("a mirror inside the state directory must not boot"),
         Err(e) => e,
@@ -349,4 +353,40 @@ fn the_command_line_passes_the_mirror_to_the_ledger() {
     assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
     assert!(stderr.contains("rolled back"), "stderr: {stderr}");
     assert!(!stderr.contains("listening on"), "stderr: {stderr}");
+}
+
+/// A policy file from before break-glass gains the alerts' rules as the gateway boots
+/// with the update named, once, with a row in the ledger. [NFR-SEC-2] [RF-CA-11]
+#[test]
+fn a_named_policy_update_is_made_at_boot_once() {
+    let d = provision("policy-update");
+    std::fs::write(
+        d.state.policy(),
+        r#"{ "version": 1, "rules": [
+            { "id": "operator-read", "role": "operator", "action": "Read",
+              "resource": "*", "effect": "permit" } ] }"#,
+    )
+    .unwrap();
+    let boot = |updates| {
+        open_state_dir_mirrored(
+            &d.state,
+            Vec::new(),
+            &pin(&d.state),
+            Some(&d.mirror),
+            &RootWrap::Passphrase(&test_passphrase()),
+            updates,
+        )
+        .expect("boots")
+        .gateway
+        .audit_len()
+    };
+    let before = boot(None);
+    let named = Some("breakglass-alerts,bifrost-console");
+    assert_eq!(boot(named), before + 1);
+    assert_eq!(boot(named), before + 1, "once");
+    let policy = std::fs::read_to_string(d.state.policy()).unwrap();
+    for id in ["operator-read", "security-officer-alerts", "auditor-alerts"] {
+        assert!(policy.contains(id), "{policy}");
+    }
+    assert!(!policy.contains("gateway-relay"), "the fleet's, not ours");
 }

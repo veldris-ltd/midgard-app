@@ -10,6 +10,7 @@
 //!                  [--heimdall-purpose P]]
 //!                 [--bifrost-addr HOST:PORT [--bifrost-server NAME]
 //!                  [--bifrost-purpose P]]
+//!                 [--policy-updates NAME[,NAME...]|none]
 //!                 [--mimir-addr HOST:PORT [--mimir-server NAME] [--agent-purpose P]
 //!                  [--agent-max-tokens N]]]
 //!       Serve the enclosure in DIR, created by `mg-admin init`: persisted keys, the
@@ -55,6 +56,10 @@
 //!       identity's roles `Relay`. Calls declare --heimdall-purpose (default
 //!       `situational-awareness`). A decision needs the user's one-time code first, as
 //!       an approval does. Without it the routes answer 503. [RF-CA-10] [RF-H-4]
+//!
+//!       With --policy-updates, the rules a release brings are added to
+//!       DIR/policy.json first, once each and audited:
+//!       see [`service_runtime::policy_updates`]. [NFR-SEC-2]
 //!
 //!       With --bifrost-addr, the Bifrost console's read of the fleet
 //!       (`/api/v1/bifrost/fleet`) is relayed the same way to bifrost-fleet there:
@@ -169,6 +174,7 @@ fn main() {
         bifrost_addr,
         bifrost_server,
         bifrost_purpose,
+        policy_updates,
         mimir_addr,
         mimir_server,
         agent_purpose,
@@ -212,7 +218,14 @@ fn main() {
         }
     };
     let mirror = checkpoint_mirror.as_deref().map(std::path::Path::new);
-    let served = match open_state_dir_mirrored(&state, origins, &pin, mirror, &wrap) {
+    let served = match open_state_dir_mirrored(
+        &state,
+        origins,
+        &pin,
+        mirror,
+        &wrap,
+        policy_updates.as_deref(),
+    ) {
         Ok(served) => served,
         Err(e) => {
             eprintln!("http-gateway: cannot serve {state_dir}: {e}");

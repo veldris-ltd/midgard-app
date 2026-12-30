@@ -122,6 +122,9 @@ services:
       # The Bifrost console's reads, relayed for the signed-in user. [RC-37]
       - --bifrost-addr
       - bifrost-fleet:7740
+      # The rules this release brings to a policy file an earlier one wrote. [NFR-SEC-2]
+      - --policy-updates
+      - ${MIDGARD_POLICY_UPDATES:-breakglass-alerts,bifrost-console}
     depends_on:
       init:
         condition: service_completed_successfully
@@ -211,6 +214,8 @@ services:
       - 0.0.0.0:7740
       - --health-bind
       - 0.0.0.0:9090
+      - --policy-updates
+      - ${MIDGARD_POLICY_UPDATES:-breakglass-alerts,bifrost-console}
     depends_on:
       init:
         condition: service_completed_successfully

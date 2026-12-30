@@ -547,6 +547,7 @@
       !S.cat.server.docker ? ["Docker", A("INSTALL_DOCKER") === "yes" ? "Installed from Docker's repository" : "Not installed"] : null,
       ["Access", A("PUBLISH_ON") === "yes" && A("PUBLISH_DOMAIN") ? `${hosted() ? "This computer" : "SSH tunnel"}, and https://${A("PUBLISH_DOMAIN")}/ with ${A("PUBLISH_CERTIFICATE") === "own" ? "your own certificate" : "a Let's Encrypt certificate"}` : hosted() ? "This computer only" : "SSH tunnel only"],
       ["Approvals", A("TWO_PERSON_APPROVALS") === "yes" ? "Two people, each with an authenticator code" : "The person who asked may approve their own, with an authenticator code"],
+      ["Access rules", "Rules a release brings are added once, and recorded. Yours are never changed."],
       ["Hardening", (S.cat.hardening || []).filter((m) => words("HARDEN").includes(m.id)).map((m) => m.title).join(", ") || "None"],
       ["Source", S.cat.release ? `Signed release ${S.cat.release.version}` : "This checkout, built on the server"],
     ].filter(Boolean);

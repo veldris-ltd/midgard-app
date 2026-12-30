@@ -155,6 +155,13 @@ at rest here too; the store remains the source of truth for rotation and revocat
   `heimdall-clients`) use `<client>-identity` and `<client>-keystore-passphrase` the
   same way; the chart does not render their Jobs.
 
+## Access rules on an upgrade
+
+A service's `policy.json` lives in its state volume and no upgrade replaces it. The
+updates `policyUpdates` names add the rules the release brings, once each, as the service
+starts (`docs/ops/UPGRADING.md`, step 8). `helm upgrade --reuse-values` keeps the old
+release's list, and with it none of the new names: use `--reset-then-reuse-values`.
+
 ## Renewal and revocation
 
 With the `kubernetes` provider, `bash deploy/helm/mesh-renew.sh` renews every identity and

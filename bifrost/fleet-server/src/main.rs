@@ -45,6 +45,9 @@
 //! limits above where those are higher. Neither applies when they are off, and a burst
 //! with no refill stays the hard quota it is for everything.
 //!
+//! `--policy-updates NAME[,NAME...]` lets the service add the rules a release brings to
+//! `policy.json` itself, once each and audited: see [`service_runtime::policy_updates`].
+//!
 //! The service's resources are marked `--resource-marking` (a band, optionally with
 //! compartments; default `open`): a peer is authorised against it at the clearance its
 //! certificate grants. [VLD-ANB-MIDGARD-0063]
@@ -66,6 +69,7 @@ use policy::{DefaultPdp, PolicyDecisionPoint, Purpose, Resource, ResourceId};
 use pqc_agility::backend::fips::provider as fips_provider;
 use service_runtime::marking::{open_marking, parse_marking};
 use service_runtime::policy_file::parse_policy;
+use service_runtime::policy_updates::{check_updates, read_updated, UPDATES_FLAG};
 use service_runtime::{
     apply_mesh_limits, mesh_limits_from_args_over, serve_mesh_with, spawn_health_port,
     unix_seconds, watch_volume, Args, DirLock, MeshLimits, ServiceIdentity,
@@ -121,6 +125,7 @@ fn main() {
             "requests-per-conn",
             "heartbeat-journal-interval",
             "assignment-ttl",
+            UPDATES_FLAG,
         ],
         &[],
     ) {
@@ -154,6 +159,9 @@ fn run(args: &Args, limits: &MeshLimits) -> Result<(), String> {
         Some(spec) => parse_marking(spec).map_err(|e| format!("--resource-marking: {e}"))?,
         None => open_marking(),
     };
+    if let Some(named) = args.get(UPDATES_FLAG) {
+        check_updates(named)?;
+    }
     let stale_after = match args.get("stale-after") {
         Some(s) => s
             .parse::<u64>()
@@ -212,7 +220,17 @@ fn run(args: &Args, limits: &MeshLimits) -> Result<(), String> {
             .map(|text| (text, path.display().to_string()))
             .map_err(|e| format!("cannot read {}: {e}", path.display()))
     };
-    let (policy_text, policy_path) = read("policy.json")?;
+    let mut writer = identity.audit_writer(state_dir.join("fleet.ledger"), LEDGER_ID)?;
+    let policy_file = state_dir.join("policy.json");
+    let policy_path = policy_file.display().to_string();
+    let policy_text = read_updated(
+        &policy_file,
+        "bifrost-fleet",
+        args.get(UPDATES_FLAG),
+        &mut writer,
+        unix_seconds(),
+        &mut |line| eprintln!("bifrost-fleet: {line}"),
+    )?;
     let pdp = || -> Result<DefaultPdp, String> {
         parse_policy(&policy_text)
             .map(DefaultPdp::new)
@@ -221,7 +239,6 @@ fn run(args: &Args, limits: &MeshLimits) -> Result<(), String> {
     let (channels_text, channels_path) = read("channels.json")?;
     let channels = parse_channels(&channels_text).map_err(|e| format!("{channels_path}: {e}"))?;
 
-    let writer = identity.audit_writer(state_dir.join("fleet.ledger"), LEDGER_ID)?;
     let recovered = writer.entries().len();
     let governance = Governance::with_audit(pdp()?, writer);
 

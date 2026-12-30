@@ -36,6 +36,12 @@ image:
   # binary directly instead — for development clusters only; nothing is verified.
   single: ""
 
+# The policy updates this release brings. A service's policy.json is the enclosure's own
+# and no upgrade replaces it; each update named here adds its rules to the file as the
+# service starts, once, with a row in its ledger, and never changes or brings back a rule
+# of yours. [] makes none. See docs/ops/UPGRADING.md, step 8. [NFR-SEC-2]
+policyUpdates: [breakglass-alerts, bifrost-console]
+
 # The pinned public release trust key mg-verify checks every image against before it
 # runs. Provisioned by the key ceremony (RT-35). Unused with image.single.
 trustKeyConfigMap: midgard-release-trust

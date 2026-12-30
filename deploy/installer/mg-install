@@ -298,7 +298,7 @@ valid_name() { [[ "$1" =~ ^[a-z][a-z0-9._-]{1,31}$ ]]; }
 # Answers files are read as KEY=VALUE lines, never executed.
 ANSWER_KEYS="INSTALL_PYTHON FRESH SAMPLES_ZIP FEEDS INSTALL_DIR PROFILE COMPONENTS MODEL MODEL_FILE CONSOLE OPERATOR
   OPERATOR_PASSWORD_FILE OPERATOR_TOTP ADMIN_1 ADMIN_2 SECURITY_OFFICER INSTALL_DOCKER HOST_CHECKS_REVIEWED HARDEN HARDEN_REBOOT_TIME
-  BACKUP_DIR RESTORE_ON_FAILURE TWO_PERSON_APPROVALS PUBLISH_DOMAIN PUBLISH_CERTIFICATE PUBLISH_CERT_FILE PUBLISH_KEY_FILE PUBLISH_EMAIL
+  BACKUP_DIR RESTORE_ON_FAILURE TWO_PERSON_APPROVALS POLICY_UPDATES PUBLISH_DOMAIN PUBLISH_CERTIFICATE PUBLISH_CERT_FILE PUBLISH_KEY_FILE PUBLISH_EMAIL
   PUBLISH_ACME_TOS PUBLISH_MICROSOFT CONFIRM"
 # What the management commands ask (mg-install --with FILE COMMAND): kept apart from the
 # install's keys, so an install's answers file cannot carry them. [RC-33]
@@ -692,8 +692,8 @@ cmd_describe() {
 
 INSTALL_DIR="" SRC="" SITE="" LOG="" STATE_FILE=""
 PROFILE="" COMPONENTS="" MODEL=reference CONSOLE=yes SAMPLES_ZIP="" FEEDS="" OPERATOR="" OPERATOR_TOTP=yes
-ADMIN_1="" ADMIN_2="" SECURITY_OFFICER="" STATUS="" SOURCE_COMMIT="" INSTALLED_AT="" TWO_PERSON="" MICROSOFT=no
-STATE_KEYS="INSTALL_DIR PROFILE COMPONENTS MODEL CONSOLE SAMPLES_ZIP FEEDS OPERATOR OPERATOR_TOTP ADMIN_1 ADMIN_2 SECURITY_OFFICER TWO_PERSON MICROSOFT STATUS SOURCE_COMMIT INSTALLED_AT"
+ADMIN_1="" ADMIN_2="" SECURITY_OFFICER="" STATUS="" SOURCE_COMMIT="" INSTALLED_AT="" TWO_PERSON="" POLICY_UPDATES="" MICROSOFT=no
+STATE_KEYS="INSTALL_DIR PROFILE COMPONENTS MODEL CONSOLE SAMPLES_ZIP FEEDS OPERATOR OPERATOR_TOTP ADMIN_1 ADMIN_2 SECURITY_OFFICER TWO_PERSON POLICY_UPDATES MICROSOFT STATUS SOURCE_COMMIT INSTALLED_AT"
 
 # validate_install_dir DIR: whether DIR may be the install folder, which the installer
 # fills as root and `uninstall --purge` deletes. Returns 0, or prints one reason to
@@ -820,6 +820,7 @@ dc() {
     has mimir && [ "$MODEL" = granite ] && files+=(-f "$SRC/deploy/compose/compose.granite.yaml")
     has mimir && [ "$MODEL" = granite ] && model_dev && files+=(-f "$SRC/deploy/compose/compose.dev-model.yaml")
     files+=(-f "$SITE/compose.site.yaml")
+    if [ "${POLICY_UPDATES:-yes}" = no ]; then local -x MIDGARD_POLICY_UPDATES=none; fi
     docker compose "${files[@]}" "$@"
 }
 
@@ -1563,6 +1564,9 @@ step_approvals() {
     if [ "$TWO_PERSON" = yes ] && [ "$OPERATOR_TOTP" != yes ]; then
         warn "Approvers need an authenticator app; the first user has none, so they cannot approve."
     fi
+    # The access rules a release adds to a policy file an earlier one wrote. [NFR-SEC-2]
+    [[ "${ANSWER[POLICY_UPDATES]:-yes}" =~ ^(yes|no)$ ]] || die "POLICY_UPDATES must be yes or no"
+    POLICY_UPDATES="${ANSWER[POLICY_UPDATES]:-${POLICY_UPDATES:-yes}}"
 }
 
 step_review() {
@@ -1586,6 +1590,7 @@ step_review() {
     fi
     label "First user"; echo "$OPERATOR, operator and approver, $PROFILE_CLEARANCE, second factor: $OPERATOR_TOTP"
     label "Approvals"; [ "$TWO_PERSON" = yes ] && echo "two people: someone other than the person who asked" || echo "the person who asked may approve their own, with their code"
+    label "Access rules"; [ "$POLICY_UPDATES" = yes ] && echo "rules a release brings are added once; yours are never changed" || echo "rules a release brings are left for you to add"
     [ -n "$ADMIN_1" ] && { label "Administrators"; echo "$ADMIN_1 and $ADMIN_2 (IAM-Admin, dual control)"
         label "Security officer"; echo "${SECURITY_OFFICER:-none: break-glass windows cannot be opened}"; }
     label "Listens on"; echo "127.0.0.1 only (gateway 7710$([ "$CONSOLE" = yes ] && echo ", console 5173"))"
@@ -1828,6 +1833,7 @@ write_site() {
         echo "    entrypoint: [http-gateway, --state-dir, /state, --bind, \"0.0.0.0:7710\", --allow-non-loopback,"
         echo "                 --mesh-bind, \"0.0.0.0:7711\", --mesh-identity-dir, /mesh-identity,"
         echo "                 --network-file, /etc/midgard/network/state,"
+        echo "                 --policy-updates, \"\${MIDGARD_POLICY_UPDATES:-breakglass-alerts,bifrost-console}\","
         # Published (mg-install publish), nginx on the host reaches the gateway through
         # the loopback publish, so the gateway sees every client arrive from the edge
         # network's own address: it believes that address's X-Forwarded-For, which nginx
@@ -2457,6 +2463,15 @@ upgrade_now() {
     exit 1
 }
 
+# What each service said of the access rules this release brings, for the person installing.
+policy_updates_made() {
+    local line
+    while IFS= read -r line; do
+        case "$line" in *" is made; "*) ok "${line#*: }" ;; *) warn "${line#*: }" ;; esac
+    done < <(dc logs --no-color --no-log-prefix --since 10m gateway $(has bifrost && echo bifrost-fleet) 2>/dev/null |
+        grep "policy update '" | sort -u)
+}
+
 install_now() {
     step 9 "INSTALLING"
     [ -n "$HISTORY_ACTION" ] || history_begin "$([ -n "$INSTALLED_SOURCE" ] && echo repair || echo install)" "$INSTALLED_SOURCE"
@@ -2525,6 +2540,7 @@ install_now() {
     # shellcheck disable=SC2046
     run "Starting $count service$([ "$count" = 1 ] || echo s) and waiting until each is ready" dc up -d --wait $(services_of)
     run "Checking the gateway answers" curl -fsS http://127.0.0.1:7710/api/v1/health
+    policy_updates_made
     has forge && run "Waiting for Forge's first sync into the fabric" wait_for_sync
     if [ -n "${LOGIN_CHECK_PASSWORD:-}" ]; then
         run "Signing in as $OPERATOR and reading the data" check_login

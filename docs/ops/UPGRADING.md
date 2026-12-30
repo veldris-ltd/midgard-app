@@ -292,35 +292,30 @@ its log says which file and why. Then:
   changes. Neither of two IAM administrators can be granted the role
   ([ROLE_CONFLICTS.md](../security/ROLE_CONFLICTS.md)), so having an officer means a new
   enclosure.
-- **Let people read the break-glass alerts.** `policy.json` is yours and is not changed by
-  an upgrade, so until you add these rules `GET /api/v1/admin/alerts` refuses everyone.
-  Add them and restart the gateway:
+- **New access rules are added for you.** `policy.json` is yours and an upgrade never
+  replaces it. The rules this release needs are named policy updates, built into the
+  signed services; each service adds its own as it starts, when `--policy-updates` names
+  them. The installer, the compose file and the Helm chart (`policyUpdates`) do:
 
-  ```json
-  { "id": "security-officer-alerts", "role": "security-officer", "action": "ReadAlerts",
-    "resource": "breakglass-alerts", "effect": "permit" },
-  { "id": "auditor-alerts", "role": "auditor", "action": "ReadAlerts",
-    "resource": "breakglass-alerts", "effect": "permit" }
-  ```
+  | Update | Service | Lets |
+  |---|---|---|
+  | `breakglass-alerts` | `http-gateway` | `security-officer` and `auditor` read break-glass alerts (`ReadAlerts`) |
+  | `bifrost-console` | `bifrost-fleet` | the gateway relay reads (`OpenChannel`, `Relay`), and `operator` and `approver` read the fleet (`ReadFleet`) |
 
-  Then give those roles to users beside the ones they sign in with.
-- **Let the Bifrost console read the fleet.** `bifrost-fleet`'s `policy.json` (in its own
-  state directory) is yours too, so until you add these rules Bifrost's screens say the
-  fleet could not be read. Add them and restart `bifrost-fleet`:
+  Each is made once, with a row in that service's ledger (`UPDATE policy: NAME`) and the
+  old file kept as `policy.json.before-NAME`. A rule is only added: where yours already
+  rule on the same role and action, permit or deny, yours stand and the update's is left
+  out. A rule you later remove stays removed. An update that cannot be made is logged and
+  the service starts without it.
 
-  ```json
-  { "id": "gateway-channel", "role": "fabric-gateway", "action": "OpenChannel",
-    "resource": "*", "effect": "permit" },
-  { "id": "gateway-relay", "role": "fabric-gateway", "action": "Relay",
-    "resource": "*", "effect": "permit" },
-  { "id": "console-operator-read", "role": "operator", "action": "ReadFleet",
-    "resource": "*", "effect": "permit" },
-  { "id": "console-approver-read", "role": "approver", "action": "ReadFleet",
-    "resource": "*", "effect": "permit" }
-  ```
+  To add none, set `POLICY_UPDATES=no` in the installer's answers file, or
+  `policyUpdates: []` in the chart's values. Each service then keeps the rules it has. To
+  add them later, name them and restart. They are for a server on `v0.1.0-rc.5` or later;
+  from an earlier one, also compare Heimdall's and Mimir's files with
+  `deploy/compose/heimdall-policy.json` and `mimir-policy.json`.
 
-  The last two name the roles people sign in with who may read it: change them to suit.
-  The Forge console needs no rule, only a worker of this release.
+  Give `security-officer` and `auditor` to users beside the roles they sign in with. The
+  Forge console needs no rule, only a worker of this release.
 - **Break-glass windows are kept from this release on**, in `admin/breakglass.journal`,
   `admin/alerts.journal` and `admin/breakglass.ledger` in the gateway's state directory.
   Back them up with the rest of it.
