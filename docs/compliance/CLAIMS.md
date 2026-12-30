@@ -254,11 +254,11 @@ An enclosure's object types, link types and actions come from an ontology file w
 mg-admin import adds objects and links from a JSON Lines file with a published record schema. Every record is checked against the ontology and the store before anything is written, and one bad line refuses the whole file. A mesh sync may raise but never lower an object's marking, never widen its purposes, and never touch an object under a human gate.
 
 - Source:
-  - [`tools/mg-admin/src/main.rs:505`](../../tools/mg-admin/src/main.rs)
+  - [`tools/mg-admin/src/main.rs:513`](../../tools/mg-admin/src/main.rs)
   - [`services/ontology-import/src/import_file.rs:91`](../../services/ontology-import/src/import_file.rs)
   - [`contracts/schema/import-record.v1.schema.json`](../../contracts/schema/import-record.v1.schema.json)
   - [`services/http-gateway/src/mesh_sync.rs:258`](../../services/http-gateway/src/mesh_sync.rs)
-  - [`tools/mg-admin/src/main.rs:553`](../../tools/mg-admin/src/main.rs)
+  - [`tools/mg-admin/src/main.rs:562`](../../tools/mg-admin/src/main.rs)
 - Tests:
   - [`services/http-gateway/tests/import_file.rs::a_bad_line_refuses_the_whole_file_and_names_it`](../../services/http-gateway/tests/import_file.rs)
   - [`services/http-gateway/tests/contract_schemas.rs::import_fixtures_get_the_same_verdict_from_the_schema_and_the_importer`](../../services/http-gateway/tests/contract_schemas.rs)
