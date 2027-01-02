@@ -154,6 +154,45 @@ else
     fail "an anchor without a token: $out"
 fi
 
+# --- text anchors: path::text, and the changelog [AC-RF-CA-1b] ----------------------------
+# cites NAME ANCHOR: a tree with a changelog, whose first row is stated_in ANCHOR
+cites() {
+    local root
+    root="$(tree "$1")"
+    printf '# Changelog\n\n## [Unreleased]\n\n### Added\n- The edge answers.\n- Routing, twice.\n- Routing, twice.\n' > "$root/CHANGELOG.md"
+    edit "$root" "1,/^service_tests/s#^\\(service_tests.*\\)#\\1\\
+stated_in = [\"$2\"]#"
+    echo "$root"
+}
+
+root="$(cites text-anchor 'CHANGELOG.md::The edge answers.')"
+grep -qF '  - [`CHANGELOG.md::The edge answers.`](../../CHANGELOG.md)' "$root/docs/compliance/CLAIMS.md" \
+    || fail "the rendering links a text anchor to its file"
+cp -r "$root/docs/compliance" "$work/before"
+sed_i 's/^### Added$/### Added\
+- A new entry.\
+- Another./' "$root/CHANGELOG.md"
+rendered "$root"
+if out="$(run "$root" --check)" && grep -q 'Another' "$root/CHANGELOG.md" && diff -r "$work/before" "$root/docs/compliance" >/dev/null; then
+    pass "adding a changelog entry leaves the ledger and its rendering as they were, and passing"
+else
+    fail "adding a changelog entry leaves the ledger and its rendering as they were: $out"
+fi
+
+sed_i 's/The edge answers/The edge replies/' "$root/CHANGELOG.md"
+expect_fail "a text anchor whose text has gone fails, naming the row" "$root" \
+    "claim 1 (edge): stated_in CHANGELOG.md::The edge answers.: 'The edge answers.' is on 0 lines of CHANGELOG.md, not one"
+
+root="$(cites text-twice 'CHANGELOG.md::Routing, twice.')"
+expect_fail "a text anchor that more than one line matches fails, naming the row" "$root" \
+    "claim 1 (edge): stated_in CHANGELOG.md::Routing, twice.: 'Routing, twice.' is on 2 lines of CHANGELOG.md, not one"
+
+root="$(cites changelog-line 'CHANGELOG.md:6')"
+expect_fail "a changelog cited by line fails, even where the line exists" "$root" "cites the changelog by line"
+
+root="$(cites text-empty 'CHANGELOG.md::')"
+expect_fail "an anchor with neither line nor text fails" "$root" "claim 1 (edge): stated_in CHANGELOG.md::"
+
 root="$(tree test)"
 edit "$root" 's#tests = \["services/edge/tests/serve.rs::it_serves"\]#tests = ["services/edge/tests/serve.rs::it_flies"]#'
 expect_fail "a test that does not exist fails" "$root" "it_flies is not a #[test] function"

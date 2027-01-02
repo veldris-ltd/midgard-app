@@ -105,7 +105,7 @@ host; build the image first with `just ci toolchain`. See [BUILD_ENV.md](BUILD_E
 | `provenance` | host | changed sources under governed trees cite a requirement |
 | `commits` | host | every commit the change brings is signed by a key in `deploy/trust/commit_signers`, or is a two-parent forge merge that GitHub verifies or that adds nothing of its own |
 | `vendor` | host | `/vendor` is exactly the crates `Cargo.lock` names, and Cargo is pinned to it |
-| `claims` | host | every row of `docs/compliance/claims.toml` cites files, lines and tests that exist, and `CLAIMS.md` is what it renders |
+| `claims` | host | every row of `docs/compliance/claims.toml` cites files, lines and tests that exist, and `CLAIMS.md` is what it renders. The changelog is cited by its text (`CHANGELOG.md::text`), never by line |
 | `gate-record` | host | the committed gate record is what its logs give, and the README and GA_READINESS status tables are what it gives |
 | `numbers` | host | [`docs/compliance/NUMBERS.md`](../compliance/NUMBERS.md) is what the tree gives, and no swept document quotes a crate, line, test or criteria count that differs from it |
 | `secrets` | host | no credential is committed (gitleaks, pinned by version and checksum) |
@@ -148,8 +148,7 @@ both run in `js-build` and `release-dry-run`:
   ```
 
   It needs `rustfmt` on `PATH`. The output is `clients/core/src/consoles/*.rs` and
-  `clients/ffi/src/generated/*.rs`; then run `bash tools/ci/numbers.sh --write`, as the
-  line counts move.
+  `clients/ffi/src/generated/*.rs`.
 - **The apps' data stays the release's.** The apps' fixtures, signed demo dataset and
   sample data are extracted from the mocks in the release tag (`v<version>`), not the
   working tree (`clients/demo/tools/release-mocks.sh`), so changing mock *data* under
@@ -321,6 +320,14 @@ gate run's results — is generated into
 [`tools/ci/numbers.sh`](../../tools/ci/numbers.sh). After a change that moves a
 figure, `just numbers --write`; the `numbers` job fails until the sheet is the
 tree's, and fails on any swept document that quotes a different figure.
+
+The Rust file, line and test function totals move with almost every change, and stating
+them on every commit made any two branches that touch Rust conflict in the sheet. So it
+states them only on a tree the gate record covers, as it does the run's results.
+`tag-release.sh` requires that of every tag, so a release's sheet always has them.
+`bash tools/ci/numbers.sh --figures` counts them for any tree, and the sweep compares
+the documents with that count. A branch cut before a gate record is committed still
+carries its sheet's figures after merging it: run `just numbers --write` then.
 
 ## The release
 

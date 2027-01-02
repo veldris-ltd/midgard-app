@@ -19,8 +19,15 @@
 # commit that record gated, the sheet prints "not run at this commit" and names the
 # last recorded run beside it, with its commit: an old result is not this tree's result.
 #
+# The totals nearly every change moves — Rust files, lines, test functions — are stated on
+# the same terms: exactly, when the tree is the commit the record gated, which every
+# release tag is (tag-release.sh requires it), and "not stated at this commit" otherwise.
+# Committed on every change, they made any two branches that touch Rust conflict here, or
+# merge without a conflict to a total that is neither's sum. --figures counts them for any
+# tree, and --check holds the documents to that count whether the sheet states it or not.
+#
 # --check sweeps the documents in SWEPT for crate, Rust line, test and criteria counts.
-# A figure passes when it equals the sheet's. A figure that is deliberately of another
+# A figure passes when it equals the tree's. A figure that is deliberately of another
 # tree passes when its line names that tree's commit (a 7-to-40 digit hex id in
 # backticks), or — for a figure of a tree with no public commit — carries the comment
 # <!-- numbers:historical -->. Text between the gate-record markers is generated from the
@@ -117,6 +124,15 @@ count() {
 
 # --- the sheet -------------------------------------------------------------------------
 
+# total N: a figure nearly every change moves, stated only for the tree the gate was run on.
+total() {
+    if [ "$recorded" = yes ] && [ "$covers" = yes ]; then
+        echo "**$(group "$1")**"
+    else
+        echo "not stated at this commit"
+    fi
+}
+
 sheet() {
     local run last
     cat <<EOF
@@ -133,14 +149,16 @@ The figures are of the tree this file is committed with, version \`$version\`. A
 
 Counted from tracked files. \`vendor/\` is other people's code and is not counted.
 
+The Rust file, line and test function totals move with almost every change, so the sheet states them only when this tree is the commit the gate was run at. Every release tag is. At any other commit, \`bash tools/ci/numbers.sh --figures\` counts them.
+
 | Figure | Value | Counting rule | Reproduce |
 |---|---|---|---|
 | Workspace crates | **$(group "$crates")** | members of \`[workspace]\` in the root \`Cargo.toml\` | \`cargo metadata --no-deps --offline --format-version 1\` lists the same packages |
-| Rust source files | **$(group "$rust_files")** | tracked \`*.rs\` outside \`vendor/\` | \`git ls-files '*.rs' ':(exclude)vendor' \\| wc -l\` |
-| Rust lines, raw | **$(group "$rust_lines")** | every line of those files | \`git ls-files -z '*.rs' ':(exclude)vendor' \\| xargs -0 cat \\| wc -l\` |
-| Rust lines, code | **$(group "$rust_code")** | lines that are neither blank nor begin with \`//\` (so doc comments are excluded and block comments are not) | \`git ls-files -z '*.rs' ':(exclude)vendor' \\| xargs -0 cat \\| grep -vcE '^\\s*(//.*)?\\r?\$'\` |
-| Test functions | **$(group "$test_functions")** | \`#[test]\` attributes in those files. A count of functions written, not of tests run | \`git ls-files -z '*.rs' ':(exclude)vendor' \\| xargs -0 cat \\| grep -cE '^\\s*#\\[test\\]'\` |
-| …of which ignored | **$(group "$test_ignored")** | \`#[ignore]\` attributes in those files | \`git ls-files -z '*.rs' ':(exclude)vendor' \\| xargs -0 cat \\| grep -cE '^\\s*#\\[ignore'\` |
+| Rust source files | $(total "$rust_files") | tracked \`*.rs\` outside \`vendor/\` | \`git ls-files '*.rs' ':(exclude)vendor' \\| wc -l\` |
+| Rust lines, raw | $(total "$rust_lines") | every line of those files | \`git ls-files -z '*.rs' ':(exclude)vendor' \\| xargs -0 cat \\| wc -l\` |
+| Rust lines, code | $(total "$rust_code") | lines that are neither blank nor begin with \`//\` (so doc comments are excluded and block comments are not) | \`git ls-files -z '*.rs' ':(exclude)vendor' \\| xargs -0 cat \\| grep -vcE '^\\s*(//.*)?\\r?\$'\` |
+| Test functions | $(total "$test_functions") | \`#[test]\` attributes in those files. A count of functions written, not of tests run | \`git ls-files -z '*.rs' ':(exclude)vendor' \\| xargs -0 cat \\| grep -cE '^\\s*#\\[test\\]'\` |
+| …of which ignored | $(total "$test_ignored") | \`#[ignore]\` attributes in those files | \`git ls-files -z '*.rs' ':(exclude)vendor' \\| xargs -0 cat \\| grep -cE '^\\s*#\\[ignore'\` |
 | Acceptance criteria defined | **$(group "$criteria_defined")** | distinct \`AC-*\` ids in Part C of \`$SPEC\` | \`bash tools/ci/numbers.sh --figures \\| grep criteria_defined\` |
 | Shipped binaries | **$(group "$binaries")** | binaries the workspace builds, each of which the release gates | \`bash tools/ci/release-artefacts.sh --rows \\| wc -l\` |
 | …of which services | **$(group "$services")** | those \`supply-chain/release-artefacts.txt\` marks \`service\`; the rest ship as tools | \`bash tools/ci/release-artefacts.sh --rows \\| awk '\$3 == "service"' \\| wc -l\` |
@@ -251,9 +269,9 @@ sweep_file() {
                     if (num(m) != crates) say(m, "the sheet counts " crates " workspace crates")
                 } else if (kind == "lines") {
                     n = m; sub(/ .*/, "", n); n = num(n)
-                    if (n != lines && n != code) say(m, "the sheet counts " lines " raw and " code " code lines of Rust")
+                    if (n != lines && n != code) say(m, "the tree has " lines " raw and " code " code lines of Rust")
                 } else if (kind == "fns") {
-                    if (num(m) != fns) say(m, "the sheet counts " fns " test functions")
+                    if (num(m) != fns) say(m, "the tree has " fns " test functions")
                 } else if (kind == "passed") {
                     n = num(m)
                     if (n < 100) continue      # a headline figure, not "3 passed" in a log excerpt
@@ -264,7 +282,7 @@ sweep_file() {
                     if (n < 100) continue
                     if (n == fns) continue
                     if (run == "yes" && (n == tpass || n == spass)) continue
-                    say(m, "the sheet counts " fns " test functions" (run == "yes" ? ", and the recorded run passed " tpass : ", and records no run for this tree"))
+                    say(m, "the tree has " fns " test functions" (run == "yes" ? ", and the recorded run passed " tpass : ", and records no run for this tree"))
                 } else if (kind == "ratio") {
                     a = m; sub(/ *\/.*/, "", a); a = num(a)
                     b = m; sub(/^[^\/]*\/ */, "", b); b = num(b)
@@ -350,6 +368,6 @@ case "$mode" in
         [ "$bad" = 0 ] || exit 1
         echo "numbers: $SHEET is the tree's, and every swept document agrees with it."
         ;;
-    -h | --help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' ;;
+    -h | --help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown mode '$mode'" ;;
 esac
