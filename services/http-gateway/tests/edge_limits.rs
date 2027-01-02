@@ -126,6 +126,7 @@ fn login(gw: &SecuredGateway, username: &str, password: &str, at: u64) -> Respon
             authorization: None,
             origin: None,
             forwarded_for: None,
+            cookie: None,
         },
         at,
     )
@@ -213,6 +214,7 @@ fn the_first_throttled_attempt_is_on_the_ledger_and_later_ones_are_coalesced() {
             authorization: Some(format!("Bearer {}", token_of(&after.body))),
             origin: None,
             forwarded_for: None,
+            cookie: None,
         },
         NOW + FIRST_LOCKOUT,
     );

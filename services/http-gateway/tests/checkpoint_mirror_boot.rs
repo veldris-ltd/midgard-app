@@ -162,6 +162,7 @@ fn login(gw: &DurableGateway) {
             authorization: None,
             origin: None,
             forwarded_for: None,
+            cookie: None,
         },
         NOW,
     );

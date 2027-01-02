@@ -243,6 +243,40 @@ PY
         env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; TWO_PERSON=no; gateway_extra_args' t "$installer"
     expect "two people adds --two-person-approvals" ", --two-person-approvals" \
         env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; TWO_PERSON=yes; gateway_extra_args' t "$installer"
+    # Microsoft sign-in: off unless chosen and published, and then through the broker, on
+    # networks only the gateway and it share. [RF-IAM-4] [NFR-PRV-1]
+    mspub="$(mktemp)"
+    printf '{"domain": "midgard.example.org"}\n' >"$mspub"
+    expect "Microsoft sign-in adds nothing until Midgard is on a domain" "" \
+        env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; MICROSOFT=yes; gateway_extra_args' t "$installer"
+    expect "Microsoft sign-in is off on a domain unless asked for" "gateway" \
+        env MG_PUBLISH_STATE="$mspub" bash -c '. "$1"; CONSOLE=no; services_of' t "$installer"
+    expect "switched on, the gateway asks the broker and gives the domain" \
+        ', --microsoft-via, "microsoft-egress:7750", --microsoft-origin, "https://midgard.example.org"' \
+        env MG_PUBLISH_STATE="$mspub" bash -c '. "$1"; edge_proxy_address() { return 1; }; MICROSOFT=yes; gateway_extra_args' t "$installer"
+    expect "switched on, the broker is one of the services" "gateway microsoft-egress" \
+        env MG_PUBLISH_STATE="$mspub" bash -c '. "$1"; CONSOLE=no; MICROSOFT=yes; services_of' t "$installer"
+    mssite="$(mktemp -d)"
+    for on in no yes; do
+        env MG_PUBLISH_STATE="$mspub" bash -c '. "$1"; dc() { :; }; edge_proxy_address() { return 1; }
+            SRC="$2" SITE="$3/$4" HERE="$2/deploy/installer" LOG="$3/log" PROFILE=legal COMPONENTS="" CONSOLE=no
+            CPUS=4 RAM_MB=8192 MICROSOFT="$4"; write_site' t "$installer" "$repo" "$mssite" "$on" 2>>"$mssite/log"
+    done
+    if ! grep -qi microsoft "$mssite/no/compose.site.yaml" &&
+        grep -q "networks: \[microsoft, microsoft-out\]" "$mssite/yes/compose.site.yaml" &&
+        grep -A1 "^  microsoft:" "$mssite/yes/compose.site.yaml" | grep -q "internal: true" &&
+        [ "$(grep -c "microsoft-out" "$mssite/yes/compose.site.yaml")" = 2 ] &&
+        grep -q "image: $(awk '$4 == "egressBroker.image" { print $1 "@" $2 }' "$repo/deploy/images/externals.lock")" "$mssite/yes/compose.site.yaml"; then
+        pass "only the broker is on a network with a way out, and only when switched on"
+    else
+        fail "the broker's configuration: $(cat "$mssite/log" "$mssite/yes/compose.site.yaml" 2>&1 | tail -n 40)"
+    fi
+    if cmp -s "$repo/deploy/compose/microsoft-egress.cfg" "$repo/deploy/helm/midgard/files/microsoft-egress.cfg" &&
+        cmp -s "$repo/deploy/compose/microsoft-egress.sh" "$repo/deploy/helm/midgard/files/microsoft-egress.sh"; then
+        pass "the installer's broker is the chart's"
+    else
+        fail "deploy/compose/ and deploy/helm/midgard/files/ hold different microsoft-egress files"
+    fi
     for p in legal medical military utilities; do
         v="$(bash -c '. "$1"; echo "$PROFILE_TWO_PERSON"' t "$repo/deploy/installer/profiles/$p/profile.env")"
         case "$v" in yes | no) pass "profile $p recommends two-person approvals: $v" ;;
@@ -420,6 +454,36 @@ for s in sig att sbom.cdx.json; do echo x > "$rel/midgard-console-midgard.ui.tar
 refuses "a console bundle with more than dist/ is refused" env MGV_OK=1 bash -c \
     '. "$1"; RELEASE_DIR="$2"; RELEASE_URL=""; INSTALL_DIR="$3"; SRC="$3/src"; build_release_console' \
     mg-install-test "$installer" "$rel" "$work"
+
+# The gateway is connected to the installed products, and to no other. [RF-H-4] [RF-MI-4]
+expect "the gateway is connected to Heimdall and Mimir when they are installed" \
+    ', --heimdall-addr, "heimdall-feed:7730", --mimir-addr, "mimir-server:7720"' \
+    env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; COMPONENTS="forge heimdall mimir"; gateway_extra_args' t "$installer"
+expect "and to neither when they are not" "" \
+    env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; COMPONENTS="forge bifrost"; gateway_extra_args' t "$installer"
+
+# The other apps' consoles: only those of installed products, each verified, in a folder
+# of its own, and listed for the switcher. [RC-37]
+expect "Heimdall and Mimir are served beside Midgard when installed" "heimdall mimir" \
+    bash -c '. "$1"; COMPONENTS="heimdall mimir"; web_apps' t "$installer"
+expect "an app is served only when its product is installed" "mimir" \
+    env MG_WEB_APPS="heimdall mimir" bash -c '. "$1"; COMPONENTS="mimir"; web_apps' t "$installer"
+if command -v python3 >/dev/null 2>&1; then
+    site="$work/site"
+    mkdir -p "$site/src/deploy/installer" "$site/a/dist" "$site/b/dist"
+    cp "$repo"/deploy/installer/console* "$site/src/deploy/installer/"
+    echo '<script>abc</script>' > "$site/a/dist/index.html"
+    echo '<script>abd</script>' > "$site/b/dist/index.html"
+    tar -cf "$rel/midgard-console-midgard.ui.tar" -C "$site/a" dist
+    tar -cf "$rel/midgard-console-mimir-web.ui.tar" -C "$site/b" dist
+    for s in sig att sbom.cdx.json; do echo x > "$rel/midgard-console-mimir-web.ui.tar.$s"; done
+    expect "a release's site holds each app and lists them, every page's script admitted" \
+        '{ "apps": ["midgard", "mimir"] } 2 yes' \
+        env MGV_OK=1 MG_WEB_APPS="heimdall mimir" bash -c '. "$1"; RELEASE_DIR="$2"; RELEASE_URL=""; INSTALL_DIR="$3"; SRC="$3/src"
+            COMPONENTS="mimir"; docker() { :; }; build_release_console >/dev/null 2>&1 || exit 1
+            d="$3/console-release"; echo "$(cat "$d/dist/apps.json") $(grep "^add_header Content" "$d/console.security-headers.conf" | grep -o "sha256-" | wc -l | tr -d " ") $([ -s "$d/dist/mimir/index.html" ] && echo yes)"' \
+        mg-install-test "$installer" "$rel" "$site"
+fi
 
 # The console's headers without Node: console-csp.py hashes what console.Dockerfile's
 # node step hashes, and refuses what it refuses.

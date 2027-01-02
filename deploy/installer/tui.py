@@ -251,7 +251,8 @@ class App:
         if pub.get("published"):
             # Published already: kept as it is (publishing the same domain again changes nothing).
             self.answers.update({"PUBLISH_ON": "yes", "PUBLISH_DOMAIN": pub["domain"], "PUBLISH_CERTIFICATE": pub["certificate"],
-                                 "PUBLISH_CERT_FILE": pub["cert"], "PUBLISH_KEY_FILE": pub["key"], "PUBLISH_ACME_TOS": "yes"})
+                                 "PUBLISH_CERT_FILE": pub["cert"], "PUBLISH_KEY_FILE": pub["key"], "PUBLISH_ACME_TOS": "yes",
+                                 "PUBLISH_MICROSOFT": inst.get("microsoft") or "no"})
 
     def repair(self) -> None:
         self.mode = "repair"
@@ -386,6 +387,9 @@ class App:
                 out += [Item("field", "Email for expiry notices (optional)", "PUBLISH_EMAIL"),
                         Item("toggle", "I accept the Let's Encrypt Subscriber Agreement (letsencrypt.org/repository)",
                              "PUBLISH_ACME_TOS")]
+            out += [Item("toggle", "Open the way to sign in with Microsoft 365", "PUBLISH_MICROSOFT"),
+                    Item("text", "The only thing in Midgard that leaves this server: login.microsoftonline.com and "
+                                 "nothing else. Nobody gets in until two administrators add an organisation.", "muted")]
         return out + self.nav("products", "data")
 
     def s_data(self) -> List[Item]:
@@ -494,7 +498,7 @@ class App:
         answers = {k: v for k, v in self.answers.items() if k in self.cat["answer_keys"]}
         # Only the answers of the certificate chosen, and none unless publishing.
         own = self.A("PUBLISH_CERTIFICATE") == "own"
-        keep = {"PUBLISH_DOMAIN", "PUBLISH_CERTIFICATE"} | ({"PUBLISH_CERT_FILE", "PUBLISH_KEY_FILE"} if own
+        keep = {"PUBLISH_DOMAIN", "PUBLISH_CERTIFICATE", "PUBLISH_MICROSOFT"} | ({"PUBLISH_CERT_FILE", "PUBLISH_KEY_FILE"} if own
                                                             else {"PUBLISH_EMAIL", "PUBLISH_ACME_TOS"})
         answers = {k: v for k, v in answers.items()
                    if not k.startswith("PUBLISH_") or (self.A("PUBLISH_ON") == "yes" and k in keep)}

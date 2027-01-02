@@ -765,12 +765,19 @@ pub(crate) fn user_reset_approve(o: &Options) -> Result<String, Failure> {
     let code = reply
         .str_field("activationCode")
         .ok_or_else(|| Failure::Run("the gateway sent no activation code".into()))?;
+    let microsoft = match reply.get("microsoftRemoved") {
+        Some(Json::Bool(true)) => format!(
+            "\n '{subject}' no longer signs in with Microsoft: once activated, two \
+             administrators may link their account again (microsoft link)"
+        ),
+        _ => String::new(),
+    };
     Ok(format!(
         "approved {id}: the old password and authenticator of '{subject}' no longer work\n\
          activation code — hand it to '{subject}' yourself, out of band, then discard it; \
          it is shown once, works once and expires in 72 hours:\n  {code}\n\
          '{subject}' activates with it as they did the first time, choosing a new password \
-         and adding the new code to their authenticator app."
+         and adding the new code to their authenticator app.{microsoft}"
     ))
 }
 
@@ -973,6 +980,238 @@ pub(crate) fn grant_list(o: &Options) -> Result<String, Failure> {
     Ok(message)
 }
 
+// ---- microsoft organisation|person|link|approve|reject|remove|list (online) -----------
+
+/// `microsoft organisation`: ask that people from a Microsoft 365 organisation may sign
+/// in, or that its settings change. The secret is read from `--secret-file`, never the
+/// command line; left out, an organisation already there keeps its own. [RF-IAM-4]
+pub(crate) fn microsoft_organisation(o: &Options) -> Result<String, Failure> {
+    let mut organisation = vec![
+        ("id", Json::s(o.require("id")?)),
+        ("name", Json::s(o.require("name")?)),
+        ("tenant", Json::s(o.require("tenant")?)),
+        ("client", Json::s(o.require("client")?)),
+        ("ceiling", Json::s(o.require("ceiling")?)),
+        ("requireMfa", Json::Bool(!o.flag("no-mfa"))),
+        ("midgardCode", Json::Bool(o.flag("midgard-code"))),
+        ("requests", Json::Bool(!o.flag("no-requests"))),
+    ];
+    if let Some(path) = o.get("secret-file") {
+        let secret = std::fs::read_to_string(path)
+            .map_err(|e| Failure::Run(format!("cannot read {path}: {e}")))?;
+        organisation.push(("secret", Json::s(secret.trim())));
+    }
+    if let Some(day) = o.get("secret-expires") {
+        let at = day_to_unix(day).ok_or_else(|| {
+            Failure::Usage("--secret-expires must be a date like 2027-06-30".into())
+        })?;
+        organisation.push(("secretExpires", Json::Int(at)));
+    }
+    microsoft_change(o, ("organisation", Json::obj(organisation)))
+}
+
+/// `microsoft person`: ask that whoever is asking under `--asking` be enrolled as the new
+/// principal `--subject`.
+pub(crate) fn microsoft_person(o: &Options) -> Result<String, Failure> {
+    let person = Json::obj(vec![
+        ("asking", Json::s(o.require("asking")?)),
+        (
+            "principal",
+            Json::obj(vec![
+                ("subject", Json::s(o.require("subject")?)),
+                ("roles", strings(&list(o.require("roles")?))),
+                ("clearance", Json::s(o.require("clearance")?)),
+                (
+                    "compartments",
+                    strings(&o.get("compartments").map(list).unwrap_or_default()),
+                ),
+                ("purposes", strings(&list(o.require("purposes")?))),
+            ]),
+        ),
+    ]);
+    microsoft_change(o, ("person", person))
+}
+
+/// `microsoft link`: ask that whoever is asking under `--asking` sign in as `--subject`,
+/// who is already enrolled.
+pub(crate) fn microsoft_link(o: &Options) -> Result<String, Failure> {
+    let link = Json::obj(vec![
+        ("asking", Json::s(o.require("asking")?)),
+        ("subject", Json::s(o.require("subject")?)),
+    ]);
+    microsoft_change(o, ("link", link))
+}
+
+fn microsoft_change(o: &Options, change: (&'static str, Json)) -> Result<String, Failure> {
+    let fields = vec![
+        ("justification", Json::s(o.require("justification")?)),
+        change,
+    ];
+    let reply = administer(o, "microsoft", "/api/v1/admin/microsoft", fields)?;
+    Ok(format!(
+        "{} is waiting for a second administrator to approve it",
+        reply.str_field("id").unwrap_or_default()
+    ))
+}
+
+/// `microsoft approve`: approve the change `--id`, naming its `--subject`.
+pub(crate) fn microsoft_approve(o: &Options) -> Result<String, Failure> {
+    let id = o.require("id")?;
+    let fields = vec![
+        ("id", Json::s(id)),
+        ("subject", Json::s(o.require("subject")?)),
+    ];
+    administer(
+        o,
+        "microsoft-approve",
+        "/api/v1/admin/microsoft/approve",
+        fields,
+    )?;
+    Ok(format!("approved {id}: it is in effect now"))
+}
+
+/// `microsoft reject`: reject the change `--id` with a `--reason`.
+pub(crate) fn microsoft_reject(o: &Options) -> Result<String, Failure> {
+    let id = o.require("id")?;
+    let fields = vec![
+        ("id", Json::s(id)),
+        ("reason", Json::s(o.require("reason")?)),
+    ];
+    administer(
+        o,
+        "microsoft-reject",
+        "/api/v1/admin/microsoft/reject",
+        fields,
+    )?;
+    Ok(format!("rejected {id}: the change is discarded"))
+}
+
+/// `microsoft remove`: take access away, at once, from an `--organisation`, a `--person`
+/// or someone `--asking`.
+pub(crate) fn microsoft_remove(o: &Options) -> Result<String, Failure> {
+    let mut fields = vec![("reason", Json::s(o.require("reason")?))];
+    for what in ["organisation", "person", "asking"] {
+        if let Some(value) = o.get(what) {
+            fields.push((what, Json::s(value)));
+        }
+    }
+    if fields.len() != 2 {
+        return Err(Failure::Usage(
+            "microsoft remove takes one of --organisation, --person or --asking".into(),
+        ));
+    }
+    let reply = administer(
+        o,
+        "microsoft-remove",
+        "/api/v1/admin/microsoft/remove",
+        fields,
+    )?;
+    Ok(format!(
+        "removed {}: any session it gave is over",
+        reply.str_field("removed").unwrap_or_default()
+    ))
+}
+
+/// `microsoft list`: organisations, people, who is asking, and what is waiting.
+pub(crate) fn microsoft_list(o: &Options) -> Result<String, Failure> {
+    let reply = administer(
+        o,
+        "microsoft-list",
+        "/api/v1/admin/microsoft/list",
+        Vec::new(),
+    )?;
+    let mut message = String::from(match reply.get("served") {
+        Some(Json::Bool(true)) => "Microsoft sign-in is served by this gateway",
+        _ => "Microsoft sign-in is switched off on this server: no one can use it yet",
+    });
+    let mut section = |key: &str, title: &str, line: &dyn Fn(&Json) -> String| {
+        let rows = match reply.get(key) {
+            Some(Json::Arr(rows)) => rows.as_slice(),
+            _ => &[],
+        };
+        let _ = write!(message, "\n{title}: {}", rows.len());
+        for row in rows {
+            let _ = write!(message, "\n  {}", line(row));
+        }
+    };
+    let field = |row: &Json, key: &str| row.str_field(key).unwrap_or_default().to_string();
+    let on = |row: &Json, key: &str| row.get(key) == Some(&Json::Bool(true));
+    section("organisations", "organisations", &|r| {
+        let expires = match r.get("secretExpires") {
+            Some(Json::Int(at)) => format!("  secret-expires={}", unix_to_day(*at)),
+            _ => String::new(),
+        };
+        format!(
+            "{}  {:?}  tenant={}  client={}  ceiling={}  mfa-required={}  midgard-code={}  \
+             requests={}{expires}",
+            field(r, "id"),
+            field(r, "name"),
+            field(r, "tenant"),
+            field(r, "client"),
+            field(r, "ceiling"),
+            on(r, "requireMfa"),
+            on(r, "midgardCode"),
+            on(r, "requests"),
+        )
+    });
+    let who = |r: &Json| {
+        format!(
+            "{:?}  account={}  organisation={}",
+            field(r, "name"),
+            field(r, "account"),
+            field(r, "organisation")
+        )
+    };
+    section("people", "people", &|r| {
+        format!("{}  {}", field(r, "subject"), who(r))
+    });
+    section("asking", "asking for access", &|r| {
+        format!("{}  {}", field(r, "id"), who(r))
+    });
+    section("waiting", "waiting for a second administrator", &|r| {
+        let change = r.get("change").map(Json::encode).unwrap_or_default();
+        format!(
+            "{}  subject={}  requested-by={}  justification={:?}  state={}\n    {change}",
+            field(r, "id"),
+            field(r, "subject"),
+            field(r, "requestedBy"),
+            field(r, "justification"),
+            field(r, "state"),
+        )
+    });
+    Ok(message)
+}
+
+/// Midnight UTC at the start of `YYYY-MM-DD`, as Unix time.
+fn day_to_unix(day: &str) -> Option<i64> {
+    let mut parts = day.split('-').map(|p| p.parse::<i64>().ok());
+    let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
+    if parts.next().is_some() || day.len() != 10 {
+        return None;
+    }
+    // Days from the civil calendar, counting years from March.
+    let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+    let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + d - 1 - 719_468;
+    let at = days * 86_400;
+    // A day that is not in the calendar does not come back as itself.
+    (at > 0 && unix_to_day(at) == day).then_some(at)
+}
+
+/// The UTC day of Unix time `at`, as `YYYY-MM-DD`.
+fn unix_to_day(at: i64) -> String {
+    let z = at.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (
+        doy - (153 * mp + 2) / 5 + 1,
+        if mp < 10 { mp + 3 } else { mp - 9 },
+    );
+    format!("{:04}-{m:02}-{d:02}", yoe + era * 400 + i64::from(m <= 2))
+}
+
 // ---- break-glass request|approve|close|review|acknowledge|list (online) ---------------
 
 /// Send `fields` to `path` under a fresh proof for `purpose` from `--admin`.
@@ -1121,4 +1360,26 @@ pub(crate) fn breakglass_list(o: &Options) -> Result<String, Failure> {
         );
     }
     Ok(message)
+}
+
+#[cfg(test)]
+mod day_tests {
+    use super::{day_to_unix, unix_to_day};
+
+    #[test]
+    fn a_day_is_the_day_it_says() {
+        assert_eq!(day_to_unix("2027-06-30"), Some(1_814_313_600));
+        assert_eq!(day_to_unix("2028-02-29"), Some(1_835_395_200));
+        assert_eq!(unix_to_day(1_835_395_200 + 86_399), "2028-02-29");
+        for bad in [
+            "2027-02-29",
+            "2027-13-01",
+            "2027-6-30",
+            "30-06-2027",
+            "",
+            "2027-06-30-1",
+        ] {
+            assert_eq!(day_to_unix(bad), None, "{bad}");
+        }
+    }
 }

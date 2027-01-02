@@ -23,7 +23,7 @@
 
 import type { HeimdallControls, HeimdallExecutionResult, HeimdallQueuedWorkflow } from './heimdallOrders';
 import type { AuditRecord, MarkingLevel, PolicyContext } from '../types';
-import type { HeimdallPictureView } from './heimdallPicture';
+import type { HeimdallCatalogueEntity, HeimdallListedFeed, HeimdallPictureView } from './heimdallPicture';
 
 // ---- shared enums -----------------------------------------------------------
 
@@ -201,9 +201,9 @@ export interface HeimdallGateway {
    *  Windows client, with the user's own layers beside them (`./heimdallPicture`). */
   getPicture(): Promise<HeimdallPictureView>;
   /** Registered feeds with PQ source-signature verification state. */
-  listFeeds(): Promise<HeimdallFeed[]>;
+  listFeeds(): Promise<HeimdallListedFeed[]>;
   /** The classified entity catalogue. */
-  listEntities(): Promise<HeimdallEntity[]>;
+  listEntities(): Promise<HeimdallCatalogueEntity[]>;
   /** Sites the picture replicates to (marking-filtered per site clearance). */
   listSyncSites(): Promise<HeimdallSyncSite[]>;
 

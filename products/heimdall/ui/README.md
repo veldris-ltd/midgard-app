@@ -62,6 +62,13 @@ Britain and the North Sea, and the footer still says so: **SYNTHETIC PICTURE ·
 REFERENCE LAYOUT · NOT REAL POSITIONS**. The tooltip's RNG row is the same as in 2D:
 it is measured on the reference layout's x/y, not from the globe positions.
 
+Connected to an enclosure (`VITE_GATEWAY=http`), none of that scenery is drawn: the 2D
+view is a map area fitted to the tracks, with its latitude and longitude lines; there is no
+site, range or label; the region is **ALL TRACKS**; a value no feed gave is a dash; and
+**Picture sync** is not listed, as the enclosure's Heimdall replicates to no other site.
+`tools/ci/js-artefacts.sh --check-web` fails a connected build that holds the
+demonstration's content. [AC-M-4]
+
 | Control | Mouse or touch | Keyboard |
 |---|---|---|
 | Pan | drag | arrow keys, with the globe focused |

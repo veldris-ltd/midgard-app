@@ -23,6 +23,7 @@ fn get(gw: &SecuredGateway, path: &str) -> http_gateway::http::Response {
         authorization: None,
         origin: None,
         forwarded_for: None,
+        cookie: None,
     };
     gw.handle(&req, NOW)
 }
@@ -106,6 +107,7 @@ fn call(
             authorization: token.map(|t| format!("Bearer {t}")),
             origin: None,
             forwarded_for: None,
+            cookie: None,
         },
         now(),
     )

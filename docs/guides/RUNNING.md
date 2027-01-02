@@ -323,6 +323,7 @@ The reply's `otpauth` URI goes into her authenticator app; she logs in with her 
 
 - olivia cannot sign in, and every session she holds is refused from its next request.
 - Approvals she had asked for and that still wait, or were approved and not yet used, are cancelled. A colleague can ask again. An action she proposed in Heimdall is kept by Heimdall and is not cancelled: deny it there.
+- If she signed in with Microsoft, her Microsoft account no longer opens anything here, and a request waiting to link one to her name is dropped. Whoever is given the name next is not joined to it.
 - What she did, and her name in the ledger, stay.
 - Her name can be enrolled again with `enrol request` and `enrol approve`. No session from before the removal ever works again.
 
@@ -337,6 +338,7 @@ The reply's `otpauth` URI goes into her authenticator app; she logs in with her 
 
 - **From the request on, olivia cannot sign in** and her sessions have ended, in case the phone was stolen.
 - The approval prints a new activation code. bob hands it to olivia out of band and she activates as she did the first time, with a new password and a new authenticator entry. Her roles, clearance, purposes and waiting requests are unchanged.
+- A Microsoft account she signed in with is taken away by the approval too, in case it is the one that was stolen. Once she has activated, she signs in with Microsoft again to ask, and two administrators link it (`mg-admin microsoft link`).
 - `user reset reject --id <reset id> --reason <text>`, by an administrator other than the one who asked, lets the old password and authenticator work again. She signs in afresh.
 - A waiting reset survives a gateway restart. If the approval's output was lost, request another reset.
 - A break-glass window unlocks neither: it is for enrolments only.

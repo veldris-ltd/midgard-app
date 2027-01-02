@@ -248,7 +248,8 @@
     if (pub && pub.published) {
       // Published already: kept as it is (publishing the same domain again changes nothing).
       Object.assign(S.answers, { PUBLISH_ON: "yes", PUBLISH_DOMAIN: pub.domain, PUBLISH_CERTIFICATE: pub.certificate,
-        PUBLISH_CERT_FILE: pub.cert, PUBLISH_KEY_FILE: pub.key, PUBLISH_ACME_TOS: "yes" });
+        PUBLISH_CERT_FILE: pub.cert, PUBLISH_KEY_FILE: pub.key, PUBLISH_ACME_TOS: "yes",
+        PUBLISH_MICROSOFT: inst.microsoft || "no" });
     }
   }
   function startRepair() { S.mode = "repair"; fromInstall(); SCREENS.forEach(([id]) => S.visited.add(id)); go("review"); }
@@ -415,6 +416,7 @@
         parts.push(h("div", { class: "fields" }, field("PUBLISH_EMAIL", "Email for expiry notices (optional)", "Let's Encrypt writes only if a renewal keeps failing.", "email")));
         parts.push(toggle("PUBLISH_ACME_TOS", "I accept the Let's Encrypt Subscriber Agreement", "At letsencrypt.org/repository. Needed for a Let's Encrypt certificate."));
       }
+      parts.push(toggle("PUBLISH_MICROSOFT", "Open the way to sign in with Microsoft 365", "The only thing in Midgard that leaves this server: it reaches login.microsoftonline.com and nothing else. Nobody gets in with it until two administrators add an organisation."));
     }
     return h("div", { class: "panel" }, ...parts);
   }
@@ -566,7 +568,7 @@
     for (const [k, v] of Object.entries(S.answers)) {
       if (k === "FRESH_CONFIRM") continue;
       // Only the answers of the certificate chosen, and none unless publishing.
-      if (k.startsWith("PUBLISH_") && !(publish && (k === "PUBLISH_DOMAIN" || k === "PUBLISH_CERTIFICATE" || pubKeys.includes(k)))) continue;
+      if (k.startsWith("PUBLISH_") && !(publish && (k === "PUBLISH_DOMAIN" || k === "PUBLISH_CERTIFICATE" || k === "PUBLISH_MICROSOFT" || pubKeys.includes(k)))) continue;
       if (S.cat.answer_keys.includes(k)) out[k] = String(v ?? "");
     }
     if (A("FRESH_CONFIRM") === "yes") out.FRESH = "DELETE";

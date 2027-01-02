@@ -14,6 +14,9 @@
 #   csi_vault_renders_one_class_per_secret     csi with csi.vault renders a Vault
 #                                              SecretProviderClass for each mounted name,
 #                                              each read as the workload's own role
+#   microsoft_is_off_unless_enabled            signing in with Microsoft renders nothing by
+#                                              default; enabled, only its broker may leave
+#                                              the cluster
 #   every_workload_has_its_own_account         each workload runs as its own service
 #                                              account, with no API token mounted
 #
@@ -151,6 +154,32 @@ out="$(render --set secrets.provider=csi)"
 [ "$(grep -c 'value: /keystore-passphrase/passphrase' <<<"$out")" -eq "${#workloads[@]}" ] \
     && pass "every workload is pointed at /keystore-passphrase/passphrase" \
     || fail "MIDGARD_KEYSTORE_PASSPHRASE_FILE is not set on every workload"
+
+# microsoft_is_off_unless_enabled [RF-IAM-4] [NFR-PRV-1]
+out="$(render --set secrets.provider=csi)"
+if grep -qi microsoft <<<"$out" || grep -q ipBlock <<<"$out"; then
+    fail "microsoft: something renders, or may leave the cluster, by default"
+else
+    pass "microsoft: off by default, and nothing may leave the cluster"
+fi
+on=(--set secrets.provider=csi --set microsoft.enabled=true)
+out="$(render "${on[@]}" --set microsoft.origin=https://midgard.example.org)"
+if [ "$(grep -c 'cidr: 0.0.0.0/0' <<<"$out")" = 1 ] &&
+    grep -q '"--microsoft-via","microsoft-egress:7750","--microsoft-origin","https://midgard.example.org"' <<<"$out" &&
+    [ "$(grep -c -- '--microsoft-via' <<<"$out")" = 1 ] &&
+    [ "$(grep -c 'server microsoft ipv4@login.microsoftonline.com:443 ssl verify required' <<<"$out")" = 1 ]; then
+    pass "microsoft: enabled, the gateway asks the broker, and the broker alone may leave the cluster"
+else
+    fail "microsoft: enabled, it does not render the broker, its one way out and the gateway's options"
+fi
+for origin in "" http://midgard.example.org https://midgard.example.org/console; do
+    out="$(render "${on[@]}" --set "microsoft.origin=$origin")"
+    if grep -q "microsoft.origin must be the https:// address" <<<"$out"; then
+        pass "microsoft: refuses the origin '$origin'"
+    else
+        fail "microsoft: rendered with the origin '$origin'"
+    fi
+done
 
 if [ "$failures" -gt 0 ]; then
     echo "$failures failure(s)"

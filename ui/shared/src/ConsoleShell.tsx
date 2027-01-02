@@ -3,13 +3,13 @@ import {
   ClassificationBanner,
   Icon,
   IconButton,
-  ProductMark,
   SideNav,
   StatusPill,
 } from '@midgard/design-system';
-import { NAV, type ConsoleProduct, type NavConfig } from './nav';
+import { NAV, connectedSections, type ConsoleProduct, type NavConfig } from './nav';
+import { AppSwitcher } from './AppSwitcher';
 import { useSession } from './AuthGate';
-import { connectedSeals } from './seals';
+import { clearanceBanner, connectedSeals } from './seals';
 import { PanelHandle, Scrim, useMedia } from './responsive';
 import { keepScrollRegionsFocusable } from './scrollFocus';
 
@@ -55,7 +55,10 @@ export function ConsoleShell({
 }: ConsoleShellProps) {
   const cfg = navConfig ?? NAV[product];
   // A connected console shows what its server says, never the demonstration's lights.
-  const { network } = useSession();
+  const { network, session } = useSession();
+  // Its banner is the most this person may be shown, not the demonstration's marking.
+  const banner = session === null || navConfig ? cfg.banner : clearanceBanner(session.clearance);
+  const menu = network === null || navConfig ? cfg.sections : connectedSections(cfg.sections);
   const seals = network === null || navConfig ? cfg.seals : connectedSeals(network);
   const isMobile = useMedia('(max-width: 900px)');
   const isNarrow = useMedia('(max-width: 640px)');
@@ -88,7 +91,7 @@ export function ConsoleShell({
     });
   };
 
-  const sections = cfg.sections.map((s) => ({
+  const sections = menu.map((s) => ({
     title: s.title,
     items: s.items.map((it) => ({
       id: it.id,
@@ -99,7 +102,7 @@ export function ConsoleShell({
   }));
 
   const hrefFor = (id: string): string | null => {
-    for (const s of cfg.sections) for (const it of s.items) if (it.id === id) return it.href;
+    for (const s of menu) for (const it of s.items) if (it.id === id) return it.href;
     return null;
   };
   const go = (id: string) => {
@@ -137,7 +140,7 @@ export function ConsoleShell({
         overflowY: 'auto',
       }}
     >
-      {cfg.sections
+      {menu
         .flatMap((s) => s.items)
         .map((it) => (
           <IconButton key={it.id} label={it.label} active={it.id === active} onClick={() => go(it.id)}>
@@ -194,7 +197,7 @@ export function ConsoleShell({
     // The Windows client's app bar (`CoreAppBar`) sets --midgard-app-bar to its height;
     // everywhere else it is unset, and the frame fills the window as before. [RF-CL-5]
     <div ref={frame} style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - var(--midgard-app-bar, 0px))', background: 'var(--bg-page)' }}>
-      <ClassificationBanner level={cfg.banner.level} text={cfg.banner.text} compact={isNarrow} />
+      <ClassificationBanner level={banner.level} text={banner.text} compact={isNarrow} />
       <header
         style={{
           minHeight: 'var(--toolbar-h)',
@@ -208,7 +211,7 @@ export function ConsoleShell({
           background: 'var(--bg-sunken)',
         }}
       >
-        <ProductMark product={product} size="sm" showDescriptor={false} />
+        <AppSwitcher product={product} />
         {!isNarrow && (
           <span
             style={{

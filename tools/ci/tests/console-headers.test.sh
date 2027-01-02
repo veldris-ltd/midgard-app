@@ -72,7 +72,7 @@ fi
 #    shared file; no location sets a security header by hand.
 report="$(awk -v inc="include $headers;" '
     /^[[:space:]]*server[[:space:]]*\{/ { block = "server"; adds[block] = 0; incs[block] = 0; next }
-    /^[[:space:]]*location[[:space:]]/ { block = $2; adds[block] = 0; incs[block] = 0; next }
+    /^[[:space:]]*location[[:space:]]/ { block = $(NF - 1); adds[block] = 0; incs[block] = 0; next }
     /^[[:space:]]*\}/ { if (block != "server") block = "server"; next }
     { line = $0; sub(/^[[:space:]]+/, "", line) }
     line ~ /^add_header / { adds[block]++ }
@@ -89,7 +89,7 @@ while read -r block added included; do
         fi
     fi
 done <<< "$report"
-grep -q "location /assets/" "$server" && echo "$report" | grep -q "^/assets/ [1-9][0-9]* [1-9]" \
+grep -qF 'location ~ ^/([a-z]+/)?assets/ {' "$server" && grep -qF '^/([a-z]+/)?assets/ 1 1' <<<"$report" \
     && pass "/assets/ sets Cache-Control and still serves the shared headers" \
     || fail "/assets/ must include the shared headers alongside its Cache-Control"
 if grep -Eq "add_header (Content-Security-Policy|Permissions-Policy|Referrer-Policy|X-Frame-Options|Cross-Origin-Opener-Policy|X-Content-Type-Options)" "$server"; then

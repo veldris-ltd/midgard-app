@@ -1,5 +1,7 @@
 import * as React from 'react';
 import type { HeimdallPictureTrack } from '@midgard/sdk';
+import { CONNECTED } from './connected';
+import { isLow, motion, percent } from './facts';
 
 /* The track tooltip, shared by the 2D reference layout and the 3D globe so both show
  * the same rows. Each view places it; this only draws it. [FR-H-1] */
@@ -11,7 +13,7 @@ export const CAPABILITY: Record<string, string> = {
   UNKNOWN: 'RADAR ONLY · UNCORROBORATED',
 };
 
-/** Range from the site, from the reference layout's x/y, as the 2D view has always shown it. */
+/** Range from the demonstration's site, from the reference layout's x/y. */
 export function rangeNm(t: Pick<HeimdallPictureTrack, 'x' | 'y'>): number {
   return Math.round(Math.hypot(t.x - 50, t.y - 50) * 1.3);
 }
@@ -32,12 +34,25 @@ export function tooltipRows(t: HeimdallPictureTrack): [string, string][] {
       ['SOURCE', t.origin === 'objects' ? 'IMPORTED · NOT LIVE' : 'UNVERIFIED FEED'],
     ];
   }
+  const quality: [string, string] = [
+    'TRACK',
+    [CONNECTED && t.track === 'stable' ? '' : t.track.toUpperCase(), `${t.feeds} FEED${t.feeds === 1 ? '' : 'S'}`].filter(Boolean).join(' · '),
+  ];
+  if (CONNECTED) {
+    // Only what the feeds said: no site to range from, and no capability list. [AC-M-4]
+    const moving = motion(t);
+    return [
+      ...(moving ? [['MOTION', moving] as [string, string]] : []),
+      ...(t.lat !== undefined && t.lon !== undefined ? [['POS', `${t.lat.toFixed(3)}, ${t.lon.toFixed(3)}`] as [string, string]] : []),
+      quality,
+    ];
+  }
   return [
-    ['HDG / SPD', String(t.hdg).padStart(3, '0') + '° · ' + t.spd + ' KT'],
+    ['HDG / SPD', motion({ ...t, alt: '' }, ' KT')],
     ['ALT', t.alt],
     ['RNG', rangeNm(t) + ' NM FROM SITE'],
     ['CAP', CAPABILITY[t.cls] ?? '—'],
-    ['TRACK', t.track.toUpperCase() + ' · ' + t.feeds + ' FEEDS'],
+    quality,
   ];
 }
 
@@ -55,7 +70,7 @@ export function TrackTooltip({ track: t, selected, style }: { track: HeimdallPic
       <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', marginBottom: 6 }}>
         <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 600, color: 'var(--text-heading)' }}>{t.id}</span>
         <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.1em', color: 'var(--text-faint)' }}>{t.cls}</span>
-        <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontSize: 10, color: t.conf < 0.7 ? 'var(--warn)' : 'var(--secure)' }}>{Math.round(t.conf * 100)}%</span>
+        <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontSize: 10, color: t.conf === undefined ? 'var(--text-faint)' : isLow(t.conf * 100) ? 'var(--warn)' : 'var(--secure)' }}>{t.conf === undefined ? '' : percent(t.conf * 100)}</span>
       </div>
       {tooltipRows(t).map(([k, v]) => (
         <div key={k} style={{ display: 'flex', gap: 10, padding: '2px 0', fontFamily: 'var(--font-mono)', fontSize: 9 }}>
@@ -63,7 +78,7 @@ export function TrackTooltip({ track: t, selected, style }: { track: HeimdallPic
           <span style={{ color: 'var(--text-body)' }}>{v}</span>
         </div>
       ))}
-      {selected && <div style={{ marginTop: 5, fontFamily: 'var(--font-mono)', fontSize: 8, letterSpacing: '0.14em', color: 'var(--accent-hover)' }}>FOCUSED · OPTIONS IN INSPECTOR →</div>}
+      {selected && <div style={{ marginTop: 5, fontFamily: 'var(--font-mono)', fontSize: 8, letterSpacing: '0.14em', color: 'var(--accent-hover)' }}>FOCUSED · DETAILS IN INSPECTOR →</div>}
     </div>
   );
 }

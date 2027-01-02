@@ -18,6 +18,7 @@ fn post(gw: &SecuredGateway, path: &str, body: &str, bearer: Option<&str>) -> Re
         authorization: bearer.map(|t| format!("Bearer {t}")),
         origin: None,
         forwarded_for: None,
+        cookie: None,
     };
     gw.handle(&req, NOW)
 }

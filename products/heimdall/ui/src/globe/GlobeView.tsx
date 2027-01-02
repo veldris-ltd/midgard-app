@@ -5,6 +5,7 @@ import { useResolvedMode } from '@midgard/ui-shared';
 import { Credits } from '../app/Credits';
 import { type Credit, NATURAL_EARTH } from '../app/dataSources.ts';
 import { IMAGERY_CREDIT, TERRAIN_CREDIT } from '../tiles/credits.ts';
+import { CONNECTED } from '../app/connected';
 import { TrackTooltip, headingLabel } from '../app/TrackTooltip';
 import { cameraFloorKm, trackFlyAltitudeKm } from './camera.ts';
 import { parseAltitude } from './altitude.ts';
@@ -98,7 +99,7 @@ export default function GlobeView({ tracks, layerOn, selectedId, onSelect }: Glo
 
   // The close, tilted relief views only while the terrain tiles are drawn.
   const closeUps = __HEIMDALL_TILES__ && tileState === 'online';
-  const regions = React.useMemo(() => buildRegions(tracks, closeUps), [tracks, closeUps]);
+  const regions = React.useMemo(() => buildRegions(tracks, closeUps, CONNECTED), [tracks, closeUps]);
   const sector = regions[regions.length - 1];
   const items = React.useMemo(() => tracksToGlobeItems(tracks, layerOn, heights), [tracks, layerOn, heights]);
   const listed = tracks.filter((t) => layerOn(t.layer));

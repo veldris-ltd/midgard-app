@@ -190,6 +190,11 @@ impl StateDir {
         self.admin().join("breakglass.ledger")
     }
 
+    /// Microsoft sign-in: organisations, people and requests. [RF-IAM-4]
+    pub fn microsoft(&self) -> PathBuf {
+        self.root.join("microsoft.journal")
+    }
+
     /// Administrators' TOTP secrets and last accepted steps: their second factor.
     /// [VLD-ANB-MIDGARD-0008]
     pub fn admin_totp(&self) -> PathBuf {

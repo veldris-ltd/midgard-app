@@ -505,6 +505,18 @@ Every change is recorded in `/var/lib/midgard/publish/` (root only), and `unpubl
 
 Publishing refuses on a Plesk server (publish through Plesk, below), and when another web server already listens on port 80 or 443. It publishes one domain: to move to another, unpublish first.
 
+### Signing in with Microsoft 365
+
+Optional, and off. On a published domain, people can sign in with the Microsoft 365 account their organisation gives them:
+
+```bash
+sudo mg-install microsoft on      # open the way to Microsoft's sign-in, and check that it answers
+sudo mg-install microsoft         # on or off, and whether Microsoft answers
+sudo mg-install microsoft off
+```
+
+It can also be chosen beside the domain in the wizard and the terminal UI, or with `PUBLISH_MICROSOFT=yes`. This is the only thing in Midgard that leaves the server. A broker container (HAProxy, pinned by digest) reaches `login.microsoftonline.com` on port 443 and nothing else, on a network of its own. The gateway stays on networks with no way out, and the console shows `NOT AIR-GAPPED`. Switching it on lets nobody in: two administrators must add your organisation first. The steps, Microsoft's side included, are in [docs/ops/MICROSOFT_SIGN_IN.md](../../docs/ops/MICROSOFT_SIGN_IN.md).
+
 ## Servers running Plesk
 
 The installer detects Plesk and leaves it alone. Midgard listens only on `127.0.0.1`, so it does not touch Plesk's web server or ports 80 and 443. On a Plesk server:

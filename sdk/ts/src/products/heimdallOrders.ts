@@ -56,6 +56,12 @@ export interface HeimdallExecution {
 export interface HeimdallQueuedWorkflow extends HeimdallWorkflow {
   /** Set unless it was denied, where actions can be carried out. */
   execution?: HeimdallExecution;
+  /** Whether it was denied. */
+  denied?: boolean;
+  /** The evidence it cites, where its server lists it. */
+  citations?: string[];
+  /** Its entries in the workflow ledger. */
+  auditSeqs?: number[];
 }
 
 /** What executing an action came to. */

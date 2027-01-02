@@ -40,6 +40,10 @@ export const FRONT_DOOR_CSS = `
 .fd-go:hover{filter:brightness(1.08);box-shadow:0 0 28px -6px var(--accent-glow)}
 .fd-go:active{background:var(--accent-press)}
 .fd-go:disabled{background:var(--border);color:var(--text-muted);cursor:not-allowed;box-shadow:none;filter:none}
+.fd-microsoft{width:100%;min-height:50px;border:1px solid var(--border-strong);border-radius:10px;background:var(--bg-page);color:var(--text-heading);font:600 16px var(--font-sans);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:10px;padding:8px 14px;transition:border-color .12s,box-shadow .2s}
+.fd-microsoft:hover{border-color:var(--text-faint);box-shadow:0 0 28px -10px var(--accent-glow)}
+.fd-or{display:flex;align-items:center;gap:12px;margin:16px 0;font-size:13px;color:var(--text-muted)}
+.fd-or::before,.fd-or::after{content:"";flex:1;height:1px;background:var(--border)}
 .fd button:focus-visible{outline:2px solid var(--accent-hover);outline-offset:3px;box-shadow:none}
 .fd-links{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 16px;margin-top:14px}
 .fd-links button{background:none;border:0;color:var(--text-body);font:400 14px var(--font-sans);text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--border-strong);cursor:pointer;padding:6px 0;min-height:32px}

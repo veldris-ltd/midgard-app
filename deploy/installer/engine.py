@@ -142,7 +142,7 @@ def publish_problems(answers: Dict[str, str]) -> List[str]:
     """Publishing on a domain (optional): the PUBLISH_* answers, as publish.py takes them."""
     domain = answers.get("PUBLISH_DOMAIN", "")
     others = [k for k in ("PUBLISH_CERTIFICATE", "PUBLISH_CERT_FILE", "PUBLISH_KEY_FILE", "PUBLISH_EMAIL",
-                          "PUBLISH_ACME_TOS") if answers.get(k)]
+                          "PUBLISH_ACME_TOS", "PUBLISH_MICROSOFT") if answers.get(k)]
     if not domain:
         return [f"{others[0]} is set, but no domain to publish on (PUBLISH_DOMAIN)."] if others else []
     import publish   # here, so the faces start without it  # noqa: E402
@@ -191,7 +191,7 @@ def validate(catalogue: dict, answers: Dict[str, str], password: Optional[str]) 
     if answers.get("FEEDS", "").split() and "heimdall" not in chosen:
         problems.append("Feeds are replayed into Heimdall: add Heimdall, or choose no feeds.")
     for key in ("CONSOLE", "OPERATOR_TOTP", "INSTALL_DOCKER", "INSTALL_PYTHON", "HOST_CHECKS_REVIEWED", "RESTORE_ON_FAILURE",
-                "TWO_PERSON_APPROVALS"):
+                "TWO_PERSON_APPROVALS", "PUBLISH_MICROSOFT"):
         if answers.get(key, "no") not in YES_NO:
             problems.append(f"{key} must be yes or no.")
     if answers.get("MODEL", "granite") not in ("granite", "reference"):

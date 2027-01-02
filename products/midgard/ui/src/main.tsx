@@ -11,6 +11,12 @@ import {
   health,
   login,
   logout,
+  microsoftFinish,
+  microsoftOrganisations,
+  microsoftStart,
+  installedApps,
+  leaveFor,
+  arriveAt,
   networkState,
   sessionPolicy,
   whoami,
@@ -57,6 +63,9 @@ if (mode === 'http') {
   }
 }
 
+const MICROSOFT = { organisations: microsoftOrganisations, start: microsoftStart, finish: microsoftFinish };
+const MOVE = { leave: leaveFor, arrive: arriveAt };
+
 async function bootstrap() {
   let mockClient: GatewayClient | undefined;
   let appBar: React.ReactNode = null;
@@ -99,8 +108,12 @@ async function bootstrap() {
         whoami={whoami}
           logout={logout}
           activate={activate}
+          microsoft={MICROSOFT}
           health={health}
           network={networkState}
+          app="midgard"
+          apps={installedApps}
+          move={MOVE}
         >
           <RouterProvider router={router} />
         </AuthGate>

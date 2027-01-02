@@ -14,6 +14,10 @@
 //! deployment later needs third-party OAuth clients, `/authorize` + the code store
 //! are added here without changing token issuance. The JWKS + token endpoints above
 //! are the real, implemented surface. [RC-29]
+//!
+//! The other direction, people signing in *to* Midgard with a Microsoft 365 account, is
+//! the gateway's (`services/http-gateway/src/microsoft`): an optional, off-by-default
+//! authorisation-code flow whose outcome is a token of this IdP's own. [RF-IAM-4]
 
 use crate::enc::b64url;
 use crate::idp::{Idp, IDP_SIG_ALG};

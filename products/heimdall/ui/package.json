@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "midgardWeb": "yes",
   "description": "Heimdall console — operational fusion (common operating picture, feeds, entities, picture sync, human-gated workflows, decision lineage)",
   "scripts": {
     "dev": "vite",

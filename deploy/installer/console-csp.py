@@ -1,10 +1,10 @@
 """The console's security headers for a built console, with no Node.
 
-    python3 -I console-csp.py INDEX_HTML HEADERS_TEMPLATE GATEWAY_URL > headers.conf
+    python3 -I console-csp.py INDEX_HTML... HEADERS_TEMPLATE GATEWAY_URL > headers.conf
 
 The same as the node step in console.Dockerfile, for mg-install --release, which
 serves the release's signed console bundle and builds nothing: __INLINE_SCRIPTS__
-becomes the SHA-256 of each inline <script> in the page, and __GATEWAY_ORIGIN__ the
+becomes the SHA-256 of each inline <script> in the pages, each app's, and __GATEWAY_ORIGIN__ the
 origin of the gateway URL the console was built against. A URL that is not plain
 http(s) to a host, or plaintext http off loopback, is refused, as the image refuses
 it. [RC-37] [NFR-SEC-1]
@@ -23,10 +23,11 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
 def hashes(html: str) -> list[str]:
-    return [
+    found = [
         "'sha256-" + base64.b64encode(hashlib.sha256(m.group(1).encode()).digest()).decode() + "'"
         for m in INLINE.finditer(html)
     ]
+    return list(dict.fromkeys(found))
 
 
 def origin(url: str) -> str:
@@ -46,15 +47,17 @@ def render(html: str, template: str, gateway_url: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 4:
+    if len(argv) < 4:
         print(__doc__.strip().splitlines()[2].strip(), file=sys.stderr)
         return 2
-    with open(argv[1], encoding="utf-8") as f:
-        html = f.read()
-    with open(argv[2], encoding="utf-8") as f:
+    html = ""
+    for page in argv[1:-2]:
+        with open(page, encoding="utf-8") as f:
+            html += f.read() + "\n"
+    with open(argv[-2], encoding="utf-8") as f:
         template = f.read()
     try:
-        sys.stdout.write(render(html, template, argv[3]))
+        sys.stdout.write(render(html, template, argv[-1]))
     except ValueError as e:
         print(f"console-csp: {e}", file=sys.stderr)
         return 1

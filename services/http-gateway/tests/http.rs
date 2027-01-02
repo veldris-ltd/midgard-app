@@ -29,6 +29,7 @@ fn req(method: &str, path: &str, query: &str, body: &str) -> Request {
         authorization: None,
         origin: None,
         forwarded_for: None,
+        cookie: None,
     }
 }
 

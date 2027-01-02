@@ -421,6 +421,7 @@ fn call(served: &ServedEnclosure, method: &str, path: &str, body: &str, token: &
             authorization: (!token.is_empty()).then(|| format!("Bearer {token}")),
             origin: None,
             forwarded_for: None,
+            cookie: None,
         },
         now(),
     )
