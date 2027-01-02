@@ -8,6 +8,8 @@
 //!                 [--mesh-sync-clearance BAND[:COMPARTMENT,...]]
 //!                 [--heimdall-addr HOST:PORT [--heimdall-server NAME]
 //!                  [--heimdall-purpose P]]
+//!                 [--bifrost-addr HOST:PORT [--bifrost-server NAME]
+//!                  [--bifrost-purpose P]]
 //!                 [--mimir-addr HOST:PORT [--mimir-server NAME] [--agent-purpose P]
 //!                  [--agent-max-tokens N]]]
 //!       Serve the enclosure in DIR, created by `mg-admin init`: persisted keys, the
@@ -53,6 +55,13 @@
 //!       identity's roles `Relay`. Calls declare --heimdall-purpose (default
 //!       `situational-awareness`). A decision needs the user's one-time code first, as
 //!       an approval does. Without it the routes answer 503. [RF-CA-10] [RF-H-4]
+//!
+//!       With --bifrost-addr, the Bifrost console's read of the fleet
+//!       (`/api/v1/bifrost/fleet`) is relayed the same way to bifrost-fleet there:
+//!       --bifrost-server (default `bifrost-fleet`), --bifrost-purpose (default
+//!       `fleet-management`), and a policy that lets the gateway's roles `Relay` and the
+//!       user's `ReadFleet`. Forge needs no option: its worker reports its jobs through
+//!       the mesh door. [RC-37]
 //!
 //!       With --mimir-addr, the gateway hosts Mimir's governed agent loop on
 //!       `/api/v1/agent/...`: a turn grounds the user's question in the fabric, asks
@@ -157,6 +166,9 @@ fn main() {
         heimdall_addr,
         heimdall_server,
         heimdall_purpose,
+        bifrost_addr,
+        bifrost_server,
+        bifrost_purpose,
         mimir_addr,
         mimir_server,
         agent_purpose,
@@ -277,17 +289,35 @@ fn main() {
                 eprintln!(
                     "http-gateway: relaying Heimdall to {heimdall_server} at {addr} as {mesh_service}"
                 );
-                gateway = gateway.with_heimdall(Arc::new(
-                    http_gateway::heimdall_relay::MeshHeimdall::new(
-                        identity,
-                        addr.clone(),
-                        heimdall_server.clone(),
-                        heimdall_purpose.clone(),
-                    ),
-                ));
+                gateway = gateway.with_heimdall(Arc::new(http_gateway::relay::MeshRelay::new(
+                    identity,
+                    addr.clone(),
+                    heimdall_server.clone(),
+                    heimdall_purpose.clone(),
+                )));
             }
             Err(e) => {
                 eprintln!("http-gateway: cannot relay Heimdall: {e}");
+                exit(1);
+            }
+        }
+    }
+    // And Bifrost's, by an identity of its own in the same way. [RC-37]
+    if let (Some(addr), Some(identity_dir)) = (&bifrost_addr, &mesh_identity_dir) {
+        match ServiceIdentity::load(identity_dir, &mesh_service, &wrap) {
+            Ok(identity) => {
+                eprintln!(
+                    "http-gateway: relaying Bifrost to {bifrost_server} at {addr} as {mesh_service}"
+                );
+                gateway = gateway.with_bifrost(Arc::new(http_gateway::relay::MeshRelay::new(
+                    identity,
+                    addr.clone(),
+                    bifrost_server.clone(),
+                    bifrost_purpose.clone(),
+                )));
+            }
+            Err(e) => {
+                eprintln!("http-gateway: cannot relay Bifrost: {e}");
                 exit(1);
             }
         }

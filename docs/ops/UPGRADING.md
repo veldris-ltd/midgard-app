@@ -304,6 +304,23 @@ its log says which file and why. Then:
   ```
 
   Then give those roles to users beside the ones they sign in with.
+- **Let the Bifrost console read the fleet.** `bifrost-fleet`'s `policy.json` (in its own
+  state directory) is yours too, so until you add these rules Bifrost's screens say the
+  fleet could not be read. Add them and restart `bifrost-fleet`:
+
+  ```json
+  { "id": "gateway-channel", "role": "fabric-gateway", "action": "OpenChannel",
+    "resource": "*", "effect": "permit" },
+  { "id": "gateway-relay", "role": "fabric-gateway", "action": "Relay",
+    "resource": "*", "effect": "permit" },
+  { "id": "console-operator-read", "role": "operator", "action": "ReadFleet",
+    "resource": "*", "effect": "permit" },
+  { "id": "console-approver-read", "role": "approver", "action": "ReadFleet",
+    "resource": "*", "effect": "permit" }
+  ```
+
+  The last two name the roles people sign in with who may read it: change them to suit.
+  The Forge console needs no rule, only a worker of this release.
 - **Break-glass windows are kept from this release on**, in `admin/breakglass.journal`,
   `admin/alerts.journal` and `admin/breakglass.ledger` in the gateway's state directory.
   Back them up with the rest of it.

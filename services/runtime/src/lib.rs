@@ -19,6 +19,7 @@
 //! - [`mesh::mesh_context`] is the policy context every mesh service authorises a
 //!   request under, from the clearance the peer's certificate grants;
 //!   [`marking::parse_marking`] reads the `--resource-marking` a service is given.
+//! - [`relay::Relayed`] is a request the gateway relays for a user it signed in.
 //! - [`json`] and [`strict_json`] are the std-only JSON codec and strict readers the
 //!   deployment files are parsed with.
 //!
@@ -31,6 +32,7 @@ pub mod identity;
 pub mod lock;
 pub mod mesh;
 pub mod policy_file;
+pub mod relay;
 pub mod serve;
 pub mod sync;
 pub mod terminate;

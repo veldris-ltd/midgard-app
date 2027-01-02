@@ -16,6 +16,20 @@ CONTRIBUTING.md for the version policy.
   (`GET /api/v1/apps`). What goes through the tab's storage is a code the gateway gives for
   the session (`POST /api/v1/session/leave` and `arrive`), good for that app, once, within
   15 seconds; the session's token is never put in web storage. [RC-37] [AC-RF-IAM-2d]
+  Below them the menu names the rest of the suite, which cannot be opened there: Gungnir
+  and Forseti are planned.
+- **Bifrost and Forge in the browser, read only.** The installer and the release serve
+  their consoles beside Midgard's when they are installed. Bifrost shows rollouts and what
+  each waits for, the kill switch, the channels, and every installation with the version it
+  last reported (`GET /api/v1/bifrost/fleet`): the gateway relays the read to
+  `bifrost-fleet` (`--bifrost-addr`), which decides it by the user's own roles and records
+  it as theirs. Forge shows its jobs' sources, columns, mapping and schedule, and how each
+  last run ended or why it failed (`GET /api/v1/forge/jobs`): its worker reports them to
+  the gateway through the door it already syncs by, with no address, user, query or secret,
+  and a person sees the jobs whose records they are cleared for. A worker that has stopped
+  reporting is said to have. Neither console changes anything. **An existing fleet needs
+  four rules added to its `policy.json`** before Bifrost's screens can read it: see
+  `docs/ops/UPGRADING.md`, step 8. Forge needs none. [RC-37] [FR-B-3] [FR-F-2] [AC-M-4]
 - **Heimdall and Mimir in the browser.** The installer and the release serve their consoles
   beside Midgard's when they are installed, and the screens show only what the server
   says. Heimdall has the picture, on a map area fitted to its tracks, with feeds, entities,

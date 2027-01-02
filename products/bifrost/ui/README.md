@@ -17,6 +17,14 @@ pnpm --filter @midgard/console-bifrost preview # serve the built bundle
 Air-gap note: the app builds with `base: './'` and hash routing, so `dist/`
 serves from any static path with no server rewrites and no outbound calls.
 
+## Connected to an enclosure
+
+Built with `VITE_GATEWAY=http`, the console signs in at the gateway and has only the
+screens it can fill, in `src/live`: `/` Releases (rollouts and the kill switch), `/channels` and `/fleet`, read through the
+gateway's relay to bifrost-fleet. They are read only, show a dash for
+what the server did not say, and read again only when asked, because each read is a signed
+row in a ledger. None of what follows is in that build. [RC-37] [AC-M-4]
+
 ## Screens (6)
 
 `/` Release console · `/artefacts` Artefact registry · `/channels` Release

@@ -18,6 +18,10 @@
 //! door must hold the mesh identity `--gateway-service` (default `http-gateway`); any
 //! other is refused before records are sent.
 //!
+//! The worker also tells the gateway what its jobs are and how each last run ended
+//! (`report`), through the same door: at start, after runs, and once a minute, for the
+//! Forge console. A report that does not arrive is logged and fails nothing.
+//!
 //! Every job runs at start and then every `every` seconds, in the order the file
 //! declares them; a run that fails is retried after at most ten seconds. A run resumes
 //! from the job's checkpoint, and the new checkpoint is recorded once the gateway has
@@ -37,6 +41,7 @@ use std::time::Duration;
 use fabric::LedgerStore;
 use forge_connector_sdk::{CredentialResolver, NoCredentials};
 use forge_dataset_store::DurableDatasetStore;
+use forge_worker::report::{report, JobState, REPORT_JOBS};
 use forge_worker::run_audit::{RunAudit, RunEnd};
 use forge_worker::{parse_jobs, run_job, Checkpoints, Job, SecretsDir};
 use governance::Governance;
@@ -61,6 +66,11 @@ const SYNC_RECORDS: &str = "SyncRecords";
 const SYNCED: &str = "synced";
 /// The gateway's outcome byte for an applied sync.
 const ACCEPTED: u8 = 0;
+/// The least and most seconds between two reports, and how long a refused one is not
+/// repeated.
+const REPORT_AT_MOST_EVERY: u64 = 10;
+const REPORT_AT_LEAST_EVERY: u64 = 60;
+const REPORT_REFUSED_WAIT: u64 = 3600;
 /// Seconds before a failed job runs again (or its interval, if that is shorter).
 const RETRY_AFTER_FAILURE: u64 = 10;
 
@@ -172,22 +182,27 @@ fn run(args: &Args) -> Result<(), String> {
         diagnostics: args.flag("diagnostics"),
     };
     let mut runs = RunAudit::new(service);
-    let mut synced: Vec<Option<String>> = vec![None; jobs.len()];
+    let mut states = vec![JobState::default(); jobs.len()];
 
     if args.flag("once") {
         let mut failed = 0;
-        for (job, last) in jobs.iter().zip(synced.iter_mut()) {
+        for (job, state) in jobs.iter().zip(states.iter_mut()) {
             if !worker.run(
                 job,
                 &mut store,
                 &mut audit,
                 &mut runs,
-                last,
+                state,
                 &mut checkpoints,
             ) {
                 failed += 1;
             }
         }
+        worker.report(&report(
+            jobs.iter()
+                .zip(&states)
+                .map(|(job, state)| (job, state, None)),
+        ));
         return if failed == 0 {
             Ok(())
         } else {
@@ -198,12 +213,23 @@ fn run(args: &Args) -> Result<(), String> {
     watch_volume(service, state_dir, metrics.clone());
     let terminate = on_terminate().map_err(|e| format!("cannot handle a stop request: {e}"))?;
     let mut due = vec![0u64; jobs.len()];
+    let mut reports = Reports::default();
     while !terminate.requested() {
+        reports.send(&worker, unix_seconds(), || {
+            let due = due.iter().map(|&t| (t > 0).then_some(t));
+            report(
+                jobs.iter()
+                    .zip(&states)
+                    .zip(due)
+                    .map(|((j, s), d)| (j, s, d)),
+            )
+        });
         for (i, job) in jobs.iter().enumerate() {
             if terminate.requested() {
                 break;
             }
             if unix_seconds() >= due[i] {
+                let started = unix_seconds();
                 // A panic in one job's connector is a failed run, retried like any other,
                 // not the end of the scheduler and every other job with it.
                 // [NFR-SEC-1] [VLD-ANB-MIDGARD-0009]
@@ -213,13 +239,14 @@ fn run(args: &Args) -> Result<(), String> {
                         &mut store,
                         &mut audit,
                         &mut runs,
-                        &mut synced[i],
+                        &mut states[i],
                         &mut checkpoints,
                     )
                 }))
                 .unwrap_or_else(|_| {
                     Logger::new(service, &StdoutJsonSink)
                         .error("job run panicked", &[("job", &job.id)]);
+                    states[i].failed(started, "the run stopped unexpectedly");
                     false
                 });
                 // A failed run — the gateway not reachable yet, or a link to an object
@@ -231,6 +258,7 @@ fn run(args: &Args) -> Result<(), String> {
                     job.every.min(RETRY_AFTER_FAILURE)
                 };
                 due[i] = unix_seconds().saturating_add(wait);
+                reports.changed = true;
             }
         }
         std::thread::sleep(Duration::from_secs(1));
@@ -247,6 +275,46 @@ fn run(args: &Args) -> Result<(), String> {
     Ok(())
 }
 
+/// When the gateway is next told of the jobs.
+#[derive(Default)]
+struct Reports {
+    /// Whether a job has run since the last report.
+    changed: bool,
+    /// When the last was sent.
+    last: Option<u64>,
+    /// Not before then: the last was refused.
+    not_before: u64,
+}
+
+impl Reports {
+    /// Send `report` if one is due at `now`.
+    fn send(&mut self, worker: &Worker<'_>, now: u64, report: impl FnOnce() -> String) {
+        let wait = if self.changed {
+            REPORT_AT_MOST_EVERY
+        } else {
+            REPORT_AT_LEAST_EVERY
+        };
+        if now < self.not_before || self.last.is_some_and(|t| now < t.saturating_add(wait)) {
+            return;
+        }
+        if worker.report(&report()) == Reported::Refused {
+            self.not_before = now.saturating_add(REPORT_REFUSED_WAIT);
+        }
+        self.last = Some(now);
+        self.changed = false;
+    }
+}
+
+/// What became of a report.
+#[derive(PartialEq, Eq)]
+enum Reported {
+    Taken,
+    /// The gateway answered, and will not take it.
+    Refused,
+    /// It did not arrive.
+    Lost,
+}
+
 struct Worker<'a> {
     identity: &'a ServiceIdentity,
     gateway: &'a str,
@@ -260,6 +328,29 @@ struct Worker<'a> {
 }
 
 impl Worker<'_> {
+    /// Tell the gateway of the jobs. What goes wrong is logged, and stops nothing.
+    fn report(&self, report: &str) -> Reported {
+        let logger = Logger::new(self.service, &StdoutJsonSink);
+        let sent = client::call(
+            self.identity,
+            self.gateway,
+            self.gateway_service,
+            self.purpose,
+            REPORT_JOBS,
+            report.as_bytes(),
+        );
+        let (reported, reason) = match sent {
+            Ok(answer) if answer.first() == Some(&ACCEPTED) => return Reported::Taken,
+            Ok(answer) => (
+                Reported::Refused,
+                String::from_utf8_lossy(answer.get(1..).unwrap_or_default()).into_owned(),
+            ),
+            Err(e) => (Reported::Lost, e),
+        };
+        logger.warn("jobs not reported", &[("reason", &reason)]);
+        reported
+    }
+
     /// Run one job from its checkpoint and sync its records — unless there are none, or a
     /// source read in full yields a version already synced; then record the new
     /// checkpoint, only once the gateway has accepted the records. Audit, count and log
@@ -270,7 +361,7 @@ impl Worker<'_> {
         store: &mut DurableDatasetStore<R>,
         audit: &mut Governance<L>,
         runs: &mut RunAudit,
-        synced: &mut Option<String>,
+        state: &mut JobState,
         checkpoints: &mut Checkpoints,
     ) -> bool {
         let logger = Logger::new(self.service, &StdoutJsonSink);
@@ -280,7 +371,9 @@ impl Worker<'_> {
             if run.objects == 0 && run.links == 0 {
                 return Ok((run, "nothing new", "the source had no new rows".to_string()));
             }
-            if run.checkpoint.is_none() && synced.as_deref() == Some(run.version.as_str()) {
+            if run.checkpoint.is_none()
+                && state.synced_version.as_deref() == Some(run.version.as_str())
+            {
                 return Ok((run, "unchanged", "already synced".to_string()));
             }
             let response = client::call(
@@ -298,7 +391,7 @@ impl Worker<'_> {
             if *code != ACCEPTED {
                 return Err(format!("the gateway refused the sync: {message}").into());
             }
-            *synced = Some(run.version.clone());
+            state.synced_version = Some(run.version.clone());
             Ok((run, SYNCED, message))
         });
         let result = result.and_then(|(run, outcome, message)| {
@@ -310,6 +403,7 @@ impl Worker<'_> {
 
         match result {
             Ok((run, outcome, message)) => {
+                state.done(now, &run, outcome, outcome == SYNCED);
                 let version = run.version.as_str();
                 let end = match outcome {
                     SYNCED => RunEnd::Synced { version },
@@ -343,6 +437,7 @@ impl Worker<'_> {
                 true
             }
             Err(reason) => {
+                state.failed(now, &reason.to_string());
                 let end = RunEnd::Failed {
                     class: reason.class(),
                 };

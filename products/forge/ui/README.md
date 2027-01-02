@@ -19,6 +19,14 @@ output serves from any static path with no server rewrites and no outbound calls
 (fonts are the only CDN import in the token layer — vendor them locally for a
 fully offline build; see `ui/design-system/src/tokens/fonts.css`).
 
+## Connected to an enclosure
+
+Built with `VITE_GATEWAY=http`, the console signs in at the gateway and has only the
+screens it can fill, in `src/live`: `/` Pipelines, `/connectors`, `/datasets`, `/schedules` and `/projection`, from what the
+Forge worker reports to the gateway. They are read only, show a dash for
+what the server did not say, and read again only when asked, because each read is a signed
+row in a ledger. None of what follows is in that build. [RC-37] [AC-M-4]
+
 ## Screens (7)
 
 `/` Pipeline builder · `/connectors` Connectors · `/datasets` Datasets ·

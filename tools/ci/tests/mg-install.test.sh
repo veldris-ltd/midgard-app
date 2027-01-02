@@ -456,16 +456,16 @@ refuses "a console bundle with more than dist/ is refused" env MGV_OK=1 bash -c 
     mg-install-test "$installer" "$rel" "$work"
 
 # The gateway is connected to the installed products, and to no other. [RF-H-4] [RF-MI-4]
-expect "the gateway is connected to Heimdall and Mimir when they are installed" \
-    ', --heimdall-addr, "heimdall-feed:7730", --mimir-addr, "mimir-server:7720"' \
-    env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; COMPONENTS="forge heimdall mimir"; gateway_extra_args' t "$installer"
-expect "and to neither when they are not" "" \
-    env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; COMPONENTS="forge bifrost"; gateway_extra_args' t "$installer"
+expect "the gateway is connected to Heimdall, Mimir and Bifrost when they are installed" \
+    ', --heimdall-addr, "heimdall-feed:7730", --mimir-addr, "mimir-server:7720", --bifrost-addr, "bifrost-fleet:7740"' \
+    env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; COMPONENTS="forge heimdall mimir bifrost"; gateway_extra_args' t "$installer"
+expect "and to none of them when they are not" "" \
+    env MG_PUBLISH_STATE=/nonexistent bash -c '. "$1"; COMPONENTS="forge"; gateway_extra_args' t "$installer"
 
 # The other apps' consoles: only those of installed products, each verified, in a folder
 # of its own, and listed for the switcher. [RC-37]
-expect "Heimdall and Mimir are served beside Midgard when installed" "heimdall mimir" \
-    bash -c '. "$1"; COMPONENTS="heimdall mimir"; web_apps' t "$installer"
+expect "every installed product is served beside Midgard" "heimdall forge mimir bifrost" \
+    bash -c '. "$1"; COMPONENTS="forge mimir bifrost heimdall"; web_apps' t "$installer"
 expect "an app is served only when its product is installed" "mimir" \
     env MG_WEB_APPS="heimdall mimir" bash -c '. "$1"; COMPONENTS="mimir"; web_apps' t "$installer"
 if command -v python3 >/dev/null 2>&1; then

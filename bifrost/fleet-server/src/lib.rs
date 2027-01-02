@@ -34,6 +34,11 @@
 //! reported failure, every rollout transition and every kill-switch step is audited.
 //! [RF-B-2] [RF-B-3] [AC-RF-B-3d]
 //!
+//! The gateway relays the Bifrost console's reads with [`RELAY`], naming the user it signed
+//! in. Only a peer policy permits to `Relay` may, and the read is then authorised and
+//! audited as the user, by their own roles. Nothing but [`FLEET_STATUS`] is relayed: the
+//! console changes nothing. See [`service_runtime::relay`]. [RC-37]
+//!
 //! Responses are one outcome byte ([`outcome`]) followed by UTF-8: a message, or for
 //! [`FLEET_STATUS`] the fleet as JSON. A [`FETCH_ASSIGNMENT`] response is followed by
 //! the signed assignment's bytes, or by nothing when there is no work.
@@ -49,13 +54,15 @@ use bifrost_fleet::{
 };
 use bifrost_rollout::VersionId;
 use gateway::{Authorised, RequestHandler, Router};
-use governance::Governance;
+use governance::{AuditContext, GovContext, Governance};
 use policy::{Purpose, Resource};
 use pq_mtls::IdentityCert;
 use pq_mtls::{Authorization, WorkloadIdentity};
 use pqc_agility::SigningKey;
 use service_runtime::json::{parse, Json};
 use service_runtime::mesh_context;
+pub use service_runtime::relay::RELAY;
+use service_runtime::relay::{relayed_by, Relayed};
 use service_runtime::strict_json::{no_repeated_keys, object, only_keys};
 use service_runtime::sync::{lock_resource, recover_noting, RECOVERED_POISONED_LOCK};
 use telemetry::{Logger, MetricsRegistry, StdoutJsonSink};
@@ -211,7 +218,8 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
     }
 
     /// The router the PQ-mTLS gateway serves: [`CHECK_IN`], [`FLEET_STATUS`],
-    /// [`SET_CHANNEL`], [`FETCH_ASSIGNMENT`], [`START_ROLLOUT`] and [`KILL_SWITCH`].
+    /// [`SET_CHANNEL`], [`FETCH_ASSIGNMENT`], [`START_ROLLOUT`], [`KILL_SWITCH`] and
+    /// [`RELAY`].
     pub fn router(self: &Arc<Self>) -> Router {
         let service = self.clone();
         let check_in: Arc<dyn RequestHandler> = Arc::new(Authorised(
@@ -249,6 +257,12 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
                 service.kill_switch(peer, auth, body)
             },
         ));
+        let service = self.clone();
+        let relay: Arc<dyn RequestHandler> = Arc::new(Authorised(
+            move |peer: &WorkloadIdentity, auth: &Authorization, body: &[u8]| {
+                service.relay(peer, auth, body)
+            },
+        ));
         Router::new()
             .route(CHECK_IN, check_in)
             .route(FLEET_STATUS, status)
@@ -256,6 +270,7 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
             .route(FETCH_ASSIGNMENT, fetch)
             .route(START_ROLLOUT, start)
             .route(KILL_SWITCH, kill)
+            .route(RELAY, relay)
     }
 
     /// Record an agent's check-in from `peer`, which the channel authorised as
@@ -755,12 +770,79 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
 
     /// The fleet as JSON: channels, installations with liveness, drift, convergence.
     pub fn status(&self, peer: &WorkloadIdentity, authorization: &Authorization) -> Vec<u8> {
-        let now = (self.clock)();
-        let decision = self.governance().authorize(
+        self.status_as(
             &mesh_context(peer, authorization, &self.purpose),
+            AuditContext::default(),
+        )
+    }
+
+    /// Answer a request the gateway relays for a user it signed in. A relay policy
+    /// permits is named on the user's own ledger entry; one it does not has an entry of
+    /// its own. [RC-37] [NFR-SEC-1]
+    pub fn relay(
+        &self,
+        peer: &WorkloadIdentity,
+        authorization: &Authorization,
+        body: &[u8],
+    ) -> Vec<u8> {
+        let now = (self.clock)();
+        let context = mesh_context(peer, authorization, &self.purpose);
+        let mut governance = self.governance();
+        if !governance.permits(&context, &self.resource, RELAY) {
+            let refused = governance.authorize(&context, &self.resource, RELAY, now);
+            drop(governance);
+            return match refused {
+                Ok(_) => self.reply(
+                    RELAY,
+                    outcome::DENIED,
+                    "policy does not permit this identity to relay requests",
+                ),
+                Err(_) => self.reply(RELAY, outcome::FAILED, "the request could not be audited"),
+            };
+        }
+        let request = std::str::from_utf8(body)
+            .map_err(|_| "the request is not UTF-8".to_string())
+            .and_then(|t| parse(t).map_err(|e| format!("the request is not JSON: {e}")))
+            .and_then(|json| Relayed::read(&json, &context.clearance))
+            .and_then(|r| {
+                if r.method == FLEET_STATUS {
+                    Ok(r)
+                } else {
+                    Err("only a fleet read can be relayed".to_string())
+                }
+            });
+        match request {
+            Ok(user) => {
+                drop(governance);
+                self.status_as(&user.context(&self.purpose), relayed_by(&peer.id.0))
+            }
+            Err(e) => {
+                let recorded = governance.record_event(
+                    &peer.id.0,
+                    "Relay: MALFORMED",
+                    &self.resource.id.0,
+                    now,
+                );
+                drop(governance);
+                match recorded {
+                    Ok(_) => self.reply(RELAY, outcome::MALFORMED, &e),
+                    Err(_) => {
+                        self.reply(RELAY, outcome::FAILED, "the request could not be audited")
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`status`](Self::status) for whoever `context` names.
+    fn status_as(&self, context: &GovContext, audit: AuditContext) -> Vec<u8> {
+        let now = (self.clock)();
+        let decision = self.governance().authorize_with(
+            context,
             &self.resource,
             ACTION_READ_FLEET,
             now,
+            audit,
         );
         match decision {
             Ok(d) if d.permitted => {}
@@ -877,7 +959,10 @@ impl<S: LedgerStore + Send + 'static> FleetService<S> {
                 ]),
             ));
         }
+        let seconds = |s: u64| Json::Int(i64::try_from(s).unwrap_or(i64::MAX));
         let body = Json::obj(vec![
+            ("now", seconds(now)),
+            ("staleAfter", seconds(self.stale_after)),
             ("channels", Json::Arr(channels)),
             ("installations", Json::Arr(installations)),
             ("drift", Json::Arr(drift)),

@@ -28,6 +28,7 @@ pub mod boot;
 pub mod cli;
 pub mod data;
 pub mod enclosure;
+pub mod forge_report;
 mod handoff;
 pub mod heimdall_relay;
 pub mod http;
@@ -35,6 +36,7 @@ pub mod login_throttle;
 pub mod mesh_sync;
 mod microsoft;
 mod network;
+pub mod relay;
 pub mod revocations;
 pub mod state_dir;
 pub mod webauthn_client_data;
@@ -316,7 +318,12 @@ pub struct SecuredGateway<S: ObjectStore = InMemoryStore, L: LedgerStore = InMem
     sync_clearance: Clearance,
     /// The way to `heimdall-feed` the Heimdall routes are relayed through; `None`
     /// answers them 503. [RF-CA-10] [RF-H-4]
-    heimdall: Option<Arc<dyn heimdall_relay::HeimdallTransport>>,
+    heimdall: Option<Arc<dyn relay::Transport>>,
+    /// The way to `bifrost-fleet` the Bifrost console's reads are relayed through; `None`
+    /// answers them 503. [RC-37]
+    bifrost: Option<Arc<dyn relay::Transport>>,
+    /// What the Forge worker last said of its jobs. See [`forge_report`].
+    forge: Mutex<forge_report::Reports>,
     /// The governed agent loop the agent routes run, if this gateway hosts one.
     /// [RF-MI-4]
     agent: Option<Arc<agent::AgentHost>>,
@@ -446,6 +453,8 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 compartments: BTreeSet::new(),
             },
             heimdall: None,
+            bifrost: None,
+            forge: Mutex::default(),
             agent: None,
             hasher: Pbkdf2Hasher::production(),
             metrics,
@@ -775,18 +784,28 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// Relay the Heimdall routes (`/api/v1/heimdall/...`) to `heimdall-feed` through
     /// `transport`, for the signed-in user. See [`heimdall_relay`]. [RF-CA-10]
     /// [RF-H-4]
-    pub fn with_heimdall(mut self, transport: Arc<dyn heimdall_relay::HeimdallTransport>) -> Self {
+    pub fn with_heimdall(mut self, transport: Arc<dyn relay::Transport>) -> Self {
         self.heimdall = Some(transport);
         self
     }
 
+    /// Relay the Bifrost console's reads (`/api/v1/bifrost/fleet`) to `bifrost-fleet`
+    /// through `transport`, for the signed-in user. See [`relay`]. [RC-37]
+    pub fn with_bifrost(mut self, transport: Arc<dyn relay::Transport>) -> Self {
+        self.bifrost = Some(transport);
+        self
+    }
+
     /// `GET /api/v1/apps` — the apps this gateway serves, for the console's switcher:
-    /// Midgard, and each product it is connected to. [RC-37]
+    /// Midgard, and each product it is connected to; Forge once its worker has reported
+    /// its jobs. [RC-37]
     fn apps_json(&self) -> Json {
         let apps = [
             ("midgard", true),
             ("heimdall", self.heimdall.is_some()),
+            ("forge", self.recover(&self.forge, "forge reports").any()),
             ("mimir", self.agent.is_some()),
+            ("bifrost", self.bifrost.is_some()),
         ];
         let served = apps.iter().filter(|(_, on)| *on);
         Json::obj(vec![(
@@ -2114,26 +2133,13 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     /// Serve a Heimdall route by relaying it to `heimdall-feed` for the signed-in
     /// user; a decision steps up first. See [`heimdall_relay`]. [RF-CA-10] [RF-H-4]
     fn serve_heimdall(&self, req: &Request, claims: &TokenClaims, now: u64) -> Response {
-        use heimdall_relay::{page_payload, relay, unavailable, workflow_step, RelayedUser};
+        use heimdall_relay::{page_payload, workflow_step};
         let Some(transport) = self.heimdall.as_ref() else {
-            return unavailable("this gateway is not connected to Heimdall");
+            return relay::unavailable("this gateway is not connected to Heimdall");
         };
-        let mut clearance = enclosure::band(claims.level).to_string();
-        if !claims.compartments.is_empty() {
-            clearance.push(':');
-            clearance.push_str(
-                &claims
-                    .compartments
-                    .iter()
-                    .map(|c| c.0.as_str())
-                    .collect::<Vec<_>>()
-                    .join(","),
-            );
-        }
-        let user = RelayedUser {
-            subject: &claims.subject,
-            roles: claims.roles.iter().map(|r| r.0.as_str()).collect(),
-            clearance,
+        let user = relayed_user(claims);
+        let relay = |method: &str, payload: &str, step_up: Option<&str>| {
+            relay::relay("Heimdall", transport, &user, method, payload, step_up)
         };
         let not_found = || {
             Response::json(
@@ -2148,25 +2154,19 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                     req.query_param("limit"),
                     req.query_param("includeHidden"),
                 );
-                relay(transport, &user, "ReadPicture", &page, None)
+                relay("ReadPicture", &page, None)
             }
-            ("POST", "/api/v1/heimdall/options") => {
-                relay(transport, &user, "RequestOptions", &req.body, None)
-            }
-            ("GET", "/api/v1/heimdall/workflows") => {
-                relay(transport, &user, "ListWorkflows", "", None)
-            }
-            ("POST", "/api/v1/heimdall/workflows") => {
-                relay(transport, &user, "ProposeAction", &req.body, None)
-            }
+            ("POST", "/api/v1/heimdall/options") => relay("RequestOptions", &req.body, None),
+            ("GET", "/api/v1/heimdall/workflows") => relay("ListWorkflows", "", None),
+            ("POST", "/api/v1/heimdall/workflows") => relay("ProposeAction", &req.body, None),
             ("POST", heimdall_relay::HOLD_PATH) => {
                 let body = Json::obj(vec![("hold", Json::Bool(true))]).encode();
-                relay(transport, &user, "HoldOrders", &body, None)
+                relay("HoldOrders", &body, None)
             }
             ("POST", path) => match workflow_step(path) {
                 Some((id, "execute")) if !heimdall_relay::carries_code(&req.body) => {
                     let body = Json::obj(vec![("id", Json::s(id))]).encode();
-                    relay(transport, &user, "ExecuteAction", &body, None)
+                    relay("ExecuteAction", &body, None)
                 }
                 Some((id, step)) => {
                     let ctx = gov_context(claims);
@@ -2192,8 +2192,6 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                         ),
                     };
                     relay(
-                        transport,
-                        &user,
                         method,
                         &Json::obj(body).encode(),
                         Some(step_up.relay_name()),
@@ -2203,6 +2201,42 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             },
             _ => not_found(),
         }
+    }
+
+    /// Serve a Bifrost route: the fleet, relayed to `bifrost-fleet` for the signed-in user,
+    /// whom its own policy must let `ReadFleet`. The console only reads. [RC-37]
+    fn serve_bifrost(&self, req: &Request, claims: &TokenClaims) -> Response {
+        let Some(transport) = self.bifrost.as_ref() else {
+            return relay::unavailable("this gateway is not connected to Bifrost");
+        };
+        match (req.method.as_str(), req.path.as_str()) {
+            ("GET", "/api/v1/bifrost/fleet") => relay::relay(
+                "Bifrost",
+                transport,
+                &relayed_user(claims),
+                "FleetStatus",
+                "",
+                None,
+            ),
+            _ => Response::json(404, error_json("no such Bifrost route").encode()),
+        }
+    }
+
+    /// Serve a Forge route: the jobs its worker last reported that the signed-in user is
+    /// cleared for. See [`forge_report`]. [RC-37] [NFR-SEC-2]
+    fn serve_forge(&self, req: &Request, claims: &TokenClaims, now: u64) -> Response {
+        if (req.method.as_str(), req.path.as_str()) != ("GET", "/api/v1/forge/jobs") {
+            return Response::json(404, error_json("no such Forge route").encode());
+        }
+        let reports = self.recover(&self.forge, "forge reports");
+        if !reports.any() {
+            return relay::unavailable("Forge has not reported to this gateway since it started");
+        }
+        Response::ok(
+            reports
+                .to_json(&gov_context(claims).clearance, now)
+                .encode(),
+        )
     }
 
     /// Check `code` against `subject`'s enrolled TOTP secret, with one step of skew,
@@ -2555,6 +2589,12 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         }
         if req.path.starts_with("/api/v1/heimdall/") {
             return self.serve_heimdall(req, claims, now);
+        }
+        if req.path.starts_with("/api/v1/bifrost/") {
+            return self.serve_bifrost(req, claims);
+        }
+        if req.path.starts_with("/api/v1/forge/") {
+            return self.serve_forge(req, claims, now);
         }
         let ctx = gov_context(claims);
         let result = match (req.method.as_str(), req.path.as_str()) {
@@ -3435,6 +3475,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/heimdall/workflows"),
     ("POST", "/api/v1/heimdall/orders/hold"),
     ("POST", "/api/v1/heimdall/orders/release"),
+    ("GET", "/api/v1/bifrost/fleet"),
+    ("GET", "/api/v1/forge/jobs"),
 ];
 
 /// What an administration request puts in the ledger: who, the action, and on what.
@@ -3508,6 +3550,27 @@ fn route_label(method: &str, path: &str) -> &'static str {
         ("POST", Some((_, "deny"))) => "/api/v1/heimdall/workflows/{id}/deny",
         ("POST", Some((_, "execute"))) => "/api/v1/heimdall/workflows/{id}/execute",
         _ => "other",
+    }
+}
+
+/// The signed-in user, as a product's service is told of them.
+fn relayed_user(claims: &TokenClaims) -> relay::RelayedUser<'_> {
+    let mut clearance = enclosure::band(claims.level).to_string();
+    if !claims.compartments.is_empty() {
+        clearance.push(':');
+        clearance.push_str(
+            &claims
+                .compartments
+                .iter()
+                .map(|c| c.0.as_str())
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+    }
+    relay::RelayedUser {
+        subject: &claims.subject,
+        roles: claims.roles.iter().map(|r| r.0.as_str()).collect(),
+        clearance,
     }
 }
 

@@ -31,6 +31,9 @@
 //! marking, or changing an object a named human approved a change to, is an operator
 //! action, not a sync. [VLD-ANB-MIDGARD-0001] [VLD-ANB-MIDGARD-0073]
 //!
+//! A workload that may sync also reports its jobs here, for the Forge console: see
+//! [`crate::forge_report`].
+//!
 //! Responses are one outcome byte ([`outcome`]) followed by a UTF-8 message.
 
 use std::collections::BTreeSet;
@@ -50,6 +53,7 @@ use service_runtime::{
 };
 
 use crate::enclosure::Enclosure;
+use crate::forge_report::{self, REPORT_JOBS};
 use crate::import_file::{parse_import, Import};
 use crate::SecuredGateway;
 
@@ -276,6 +280,57 @@ impl<L: LedgerStore> SecuredGateway<DurableObjectStore, L> {
         )
     }
 
+    /// Keep `body`, what the authenticated workload `peer` says of its jobs, for the Forge
+    /// console. Whoever may sync may report. See [`crate::forge_report`]. [FR-F-2]
+    pub fn report_jobs(
+        &self,
+        peer: &WorkloadIdentity,
+        authorization: &Authorization,
+        purpose: &str,
+        body: &[u8],
+        now: u64,
+    ) -> Vec<u8> {
+        let context = mesh_context(peer, authorization, &Purpose(purpose.to_string()));
+        let resource = sync_resource("forge-jobs", purpose);
+        {
+            let mut enclosure = self.lock();
+            let governance = enclosure.governance_mut();
+            // One a minute, so only a refusal and a workload's first are recorded.
+            if !governance.permits(&context, &resource, ACTION_SYNC_RECORDS) {
+                return match governance.authorize(&context, &resource, ACTION_SYNC_RECORDS, now) {
+                    Ok(_) => reply(
+                        outcome::DENIED,
+                        "policy does not permit this workload to report jobs",
+                    ),
+                    Err(_) => reply(outcome::FAILED, "the report could not be audited"),
+                };
+            }
+        }
+        let report = match forge_report::read(body, now) {
+            Ok(report) => report,
+            Err(e) => return reply(outcome::MALFORMED, &e),
+        };
+        let first = !self.recover(&self.forge, "forge reports").has(&peer.id.0);
+        if first {
+            let recorded = self.lock().governance_mut().record_event(
+                &peer.id.0,
+                "REPORT forge jobs",
+                "forge-jobs",
+                now,
+            );
+            if recorded.is_err() {
+                return reply(outcome::FAILED, "the report could not be audited");
+            }
+        }
+        let kept = self
+            .recover(&self.forge, "forge reports")
+            .keep(&peer.id.0, report);
+        match kept {
+            Ok(()) => reply(outcome::ACCEPTED, "reported"),
+            Err(e) => reply(outcome::FAILED, e),
+        }
+    }
+
     /// The first object in `import` this sync may not write, and why: its marking is
     /// above the sync clearance, it would lower the marking or widen the purposes of
     /// the object it replaces, or it names an object under a live or redeemed human
@@ -319,7 +374,7 @@ impl<L: LedgerStore> SecuredGateway<DurableObjectStore, L> {
     }
 }
 
-/// Serve [`SYNC_RECORDS`] for `gateway` over PQ-mTLS on `bind`, on a background thread,
+/// Serve [`SYNC_RECORDS`] and [`REPORT_JOBS`] for `gateway` over PQ-mTLS on `bind`, on a background thread,
 /// presenting `identity`. `channel_policy` decides who may open the channel, which opens
 /// for `purpose` only. The door serves within `limits` — a connection cap and timeouts,
 /// and a per-identity rate limit and request quota — and counts its connections in the
@@ -334,6 +389,12 @@ pub fn spawn_mesh_listener<L: LedgerStore + Send + 'static>(
 ) -> std::io::Result<SocketAddr> {
     let metrics = gateway.metrics_registry();
     let declared = purpose.to_string();
+    let (reporting, reported) = (gateway.clone(), declared.clone());
+    let reports: Arc<dyn RequestHandler> = Arc::new(Authorised(
+        move |peer: &WorkloadIdentity, auth: &Authorization, body: &[u8]| {
+            reporting.report_jobs(peer, auth, &reported, body, crate::now_secs())
+        },
+    ));
     let handler: Arc<dyn RequestHandler> = Arc::new(Authorised(
         move |peer: &WorkloadIdentity, auth: &Authorization, body: &[u8]| {
             gateway.sync_records(peer, auth, &declared, body, crate::now_secs())
@@ -348,7 +409,11 @@ pub fn spawn_mesh_listener<L: LedgerStore + Send + 'static>(
             identity.anchor.clone(),
             pdp,
             sync_resource("fabric-sync-channel", purpose),
-            Arc::new(Router::new().route(SYNC_RECORDS, handler)),
+            Arc::new(
+                Router::new()
+                    .route(SYNC_RECORDS, handler)
+                    .route(REPORT_JOBS, reports),
+            ),
         ),
         &limits,
     );

@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "midgardWeb": "yes",
   "description": "Forge console — data operations (ingest / transform / version / project) on the ported design system",
   "scripts": {
     "dev": "vite",

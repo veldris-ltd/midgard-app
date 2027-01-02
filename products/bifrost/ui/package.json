@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "midgardWeb": "yes",
   "description": "Bifrost release console — continuous delivery (PQ-signed artefacts, rings, fleet, offline bundles, rollback)",
   "scripts": {
     "dev": "vite",

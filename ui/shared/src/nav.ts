@@ -68,9 +68,9 @@ export const NAV: Record<ConsoleProduct, NavConfig> = {
         { id: 'pipeline', label: 'Pipelines', icon: 'workflow', href: '/', badge: '38' },
         { id: 'connectors', label: 'Connectors', icon: 'database', href: '/connectors' },
         { id: 'datasets', label: 'Datasets', icon: 'table', href: '/datasets', badge: '412' },
-        { id: 'health', label: 'Data health', icon: 'activity', href: '/health', badge: '3' },
+        { id: 'health', label: 'Data health', icon: 'activity', href: '/health', badge: '3', notConnected: true },
         { id: 'schedules', label: 'Schedules', icon: 'clock', href: '/schedules' },
-        { id: 'ide', label: 'Transform IDE', icon: 'code', href: '/ide' },
+        { id: 'ide', label: 'Transform IDE', icon: 'code', href: '/ide', notConnected: true },
       ] },
       { title: 'FABRIC', items: [
         { id: 'projection', label: 'Object projection', icon: 'boxes', href: '/projection' },
@@ -102,13 +102,13 @@ export const NAV: Record<ConsoleProduct, NavConfig> = {
     sections: [
       { title: 'DELIVERY', items: [
         { id: 'releases', label: 'Releases', icon: 'rocket', href: '/' },
-        { id: 'artefacts', label: 'Artefacts', icon: 'package', href: '/artefacts', badge: '58' },
+        { id: 'artefacts', label: 'Artefacts', icon: 'package', href: '/artefacts', badge: '58', notConnected: true },
         { id: 'channels', label: 'Channels', icon: 'git-branch', href: '/channels', badge: '3' },
-        { id: 'bundles', label: 'Offline bundles', icon: 'download', href: '/bundles', badge: '2' },
+        { id: 'bundles', label: 'Offline bundles', icon: 'download', href: '/bundles', badge: '2', notConnected: true },
       ] },
       { title: 'FLEET', items: [
         { id: 'fleet', label: 'Fleet & drift', icon: 'server', href: '/fleet' },
-        { id: 'rollback', label: 'Rollback centre', icon: 'undo-2', href: '/rollback' },
+        { id: 'rollback', label: 'Rollback centre', icon: 'undo-2', href: '/rollback', notConnected: true },
       ] },
     ],
   },

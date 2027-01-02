@@ -2,16 +2,17 @@
 //! heimdall-feed, naming the user, their roles and their clearance; a decision needs
 //! the user's one-time code first, and a refused step-up never reaches Heimdall and is
 //! in the gateway's ledger; heimdall-feed's answer becomes the HTTP status; with no
-//! relay configured, or Heimdall unreachable, the routes answer 503. [RF-CA-10]
+//! relay configured, or Heimdall unreachable, the routes answer 503. The Bifrost console's
+//! read is relayed to bifrost-fleet the same way. [RF-CA-10]
 //! [RF-H-4] [NFR-AI-1]
 #![cfg(feature = "backend-fips")]
 
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use http_gateway::heimdall_relay::HeimdallTransport;
 use http_gateway::http::{Request, Response};
 use http_gateway::json::{parse, Json};
+use http_gateway::relay::Transport;
 use http_gateway::{demo_approver, demo_operator, SecuredGateway};
 use iam::TotpSecret;
 
@@ -45,7 +46,7 @@ impl Fake {
 
 struct Shared(Arc<Fake>);
 
-impl HeimdallTransport for Shared {
+impl Transport for Shared {
     fn relay(&self, envelope: &[u8]) -> Result<Vec<u8>, String> {
         let json = parse(std::str::from_utf8(envelope).unwrap()).unwrap();
         self.0.seen.lock().unwrap().push(json);
@@ -196,17 +197,60 @@ fn without_a_relay_the_heimdall_routes_answer_503() {
     assert_eq!(r.status, 503, "{}", r.body);
 }
 
+/// The Bifrost console reads the fleet through bifrost-fleet, as the user, and there is no
+/// route that changes anything. [RC-37]
+#[test]
+fn the_fleet_is_read_through_bifrost_as_the_user() {
+    let fake = Fake::new();
+    let at = t0();
+    let path = "/api/v1/bifrost/fleet";
+    let gw = gateway(None);
+    let token = login(&gw, "olive", at);
+    assert_eq!(
+        call(&gw, "GET", path, "", "", Some(&token), at + 1).status,
+        503
+    );
+
+    let gw = gateway(None).with_bifrost(Arc::new(Shared(fake.clone())));
+    let token = login(&gw, "olive", at);
+    fake.answer(0, r#"{"channels":[]}"#);
+    let r = call(&gw, "GET", path, "", "", Some(&token), at + 1);
+    assert_eq!((r.status, r.body.as_str()), (200, r#"{"channels":[]}"#));
+    let sent = fake.last();
+    assert_eq!(sent.str_field("method"), Some("FleetStatus"));
+    let user = sent.get("user").unwrap();
+    assert_eq!(user.str_field("subject"), Some("olive"));
+    assert_eq!(user.str_field("clearance"), Some("confidential:OPS-N"));
+
+    fake.answer(1, "policy does not permit this identity to read the fleet");
+    let r = call(&gw, "GET", path, "", "", Some(&token), at + 2);
+    assert_eq!(r.status, 403, "{}", r.body);
+
+    let relayed = fake.count();
+    assert_eq!(call(&gw, "GET", path, "", "", None, at + 3).status, 401);
+    let r = call(&gw, "POST", path, "", "{}", Some(&token), at + 3);
+    assert_ne!(r.status, 200, "{}", r.body);
+    assert_eq!(fake.count(), relayed);
+}
+
 /// The apps the console offers are the ones served here: Heimdall only when it is
 /// connected (the development gateway hosts the agent loop, so Mimir always is), and
 /// nothing to someone who is not signed in. [RC-37]
 #[test]
 fn only_connected_apps_are_listed() {
     let fake = Fake::new();
-    for (fake, expected) in [
-        (Some(&fake), r#"{"apps":["midgard","heimdall","mimir"]}"#),
-        (None, r#"{"apps":["midgard","mimir"]}"#),
+    let bifrost = |gw: SecuredGateway| gw.with_bifrost(Arc::new(Shared(fake.clone())));
+    for (gw, expected) in [
+        (
+            gateway(Some(&fake)),
+            r#"{"apps":["midgard","heimdall","mimir"]}"#,
+        ),
+        (gateway(None), r#"{"apps":["midgard","mimir"]}"#),
+        (
+            bifrost(gateway(None)),
+            r#"{"apps":["midgard","mimir","bifrost"]}"#,
+        ),
     ] {
-        let gw = gateway(fake);
         let token = login(&gw, "olive", t0());
         let answer = call(&gw, "GET", "/api/v1/apps", "", "", Some(&token), t0());
         assert_eq!(answer.status, 200);

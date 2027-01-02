@@ -150,7 +150,14 @@ Mimir's Agent Studio runs against the edge the same way: built with `VITE_GATEWA
 VITE_GATEWAY=http pnpm --filter @midgard/console-mimir dev      # :5175
 ```
 
-Six more consoles exist and run, but only against their in-browser mock gateways (`@midgard/sdk/mock`), under a demonstration banner and with no sign-in: the edge exposes neither their routes nor their origins (Heimdall too, when built with `VITE_GATEWAY=mock`):
+Bifrost and Forge run against the edge the same way, read only. Bifrost shows the fleet the gateway relays from bifrost-fleet (`--bifrost-addr`, set in compose), and Forge the jobs its worker reports to the gateway's mesh door. Add their origins with `--allow-origin`:
+
+```bash
+VITE_GATEWAY=http pnpm --filter @midgard/console-bifrost dev    # :5177
+VITE_GATEWAY=http pnpm --filter @midgard/console-forge dev      # :5174
+```
+
+These consoles also run against their in-browser mock gateways (`@midgard/sdk/mock`), under a demonstration banner and with no sign-in, when built with `VITE_GATEWAY=mock`:
 
 ```bash
 VITE_GATEWAY=mock pnpm --filter @midgard/console-forge    dev   # :5174

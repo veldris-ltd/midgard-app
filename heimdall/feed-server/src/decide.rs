@@ -59,12 +59,13 @@ use heimdall_workflow::{
     ActionTypeCatalog, Actuator, DispatchActuator, EffectError, Effector, Execution,
     ProposedAction, WorkflowState,
 };
-use policy::{dominates, join, meet, Clearance, Marking, Purpose, Role};
+use policy::{dominates, join, Clearance, Marking, Purpose, Role};
 use pq_mtls::{Authorization, WorkloadIdentity};
 use pqc_agility::{OsRng, Rng};
 use service_runtime::json::{self, Json};
 use service_runtime::marking::{band, open_marking, parse_marking};
 use service_runtime::mesh::certified_clearance;
+use service_runtime::relay::Relayed;
 
 use crate::hold::OrderHold;
 use crate::{outcome, FeedService, READ_PICTURE};
@@ -1293,63 +1294,19 @@ fn caller_marking(clearance: &Clearance) -> Marking {
     }
 }
 
-/// The user, method and payload a relay envelope carries, for the relaying `peer`:
-/// `{"user": {"subject", "roles": [...], "clearance": "BAND[:C,...]"}, "method",
-/// "payload", "stepUp"?}`. The user is `user:<subject>`, at the meet of their
-/// clearance and the relay's.
+/// The caller, method and payload a relay envelope carries, for the relaying peer. See
+/// [`service_runtime::relay`].
 fn relayed(body: &Json, relay: &Caller) -> Result<(Caller, String, String), String> {
-    let user = body.get("user").ok_or("'user' is required")?;
-    let subject = user
-        .str_field("subject")
-        .ok_or("'user.subject' is required")?;
-    if subject.is_empty() || subject.chars().count() > 128 || subject.chars().any(char::is_control)
-    {
-        return Err("'user.subject' must be 1 to 128 printable characters".into());
-    }
-    let roles: BTreeSet<Role> = match user.get("roles") {
-        Some(Json::Arr(items)) => items
-            .iter()
-            .map(|r| r.as_str().map(|r| Role(r.to_string())))
-            .collect::<Option<_>>()
-            .ok_or("'user.roles' must be strings")?,
-        _ => return Err("'user.roles' is required".into()),
-    };
-    let marking = parse_marking(
-        user.str_field("clearance")
-            .ok_or("'user.clearance' is required")?,
-    )
-    .map_err(|e| format!("'user.clearance': {e}"))?;
-    let clearance = meet(&caller_clearance(&marking), &relay.clearance);
-    let method = body
-        .str_field("method")
-        .ok_or("'method' is required")?
-        .to_string();
-    let payload = match body.get("payload") {
-        None | Some(Json::Null) => String::new(),
-        Some(Json::Str(s)) => s.clone(),
-        Some(_) => return Err("'payload' must be a string".into()),
-    };
-    let step_up = match body.get("stepUp") {
-        None | Some(Json::Null) => None,
-        Some(Json::Str(s)) if !s.is_empty() && s.len() <= 32 => Some(s.clone()),
-        Some(_) => return Err("'stepUp' must be a short string".into()),
-    };
+    let r = Relayed::read(body, &relay.clearance)?;
     Ok((
         Caller {
-            subject: format!("user:{subject}"),
-            roles,
-            clearance,
+            subject: r.subject,
+            roles: r.roles,
+            clearance: r.clearance,
             relayed_by: Some(relay.subject.clone()),
-            step_up,
+            step_up: r.step_up,
         },
-        method,
-        payload,
+        r.method,
+        r.payload,
     ))
-}
-
-fn caller_clearance(m: &Marking) -> Clearance {
-    Clearance {
-        level: m.level,
-        compartments: m.compartments.clone(),
-    }
 }

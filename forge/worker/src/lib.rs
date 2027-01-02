@@ -74,6 +74,7 @@ use service_runtime::strict_json::{
 };
 
 pub mod egress;
+pub mod report;
 pub mod run_audit;
 
 /// The one jobs file version this build reads.

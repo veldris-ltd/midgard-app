@@ -20,7 +20,7 @@ pub const HANDOFF_TTL: u64 = 15;
 /// The most codes held at once; past it the oldest goes.
 const MAX_CODES: usize = 1024;
 /// The apps a session can be moved to.
-const APPS: &[&str] = &["midgard", "heimdall", "mimir"];
+const APPS: &[&str] = &["midgard", "heimdall", "forge", "mimir", "bifrost"];
 
 /// Codes waiting to be taken, by the SHA-256 of each.
 #[derive(Default)]
