@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { DataProvider } from './DataProvider';
+import { WEB_APPS, appHref, handOver, HANDOVER_MS, isWebApp, takeOver, withdraw, type WebApp } from './apps';
 import { FrontDoor, type Credentials, type FrontDoorProps } from './frontdoor/FrontDoor';
+import type { MicrosoftAnswer, MicrosoftOrganisation, MicrosoftSignIn } from './frontdoor/microsoft';
 import { alreadyOver, CLOCK_AHEAD } from './frontdoor/problems';
 import { NETWORK_EVERY_MS, type NetworkState } from './seals';
 import { signOutAtServer, type Logout } from './signOut';
@@ -17,7 +19,8 @@ import { signOutAtServer, type Logout } from './signOut';
  *
  * The token is held in React state only, never in web storage, so no script on the
  * origin can read it back from there. A reload therefore returns to sign-in, by
- * design. Signing out tells the edge first (`logout`), which revokes the token so a
+ * design. A move to another app of the same server takes the session along by a code
+ * the edge gives for it, which works once and for seconds (`apps.ts`). Signing out tells the edge first (`logout`), which revokes the token so a
  * copy of it is refused too, and only then clears the session here.
  * [RC-37] [RC-29] [VLD-ANB-MIDGARD-0021]
  *
@@ -65,11 +68,32 @@ export interface AuthGateProps<C, S extends SessionIdentity = SessionIdentity> {
     baseUrl: string,
     details: { username: string; activationCode: string; password: string },
   ) => Promise<{ otpauth?: string }>;
+  /** Sign in with Microsoft (the SDK's three calls). Without it the page never offers
+   *  it. [RF-IAM-4] */
+  microsoft?: {
+    organisations: (baseUrl: string, origin: string) => Promise<MicrosoftOrganisation[]>;
+    start: (baseUrl: string, organisation: string) => string;
+    finish: (
+      baseUrl: string,
+      code?: string,
+    ) => Promise<Exclude<MicrosoftAnswer, { state: 'signed-in' }> | { state: 'signed-in'; token: string }>;
+  };
   /** Whether the edge answers (the SDK `health`). Without it the page does not say. */
   health?: (baseUrl: string) => Promise<boolean>;
   /** What the edge knows of its server's connection (the SDK `networkState`), for the
    *  frame's status light. Without it the light says it was not checked. */
   network?: (baseUrl: string, token: string) => Promise<NetworkState>;
+  /** Which app this is, which its server runs (the SDK `installedApps`), and how a
+   *  session moves between them (the SDK `leaveFor` and `arriveAt`). With all three, the
+   *  frame offers the others, and moving to one keeps the session. */
+  app?: WebApp;
+  apps?: (baseUrl: string, token: string, site: string) => Promise<string[]>;
+  move?: {
+    /** A code for this session, for the page of `app`. */
+    leave: (baseUrl: string, token: string, app: string) => Promise<string>;
+    /** The session a code was given for: its token. */
+    arrive: (baseUrl: string, code: string, app: string) => Promise<string>;
+  };
   children: React.ReactNode;
 }
 
@@ -80,9 +104,27 @@ interface SessionState {
   signOut: (() => void) | null;
   /** Whether the server is cut off from outside networks; `null` in mock mode. */
   network: NetworkState | null;
+  /** The server's apps, this one included; empty until they are known, and in mock mode. */
+  apps: InstalledApp[];
 }
 
-const SessionContext = React.createContext<SessionState>({ session: null, signOut: null, network: null });
+/** An app this person can move to. */
+export interface InstalledApp {
+  id: WebApp;
+  href: string;
+  /** Open it in this tab, signed in as now. */
+  open: () => void;
+}
+
+const NONE: SessionState = { session: null, signOut: null, network: null, apps: [] };
+const SessionContext = React.createContext<SessionState>(NONE);
+
+/** The code another app left for this page, read once however often React asks. */
+let left: { code: string | null } | null = null;
+function sessionLeft(app: WebApp | undefined): string | null {
+  left ??= { code: takeOver(window.sessionStorage, app, Date.now()) };
+  return left.code;
+}
 
 /** The signed-in session and a way to end it, for the console frame (the Account
  *  menu) and any screen that shows who is acting. [RC-37] */
@@ -93,7 +135,7 @@ export function useSession(): SessionState {
 export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
   props: AuthGateProps<C, S>,
 ): React.ReactElement {
-  const { mode, baseUrl, mockClient, makeClient, login, whoami, logout, activate, health, network, children } = props;
+  const { mode, baseUrl, mockClient, makeClient, login, whoami, logout, activate, microsoft, health, network, app, apps, move, children } = props;
   if (mode === 'mock' && mockClient === undefined) {
     throw new Error(
       "AuthGate: mode 'mock' needs a mockClient; load one with await import('@midgard/sdk/mock')",
@@ -107,6 +149,12 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
   const [net, setNet] = React.useState<NetworkState>('unknown');
   // The front door stays over the console while its wall opens, then goes.
   const [atDoor, setAtDoor] = React.useState(true);
+  // Coming from another app, there is no door unless its session is refused.
+  const [arriving, setArriving] = React.useState(() => {
+    const code = sessionLeft(app); // whatever this page is, nothing stays in storage
+    return mode === 'http' && move !== undefined && code !== null;
+  });
+  const [ids, setIds] = React.useState<WebApp[]>([]);
 
   const end = React.useCallback((message: string | null) => {
     setToken(null);
@@ -148,29 +196,96 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
     };
   }, [network, baseUrl, token]);
 
+  // What else the server runs. Unanswered, nothing is offered.
+  React.useEffect(() => {
+    setIds([]);
+    const site = app && appHref(app, 'midgard', window.location.href);
+    if (!apps || !token || !site) return undefined;
+    let gone = false;
+    void apps(baseUrl, token, site).then((found) => {
+      if (!gone) setIds(WEB_APPS.filter((id) => found.includes(id)));
+    });
+    return () => {
+      gone = true;
+    };
+  }, [apps, app, baseUrl, token]);
+  const installed = React.useMemo<InstalledApp[]>(() => {
+    if (!app || !token || !move || !isWebApp(app)) return [];
+    return ids.flatMap((id) => {
+      const href = appHref(app, id, window.location.href);
+      if (href === null) return [];
+      const open = () => {
+        void move
+          .leave(baseUrl, token, id)
+          .then((code) => {
+            handOver(window.sessionStorage, code, id, Date.now());
+            // If this page is still here, the move did not happen.
+            setTimeout(() => withdraw(window.sessionStorage), HANDOVER_MS);
+          })
+          // Without a code the app still opens, and asks for a sign-in.
+          .catch(() => undefined)
+          .then(() => window.location.assign(href));
+      };
+      return [{ id, href, open }];
+    });
+  }, [app, token, ids, move, baseUrl]);
+
   const client = React.useMemo<C | undefined>(
     () => (mode === 'mock' || !token || !session ? mockClient : makeClient(token, session, expire)),
     [mode, token, session, mockClient, makeClient, expire],
   );
   const state = React.useMemo<SessionState>(
-    () => (mode === 'mock' ? { session: null, signOut: null, network: null } : { session, signOut, network: net }),
-    [mode, session, signOut, net],
+    () => (mode === 'mock' ? NONE : { session, signOut, network: net, apps: installed }),
+    [mode, session, signOut, net, installed],
   );
 
-  const signIn = React.useCallback(
-    async (creds: Credentials) => {
-      const res = await login(baseUrl, creds);
-      const s = await whoami(baseUrl, res.token);
+  const begin = React.useCallback(
+    async (fresh: string) => {
+      const s = await whoami(baseUrl, fresh);
       if (alreadyOver(s.expiresAt, Date.now())) {
         // Never opened here, so end it at the edge too, where it may still be good.
-        void logout?.(baseUrl, res.token).catch(() => undefined);
+        void logout?.(baseUrl, fresh).catch(() => undefined);
         throw new Error(CLOCK_AHEAD);
       }
       setNotice(null);
       setSession(s);
-      setToken(res.token);
+      setToken(fresh);
     },
-    [login, whoami, logout, baseUrl],
+    [whoami, logout, baseUrl],
+  );
+  // The session brought from another app: the server says whose it is, or it is over.
+  React.useEffect(() => {
+    if (!arriving) return;
+    const brought = sessionLeft(app);
+    left = { code: null };
+    if (brought === null || !app || !move) return;
+    move
+      .arrive(baseUrl, brought, app)
+      .then(begin)
+      .then(() => setAtDoor(false))
+      .catch(() => setNotice(EXPIRED))
+      .finally(() => setArriving(false));
+  }, [arriving, app, move, baseUrl, begin]);
+  const signIn = React.useCallback(
+    async (creds: Credentials) => {
+      const res = await login(baseUrl, creds);
+      await begin(res.token);
+    },
+    [login, begin, baseUrl],
+  );
+  const viaMicrosoft = React.useMemo<MicrosoftSignIn | undefined>(
+    () =>
+      microsoft && {
+        organisations: () => microsoft.organisations(baseUrl, window.location.origin),
+        leave: (organisation) => window.location.assign(microsoft.start(baseUrl, organisation)),
+        finish: async (code) => {
+          const answer = await microsoft.finish(baseUrl, code);
+          if (answer.state !== 'signed-in') return answer;
+          await begin(answer.token);
+          return { state: 'signed-in' };
+        },
+      },
+    [microsoft, begin, baseUrl],
   );
   const activateHere = React.useMemo<FrontDoorProps['activate']>(
     () => activate && ((details) => activate(baseUrl, details)),
@@ -187,11 +302,12 @@ export function AuthGate<C, S extends SessionIdentity = SessionIdentity>(
           <DataProvider client={client}>{children}</DataProvider>
         </SessionContext.Provider>
       )}
-      {mode === 'http' && (atDoor || !inside) && (
+      {mode === 'http' && !arriving && (atDoor || !inside) && (
         <FrontDoor
           key="front-door"
           signIn={signIn}
           activate={activateHere}
+          microsoft={viaMicrosoft}
           checkHealth={checkHealth}
           notice={notice}
           open={inside}

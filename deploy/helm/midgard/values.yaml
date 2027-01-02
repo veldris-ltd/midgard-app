@@ -317,6 +317,18 @@ egressBroker:
   image: haproxy@sha256:34cc7d1f6142464d7d2b73e2a1eef7392556dbf304160aef543e513cfd9e5162
   upstreamPorts: []
 
+# Sign in with Microsoft 365: off, and nothing leaves the enclosure for it, unless
+# enabled. The gateway then asks a small broker, which can reach
+# login.microsoftonline.com on 443 and nothing else, and the server stops being shown as
+# cut off from outside networks. origin is the https:// address people open Midgard at;
+# Microsoft sends them back there, so the console and /api/v1 must both be on it. Which
+# organisations may sign in is set by two administrators (mg-admin microsoft); see
+# docs/ops/MICROSOFT_SIGN_IN.md. [RF-IAM-4] [NFR-PRV-1]
+microsoft:
+  enabled: false
+  origin: ""
+  image: haproxy@sha256:34cc7d1f6142464d7d2b73e2a1eef7392556dbf304160aef543e513cfd9e5162
+
 # Mesh clients that run as Jobs (probes, agents, sources): the service ports each may
 # reach. Their identities are Secrets named here.
 clients:

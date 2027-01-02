@@ -10,6 +10,33 @@ CONTRIBUTING.md for the version policy.
 ## [Unreleased]
 
 ### Added
+- **Moving between a server's apps.** The product's name in the top bar opens the server's
+  other apps, and a click moves to one without signing in again. An app is offered only
+  when its screens are on the server and the gateway is connected to it
+  (`GET /api/v1/apps`). What goes through the tab's storage is a code the gateway gives for
+  the session (`POST /api/v1/session/leave` and `arrive`), good for that app, once, within
+  15 seconds; the session's token is never put in web storage. [RC-37] [AC-RF-IAM-2d]
+- **Heimdall and Mimir in the browser.** The installer and the release serve their consoles
+  beside Midgard's when they are installed, and the screens show only what the server
+  says. Heimdall has the picture, on a map area fitted to its tracks, with feeds, entities,
+  workflows and decisions; Mimir has the agent and what it proposed for you. A count is a
+  count, an unknown value is a dash, and a failed read says so. A screen the server has
+  nothing for is not listed. The build refuses a connected console that holds any of the
+  demonstration's content. [AC-M-4]
+- **Sign in with Microsoft 365.** Off by default. Two administrators add an organisation,
+  then its people press one button on the sign-in page and use the account they already
+  have. Microsoft says who they are and nothing more: roles, clearance and purposes are
+  given here, by two administrators, and capped by the organisation's ceiling. Someone
+  new is listed as asking for access. Midgard insists that Microsoft confirms multi-factor
+  authentication, unless told not to, and can ask for its own one-time code too. One
+  administrator can take access away, at once, sessions included, giving a reason, which
+  is kept. Lowering an organisation's ceiling, or asking for a second factor, ends the
+  sessions its people have open. `mg-admin microsoft` manages it, and `docs/ops/MICROSOFT_SIGN_IN.md` has the steps. [RF-IAM-4]
+- **One narrow way out, only for that.** `sudo mg-install microsoft on` (or
+  `PUBLISH_MICROSOFT=yes`, the installer's screens, or `microsoft.enabled` in the chart)
+  starts a broker that reaches `login.microsoftonline.com` and nothing else, for two calls.
+  The gateway still has no route out, and the console says `NOT AIR-GAPPED` while it is
+  on. [NFR-PRV-1] [NFR-SEC-1]
 - **Mesh certificates can be renewed on a Kubernetes install**: `deploy/helm/mesh-renew.sh`
   renews every service's and client's identity of a sealed enclosure offline, expired ones
   included, and can be resumed or undone if it is interrupted. It travels in the air-gap
@@ -20,7 +47,9 @@ CONTRIBUTING.md for the version policy.
   authenticator**, while the gateway runs. `mg-admin user remove` takes one IAM
   administrator and works at once: the user cannot sign in, their sessions end, and the
   approvals they had asked for are cancelled. The name can be enrolled again under dual
-  control, and no earlier session comes back. `mg-admin user reset request`, `approve`
+  control, and no earlier session comes back. A Microsoft account that signed in as the
+  user no longer does, after a removal or an approved reset, so it is never joined to
+  whoever has the name next. `mg-admin user reset request`, `approve`
   and `reject` take two: the user is held from the request on, and the approval replaces
   every credential with a single-use activation code, which also serves someone whose
   first code was lost or expired. `mg-admin user list --gateway` lists users and waiting
@@ -86,6 +115,11 @@ CONTRIBUTING.md for the version policy.
   install.
 
 ### Fixed
+- **`mg-install` connects the gateway to Heimdall and Mimir.** Its own gateway command left
+  both out, so on a server it installed the Heimdall routes and the agent answered as
+  unavailable. Each is now connected when it is installed. [RF-H-4] [RF-MI-4]
+- **Connected consoles show no made-up counts in their menus**, and Heimdall's and Mimir's
+  have an account menu with Sign out. [AC-M-4]
 - **Renewing a mesh certificate keeps its clearance and compartments.** Without
   `--clearance`, `mg-admin mesh renew` used to set them to `open` with none, saying so only
   in its output. A certificate this enclosure did not sign, or that was changed since, is

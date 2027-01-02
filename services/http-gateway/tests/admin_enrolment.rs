@@ -216,6 +216,7 @@ fn post_at(gw: &DurableGateway, path: &str, body: &str, token: Option<&str>, now
             authorization: token.map(|t| format!("Bearer {t}")),
             origin: None,
             forwarded_for: None,
+            cookie: None,
         },
         now,
     )
@@ -1124,6 +1125,7 @@ fn a_gateway_without_a_durable_directory_parks_nothing() {
                 authorization: None,
                 origin: None,
                 forwarded_for: None,
+                cookie: None,
             },
             now(),
         )
@@ -1496,6 +1498,7 @@ fn a_development_gateway_serves_no_administration() {
             authorization: None,
             origin: None,
             forwarded_for: None,
+            cookie: None,
         },
         NOW,
     );

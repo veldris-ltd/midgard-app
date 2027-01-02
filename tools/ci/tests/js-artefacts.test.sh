@@ -62,6 +62,26 @@ run "$root" --rows 2>/dev/null | grep -qx 'ui-bundle acme-newcomer products/newc
     && pass "a UI added to the workspace is an artefact with no edit anywhere" \
     || fail "a UI added to the workspace is an artefact with no edit anywhere"
 
+printf '{\n  "name": "@acme/newcomer",\n  "version": "1.2.3",\n  "midgardWeb": "yes"\n}\n' > "$root/products/newcomer/ui/package.json"
+[ "$(run "$root" --rows 2>/dev/null | grep -c 'acme-newcomer')" = 2 ] &&
+    run "$root" --rows 2>/dev/null | grep -qx 'ui-bundle acme-newcomer-web products/newcomer/ui acme-newcomer-web.ui.tar @acme/newcomer' \
+    && pass "a console served beside Midgard's ships its connected bundle too" \
+    || fail "a console served beside Midgard's ships its connected bundle too"
+
+mkdir -p "$work/web/assets"
+echo '<html></html>' > "$work/web/index.html"
+echo 'const a="TRACKED ENTITIES"' > "$work/web/assets/a.js"
+run "$root" --check-web "$work/web" >/dev/null 2>&1 \
+    && pass "a connected bundle without the demonstration's content passes" \
+    || fail "a connected bundle without the demonstration's content passes"
+echo 'const b="SYNTHETIC PICTURE"' > "$work/web/assets/b.js"
+if run "$root" --check-web "$work/web" >/dev/null 2>"$work/err"; then
+    fail "a connected bundle holding the demonstration's content is refused"
+else
+    grep -q 'SYNTHETIC PICTURE' "$work/err" && pass "a connected bundle holding the demonstration's content is refused" \
+        || fail "the refusal names it: $(cat "$work/err")"
+fi
+
 package "$root" sdk/py-shim @acme/console
 sed -i 's|  - "sdk/ts"|  - "sdk/*"|' "$root/pnpm-workspace.yaml"
 : > "$root/sdk/py-shim/vite.config.ts"

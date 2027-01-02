@@ -28,10 +28,12 @@ pub mod boot;
 pub mod cli;
 pub mod data;
 pub mod enclosure;
+mod handoff;
 pub mod heimdall_relay;
 pub mod http;
 pub mod login_throttle;
 pub mod mesh_sync;
+mod microsoft;
 mod network;
 pub mod revocations;
 pub mod state_dir;
@@ -295,6 +297,10 @@ pub struct SecuredGateway<S: ObjectStore = InMemoryStore, L: LedgerStore = InMem
     trusted_proxies: BTreeSet<IpAddr>,
     /// What is known of the server's own connection to outside networks. [NFR-PRV-1]
     network: network::Network,
+    /// Sign in with Microsoft 365. [RF-IAM-4]
+    microsoft: Option<microsoft::Microsoft>,
+    /// Sessions on their way to another app of this server. [AC-RF-IAM-2d]
+    handoffs: Mutex<handoff::Handoffs>,
     /// Token ids signed out before their expiry, refused on every request. In memory
     /// unless a state directory journals them. Locks are taken revocations, then
     /// directory, then enclosure. [VLD-ANB-MIDGARD-0021]
@@ -428,6 +434,8 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             )),
             trusted_proxies: BTreeSet::new(),
             network: network::Network::default(),
+            microsoft: None,
+            handoffs: Mutex::default(),
             revocations: Mutex::new(Revocations::default()),
             admin: None,
             ontology: None,
@@ -770,6 +778,21 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
     pub fn with_heimdall(mut self, transport: Arc<dyn heimdall_relay::HeimdallTransport>) -> Self {
         self.heimdall = Some(transport);
         self
+    }
+
+    /// `GET /api/v1/apps` — the apps this gateway serves, for the console's switcher:
+    /// Midgard, and each product it is connected to. [RC-37]
+    fn apps_json(&self) -> Json {
+        let apps = [
+            ("midgard", true),
+            ("heimdall", self.heimdall.is_some()),
+            ("mimir", self.agent.is_some()),
+        ];
+        let served = apps.iter().filter(|(_, on)| *on);
+        Json::obj(vec![(
+            "apps",
+            Json::Arr(served.map(|(id, _)| Json::s(id)).collect()),
+        )])
     }
 
     /// `POST /api/v1/login {username, password}` → a PQ-signed bearer token. Verifies
@@ -1115,6 +1138,48 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         )
     }
 
+    /// `POST /api/v1/session/leave {app}` with the bearer → `{code}`: what the page of
+    /// that app gives [`Self::handle_arrive`] for this session, once and within seconds.
+    /// The token itself is never put in the browser's storage. [RC-37] [AC-RF-IAM-2d]
+    fn handle_leave(&self, req: &Request, rc: &RequestContext, now: u64) -> Response {
+        let claims = match self.authenticate(req, rc, now) {
+            Ok(claims) => claims,
+            Err(resp) => return resp,
+        };
+        let app = parse(&req.body)
+            .ok()
+            .and_then(|body| body.str_field("app").map(str::to_string))
+            .unwrap_or_default();
+        let code = self.recover(&self.handoffs, "handoffs").leave(
+            &app,
+            req.bearer().unwrap_or_default(),
+            claims.token_id,
+            now,
+        );
+        match code {
+            Some(code) => Response::ok(Json::obj(vec![("code", Json::s(&code))]).encode()),
+            None => Response::json(400, error_json("no such app").encode()),
+        }
+    }
+
+    /// `POST /api/v1/session/arrive {app, code}` → `{token}`: the session left for that
+    /// app. Any code that is wrong, spent, late or for another app is one 401. The token
+    /// is checked on every use as before, so one signed out meanwhile opens nothing.
+    /// [RC-37] [AC-RF-IAM-2d]
+    fn handle_arrive(&self, req: &Request, now: u64) -> Response {
+        let body = parse(&req.body).ok();
+        let field = |key: &str| body.as_ref().and_then(|b| b.str_field(key));
+        let token = self.recover(&self.handoffs, "handoffs").take(
+            field("app").unwrap_or_default(),
+            field("code").unwrap_or_default(),
+            now,
+        );
+        match token {
+            Some(token) => Response::ok(Json::obj(vec![("token", Json::s(&token))]).encode()),
+            None => Response::json(401, error_json("no session was left here").encode()),
+        }
+    }
+
     /// The revocation list, recovering from poisoning like [`Self::lock`].
     fn revocations(&self) -> std::sync::MutexGuard<'_, Revocations> {
         self.revocations
@@ -1206,8 +1271,11 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         // simulates against. Read before the administration lock is taken, and
         // released at once. [VLD-ANB-MIDGARD-0002] [RF-AD-1]
         let policies = self.lock().fabric().governance().policies().clone();
-        let catalogue = (req.path == "/api/v1/admin/enrolments")
-            .then(|| admin_api::RoleCatalogue::from_policy(&policies, LOGIN_PURPOSE));
+        let catalogue = matches!(
+            req.path.as_str(),
+            "/api/v1/admin/enrolments" | "/api/v1/admin/microsoft"
+        )
+        .then(|| admin_api::RoleCatalogue::from_policy(&policies, LOGIN_PURPOSE));
 
         let (outcome, window) = {
             let mut admin = self.recover(control, "admin");
@@ -1222,7 +1290,16 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                             message: "this gateway serves no durable identity directory".into(),
                         })
                     } else {
-                        let enrolled = |subject: &str| directory.is_enrolled(subject);
+                        // Someone from Microsoft waiting to be that subject counts too.
+                        let taken = |subject: &str| {
+                            self.microsoft.as_ref().is_some_and(|m| {
+                                let store = self.recover(&m.store, "microsoft");
+                                let taken = store.parked().values().any(|c| c.subject() == subject);
+                                taken
+                            })
+                        };
+                        let enrolled =
+                            |subject: &str| directory.is_enrolled(subject) || taken(subject);
                         let catalogue = catalogue.unwrap_or_default();
                         admin
                             .request_enrolment(&body, &catalogue, &policies, &enrolled, now)
@@ -1284,11 +1361,12 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 // Removing and resetting users. [FR-AD-5]
                 "/api/v1/admin/users/remove" => {
                     let mut directory = self.recover(&self.directory, "directory");
+                    let mut unlink = |subject: &str| self.forget_microsoft(subject, now);
                     let mut cancel =
                         |by: &str, subject: &str| self.cancel_requests_of(by, subject, now);
                     directory.durable().and_then(|directory| {
                         admin
-                            .remove_user(&body, &policies, directory, &mut cancel, now)
+                            .remove_user(&body, &policies, directory, &mut unlink, &mut cancel, now)
                             .map(|done| user_event(done, "USER removed"))
                     })
                 }
@@ -1302,9 +1380,17 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 }
                 "/api/v1/admin/users/reset/approve" => {
                     let mut directory = self.recover(&self.directory, "directory");
+                    let mut unlink = |subject: &str| self.forget_microsoft(subject, now);
                     directory.durable().and_then(|directory| {
                         admin
-                            .approve_reset(&body, &policies, &self.hasher, directory, now)
+                            .approve_reset(
+                                &body,
+                                &policies,
+                                &self.hasher,
+                                directory,
+                                &mut unlink,
+                                now,
+                            )
                             .map(|done| user_event(done, "RESET approved"))
                     })
                 }
@@ -1375,6 +1461,15 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                 "/api/v1/admin/breakglass/list" => {
                     admin.list_breakglass(&body, now).map(|json| (json, None))
                 }
+                // Microsoft sign-in: access given by two, taken away by one. [RF-IAM-4]
+                path if path.starts_with("/api/v1/admin/microsoft") => self.administer_microsoft(
+                    &mut admin,
+                    path,
+                    &body,
+                    &catalogue.unwrap_or_default(),
+                    &policies,
+                    now,
+                ),
                 _ => {
                     return Response::json(404, error_json("no such administration route").encode())
                 }
@@ -1427,6 +1522,74 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                     Err(e) => Response::internal(format!("audit failure: {e}")),
                 }
             }
+        }
+    }
+
+    /// The administration routes of Microsoft sign-in, over its records and the login
+    /// directory. [RF-IAM-4]
+    fn administer_microsoft(
+        &self,
+        admin: &mut admin_api::AdminControl,
+        path: &str,
+        body: &Json,
+        catalogue: &admin_api::RoleCatalogue,
+        policies: &PolicySet,
+        now: u64,
+    ) -> Result<(Json, Option<AdminEvent>), admin_api::AdminError> {
+        let none = |status, message: &str| {
+            Err(admin_api::AdminError {
+                status,
+                message: message.into(),
+            })
+        };
+        let Some(m) = &self.microsoft else {
+            return none(501, "this gateway serves no Microsoft sign-in");
+        };
+        let mut directory = self.recover(&self.directory, "directory");
+        let mut store = self.recover(&m.store, "microsoft");
+        let (done, event) = match path {
+            "/api/v1/admin/microsoft" => (
+                admin.request_microsoft(body, &mut store, &directory, catalogue, policies, now),
+                "MICROSOFT change requested",
+            ),
+            "/api/v1/admin/microsoft/approve" => (
+                admin.approve_microsoft(
+                    body,
+                    &mut store,
+                    &mut directory,
+                    policies,
+                    &self.hasher,
+                    now,
+                ),
+                "MICROSOFT change approved",
+            ),
+            "/api/v1/admin/microsoft/reject" => (
+                admin.reject_microsoft(body, &mut store, now),
+                "MICROSOFT change rejected",
+            ),
+            "/api/v1/admin/microsoft/remove" => (
+                admin.remove_microsoft(body, &mut store, policies, now),
+                "MICROSOFT access removed",
+            ),
+            "/api/v1/admin/microsoft/list" => {
+                return admin
+                    .list_microsoft(body, &store, m.has_way(), now)
+                    .map(|json| (json, None))
+            }
+            _ => return none(404, "no such administration route"),
+        };
+        done.map(|(json, actor, what)| (json, Some((actor, event, what))))
+    }
+
+    /// Take away the Microsoft sign-in of `subject`, and any change waiting to give them
+    /// one: whether they had it. Called with the directory locked, as the Microsoft
+    /// routes take the two. [RF-IAM-4] [FR-AD-5]
+    fn forget_microsoft(&self, subject: &str, now: u64) -> Result<bool, String> {
+        match &self.microsoft {
+            Some(m) => self
+                .recover(&m.store, "microsoft")
+                .forget_subject(subject, now),
+            None => Ok(false),
         }
     }
 
@@ -2346,6 +2509,20 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
         if req.method == "POST" && req.path == "/api/v1/logout" {
             return self.handle_logout(req, rc, now);
         }
+        // Moving to another app: authenticated by the token it moves, then by the code.
+        if req.method == "POST" && req.path == "/api/v1/session/leave" {
+            return self.handle_leave(req, rc, now);
+        }
+        if req.method == "POST" && req.path == "/api/v1/session/arrive" {
+            return self.handle_arrive(req, now);
+        }
+        // Public: the ways to sign in, and Microsoft's. [RF-IAM-4]
+        if req.method == "GET" && req.path == "/api/v1/auth/options" {
+            return self.sign_in_options();
+        }
+        if req.path.starts_with("/api/v1/auth/microsoft/") {
+            return self.handle_microsoft(req, peer, now);
+        }
         // Public activation: an approved principal sets their password with the
         // single-use code their approver handed them. [VLD-ANB-MIDGARD-0002]
         if req.method == "POST" && req.path == "/api/v1/activate" {
@@ -2396,7 +2573,8 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
                         .apply_action(&ctx, &action, params, token.as_deref(), now)
                 }),
             ("GET", "/api/v1/whoami") => Ok(whoami_json(claims)),
-            ("GET", "/api/v1/network") => Ok(self.network.to_json(now)),
+            ("GET", "/api/v1/apps") => Ok(self.apps_json()),
+            ("GET", "/api/v1/network") => Ok(self.network.to_json(now, self.microsoft_is_on())),
             ("GET", "/api/v1/approvals") => Ok(self.lock().approvals(&ctx, now)),
             ("POST", "/api/v1/approvals") => parse(&req.body)
                 .map_err(|e| EdgeError::bad_request(&e))
@@ -2494,6 +2672,14 @@ impl<S: ObjectStore, L: LedgerStore> SecuredGateway<S, L> {
             if let Some(reason) = refusal {
                 return Err(self.refuse_session(reason));
             }
+        }
+        // An administrator took this person's access away since. [RF-IAM-4]
+        let ended = self.microsoft.as_ref().is_some_and(|m| {
+            self.recover(&m.store, "microsoft")
+                .is_ended(&claims.subject, claims.issued_at)
+        });
+        if ended {
+            return Err(self.refuse_session("access removed"));
         }
         Ok(claims)
     }
@@ -3191,6 +3377,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/v1/ready"),
     ("GET", "/metrics"),
     ("POST", "/api/v1/login"),
+    ("POST", "/api/v1/session/leave"),
+    ("POST", "/api/v1/session/arrive"),
     ("POST", "/api/v1/admin/challenge"),
     ("POST", "/api/v1/admin/enrolments"),
     ("POST", "/api/v1/admin/enrolments/approve"),
@@ -3211,11 +3399,21 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/v1/admin/breakglass/review"),
     ("POST", "/api/v1/admin/breakglass/acknowledge"),
     ("POST", "/api/v1/admin/breakglass/list"),
+    ("POST", "/api/v1/admin/microsoft"),
+    ("POST", "/api/v1/admin/microsoft/approve"),
+    ("POST", "/api/v1/admin/microsoft/reject"),
+    ("POST", "/api/v1/admin/microsoft/remove"),
+    ("POST", "/api/v1/admin/microsoft/list"),
+    ("GET", "/api/v1/auth/options"),
+    ("GET", "/api/v1/auth/microsoft/start"),
+    ("GET", "/api/v1/auth/microsoft/callback"),
+    ("POST", "/api/v1/auth/microsoft/finish"),
     ("GET", "/api/v1/admin/alerts"),
     ("GET", "/api/v1/object-types"),
     ("POST", "/api/v1/query"),
     ("POST", "/api/v1/actions"),
     ("GET", "/api/v1/whoami"),
+    ("GET", "/api/v1/apps"),
     ("GET", "/api/v1/network"),
     ("GET", "/api/v1/approvals"),
     ("POST", "/api/v1/approvals"),
@@ -3499,6 +3697,7 @@ mod tests {
             authorization: bearer.map(|t| format!("Bearer {t}")),
             origin: None,
             forwarded_for: None,
+            cookie: None,
         }
     }
 
@@ -3648,6 +3847,46 @@ mod tests {
             ("POST", "/api/v1/query", "/api/v1/query"),
             ("POST", "/api/v1/actions", "/api/v1/actions"),
             ("GET", "/api/v1/whoami", "/api/v1/whoami"),
+            ("POST", "/api/v1/admin/microsoft", "/api/v1/admin/microsoft"),
+            (
+                "POST",
+                "/api/v1/admin/microsoft/approve",
+                "/api/v1/admin/microsoft/approve",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/microsoft/reject",
+                "/api/v1/admin/microsoft/reject",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/microsoft/remove",
+                "/api/v1/admin/microsoft/remove",
+            ),
+            (
+                "POST",
+                "/api/v1/admin/microsoft/list",
+                "/api/v1/admin/microsoft/list",
+            ),
+            ("GET", "/api/v1/auth/options", "/api/v1/auth/options"),
+            (
+                "GET",
+                "/api/v1/auth/microsoft/start",
+                "/api/v1/auth/microsoft/start",
+            ),
+            (
+                "GET",
+                "/api/v1/auth/microsoft/callback",
+                "/api/v1/auth/microsoft/callback",
+            ),
+            (
+                "POST",
+                "/api/v1/auth/microsoft/finish",
+                "/api/v1/auth/microsoft/finish",
+            ),
+            ("GET", "/api/v1/apps", "/api/v1/apps"),
+            ("POST", "/api/v1/session/leave", "/api/v1/session/leave"),
+            ("POST", "/api/v1/session/arrive", "/api/v1/session/arrive"),
             ("GET", "/api/v1/network", "/api/v1/network"),
             ("GET", "/api/v1/approvals", "/api/v1/approvals"),
             ("POST", "/api/v1/approvals", "/api/v1/approvals"),

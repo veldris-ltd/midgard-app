@@ -88,6 +88,10 @@ INSTALL_PYTHON=no
 # PUBLISH_CERTIFICATE=own
 # PUBLISH_CERT_FILE=/root/midgard.crt
 # PUBLISH_KEY_FILE=/root/midgard.key
+# Open the way for people to sign in with Microsoft 365 on that domain. It is the only
+# thing in Midgard that leaves the server (login.microsoftonline.com, port 443), and lets
+# nobody in until two administrators add an organisation: docs/ops/MICROSOFT_SIGN_IN.md.
+# PUBLISH_MICROSOFT=no
 
 # Upgrading an install made from another release or commit: where the checked backup
 # taken first goes (default /var/backups/midgard), and whether to put the previous

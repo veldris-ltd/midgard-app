@@ -339,6 +339,7 @@ fn a_gateway_over_a_durable_enclosure_serves_connection_threads() {
                             authorization: None,
                             origin: None,
                             forwarded_for: None,
+                            cookie: None,
                         },
                         NOW,
                     )

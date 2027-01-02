@@ -11,6 +11,12 @@ import {
   health,
   login,
   logout,
+  microsoftFinish,
+  microsoftOrganisations,
+  microsoftStart,
+  installedApps,
+  leaveFor,
+  arriveAt,
   networkState,
   sessionPolicy,
   whoami,
@@ -42,6 +48,9 @@ if (mode === 'http') {
     refusal = e instanceof Error ? e.message : String(e);
   }
 }
+
+const MICROSOFT = { organisations: microsoftOrganisations, start: microsoftStart, finish: microsoftFinish };
+const MOVE = { leave: leaveFor, arrive: arriveAt };
 
 async function bootstrap() {
   let mockClient: MimirGateway | undefined;
@@ -82,8 +91,12 @@ async function bootstrap() {
           whoami={whoami}
           logout={logout}
           activate={activate}
+          microsoft={MICROSOFT}
           health={health}
           network={networkState}
+          app="mimir"
+          apps={installedApps}
+          move={MOVE}
         >
           <RouterProvider router={router} />
         </AuthGate>

@@ -288,6 +288,7 @@ fn a_principal_enrolled_by_mg_admin_logs_in_through_the_gateway() {
                     authorization: None,
                     origin: None,
                     forwarded_for: None,
+                    cookie: None,
                 },
                 1_800_000_000,
             )

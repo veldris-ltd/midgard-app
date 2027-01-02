@@ -5,7 +5,8 @@
 //! It only takes access away, and a stolen account should not stay open while a second
 //! administrator is found, so one administrator who may enrol users removes one with a
 //! reason. The user can no longer sign in, every session they hold ends, and what they
-//! had asked for that still waits for a decision is cancelled. Enrolling the name again
+//! had asked for that still waits for a decision is cancelled. A Microsoft account that
+//! signed in as them no longer does, whoever has the name next. Enrolling the name again
 //! takes two administrators, as for anyone new, and no session from before counts again.
 //!
 //! ## Reset: two administrators
@@ -13,7 +14,9 @@
 //! like an enrolment. From the request on the user is **held**: they cannot sign in and
 //! their sessions have ended. A second administrator either approves, which replaces
 //! every credential with a fresh second factor and a single-use activation code returned
-//! once, to the approver; or rejects, which lets the old credentials work again. Roles,
+//! once, to the approver; or rejects, which lets the old credentials work again. A
+//! Microsoft account is one of those credentials: an approval takes it away, and two
+//! administrators may link it again. Roles,
 //! clearance and purposes are never changed. A user whose activation code was lost or
 //! has expired is reset the same way.
 //!
@@ -44,7 +47,7 @@ use crate::strict_json::{object, only_keys, text};
 /// A response, who acted, and the user acted on, for the gateway's own audit record.
 type Done = Result<(Json, AdminActor, String), AdminError>;
 
-/// The longest reason a removal or a reset may give, in characters.
+/// The longest reason a removal, a rejection or a reset may give, in characters.
 const MAX_REASON_CHARS: usize = 512;
 
 impl ParkedEnrolment {
@@ -78,7 +81,7 @@ fn shape(body: &Json, at: &str, fields: &[&str]) -> Result<(), AdminError> {
 }
 
 /// The trimmed `"reason"` of `body`, which must say something.
-fn reason(body: &Json, at: &str) -> Result<String, AdminError> {
+pub(super) fn reason(body: &Json, at: &str) -> Result<String, AdminError> {
     let reason = text(body, at, "reason").map_err(bad)?.trim().to_string();
     if reason.is_empty() || reason.chars().count() > MAX_REASON_CHARS {
         return Err(refuse(
@@ -105,7 +108,9 @@ fn held_for(directory: &DurableDirectory, id: &str) -> Result<String, AdminError
 
 impl AdminControl {
     /// `POST /api/v1/admin/users/remove` — one qualified administrator removes a user,
-    /// at once. `cancel` then cancels what that user had asked for and still waits,
+    /// at once. `unlink` first takes away their Microsoft sign-in, so that no failure
+    /// leaves an account joined to a name someone else may be given.
+    /// `cancel` then cancels what that user had asked for and still waits,
     /// given the administrator and the user: how many, or `None` if it could not, which
     /// the reply says and the next start of the gateway completes. Whether a user is
     /// enrolled is told only to an administrator who has proved themselves and may
@@ -115,6 +120,7 @@ impl AdminControl {
         body: &Json,
         policies: &PolicySet,
         directory: &mut DurableDirectory,
+        unlink: &mut dyn FnMut(&str) -> Result<bool, String>,
         cancel: &mut dyn FnMut(&str, &str) -> Option<usize>,
         now: u64,
     ) -> Done {
@@ -158,6 +164,7 @@ impl AdminControl {
                 &token,
                 &format!("remove:{subject}"),
                 || {
+                    unlink(&subject)?;
                     match directory.remove(&subject, now) {
                         Ok(true) => {}
                         Ok(false) => return Err(format!("{subject} is no longer enrolled")),
@@ -265,7 +272,8 @@ impl AdminControl {
 
     /// `POST /api/v1/admin/users/reset/approve` — a second administrator approves reset
     /// `id`, naming its `subject`. Every credential the user had is replaced; the
-    /// response carries the activation code, once, and never the second factor.
+    /// response carries the activation code, once, and never the second factor. `unlink`
+    /// takes away their Microsoft sign-in, and the response says if they had one.
     /// [FR-AD-5] [AC-AD-4] [VLD-ANB-MIDGARD-0002]
     pub fn approve_reset(
         &mut self,
@@ -273,6 +281,7 @@ impl AdminControl {
         policies: &PolicySet,
         hasher: &dyn PasswordHasher,
         directory: &mut DurableDirectory,
+        unlink: &mut dyn FnMut(&str) -> Result<bool, String>,
         now: u64,
     ) -> Done {
         let at = "the approval";
@@ -294,11 +303,13 @@ impl AdminControl {
         let probes = user.probes(policies);
         let token = self.approval_token(&roles, &admin, &session, &id, policies, &probes, now)?;
         let (enrollment, code) = user.mint(hasher, now);
+        let mut unlinked = false;
         self.orchestrator
             .commit_with(
                 &token,
                 &format!("reset:{subject}"),
                 || {
+                    unlinked = unlink(&subject)?;
                     // Credentials first: stopped between the two the user is still held,
                     // and the approver approves again for a code that works.
                     directory
@@ -324,6 +335,7 @@ impl AdminControl {
             Json::obj(vec![
                 ("id", Json::s(&id)),
                 ("reset", Json::s(&subject)),
+                ("microsoftRemoved", Json::Bool(unlinked)),
                 ("approvedBy", Json::s(&admin.0)),
                 ("activationCode", Json::s(&code)),
                 (

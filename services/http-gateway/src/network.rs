@@ -48,8 +48,13 @@ impl Network {
     }
 
     /// `{state, reason}`: "isolated", "open" or "unknown", and what says so.
-    pub(crate) fn to_json(&self, now: u64) -> Json {
-        let (state, reason) = self.state(now);
+    pub(crate) fn to_json(&self, now: u64, microsoft: bool) -> Json {
+        // Signing in with Microsoft needs a way out, whatever the routes say.
+        let (state, reason) = if microsoft {
+            ("open", "microsoft-sign-in")
+        } else {
+            self.state(now)
+        };
         Json::obj(vec![("state", Json::s(state)), ("reason", Json::s(reason))])
     }
 

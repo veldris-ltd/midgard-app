@@ -64,7 +64,8 @@ export function tracksToGlobeItems(
     const altitudeKm = alt ? alt.metres / 1000 : 0;
     const position = toXyz(t.lat, t.lon, altitudeKm * k);
     const ground = toXyz(t.lat, t.lon, 0);
-    const pointed = (t.layer === 'air' || t.layer === 'maritime') && Number.isFinite(t.hdg);
+    const pointed = t.layer === 'air' || t.layer === 'maritime';
+    const { hdg } = t;
     items.push({
       id: t.id,
       layer: t.layer,
@@ -77,7 +78,7 @@ export function tracksToGlobeItems(
       position,
       ground,
       stem: altitudeKm > 0 ? [position, ground] : null,
-      heading: pointed ? ((t.hdg % 360) + 360) % 360 : null,
+      heading: pointed && hdg !== undefined && Number.isFinite(hdg) ? ((hdg % 360) + 360) % 360 : null,
     });
   }
   return items;

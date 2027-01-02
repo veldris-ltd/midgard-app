@@ -25,6 +25,10 @@ output serves from any static path with no server rewrites and no outbound calls
 `/feedback` Governed Feedback · `/models` Model Plane. Nav, collapse-to-rail, and
 `<900px` drawers come from the shared `ConsoleShell` (see `NAV.mimir`).
 
+Connected to an enclosure (`VITE_GATEWAY=http`), only Agent Studio is served and listed: the
+gateway hosts the agent loop and none of the other screens yet. Its panel holds what the
+agent proposed for you, which outlasts a reload. [AC-M-4] [RF-MI-4]
+
 Two flows are interactive against the gateway:
 
 - **Evals** — select a suite and Run it. `runEval(id)` returns per-case pass/fail

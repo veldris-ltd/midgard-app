@@ -4,16 +4,15 @@ import {
   Button,
   Card,
   Icon,
-  IconButton,
   Input,
   ProvenanceTag,
   SectionLabel,
-  Select,
   StatBlock,
   StatusPill,
 } from '@midgard/design-system';
-import { useAsync, useGateway, useMedia } from '@midgard/ui-shared';
-import type { MimirAgent, MimirAgentProposal, MimirGateway } from '@midgard/sdk';
+import { ReadState, useAsync, useGateway, useMedia } from '@midgard/ui-shared';
+import type { MimirAgent, MimirAgentProposal, MimirGateway, MimirGuardrail } from '@midgard/sdk';
+import { CONNECTED } from '../app/connected';
 import { ConsolePage } from '../app/ConsolePage';
 
 /* Flagship — the OAG (ontology-grounded) agent studio. A question is one turn of the
@@ -61,7 +60,7 @@ function Msg({ who, children, cites }: { who: 'user' | 'ai'; children: React.Rea
   const isUser = who === 'user';
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: isUser ? 'flex-end' : 'flex-start', gap: 6 }}>
-      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.14em', color: 'var(--text-faint)' }}>{isUser ? 'OPERATOR' : 'MIMIR · GOVERNED AGENT · LOCAL'}</span>
+      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.14em', color: 'var(--text-faint)' }}>{isUser ? 'OPERATOR' : 'MIMIR · GOVERNED AGENT'}</span>
       <div style={{
         maxWidth: 560, padding: '12px 15px', fontSize: 'var(--fs-sm)', lineHeight: 1.6,
         background: isUser ? 'var(--accent-tint)' : 'var(--surface-card)',
@@ -83,15 +82,11 @@ function Msg({ who, children, cites }: { who: 'user' | 'ai'; children: React.Rea
   );
 }
 
-const SELF_LOOPS: [string, string][] = [
-  ['self-learning', 'governed feedback → retrieval'],
-  ['self-healing', 'reroute · retry · rollback'],
-  ['self-defending', 'injection filter · tool scope'],
-];
-
 export function AgentStudioScreen() {
   const { data: agents } = useAsync<MimirAgent[], MimirGateway>((c) => c.listAgents(), []);
   const rows: MimirAgent[] = agents ?? [];
+  const { data: guardrails } = useAsync<MimirGuardrail[], MimirGateway>((c) => c.listGuardrails(), []);
+  const earlier = useAsync<MimirAgentProposal[], MimirGateway>((c) => (CONNECTED ? c.listAgentActions() : Promise.resolve([])), []);
 
   const gateway = useGateway<MimirGateway>();
   const [agentId, setAgentId] = React.useState('dispatch');
@@ -107,6 +102,11 @@ export function AgentStudioScreen() {
 
   const a = rows.find((x) => x.id === agentId) ?? rows[0] ?? null;
   const keep = (p: MimirAgentProposal) => setProposals((all) => ({ ...all, [p.id]: p }));
+  // What was proposed before this page opened; what this page knows is newer.
+  React.useEffect(() => {
+    const listed = Object.fromEntries((earlier.data ?? []).map((p) => [p.id, p]));
+    setProposals((all) => ({ ...listed, ...all }));
+  }, [earlier.data]);
   const gatedWaiting = Object.values(proposals).some((p) => p.state === 'pending' && p.humanGated);
 
   const send = async () => {
@@ -158,28 +158,40 @@ export function AgentStudioScreen() {
 
   React.useEffect(() => { if (endRef.current) endRef.current.scrollTop = endRef.current.scrollHeight; }, [msgs, thinking, proposals]);
 
-  const aside = (
+  // The agent catalogue, its evals and its guardrails exist only where a gateway lists
+  // them. An enclosure's does not: there the panel holds the user's own proposals, which
+  // outlast a reload of this page. [AC-M-4] [RF-MI-4]
+  const mine = Object.values(proposals);
+  const aside = CONNECTED ? (
     <>
-      <SectionLabel number={4} muted>EVALS, {(a?.name ?? '—').toUpperCase()}</SectionLabel>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-        <StatBlock value={(a?.evals ?? 0) + '%'} label="EVAL PASS" size="sm" accent />
-        <StatBlock value={a?.firstToken ?? '—'} label="FIRST TOKEN" size="sm" />
-        <StatBlock value={String(a?.runsToday ?? 0)} label="RUNS TODAY" size="sm" />
-        <StatBlock value={String(a?.humanGates ?? 0)} label="HUMAN GATES" size="sm" />
-      </div>
-      <div>
-        <div className="mg-label" style={{ color: 'var(--text-faint)', marginBottom: 8 }}>GUARDRAILS</div>
-        {([['Prompt-injection filter', 'secure'], ['Tool scoping', 'secure'], ['Exfiltration block', 'secure'], ['Adversarial eval drift', 'warn']] as [string, string][]).map(([g, s], i) => (
-          <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 0', borderBottom: '1px solid var(--divider)', fontSize: 'var(--fs-xs)', color: 'var(--text-body)' }}>
-            <span style={{ width: 7, height: 7, borderRadius: '50%', background: s === 'secure' ? 'var(--secure)' : 'var(--warn)', flex: 'none' }} />{g}
-          </div>
-        ))}
-      </div>
-      <div style={{ marginTop: 'auto', fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.1em', color: 'var(--text-faint)', lineHeight: 2 }}>
-        MODEL PLANE · IN-ENCLOSURE<br />WEIGHTS ML-DSA VERIFIED<br />PROMPTS + MEMORY PQ-SEALED
-      </div>
+      <SectionLabel number={4} muted>YOUR PROPOSALS</SectionLabel>
+      {mine.map((p) => (
+        <ProposalCard key={p.id} p={p} busy={busy} onAuthorise={() => void authorise(p)} onReject={() => void reject(p)} onUndo={() => void undo(p)} />
+      ))}
+      <ReadState state={earlier} count={mine.length} what="your proposals" empty="Nothing proposed yet. What the agent proposes for you is kept here until you decide it." />
     </>
-  );
+  ) : a ? (
+    <>
+      <SectionLabel number={4} muted>EVALS, {a.name.toUpperCase()}</SectionLabel>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+        <StatBlock value={a.evals + '%'} label="EVAL PASS" size="sm" accent />
+        <StatBlock value={a.firstToken} label="FIRST TOKEN" size="sm" />
+        <StatBlock value={String(a.runsToday)} label="RUNS TODAY" size="sm" />
+        <StatBlock value={String(a.humanGates)} label="HUMAN GATES" size="sm" />
+      </div>
+      {guardrails !== null && guardrails.length > 0 && (
+        <div>
+          <div className="mg-label" style={{ color: 'var(--text-faint)', marginBottom: 8 }}>GUARDRAILS</div>
+          {guardrails.map((g) => (
+            <div key={g.name} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 0', borderBottom: '1px solid var(--divider)', fontSize: 'var(--fs-xs)', color: 'var(--text-body)' }}>
+              {g.name}
+              <span style={{ marginLeft: 'auto' }}><StatusPill status={g.status} pulse={false} label={g.statusLabel} /></span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  ) : null;
 
   return (
     <ConsolePage
@@ -187,15 +199,9 @@ export function AgentStudioScreen() {
       context="MIMIR / AGENT STUDIO"
       asideWidth={300}
       mainStyle={{ padding: 0, gap: 0, flexDirection: 'row', flexWrap: 'wrap' }}
-      toolbar={
-        <>
-          <Select size="sm" aria-label="Model" options={[{ value: 'mistral', label: 'Mistral Small 3.2' }, { value: 'nemotron', label: 'Nemotron' }, { value: 'gemma', label: 'Gemma' }, { value: 'granite', label: 'Granite' }]} value="mistral" onChange={() => {}} />
-          <IconButton label="Settings"><Icon name="settings" size={17} /></IconButton>
-        </>
-      }
       aside={aside}
     >
-      <div style={{ width: isNarrow ? '100%' : 270, flex: 'none', borderRight: isNarrow ? 'none' : '1px solid var(--border)', borderBottom: isNarrow ? '1px solid var(--border)' : 'none', padding: 14, display: 'flex', flexDirection: isNarrow ? 'row' : 'column', gap: 8, overflowY: 'auto', overflowX: 'auto', alignItems: isNarrow ? 'stretch' : undefined }}>
+      {rows.length > 0 && <div style={{ width: isNarrow ? '100%' : 270, flex: 'none', borderRight: isNarrow ? 'none' : '1px solid var(--border)', borderBottom: isNarrow ? '1px solid var(--border)' : 'none', padding: 14, display: 'flex', flexDirection: isNarrow ? 'row' : 'column', gap: 8, overflowY: 'auto', overflowX: 'auto', alignItems: isNarrow ? 'stretch' : undefined }}>
         <div className="mg-label" style={{ color: 'var(--text-faint)', padding: '2px 4px 6px', display: isNarrow ? 'none' : 'block' }}>AGENTS</div>
         {rows.map((ag) => (
           <Card key={ag.id} size="sm" interactive onClick={() => setAgentId(ag.id)} accentRule={agentId === ag.id} style={{ borderColor: agentId === ag.id ? 'var(--accent)' : undefined, minWidth: isNarrow ? 200 : undefined }}>
@@ -207,21 +213,12 @@ export function AgentStudioScreen() {
             <div style={{ fontSize: 'var(--fs-xs)', color: 'var(--text-muted)', marginTop: 5 }}>{ag.desc}</div>
           </Card>
         ))}
-        <div style={{ marginTop: isNarrow ? 0 : 'auto', display: isNarrow ? 'none' : 'block' }}>
-          <div className="mg-label" style={{ color: 'var(--text-faint)', marginBottom: 8 }}>SELF-* LOOPS</div>
-          {SELF_LOOPS.map(([k, v], i) => (
-            <div key={i} style={{ padding: '6px 0', borderBottom: '1px solid var(--divider)' }}>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--accent-hover)', letterSpacing: '0.06em' }}>{k}</div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--text-faint)', marginTop: 1 }}>{v}</div>
-            </div>
-          ))}
-        </div>
-      </div>
+      </div>}
 
       <div style={{ flex: '1 1 380px', minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 420 }}>
         <div style={{ padding: '12px 22px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <SectionLabel number={3}>OAG SESSION</SectionLabel>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{a?.name ?? '—'}</span>
+          {a && <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>{a.name}</span>}
           <Badge tone="accent">ONTOLOGY-GROUNDED</Badge>
           <div style={{ flex: 1 }} />
           <ProvenanceTag id="FR-MI-2" title="Ground generation in the object fabric with citations" />
@@ -241,7 +238,7 @@ export function AgentStudioScreen() {
               ))}
             </Msg>
           ))}
-          {thinking && <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-faint)' }}>mimir is retrieving from the fabric…</span>}
+          {thinking && <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-faint)' }}>Waiting for the agent…</span>}
         </div>
         {(gatedWaiting || error) && (
           <div style={{ padding: '10px 22px 0', display: 'flex', flexDirection: 'column', gap: 6 }}>

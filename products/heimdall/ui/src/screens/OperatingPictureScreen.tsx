@@ -6,14 +6,13 @@ import {
   Button,
   Card,
   Icon,
-  IconButton,
   MarkingChip,
   ProvenanceTag,
   SectionLabel,
   StatBlock,
   Switch,
 } from '@midgard/design-system';
-import { useAsync, useGateway } from '@midgard/ui-shared';
+import { ReadState, useAsync, useGateway, useRefresh } from '@midgard/ui-shared';
 import type {
   HeimdallGateway,
   HeimdallOptionsAnswer,
@@ -21,15 +20,19 @@ import type {
   HeimdallPictureView,
   HeimdallPictureTrack,
 } from '@midgard/sdk';
+import { CONNECTED } from '../app/connected';
 import { ConsolePage } from '../app/ConsolePage';
+import { isLow, motion, percent } from '../app/facts';
+import { fitPlane, graticule, place } from '../app/plane';
 import { TrackTooltip, headingLabel, rangeNm } from '../app/TrackTooltip';
 import { ViewSwitch, usePictureView } from '../app/ViewSwitch';
 import '../app/picture.css';
 
 /* The 3D globe, with three.js and the bundled outlines, is its own chunk, fetched
  * from the console's own files only when 3D is opened. [FR-H-1] */
-/** How often the picture is read again in the Windows client, for the user's layers. */
-const USER_LAYER_REFRESH_MS = 10_000;
+/** How often the picture is read again: from the enclosure as it changes, and in the
+ *  Windows client for the user's own layers. The demonstration does not change. */
+const REFRESH_MS = CONNECTED ? 15_000 : import.meta.env.VITE_GATEWAY === 'core' ? 10_000 : null;
 
 /** A point of the user's own layers: what it is and where, never a track's confidence or
  *  options. File and feed points are UNVERIFIED FEED; imported objects are IMPORTED. */
@@ -85,8 +88,8 @@ type LayerState = Record<HeimdallPictureLayerId, boolean>;
 /** What proposing an option did: the workflow it opened, or why it could not. */
 type Proposal = { rank: number; id?: string; error?: string } | null;
 
-/** The action types offered until the gateway says which the deployment allows. */
-const ACTION_TYPES: readonly HeimdallActionType[] = ['cue-sensor', 'dispatch-asset', 'annotate-track'].map((id) => ({
+/** The action types the demonstration offers. An enclosure says which it allows. */
+const ACTION_TYPES: readonly HeimdallActionType[] = (CONNECTED ? [] : ['cue-sensor', 'dispatch-asset', 'annotate-track']).map((id) => ({
   id,
   mode: null,
   receiver: null,
@@ -103,27 +106,22 @@ const ANSWER_NOTE: Record<HeimdallOptionsAnswer['status'], string> = {
 
 export function OperatingPictureScreen() {
   const gateway = useGateway<HeimdallGateway>();
-  const { data: picture, reload } = useAsync<HeimdallPictureView, HeimdallGateway>((c) => c.getPicture(), []);
-  // In the Windows client, the user's own layers change as their feeds answer: read the
-  // picture again while it is open, as the Mac app redraws them. [FR-H-1]
-  React.useEffect(() => {
-    if (import.meta.env.VITE_GATEWAY !== 'core') return undefined;
-    const timer = setInterval(reload, USER_LAYER_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [reload]);
+  const state = useAsync<HeimdallPictureView, HeimdallGateway>((c) => c.getPicture(), []);
+  const { data: picture } = state;
+  useRefresh(state.reload, REFRESH_MS);
 
   const layerDefs = picture?.layers ?? [];
-  const tracks: HeimdallPictureTrack[] = picture?.tracks ?? [];
+  const tracks: HeimdallPictureTrack[] = React.useMemo(() => picture?.tracks ?? [], [picture]);
 
   const [layers, setLayers] = React.useState<LayerState | null>(null);
-  const [sel, setSel] = React.useState('E-0871');
+  const [sel, setSel] = React.useState('');
   const [chosen, setChosen] = React.useState(1);
   const [hover, setHover] = React.useState<string | null>(null);
   const [answer, setAnswer] = React.useState<{ track: string; answer: HeimdallOptionsAnswer } | null>(null);
   const { data: controls } = useAsync<HeimdallControls, HeimdallGateway>((c) => c.getControls(), []);
   const actionTypes = controls?.actionTypes.length ? controls.actionTypes : ACTION_TYPES;
-  const [actionId, setActionId] = React.useState('cue-sensor');
-  const action = actionTypes.find((t) => t.id === actionId) ?? actionTypes[0]!;
+  const [actionId, setActionId] = React.useState('');
+  const action = actionTypes.find((t) => t.id === actionId) ?? actionTypes[0];
   // Each option and type is proposed with values of its own: changing either clears them.
   const [params, setParams] = React.useState<Record<string, string>>({});
   const [proposal, setProposal] = React.useState<Proposal>(null);
@@ -142,9 +140,23 @@ export function OperatingPictureScreen() {
   const select = React.useCallback((id: string) => { setSel(id); setProposal(null); setParams({}); }, []);
   const setLayer = (id: HeimdallPictureLayerId, v: boolean) => setLayers((l) => ({ ...(l ?? ({} as LayerState)), [id]: v }));
 
+  // One is in focus from the start: the first flagged as anomalous, or the first. It is
+  // chosen once, so a later read of the picture does not move the focus.
+  const first = (tracks.find((t) => t.track === 'anomalous') ?? tracks[0])?.id;
+  React.useEffect(() => { if (sel === '' && first !== undefined) setSel(first); }, [sel, first]);
+
   const e = tracks.find((t) => t.id === sel);
   // The 2D reference layout draws what falls on it; a user's point off it is on MAP and 3D.
-  const visible = tracks.filter((t) => layerOn(t.layer) && Number.isFinite(t.x) && Number.isFinite(t.y));
+  // Connected, there is no such layout: a map area fitted to the tracks stands in for it.
+  const plane = React.useMemo(() => fitPlane(tracks), [tracks]);
+  const grid = React.useMemo(() => graticule(plane), [plane]);
+  const visible = tracks.flatMap((t) => {
+    const at = CONNECTED ? place(plane, t) : { x: t.x, y: t.y };
+    return layerOn(t.layer) && at && Number.isFinite(at.x) && Number.isFinite(at.y) ? [{ ...t, ...at }] : [];
+  });
+  const flagged = tracks.filter((t) => t.track === 'anomalous').length;
+  const unplaced = CONNECTED ? tracks.filter((t) => place(plane, t) === null).length : 0;
+  const total = picture?.total ?? tracks.length;
   // The options asked for on this track; before any is asked, the ones it carries.
   const asked = answer && e && answer.track === e.id ? answer.answer : null;
   const options = asked ? asked.options : (e?.options ?? []);
@@ -170,6 +182,7 @@ export function OperatingPictureScreen() {
   /** Propose the chosen option as an action; someone else decides it on Workflows.
    *  [RF-H-4] [NFR-AI-1] */
   const propose = async () => {
+    if (!action) return;
     setBusy(true);
     try {
       const res = await gateway.proposeFromOption(asked?.id ?? 'opt-demo', chosen, action.id, params);
@@ -181,6 +194,7 @@ export function OperatingPictureScreen() {
     }
   };
 
+  const confidence = e?.conf === undefined ? undefined : e.conf * 100;
   const aside = e?.origin ? (
     <UserPointPanel track={e} />
   ) : e ? (
@@ -189,14 +203,16 @@ export function OperatingPictureScreen() {
         <Icon name="crosshair" size={17} color={e.track === 'anomalous' ? 'var(--warn)' : 'var(--accent)'} />
         <h2 style={{ fontSize: 'var(--fs-h4)', minWidth: 0 }}>{e.id}</h2>
         <Badge tone={e.track === 'anomalous' ? 'warn' : 'neutral'}>{e.cls}</Badge>
-        <span style={{ marginLeft: 'auto' }}>
-          <MarkingChip level={entity?.marking ?? 'confidential'} compartment={entity ? (entity.compartment ?? undefined) : 'OPS-N'} />
-        </span>
+        {entity && (
+          <span style={{ marginLeft: 'auto' }}>
+            <MarkingChip level={entity.marking} compartment={entity.compartment ?? undefined} />
+          </span>
+        )}
       </div>
       <Card size="sm">
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-          <StatBlock value={Math.round(e.conf * 100) + '%'} label="CLASSIFICATION CONF." size="sm" accent={e.conf < 0.7} />
-          <StatBlock value={e.track === 'anomalous' ? 'ANOM' : 'STABLE'} label="TRACK STATE" size="sm" />
+          <StatBlock value={percent(confidence)} label="CLASSIFICATION CONF." size="sm" accent={isLow(confidence)} />
+          <StatBlock value={e.track === 'anomalous' ? 'ANOM' : CONNECTED ? entity?.statusLabel ?? '—' : 'STABLE'} label="TRACK STATE" size="sm" />
         </div>
       </Card>
 
@@ -255,7 +271,13 @@ export function OperatingPictureScreen() {
         </div>
       )}
 
-      {options.length > 0 && (
+      {options.length > 0 && !action && (
+        <p role="status" style={{ margin: 0, fontSize: 'var(--fs-xs)', color: 'var(--text-muted)' }}>
+          {controls ? 'No action type is set up on this server, so nothing can be proposed.' : 'The action types this server allows are not known yet.'}
+        </p>
+      )}
+
+      {options.length > 0 && action && (
         <div style={{ padding: '12px 14px', background: 'var(--surface-inset)', border: '1px solid var(--warn)', borderRadius: 'var(--radius-md)', display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.1em', color: 'var(--warn)' }}>
             AI IS ADVISORY · A PROPOSAL IS DECIDED BY SOMEONE ELSE, ON WORKFLOWS
@@ -296,24 +318,22 @@ export function OperatingPictureScreen() {
   ) : null;
 
   const focus = e;
-  const focusRng = focus ? rangeNm(focus) : 0;
+  const focusLines: string[] = !focus
+    ? []
+    : focus.origin
+      ? [focus.cls, focus.origin === 'objects' ? 'IMPORTED · NOT LIVE' : 'UNVERIFIED FEED']
+      : CONNECTED
+        ? [motion(focus), `${focus.feeds} FEED${focus.feeds === 1 ? '' : 'S'}${focus.track === 'anomalous' ? ' · ANOMALOUS' : ''}`].filter(Boolean)
+        : [motion(focus, ' KT'), `${rangeNm(focus)} NM · ${focus.feeds} FEEDS · ${focus.track.toUpperCase()}`];
 
   return (
     <ConsolePage
       active="cop"
-      context="COMMON OPERATING PICTURE / SECTOR NORTH"
+      context={CONNECTED ? 'COMMON OPERATING PICTURE' : 'COMMON OPERATING PICTURE / SECTOR NORTH'}
       asideWidth={360}
       mainStyle={{ padding: 0, gap: 0, position: 'relative' }}
       toolbar={
-        <>
-          <ViewSwitch view={view} onChange={setView} />
-          <IconButton label="Alerts" active>
-            <Icon name="bell" size={17} />
-          </IconButton>
-          <IconButton label="Settings">
-            <Icon name="settings" size={17} />
-          </IconButton>
-        </>
+        <ViewSwitch view={view} onChange={setView} />
       }
       navFooter={
         <div style={{ padding: '10px 10px 4px', display: 'flex', flexDirection: 'column', gap: 9 }}>
@@ -343,11 +363,22 @@ export function OperatingPictureScreen() {
         </GlobeBoundary>
       ) : (
       <>
-      <div className="mg-grid-bg" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} />
+      {!CONNECTED && <div className="mg-grid-bg" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} />}
       <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(ellipse at 55% 45%, var(--accent-tint), transparent 60%)' }} />
 
-      {/* range rings + scale + north arrow */}
-      <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none' }}>
+      {CONNECTED && (
+        <div aria-hidden="true" style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none', fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--text-faint)' }}>
+          {grid.lat.map((l) => (
+            <div key={l.label} style={{ position: 'absolute', left: 0, right: 0, top: `${l.at}%`, borderTop: '1px solid var(--divider)', paddingLeft: 14 }}>{l.label}</div>
+          ))}
+          {grid.lon.map((l) => (
+            <div key={l.label} style={{ position: 'absolute', top: 0, bottom: 0, left: `${l.at}%`, borderLeft: '1px solid var(--divider)', paddingLeft: 5, paddingTop: 14 }}>{l.label}</div>
+          ))}
+        </div>
+      )}
+
+      {/* the demonstration site's range rings, scale and north arrow */}
+      {!CONNECTED && <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none' }}>
         {([[160, '20 NM'], [320, '40 NM'], [480, '60 NM']] as [number, string][]).map(([rr, lb], i) => (
           <React.Fragment key={i}>
             <div style={{ position: 'absolute', left: '50%', top: '50%', width: rr * 2, height: rr * 2, marginLeft: -rr, marginTop: -rr, border: '1px solid var(--divider)', borderRadius: '50%' }} />
@@ -365,9 +396,9 @@ export function OperatingPictureScreen() {
           </span>
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: 8, letterSpacing: '0.12em', color: 'var(--text-faint)' }}>VECTOR · 1 MIN PROJECTION</span>
         </div>
-      </div>
+      </div>}
 
-      {layerOn('feeds') && (
+      {!CONNECTED && layerOn('feeds') && (
         <>
           <div style={{ position: 'absolute', left: '12%', top: '8%', width: '55%', height: '62%', border: '1px dashed var(--accent-glow)', borderRadius: '50%', pointerEvents: 'none' }} />
           <span style={{ position: 'absolute', left: '39%', top: '8%', transform: 'translate(-50%, -50%)', fontFamily: 'var(--font-mono)', fontSize: 8, letterSpacing: '0.12em', color: 'var(--accent-hover)', background: 'var(--bg-sunken)', padding: '1px 6px', pointerEvents: 'none' }}>NORTH-2 · RADAR · 4 HZ · R 60 NM</span>
@@ -379,8 +410,9 @@ export function OperatingPictureScreen() {
         const selected = en.id === sel;
         // The user's own points in a neutral tone: never mistaken for signed tracks.
         const color = en.origin ? 'var(--text-muted)' : anomalous ? 'var(--warn)' : 'var(--accent)';
-        const rad = (en.hdg * Math.PI) / 180;
-        const vlen = Math.min(46, 12 + en.spd / 14);
+        const hdg = en.hdg !== undefined && Number.isFinite(en.hdg) ? en.hdg : null;
+        const rad = ((hdg ?? 0) * Math.PI) / 180;
+        const vlen = Math.min(46, 12 + (en.spd ?? 0) / 14);
         return (
           <button
             key={en.id}
@@ -394,7 +426,7 @@ export function OperatingPictureScreen() {
             style={{ all: 'unset', position: 'absolute', left: en.x + '%', top: en.y + '%', transform: 'translate(-50%,-50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, cursor: 'pointer' }}
           >
             <span style={{ position: 'relative', width: 14, height: 14 }}>
-              {[1, 2, 3].map((k) => (
+              {!CONNECTED && [1, 2, 3].map((k) => (
                 <span
                   key={k}
                   style={{
@@ -408,8 +440,8 @@ export function OperatingPictureScreen() {
                 style={{
                   position: 'absolute', left: '50%', bottom: '50%', width: 2, height: vlen,
                   background: `linear-gradient(to top, ${color}, transparent)`,
-                  transformOrigin: 'bottom center', transform: `translateX(-50%) rotate(${en.hdg}deg)`,
-                  opacity: Number.isFinite(en.hdg) ? 0.9 : 0, pointerEvents: 'none',
+                  transformOrigin: 'bottom center', transform: `translateX(-50%) rotate(${hdg ?? 0}deg)`,
+                  opacity: hdg === null ? 0 : 0.9, pointerEvents: 'none',
                 }}
               />
               <span
@@ -429,8 +461,8 @@ export function OperatingPictureScreen() {
       })}
 
       {(() => {
-        const t = tracks.find((x) => x.id === hover);
-        if (!t || !layerOn(t.layer)) return null;
+        const t = visible.find((x) => x.id === hover);
+        if (!t) return null;
         const flipY = t.y < 36;
         return (
           <TrackTooltip
@@ -444,18 +476,26 @@ export function OperatingPictureScreen() {
       {focus && (
         <div style={{ position: 'absolute', top: 12, right: 14, pointerEvents: 'none', textAlign: 'right', fontFamily: 'var(--font-mono)', display: 'flex', flexDirection: 'column', gap: 3 }}>
           <span style={{ fontSize: 8, letterSpacing: '0.14em', color: 'var(--accent-hover)' }}>FOCUS · {focus.id}</span>
-          <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>{focus.origin ? focus.cls : `${String(focus.hdg).padStart(3, '0')}° · ${focus.spd} KT · ${focus.alt}`}</span>
-          <span style={{ fontSize: 9, color: 'var(--text-faint)' }}>{focus.origin ? (focus.origin === 'objects' ? 'IMPORTED · NOT LIVE' : 'UNVERIFIED FEED') : `${focusRng} NM · ${focus.feeds} FEEDS · ${focus.track.toUpperCase()}`}</span>
+          {focusLines.map((l) => <span key={l} style={{ fontSize: 9, color: 'var(--text-muted)' }}>{l}</span>)}
         </div>
       )}
       </>
       )}
 
       <div style={{ position: 'absolute', left: 12, right: 12, bottom: 10, display: 'flex', alignItems: 'flex-end', gap: '8px 18px', flexWrap: 'wrap', zIndex: 4, background: 'color-mix(in srgb, var(--bg-sunken) 80%, transparent)', backdropFilter: 'var(--blur-panel)', WebkitBackdropFilter: 'var(--blur-panel)', border: '1px solid var(--divider)', borderRadius: 'var(--radius-sm)', padding: '8px 12px', width: 'fit-content', maxWidth: 'calc(100% - 24px)' }}>
-        <StatBlock value="1,204" label="TRACKED ENTITIES" size="sm" />
-        <StatBlock value="0.4s" label="FUSION LATENCY" size="sm" />
-        <StatBlock value="1" label="ANOMALIES" size="sm" accent />
-        <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.14em', color: 'var(--text-faint)', whiteSpace: 'nowrap' }}>{view !== '2d' ? 'SYNTHETIC PICTURE · REFERENCE LAYOUT · NOT REAL POSITIONS' : 'SYNTHETIC PICTURE · REFERENCE LAYOUT ONLY'}</span>
+        <StatBlock value={picture ? String(total) : '—'} label="TRACKED ENTITIES" size="sm" />
+        <StatBlock value={picture ? String(flagged) : '—'} label="ANOMALIES" size="sm" accent={flagged > 0} />
+        {unplaced > 0 && <StatBlock value={String(unplaced)} label="WITH NO POSITION" size="sm" />}
+        {total > tracks.length && (
+          <span role="status" style={{ fontSize: 'var(--fs-xs)', color: 'var(--warn)' }}>Only the first {tracks.length} are drawn.</span>
+        )}
+        <ReadState
+          state={state}
+          count={tracks.length}
+          what="the picture"
+          empty="Nothing is in the picture that you may see. It fills as registered feeds send signed observations."
+        />
+        {!CONNECTED && <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontSize: 9, letterSpacing: '0.14em', color: 'var(--text-faint)', whiteSpace: 'nowrap' }}>{view !== '2d' ? 'SYNTHETIC PICTURE · REFERENCE LAYOUT · NOT REAL POSITIONS' : 'SYNTHETIC PICTURE · REFERENCE LAYOUT ONLY'}</span>}
       </div>
     </ConsolePage>
   );

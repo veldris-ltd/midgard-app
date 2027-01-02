@@ -1166,3 +1166,102 @@ fn the_break_glass_drill_runs_from_an_unreachable_administrator_to_the_review() 
         let _ = std::fs::remove_file(keystore(admin));
     }
 }
+
+#[test]
+fn two_administrators_add_an_organisation_and_one_takes_it_away() {
+    // [RF-IAM-4] [NFR-SEC-2]
+    let (dir, keystore, codes) = initialised("microsoft");
+    for admin in ["alice", "bob"] {
+        add_administrator_over(&dir, &keystore(admin), admin, "IAM-Admin", "iam", &codes);
+    }
+    let gateway = serve(&dir);
+    let run = |command: &str, admin: &str, extra: &[&str]| {
+        let keystore = keystore(admin).display().to_string();
+        let code = codes.code(admin);
+        let mut args = vec![
+            "microsoft",
+            command,
+            "--gateway",
+            &gateway,
+            "--admin",
+            admin,
+        ];
+        args.extend(["--keystore", &keystore, "--totp", &code]);
+        args.extend(extra);
+        mg_admin(&args, "")
+    };
+    let secret = dir.with_extension("client-secret");
+    std::fs::write(&secret, "only~microsoft~knows\n").unwrap();
+    let file = secret.display().to_string();
+    let acme = [
+        "--id",
+        "acme",
+        "--name",
+        "Acme Ltd",
+        "--tenant",
+        "11111111-2222-3333-4444-555555555555",
+        "--client",
+        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "--ceiling",
+        "restricted",
+        "--secret-file",
+        &file,
+        "--secret-expires",
+        "2027-06-30",
+        "--midgard-code",
+        "--justification",
+        "our own people",
+    ];
+    let requested = run("organisation", "alice", &acme);
+    assert!(requested.status.success(), "{}", stderr(&requested));
+    let text = stdout(&requested);
+    let id = text.split_whitespace().next().unwrap().to_string();
+
+    let approval = ["--id", id.as_str(), "--subject", "acme"];
+    let own = run("approve", "alice", &approval);
+    assert_eq!(own.status.code(), Some(1), "{}", stdout(&own));
+    let listed = stdout(&run("list", "bob", &[]));
+    assert!(listed.contains("switched off on this server"), "{listed}");
+    assert!(
+        listed.contains("organisations: 0") && listed.contains(&id),
+        "{listed}"
+    );
+    let approved = run("approve", "bob", &approval);
+    assert!(approved.status.success(), "{}", stderr(&approved));
+
+    let listed = stdout(&run("list", "alice", &[]));
+    for expected in [
+        "organisations: 1",
+        "acme  \"Acme Ltd\"",
+        "ceiling=restricted  mfa-required=true  midgard-code=true  requests=true",
+        "secret-expires=2027-06-30",
+        "waiting for a second administrator: 0",
+    ] {
+        assert!(listed.contains(expected), "{expected} in {listed}");
+    }
+    assert!(!listed.contains("only~microsoft~knows"), "{listed}");
+
+    // Two things at once, or none, is not a removal.
+    let both = [
+        "--organisation",
+        "acme",
+        "--person",
+        "x",
+        "--reason",
+        "over",
+    ];
+    assert_eq!(run("remove", "bob", &both).status.code(), Some(2));
+    let removed = run(
+        "remove",
+        "bob",
+        &["--organisation", "acme", "--reason", "over"],
+    );
+    assert!(removed.status.success(), "{}", stderr(&removed));
+    assert!(stdout(&run("list", "alice", &[])).contains("organisations: 0"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&secret);
+    for admin in ["alice", "bob"] {
+        let _ = std::fs::remove_file(keystore(admin));
+    }
+}

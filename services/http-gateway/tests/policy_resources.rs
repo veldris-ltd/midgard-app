@@ -82,6 +82,7 @@ fn call(
             authorization: Some(format!("Bearer {token}")),
             origin: None,
             forwarded_for: None,
+            cookie: None,
         },
         NOW,
     )

@@ -1,26 +1,17 @@
-import * as React from 'react';
-import { Icon, IconButton, Input } from '@midgard/design-system';
-import { ModeToggle } from '@midgard/ui-shared';
+import { Icon, Input } from '@midgard/design-system';
 
-/* Standard top-bar cluster shared by every Heimdall screen: scoped search, the
- * colour-mode toggle, and alert/settings affordances. */
-export function ConsoleToolbar({ placeholder = 'Search entities, feeds, tracks…' }: { placeholder?: string }) {
+/** The top bar's search box, over what the screen lists. [AC-M-4] */
+export function ConsoleSearch({ placeholder, value, onChange }: { placeholder: string; value: string; onChange: (v: string) => void }) {
   return (
-    <>
-      <Input
-        mono
-        size="sm"
-        placeholder={placeholder}
-        prefix={<Icon name="search" size={14} color="var(--text-faint)" />}
-        style={{ width: 'min(280px, 42vw)' }}
-      />
-      <ModeToggle />
-      <IconButton label="Alerts">
-        <Icon name="bell" size={17} />
-      </IconButton>
-      <IconButton label="Settings">
-        <Icon name="settings" size={17} />
-      </IconButton>
-    </>
+    <Input
+      mono
+      size="sm"
+      aria-label={placeholder}
+      placeholder={placeholder}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      prefix={<Icon name="search" size={14} color="var(--text-faint)" />}
+      style={{ width: 'min(280px, 42vw)' }}
+    />
   );
 }

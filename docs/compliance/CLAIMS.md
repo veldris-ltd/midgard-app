@@ -179,8 +179,8 @@ Edge admission and every object-fabric call are written to one append-only ledge
   - [`crypto/audit-writer/src/checkpoint.rs:1`](../../crypto/audit-writer/src/checkpoint.rs)
   - [`services/http-gateway/src/enclosure.rs:1025`](../../services/http-gateway/src/enclosure.rs)
   - [`crypto/audit-writer/src/record.rs:114`](../../crypto/audit-writer/src/record.rs)
-  - [`services/http-gateway/src/lib.rs:634`](../../services/http-gateway/src/lib.rs)
-  - [`services/http-gateway/src/lib.rs:1995`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:642`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:2158`](../../services/http-gateway/src/lib.rs)
   - [`crypto/audit-writer/src/file.rs:23`](../../crypto/audit-writer/src/file.rs)
   - [`mimir/model-server/src/handler.rs:91`](../../mimir/model-server/src/handler.rs)
 - Tests:
@@ -254,11 +254,11 @@ An enclosure's object types, link types and actions come from an ontology file w
 mg-admin import adds objects and links from a JSON Lines file with a published record schema. Every record is checked against the ontology and the store before anything is written, and one bad line refuses the whole file. A mesh sync may raise but never lower an object's marking, never widen its purposes, and never touch an object under a human gate.
 
 - Source:
-  - [`tools/mg-admin/src/main.rs:513`](../../tools/mg-admin/src/main.rs)
+  - [`tools/mg-admin/src/main.rs:619`](../../tools/mg-admin/src/main.rs)
   - [`services/ontology-import/src/import_file.rs:91`](../../services/ontology-import/src/import_file.rs)
   - [`contracts/schema/import-record.v1.schema.json`](../../contracts/schema/import-record.v1.schema.json)
   - [`services/http-gateway/src/mesh_sync.rs:258`](../../services/http-gateway/src/mesh_sync.rs)
-  - [`tools/mg-admin/src/main.rs:562`](../../tools/mg-admin/src/main.rs)
+  - [`tools/mg-admin/src/main.rs:668`](../../tools/mg-admin/src/main.rs)
 - Tests:
   - [`services/http-gateway/tests/import_file.rs::a_bad_line_refuses_the_whole_file_and_names_it`](../../services/http-gateway/tests/import_file.rs)
   - [`services/http-gateway/tests/contract_schemas.rs::import_fixtures_get_the_same_verdict_from_the_schema_and_the_importer`](../../services/http-gateway/tests/contract_schemas.rs)
@@ -372,7 +372,7 @@ The gateway edge speaks plaintext HTTP and is kept off the network by default. I
 
 WebAuthn assertion verification, a JWKS endpoint and federation with an enterprise identity provider. The principal assertion verifier checks the type, challenge and origin of client data parsed at the edge, the RP id, user presence, user verification by policy and the signature counter, which the directory persists per passkey. Federation assertions carry an issuer, an audience, a validity window of at most five minutes and a single-use nonce, and the bridge refuses one that is mis-scoped, stale, not yet valid or replayed.
 
-**Until it is operable, say:** "Users sign in with a password and an optional one-time code. Administrators hold ML-DSA passkeys in keystore files and prove a second factor, a one-time code the gateway checks and accepts once, on every administration request; the passkey alone is not MFA. WebAuthn verification and federation are implemented and tested as libraries; no browser flow uses them. Federation assertions carry an issuer, an audience, a validity window and a single-use nonce, and the replay cache is per process. The principal verifier checks type, challenge, origin, RP id, user presence, user verification by policy and the signature counter, and accepts no origin until one is configured; passkey registration (COSE/CBOR attestation) is out of scope."
+**Until it is operable, say:** "Users sign in with a password and an optional one-time code. Administrators hold ML-DSA passkeys in keystore files and prove a second factor, a one-time code the gateway checks and accepts once, on every administration request; the passkey alone is not MFA. WebAuthn verification and the post-quantum federation bridge are implemented and tested as libraries; no browser flow uses them. Sign-in with Microsoft 365 is separate, served by the gateway when switched on, and does not use the bridge. Federation assertions carry an issuer, an audience, a validity window and a single-use nonce, and the replay cache is per process. The principal verifier checks type, challenge, origin, RP id, user presence, user verification by policy and the signature counter, and accepts no origin until one is configured; passkey registration (COSE/CBOR attestation) is out of scope."
 
 **Milestone.** The second-factor decision is recorded and the console login uses it (RF-IAM-1, RF-UI-1).
 
@@ -434,8 +434,8 @@ Enrolling a principal online needs two different administrators, each proving po
 
 - Criteria: AC-AD-3, AC-AD-4
 - Source:
-  - [`services/http-gateway/src/admin_api.rs:428`](../../services/http-gateway/src/admin_api.rs)
-  - [`services/http-gateway/src/admin_api.rs:535`](../../services/http-gateway/src/admin_api.rs)
+  - [`services/http-gateway/src/admin_api.rs:449`](../../services/http-gateway/src/admin_api.rs)
+  - [`services/http-gateway/src/admin_api.rs:557`](../../services/http-gateway/src/admin_api.rs)
   - [`services/http-gateway/src/admin_totp.rs:1`](../../services/http-gateway/src/admin_totp.rs)
   - [`admin/identity/src/session.rs:1`](../../admin/identity/src/session.rs)
   - [`services/http-gateway/src/activation.rs:43`](../../services/http-gateway/src/activation.rs)
@@ -479,10 +479,10 @@ A guarded-action orchestrator that makes a mutating admin action one transaction
   - [`admin/orchestrator/src/lib.rs:52`](../../admin/orchestrator/src/lib.rs)
   - [`admin/orchestrator/src/lib.rs:336`](../../admin/orchestrator/src/lib.rs)
   - [`admin/orchestrator/src/lib.rs:363`](../../admin/orchestrator/src/lib.rs)
-  - [`services/http-gateway/src/admin_api.rs:302`](../../services/http-gateway/src/admin_api.rs)
-  - [`services/http-gateway/src/admin_api.rs:936`](../../services/http-gateway/src/admin_api.rs)
-  - [`services/http-gateway/src/admin_api/users.rs:113`](../../services/http-gateway/src/admin_api/users.rs)
-  - [`services/http-gateway/src/admin_api/users.rs:270`](../../services/http-gateway/src/admin_api/users.rs)
+  - [`services/http-gateway/src/admin_api.rs:323`](../../services/http-gateway/src/admin_api.rs)
+  - [`services/http-gateway/src/admin_api.rs:958`](../../services/http-gateway/src/admin_api.rs)
+  - [`services/http-gateway/src/admin_api/users.rs:118`](../../services/http-gateway/src/admin_api/users.rs)
+  - [`services/http-gateway/src/admin_api/users.rs:278`](../../services/http-gateway/src/admin_api/users.rs)
   - [`tools/mg-admin/src/admin.rs:106`](../../tools/mg-admin/src/admin.rs)
   - [`admin/identity/src/role.rs:78`](../../admin/identity/src/role.rs)
   - [`admin/identity/src/directory.rs:83`](../../admin/identity/src/directory.rs)
@@ -589,8 +589,8 @@ Seven console interfaces: Midgard core, Forge, Mimir, Bifrost, Heimdall, Admin a
 **Milestone.** Each console has a backend route and a test that drives it (RF-UID-1, RF-TST-2).
 
 - Source:
-  - [`products/admin/ui/src/main.tsx:62:new AdminMock`](../../products/admin/ui/src/main.tsx)
-  - [`products/admin/ui/src/main.tsx:32`](../../products/admin/ui/src/main.tsx)
+  - [`products/admin/ui/src/main.tsx:67:new AdminMock`](../../products/admin/ui/src/main.tsx)
+  - [`products/admin/ui/src/main.tsx:35`](../../products/admin/ui/src/main.tsx)
   - [`products/admin/ui/src/app/routes.tsx:1`](../../products/admin/ui/src/app/routes.tsx)
   - [`tools/ci/tests/js-toolchain.test.sh`](../../tools/ci/tests/js-toolchain.test.sh)
 - Tests:
@@ -757,8 +757,8 @@ A governed agent loop: plan, ground, assemble (untrusted grounding, memory, hist
   - [`mimir/agent-runtime/src/mimir_model.rs:81`](../../mimir/agent-runtime/src/mimir_model.rs)
   - [`services/fabric/src/fabric.rs:283`](../../services/fabric/src/fabric.rs)
   - [`services/fabric/src/fabric.rs:306`](../../services/fabric/src/fabric.rs)
-  - [`services/http-gateway/src/lib.rs:1690`](../../services/http-gateway/src/lib.rs)
-  - [`services/http-gateway/src/lib.rs:1816`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1853`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1979`](../../services/http-gateway/src/lib.rs)
   - [`services/http-gateway/src/agent.rs:217`](../../services/http-gateway/src/agent.rs)
   - [`services/http-gateway/src/enclosure.rs:700`](../../services/http-gateway/src/enclosure.rs)
   - [`services/http-gateway/src/enclosure.rs:749`](../../services/http-gateway/src/enclosure.rs)
@@ -1129,8 +1129,8 @@ heimdall-feed serves decision support and the human-gated workflow. RequestOptio
   - [`heimdall/workflow/src/engine.rs:420`](../../heimdall/workflow/src/engine.rs)
   - [`heimdall/workflow/src/catalog.rs:122`](../../heimdall/workflow/src/catalog.rs)
   - [`services/http-gateway/src/heimdall_relay.rs:115`](../../services/http-gateway/src/heimdall_relay.rs)
-  - [`services/http-gateway/src/lib.rs:1909`](../../services/http-gateway/src/lib.rs)
-  - [`services/http-gateway/src/lib.rs:1608`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:2072`](../../services/http-gateway/src/lib.rs)
+  - [`services/http-gateway/src/lib.rs:1771`](../../services/http-gateway/src/lib.rs)
   - [`crypto/policy/src/lattice.rs:27`](../../crypto/policy/src/lattice.rs)
   - [`mimir/bridge/src/lib.rs:153`](../../mimir/bridge/src/lib.rs)
   - [`heimdall/feed-server/src/main.rs:503`](../../heimdall/feed-server/src/main.rs)
@@ -1429,7 +1429,7 @@ On Kubernetes, etcd encrypts Secrets at rest under mg-kms-plugin, a KMS v2 plugi
   - [`services/kms-plugin/src/hpack.rs:112:pub fn decode`](../../services/kms-plugin/src/hpack.rs)
   - [`deploy/kind/kms.sh:260:verify()`](../../deploy/kind/kms.sh)
   - [`deploy/helm/midgard/templates/secret-provider-classes.yaml:26:kind: SecretProviderClass`](../../deploy/helm/midgard/templates/secret-provider-classes.yaml)
-  - [`deploy/helm/midgard/templates/workload.yaml:77:kind: ServiceAccount`](../../deploy/helm/midgard/templates/workload.yaml)
+  - [`deploy/helm/midgard/templates/workload.yaml:80:kind: ServiceAccount`](../../deploy/helm/midgard/templates/workload.yaml)
   - [`deploy/kind/custody.sh`](../../deploy/kind/custody.sh)
   - [`deploy/kind/custody.lock`](../../deploy/kind/custody.lock)
 - Tests:

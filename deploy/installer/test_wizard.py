@@ -47,7 +47,7 @@ CATALOGUE = {
     "answer_keys": ["INSTALL_PYTHON", "FRESH", "SAMPLES_ZIP", "FEEDS", "INSTALL_DIR", "PROFILE", "COMPONENTS",
                     "MODEL", "MODEL_FILE", "CONSOLE", "OPERATOR", "OPERATOR_PASSWORD_FILE", "OPERATOR_TOTP",
                     "ADMIN_1", "ADMIN_2", "SECURITY_OFFICER", "INSTALL_DOCKER", "HOST_CHECKS_REVIEWED", "HARDEN",
-                    "HARDEN_REBOOT_TIME", "TWO_PERSON_APPROVALS", "PUBLISH_DOMAIN", "PUBLISH_CERTIFICATE", "PUBLISH_CERT_FILE",
+                    "HARDEN_REBOOT_TIME", "TWO_PERSON_APPROVALS", "PUBLISH_DOMAIN", "PUBLISH_CERTIFICATE", "PUBLISH_CERT_FILE", "PUBLISH_MICROSOFT",
                     "PUBLISH_KEY_FILE", "PUBLISH_EMAIL", "PUBLISH_ACME_TOS", "CONFIRM"],
 }
 
@@ -151,6 +151,9 @@ class Validate(Fixture):
                                                                  PUBLISH_CERT_FILE="/root/m.crt", PUBLISH_KEY_FILE="m.key"),
             "letsencrypt or own": good_answers(PUBLISH_DOMAIN="midgard.example.org", PUBLISH_CERTIFICATE="self"),
             "no domain to publish on": good_answers(PUBLISH_ACME_TOS="yes"),
+            "PUBLISH_MICROSOFT is set, but no domain": good_answers(PUBLISH_MICROSOFT="yes"),
+            "PUBLISH_MICROSOFT must be yes or no": good_answers(PUBLISH_DOMAIN="midgard.example.org", PUBLISH_ACME_TOS="yes",
+                                                                PUBLISH_MICROSOFT="on"),
         }
         for want, answers in cases.items():
             problems = engine.validate(CATALOGUE, answers, "a long password!")
@@ -158,6 +161,7 @@ class Validate(Fixture):
 
     def test_publishing_answers_that_are_whole_pass(self):
         for more in ({"PUBLISH_DOMAIN": "midgard.example.org", "PUBLISH_ACME_TOS": "yes"},
+                     {"PUBLISH_DOMAIN": "midgard.example.org", "PUBLISH_ACME_TOS": "yes", "PUBLISH_MICROSOFT": "yes"},
                      {"PUBLISH_DOMAIN": "Midgard.Example.org", "PUBLISH_ACME_TOS": "yes", "PUBLISH_EMAIL": "ops@example.org"},
                      {"PUBLISH_DOMAIN": "midgard.example.org", "PUBLISH_CERTIFICATE": "own",
                       "PUBLISH_CERT_FILE": "/root/m.crt", "PUBLISH_KEY_FILE": "/root/m.key"}):

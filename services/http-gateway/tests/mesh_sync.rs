@@ -694,6 +694,7 @@ fn a_sync_never_touches_a_human_gated_target() {
                 authorization: token.map(|t| format!("Bearer {t}")),
                 origin: None,
                 forwarded_for: None,
+                cookie: None,
             },
             NOW,
         )

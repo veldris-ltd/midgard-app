@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
+import { returned, why } from './microsoft.ts';
 import { belongs, codeAt, readLink } from './otp.ts';
 import { alreadyOver, CLOCK_AHEAD, passwordLength, problem, secondsIn, waitFor } from './problems.ts';
 import { qrMatrix, qrPath } from './qr.ts';
@@ -78,8 +79,10 @@ test('a session over as it starts is refused with a hint about the clock', () =>
   assert.equal(alreadyOver(1_000, 1_000_000), true);
   assert.match(problem(new Error(CLOCK_AHEAD), 'sign-in'), /computer's date and time/);
   const gate = readFileSync(new URL('../AuthGate.tsx', import.meta.url), 'utf8');
-  const [check, opened] = [gate.indexOf('alreadyOver(s.expiresAt'), gate.indexOf('setToken(res.token)')];
+  const [check, opened] = [gate.indexOf('alreadyOver(s.expiresAt'), gate.indexOf('setToken(fresh)')];
   assert.ok(check > 0 && check < opened, 'checked before the console opens');
+  // Every way in goes through that check: a password, Microsoft and another app.
+  assert.equal(gate.split('setToken(fresh)').length, 2);
 });
 
 test('passwords are counted as the gateway counts them', () => {
@@ -121,6 +124,17 @@ test('square codes are the ones an independent reader has read', () => {
   }
 });
 
+test('back from Microsoft is told by the address, and each refusal says what to do', () => {
+  assert.equal(returned(''), null);
+  assert.equal(returned('?other=1'), null);
+  assert.equal(returned('?microsoft'), '');
+  assert.equal(returned('?microsoft=expired'), 'expired');
+  for (const reason of ['expired', 'off', 'cancelled', 'failed', 'mfa', 'unknown', 'no-code', 'busy', 'codes']) {
+    assert.ok(why(reason).length > 20 && (reason === 'failed' || why(reason) !== why('failed')), reason);
+  }
+  assert.equal(why('<b>anything else</b>'), why('failed'));
+});
+
 test('the picture draws in the accent, and less when frames are slow', () => {
   assert.equal(rgb('#23a8b6'), '35,168,182');
   assert.equal(rgb('var(--x)'), '202,29,37');
@@ -130,7 +144,7 @@ test('the picture draws in the accent, and less when frames are slow', () => {
 });
 
 test('the front door stores and logs nothing, and reaches nothing outside the enclosure', () => {
-  for (const file of ['FrontDoor.tsx', 'otp.ts', 'qr.ts', 'scene.ts', 'styles.ts', 'problems.ts']) {
+  for (const file of ['FrontDoor.tsx', 'otp.ts', 'qr.ts', 'scene.ts', 'styles.ts', 'problems.ts', 'microsoft.ts']) {
     const source = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /sessionStorage|localStorage|document\.cookie|console\.|https?:\/\/|\bfetch\(/, file);
   }

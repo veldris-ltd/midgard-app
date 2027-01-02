@@ -60,6 +60,7 @@
 
 pub mod breakglass;
 pub mod grants;
+mod microsoft;
 pub mod users;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -162,6 +163,16 @@ pub enum AdminPurpose {
     BreakGlassAcknowledge,
     /// `POST /api/v1/admin/breakglass/list`.
     BreakGlassList,
+    /// `POST /api/v1/admin/microsoft`. [RF-IAM-4]
+    Microsoft,
+    /// `POST /api/v1/admin/microsoft/approve`.
+    MicrosoftApprove,
+    /// `POST /api/v1/admin/microsoft/reject`.
+    MicrosoftReject,
+    /// `POST /api/v1/admin/microsoft/remove`.
+    MicrosoftRemove,
+    /// `POST /api/v1/admin/microsoft/list`.
+    MicrosoftList,
     /// `POST /api/v1/admin/users/remove`. [FR-AD-5]
     UserRemove,
     /// `POST /api/v1/admin/users/reset`.
@@ -176,7 +187,7 @@ pub enum AdminPurpose {
 
 impl AdminPurpose {
     /// Every purpose, in the order the refusal names them.
-    pub const ALL: [AdminPurpose; 19] = [
+    pub const ALL: [AdminPurpose; 24] = [
         Self::Request,
         Self::Approve,
         Self::Reject,
@@ -191,6 +202,11 @@ impl AdminPurpose {
         Self::BreakGlassReview,
         Self::BreakGlassAcknowledge,
         Self::BreakGlassList,
+        Self::Microsoft,
+        Self::MicrosoftApprove,
+        Self::MicrosoftReject,
+        Self::MicrosoftRemove,
+        Self::MicrosoftList,
         Self::UserRemove,
         Self::UserReset,
         Self::UserResetApprove,
@@ -215,6 +231,11 @@ impl AdminPurpose {
             Self::BreakGlassReview => "break-glass-review",
             Self::BreakGlassAcknowledge => "break-glass-acknowledge",
             Self::BreakGlassList => "break-glass-list",
+            Self::Microsoft => "microsoft",
+            Self::MicrosoftApprove => "microsoft-approve",
+            Self::MicrosoftReject => "microsoft-reject",
+            Self::MicrosoftRemove => "microsoft-remove",
+            Self::MicrosoftList => "microsoft-list",
             Self::UserRemove => "user-remove",
             Self::UserReset => "user-reset",
             Self::UserResetApprove => "user-reset-approve",
@@ -310,12 +331,12 @@ impl RoleCatalogue {
 /// A principal as an administrator asked for them to be enrolled: who they are and
 /// what they may do, never how they authenticate.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ParkedEnrolment {
-    subject: String,
-    roles: Vec<String>,
-    level: u8,
-    compartments: Vec<String>,
-    purposes: Vec<String>,
+pub(crate) struct ParkedEnrolment {
+    pub(crate) subject: String,
+    pub(crate) roles: Vec<String>,
+    pub(crate) level: u8,
+    pub(crate) compartments: Vec<String>,
+    pub(crate) purposes: Vec<String>,
 }
 
 impl ParkedEnrolment {
@@ -522,8 +543,9 @@ impl AdminControl {
     /// names: `request`, `approve`, `reject` or `list` for enrolments, `grant`,
     /// `grant-approve`, `grant-reject` or `grant-list` for delegated grants
     /// ([`grants`]), `break-glass` and its fellows for break-glass windows
-    /// ([`breakglass`]), and `user-remove`, `user-reset` and theirs for users
-    /// ([`users`]). The purpose is signed with the
+    /// ([`breakglass`]), `user-remove`, `user-reset` and theirs for users
+    /// ([`users`]), and `microsoft` and its fellows for Microsoft sign-in. The purpose
+    /// is signed with the
     /// nonce, and the challenge answers that operation only. [VLD-ANB-MIDGARD-0020]
     pub fn challenge(&mut self, body: &Json, now: u64) -> Result<Json, AdminError> {
         let at = "the challenge request";

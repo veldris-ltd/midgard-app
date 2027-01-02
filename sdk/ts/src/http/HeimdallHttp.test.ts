@@ -51,13 +51,16 @@ const entity = (id: string, extra: Record<string, unknown> = {}) => ({
 test('an entity maps without invented fields', () => {
   const e = heimdallEntity(entity('R'));
   assert.equal(e.cls, 'UNKNOWN');
-  assert.equal(e.conf, 0);
+  assert.equal(e.conf, undefined, 'no confidence is not a confidence of 0');
+  assert.equal(e.classifiedBy, undefined);
+  assert.deepEqual(e.sources, ['radar-1']);
   assert.equal(e.marking, 'restricted');
   assert.equal(e.compartment, 'OPS-N');
   assert.equal(e.firstSeen, '2027-01-15T08:00:00Z');
   const unplaced = heimdallTrack(entity('R'));
   assert.ok(Number.isNaN(unplaced.x), 'no position, not drawn');
   assert.equal(unplaced.lat, undefined);
+  assert.deepEqual([unplaced.conf, unplaced.hdg, unplaced.spd], [undefined, undefined, undefined]);
   const placed = heimdallTrack(entity('P', { attributes: { lat: 0, lon: 0, speed: 420 } }));
   assert.equal(placed.x, 50);
   assert.equal(placed.y, 50);
@@ -82,6 +85,17 @@ test('the picture is read page by page', async () => {
   assert.deepEqual(picture.entities.map((e) => e.id), ['A', 'B']);
   assert.deepEqual(picture.layers, [{ id: 'air', label: 'Air', active: true }]);
   assert.deepEqual(await g.listSyncSites(), []);
+});
+
+/** [AC-M-4] */
+test('a feed says only what the picture shows of it', async () => {
+  const entities = [entity('A'), entity('B', { sources: ['radar-1', 'ais-2'], kind: 'vessel' })];
+  fakeFetch({ 'GET /heimdall/picture': [200, { layers: [], entities, total: 2, truncated: false }] });
+  const feeds = await createHeimdallHttpGateway({ baseUrl: BASE, token: 't' }).listFeeds();
+  assert.deepEqual(feeds, [
+    { name: 'radar-1', kind: 'air-track', entities: 2, auth: true, status: 'secure', statusLabel: 'VERIFIED' },
+    { name: 'ais-2', kind: 'vessel', entities: 1, auth: true, status: 'secure', statusLabel: 'VERIFIED' },
+  ]);
 });
 
 test('a decision carries the one-time code, and without one surfaces the human gate', async () => {
@@ -181,7 +195,10 @@ test('a workflow says where it stands on its way to being carried out', () => {
   const failed = at({ state: 'executed', outcome: 'failed: jammed' });
   assert.equal(failed.execution?.state, 'failed');
   assert.equal(failed.status, 'warn');
-  assert.equal(at({ state: 'denied' }).execution, undefined);
+  const denied = at({ state: 'denied' });
+  assert.equal(denied.execution, undefined);
+  assert.equal(denied.denied, true);
+  assert.deepEqual([denied.citations, denied.auditSeqs], [['entity:R'], [3]]);
 });
 
 /** [RF-H-4] [NFR-AI-1] */

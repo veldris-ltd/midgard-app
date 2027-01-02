@@ -1,4 +1,5 @@
-import { createHashRouter } from 'react-router'; // v7, one router package [AC-P4.2]
+import { createHashRouter, Navigate } from 'react-router'; // v7, one router package [AC-P4.2]
+import { CONNECTED } from './connected';
 import { AgentStudioScreen } from '../screens/AgentStudioScreen';
 import { LogicBuilderScreen } from '../screens/LogicBuilderScreen';
 import { SessionTracesScreen } from '../screens/SessionTracesScreen';
@@ -11,10 +12,15 @@ import { ModelPlaneScreen } from '../screens/ModelPlaneScreen';
  * `base: './'`) with no server rewrites. Paths mirror NAV[mimir] item hrefs. */
 export const router = createHashRouter([
   { path: '/', element: <AgentStudioScreen /> },
-  { path: '/logic', element: <LogicBuilderScreen /> },
-  { path: '/sessions', element: <SessionTracesScreen /> },
-  { path: '/evals', element: <EvalsScreen /> },
-  { path: '/guardrails', element: <GuardrailsScreen /> },
-  { path: '/feedback', element: <FeedbackScreen /> },
-  { path: '/models', element: <ModelPlaneScreen /> },
+  // An enclosure's gateway serves none of these yet, so a console connected to one does
+  // not offer them. [AC-M-4]
+  ...(CONNECTED ? [] : [
+    { path: '/logic', element: <LogicBuilderScreen /> },
+    { path: '/sessions', element: <SessionTracesScreen /> },
+    { path: '/evals', element: <EvalsScreen /> },
+    { path: '/guardrails', element: <GuardrailsScreen /> },
+    { path: '/feedback', element: <FeedbackScreen /> },
+    { path: '/models', element: <ModelPlaneScreen /> },
+  ]),
+  { path: '*', element: <Navigate to="/" replace /> },
 ]);

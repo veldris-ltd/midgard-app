@@ -52,6 +52,7 @@ where
             authorization: token.map(|t| format!("Bearer {t}")),
             origin: None,
             forwarded_for: None,
+            cookie: None,
         },
         now,
     )
@@ -131,6 +132,70 @@ fn a_token_is_refused_after_sign_out() {
     assert!(
         gw.metrics_text().contains("token revoked"),
         "the refusal is counted by reason"
+    );
+}
+
+/// A session moves to another app by a code: for that app, once, within seconds, and
+/// only for a token that still opens a session.
+#[test]
+fn a_session_moves_to_another_app_by_a_code_that_works_once() {
+    // [RC-37] [AC-RF-IAM-2d]
+    let gw = SecuredGateway::dev();
+    let token = login(&gw, DEMO_USERNAME, DEMO_PASSWORD, NOW);
+    let leave = |app: &str, token: Option<&str>, now| {
+        let body = format!(r#"{{"app":"{app}"}}"#);
+        call(&gw, "POST", "/api/v1/session/leave", &body, token, now)
+    };
+    let code_for = |app: &str, now| {
+        let r = leave(app, Some(&token), now);
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(!r.body.contains(&token), "the token is not the code");
+        parse(&r.body)
+            .unwrap()
+            .str_field("code")
+            .unwrap()
+            .to_string()
+    };
+    let arrive = |app: &str, code: &str, now| {
+        let body = format!(r#"{{"app":"{app}","code":"{code}"}}"#);
+        call(&gw, "POST", "/api/v1/session/arrive", &body, None, now)
+    };
+
+    let code = code_for("mimir", NOW);
+    let taken = arrive("mimir", &code, NOW + 14);
+    assert_eq!(taken.status, 200, "{}", taken.body);
+    let taken = parse(&taken.body).unwrap();
+    assert_eq!(taken.str_field("token"), Some(token.as_str()));
+
+    // Spent; late; for another app, which spends it; replaced by a later one; or no code.
+    assert_eq!(arrive("mimir", &code, NOW).status, 401);
+    assert_eq!(
+        arrive("mimir", &code_for("mimir", NOW), NOW + 15).status,
+        401
+    );
+    let code = code_for("mimir", NOW);
+    assert_eq!(arrive("heimdall", &code, NOW).status, 401);
+    assert_eq!(arrive("mimir", &code, NOW).status, 401);
+    let earlier = code_for("mimir", NOW);
+    code_for("heimdall", NOW);
+    assert_eq!(arrive("mimir", &earlier, NOW).status, 401);
+    let r = call(&gw, "POST", "/api/v1/session/arrive", "", None, NOW);
+    assert_eq!(r.status, 401);
+
+    // Only a session's holder leaves, and only for an app there is.
+    assert_eq!(leave("mimir", None, NOW).status, 401);
+    assert_eq!(leave("admin", Some(&token), NOW).status, 400);
+
+    // Signed out on the way, it opens nothing.
+    let code = code_for("mimir", NOW);
+    let out = call(&gw, "POST", "/api/v1/logout", "", Some(&token), NOW);
+    assert_eq!(out.status, 204);
+    assert_eq!(leave("mimir", Some(&token), NOW).status, 401);
+    let taken = parse(&arrive("mimir", &code, NOW).body).unwrap();
+    let taken = taken.str_field("token").unwrap();
+    assert_eq!(
+        call(&gw, "GET", "/api/v1/whoami", "", Some(taken), NOW).status,
+        401
     );
 }
 

@@ -102,8 +102,17 @@ export function sectorNorth(tracks: readonly { lat?: number; lon?: number }[]): 
 }
 
 /** The REGION list: the fixed presets, the close-ups while tiles are drawn, then SECTOR NORTH. */
-export function buildRegions(tracks: readonly { lat?: number; lon?: number }[], closeUps = false): Region[] {
-  return [...PRESETS, ...(closeUps ? CLOSE_UP_PRESETS : []), sectorNorth(tracks)];
+export function buildRegions(tracks: readonly { lat?: number; lon?: number }[], closeUps = false, connected = false): Region[] {
+  return [...PRESETS, ...(closeUps ? CLOSE_UP_PRESETS : []), connected ? allTracks(tracks) : sectorNorth(tracks)];
+}
+
+/** A connected console's own region: every positioned track, or the world with none.
+ *  SECTOR NORTH is a place in the demonstration only. [AC-M-4] */
+function allTracks(tracks: readonly { lat?: number; lon?: number }[]): Region {
+  const fitted = sectorNorth(tracks);
+  return fitted.fittedToTracks
+    ? { ...fitted, id: 'all-tracks', label: 'ALL TRACKS' }
+    : { id: 'all-tracks', label: 'ALL TRACKS', camera: PRESETS[0]!.camera };
 }
 
 function contains(b: Bounds, lat: number, lon: number): boolean {

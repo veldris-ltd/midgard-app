@@ -11,6 +11,9 @@ import {
   health,
   login,
   logout,
+  microsoftFinish,
+  microsoftOrganisations,
+  microsoftStart,
   networkState,
   sessionPolicy,
   whoami,
@@ -41,6 +44,8 @@ if (mode === 'http') {
     refusal = e instanceof Error ? e.message : String(e);
   }
 }
+
+const MICROSOFT = { organisations: microsoftOrganisations, start: microsoftStart, finish: microsoftFinish };
 
 async function bootstrap() {
   let mockClient: AdminGateway | undefined;
@@ -83,6 +88,7 @@ async function bootstrap() {
           whoami={whoami}
           logout={logout}
           activate={activate}
+          microsoft={MICROSOFT}
           health={health}
           network={networkState}
         >
